@@ -20,6 +20,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -42,9 +43,9 @@ import app.goke.data.FaqCatalog
 import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
 import app.goke.ui.Route
+import app.goke.ui.components.EmptyState
 import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.InlineTabStrip
-import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.MintSearchBar
 import app.goke.ui.components.NavRow
@@ -133,19 +134,22 @@ fun FaqScreen(
             }
 
             if (filteredArticles.isEmpty()) {
-                MintCard {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            stringResource(R.string.faq_empty_title),
-                            style = MaterialTheme.typography.titleSmall,
-                        )
-                        Text(
-                            stringResource(R.string.faq_empty_desc),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
+                val hasActiveFilter = query.isNotBlank() || selectedCategory != null
+                EmptyState(
+                    title = stringResource(R.string.faq_empty_title),
+                    hint = stringResource(R.string.faq_empty_desc),
+                    icon = Icons.Rounded.Search,
+                    actionLabel = if (hasActiveFilter) stringResource(R.string.faq_clear_filter) else null,
+                    onAction =
+                        if (hasActiveFilter) {
+                            {
+                                query = ""
+                                selectedCategory = null
+                            }
+                        } else {
+                            null
+                        },
+                )
             } else {
                 ExpressiveGroup(title = stringResource(R.string.portal_offline_faq_section)) {
                     filteredArticles.forEach { article ->

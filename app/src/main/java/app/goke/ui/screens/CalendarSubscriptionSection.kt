@@ -6,6 +6,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -23,14 +25,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -52,6 +51,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.R
+import app.goke.calendar.SubscriptionRefreshOutcome
 import app.goke.core.importer.Palette
 import app.goke.core.subscription.CalendarSubscription
 import app.goke.core.subscription.SubscriptionRefreshInterval
@@ -61,11 +61,18 @@ import app.goke.core.subscription.UrlValidationResult
 import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
+import app.goke.ui.components.ConfirmDialog
+import app.goke.ui.components.EmptyState
+import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.MintBottomSheet
+import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintCheck
+import app.goke.ui.components.MintErrorBanner
+import app.goke.ui.components.SectionLabel
 import app.goke.ui.components.SegmentedPill
 import app.goke.ui.components.TonalField
 import app.goke.ui.components.mintClickable
+import app.goke.ui.icons.Event
 import app.goke.ui.icons.Sync
 import app.goke.ui.theme.MintTheme
 import kotlinx.coroutines.launch
@@ -87,74 +94,57 @@ internal fun CalendarSubscriptionSection() {
     var showAddSheet by remember { mutableStateOf(false) }
     var editingSub by remember { mutableStateOf<CalendarSubscription?>(null) }
 
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(
-                text = stringResource(R.string.cal_sub_section),
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            Spacer(Modifier.width(8.dp))
-            Button(
-                onClick = { showAddSheet = true },
-                shape = CircleShape,
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                modifier = Modifier.heightIn(min = 36.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Add,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                )
-                Spacer(Modifier.width(4.dp))
-                Text(
-                    text = stringResource(R.string.cal_sub_add_url),
-                    style = MaterialTheme.typography.labelLarge,
-                    maxLines = 1,
-                    softWrap = false,
-                )
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (state.subscriptions.isEmpty()) {
+            ExpressiveGroup(title = stringResource(R.string.cal_sub_section)) {
+                item {
+                    EmptyState(
+                        title = stringResource(R.string.cal_sub_empty_title),
+                        hint = stringResource(R.string.cal_sub_empty_desc),
+                        icon = Icons.Rounded.Event,
+                        actionLabel = stringResource(R.string.cal_sub_add_url),
+                        onAction = { showAddSheet = true },
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+                }
             }
-        }
+        } else {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                SectionLabel(
+                    text = stringResource(R.string.cal_sub_section),
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(8.dp))
+                Button(
+                    onClick = { showAddSheet = true },
+                    shape = CircleShape,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = stringResource(R.string.cal_sub_add_url),
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
 
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLowest,
-            tonalElevation = 1.dp,
-        ) {
-            Column(Modifier.fillMaxWidth()) {
-                if (state.subscriptions.isEmpty()) {
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 18.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.cal_sub_empty_title),
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Text(
-                            text = stringResource(R.string.cal_sub_empty_desc),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                } else {
-                    state.subscriptions.forEachIndexed { index, sub ->
-                        if (index > 0) {
-                            Spacer(Modifier.height(2.dp))
-                        }
+            ExpressiveGroup {
+                state.subscriptions.forEach { sub ->
+                    item {
                         SubscriptionFeedRow(
                             sub = sub,
                             isRefreshing = sub.id in state.refreshingIds,
@@ -166,67 +156,74 @@ internal fun CalendarSubscriptionSection() {
                             },
                             onRetry = {
                                 scope.launch {
-                                    app.calendarSubscriptions.refreshOne(sub.id)
+                                    when (app.calendarSubscriptions.refreshOne(sub.id)) {
+                                        is SubscriptionRefreshOutcome.Updated,
+                                        is SubscriptionRefreshOutcome.NotModified,
+                                        -> actions.feedback(FeedbackEvent.SUCCESS)
+
+                                        is SubscriptionRefreshOutcome.Failed,
+                                        SubscriptionRefreshOutcome.Missing,
+                                        -> Unit
+                                    }
                                 }
                             },
                         )
                     }
                 }
-
-                Spacer(Modifier.height(4.dp))
-
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    val hasEnabled = state.subscriptions.any { it.enabled }
-                    FilledTonalButton(
-                        enabled = !state.isRefreshingAll && hasEnabled,
-                        onClick = {
-                            scope.launch {
-                                val res = app.calendarSubscriptions.refreshAll(dueOnly = false)
-                                actions.feedback(FeedbackEvent.SUCCESS)
-                                val msg =
-                                    if (res.failedCount > 0) {
-                                        resources.getString(R.string.cal_sub_refreshed_with_err_toast, res.refreshedCount, res.failedCount)
-                                    } else {
-                                        resources.getString(R.string.cal_sub_refreshed_toast, res.refreshedCount, res.notModifiedCount)
-                                    }
-                                actions.toast(msg)
-                            }
-                        },
-                        shape = CircleShape,
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                        modifier = Modifier.heightIn(min = 36.dp),
+                item {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        if (state.isRefreshingAll) {
-                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                        } else {
-                            Icon(
-                                imageVector = Icons.Rounded.Sync,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
+                        val hasEnabled = state.subscriptions.any { it.enabled }
+                        FilledTonalButton(
+                            enabled = !state.isRefreshingAll && hasEnabled,
+                            onClick = {
+                                scope.launch {
+                                    val res = app.calendarSubscriptions.refreshAll(dueOnly = false)
+                                    val msg =
+                                        if (res.hasFailures) {
+                                            resources.getString(R.string.cal_sub_refreshed_with_err_toast, res.refreshedCount, res.failedCount)
+                                        } else {
+                                            actions.feedback(FeedbackEvent.SUCCESS)
+                                            resources.getString(R.string.cal_sub_refreshed_toast, res.refreshedCount, res.notModifiedCount)
+                                        }
+                                    actions.toast(msg)
+                                }
+                            },
+                            shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) {
+                            if (state.isRefreshingAll) {
+                                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Sync,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.cal_sub_refresh_feeds),
+                                style = MaterialTheme.typography.labelLarge,
+                                maxLines = 1,
+                                softWrap = false,
                             )
                         }
-                        Spacer(Modifier.width(6.dp))
+                        Spacer(Modifier.width(8.dp))
                         Text(
-                            text = stringResource(R.string.cal_sub_refresh_feeds),
-                            style = MaterialTheme.typography.labelLarge,
+                            text = stringResource(R.string.cal_sub_readonly_overlay),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.outline,
                             maxLines = 1,
-                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = stringResource(R.string.cal_sub_readonly_overlay),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.outline,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
                 }
             }
         }
@@ -326,8 +323,8 @@ private fun SubscriptionFeedRow(
                 TextButton(
                     enabled = !isRefreshing,
                     onClick = onRetry,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                    modifier = Modifier.heightIn(min = 32.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.heightIn(min = 48.dp),
                 ) {
                     Text(stringResource(R.string.error_banner_retry), style = MaterialTheme.typography.labelMedium)
                 }
@@ -336,6 +333,7 @@ private fun SubscriptionFeedRow(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SubscriptionEditorSheet(
     initial: CalendarSubscription?,
@@ -355,8 +353,11 @@ private fun SubscriptionEditorSheet(
     var interval by remember(initial?.id) { mutableStateOf(initial?.refreshInterval ?: SubscriptionRefreshInterval.HOURS_12) }
     var allowInsecureHttp by remember(initial?.id) { mutableStateOf(initial?.allowInsecureHttp ?: false) }
     var saving by remember { mutableStateOf(false) }
+    var refreshing by remember { mutableStateOf(false) }
     var validationError by remember { mutableStateOf<String?>(null) }
+    var refreshFeedback by remember { mutableStateOf<RefreshInlineFeedback?>(null) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    val busy = saving || refreshing
 
     val isHttpUrl = remember(url) { url.trim().startsWith("http://", ignoreCase = true) }
 
@@ -380,9 +381,10 @@ private fun SubscriptionEditorSheet(
                 label = stringResource(R.string.cal_sub_field_url),
                 value = url,
                 onChange = {
-                    if (!saving) {
+                    if (!busy) {
                         url = it
                         validationError = null
+                        refreshFeedback = null
                         if (!it.trim().startsWith("http://", ignoreCase = true)) {
                             allowInsecureHttp = false
                         }
@@ -396,29 +398,19 @@ private fun SubscriptionEditorSheet(
             )
 
             if (isHttpUrl) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(
-                        Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.cal_sub_http_warning),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                        )
+                MintErrorBanner(
+                    message = stringResource(R.string.cal_sub_http_warning),
+                    trailingAction = {
                         Row(
                             Modifier
                                 .fillMaxWidth()
+                                .heightIn(min = 48.dp)
                                 .mintClickable(role = Role.Checkbox) {
                                     allowInsecureHttp = !allowInsecureHttp
                                     validationError = null
                                 },
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             MintCheck(
                                 checked = allowInsecureHttp,
@@ -434,14 +426,14 @@ private fun SubscriptionEditorSheet(
                                 color = MaterialTheme.colorScheme.onErrorContainer,
                             )
                         }
-                    }
-                }
+                    },
+                )
             }
 
             TonalField(
                 label = stringResource(R.string.cal_sub_field_title),
                 value = title,
-                onChange = { if (!saving) title = it },
+                onChange = { if (!busy) title = it },
                 placeholder = stringResource(R.string.cal_sub_field_title_hint),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
@@ -453,33 +445,42 @@ private fun SubscriptionEditorSheet(
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Row(
+                FlowRow(
                     Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     for (idx in 0 until Palette.SIZE) {
                         val selected = idx == colorIndex
                         Box(
                             Modifier
-                                .size(32.dp)
+                                .size(48.dp)
                                 .clip(CircleShape)
-                                .background(colors.fg(idx))
-                                .then(
-                                    if (selected) {
-                                        Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
-                                    } else {
-                                        Modifier
-                                    },
-                                ).mintClickable(role = Role.RadioButton) { colorIndex = idx },
+                                .mintClickable(role = Role.RadioButton) { colorIndex = idx },
                             contentAlignment = Alignment.Center,
                         ) {
-                            if (selected) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Check,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.surface,
-                                    modifier = Modifier.size(16.dp),
-                                )
+                            Box(
+                                Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.fg(idx))
+                                    .then(
+                                        if (selected) {
+                                            Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
+                                        } else {
+                                            Modifier
+                                        },
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (selected) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.surface,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
                             }
                         }
                     }
@@ -496,7 +497,16 @@ private fun SubscriptionEditorSheet(
                     options = SubscriptionRefreshInterval.entries.map { it to intervalLabel(resources, it) },
                     selected = interval,
                     onSelect = { interval = it },
-                    enabled = !saving,
+                    enabled = !busy,
+                )
+            }
+
+            refreshFeedback?.let { feedback ->
+                Text(
+                    text = feedback.message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (feedback.isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
 
@@ -509,7 +519,7 @@ private fun SubscriptionEditorSheet(
             ) {
                 if (initial != null) {
                     TextButton(
-                        enabled = !saving,
+                        enabled = !busy,
                         onClick = { showDeleteConfirm = true },
                     ) {
                         Text(
@@ -518,23 +528,65 @@ private fun SubscriptionEditorSheet(
                         )
                     }
                     FilledTonalButton(
-                        enabled = !saving,
+                        enabled = !busy,
                         onClick = {
                             scope.launch {
-                                saving = true
-                                app.calendarSubscriptions.refreshOne(initial.id)
-                                saving = false
-                                actions.feedback(FeedbackEvent.SUCCESS)
-                                onSaved()
+                                refreshing = true
+                                refreshFeedback = null
+                                val outcome = app.calendarSubscriptions.refreshOne(initial.id)
+                                refreshing = false
+                                when (outcome) {
+                                    is SubscriptionRefreshOutcome.Updated -> {
+                                        actions.feedback(FeedbackEvent.SUCCESS)
+                                        refreshFeedback =
+                                            RefreshInlineFeedback(
+                                                message =
+                                                    resources.getString(
+                                                        R.string.cal_sub_refresh_inline_updated,
+                                                        outcome.subscription.eventCount,
+                                                    ),
+                                                isError = false,
+                                            )
+                                    }
+
+                                    is SubscriptionRefreshOutcome.NotModified -> {
+                                        actions.feedback(FeedbackEvent.SUCCESS)
+                                        refreshFeedback =
+                                            RefreshInlineFeedback(
+                                                message = resources.getString(R.string.cal_sub_refresh_inline_not_modified),
+                                                isError = false,
+                                            )
+                                    }
+
+                                    is SubscriptionRefreshOutcome.Failed -> {
+                                        refreshFeedback =
+                                            RefreshInlineFeedback(
+                                                message = outcome.errorMessage,
+                                                isError = true,
+                                            )
+                                    }
+
+                                    SubscriptionRefreshOutcome.Missing -> {
+                                        refreshFeedback =
+                                            RefreshInlineFeedback(
+                                                message = resources.getString(R.string.cal_sub_err_not_found),
+                                                isError = true,
+                                            )
+                                    }
+                                }
                             }
                         },
                     ) {
-                        Text(stringResource(R.string.cal_sub_refresh_now))
+                        if (refreshing) {
+                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                        } else {
+                            Text(stringResource(R.string.cal_sub_refresh_now))
+                        }
                     }
                 }
                 Spacer(Modifier.weight(1f))
                 Button(
-                    enabled = !saving,
+                    enabled = !busy,
                     onClick = {
                         when (val res = SubscriptionUrlValidator.validate(url, allowInsecureHttp = allowInsecureHttp)) {
                             is UrlValidationResult.Invalid -> {
@@ -582,16 +634,38 @@ private fun SubscriptionEditorSheet(
                                         }
                                     saving = false
                                     result
-                                        .onSuccess {
-                                            actions.feedback(FeedbackEvent.SUCCESS)
-                                            actions.toast(
-                                                resources.getString(
-                                                    if (initial == null) R.string.cal_sub_added_toast else R.string.cal_sub_saved_toast,
-                                                ),
-                                            )
+                                        .onSuccess { saveOutcome ->
+                                            val fetchError = saveOutcome.refreshError
+                                            if (fetchError != null) {
+                                                actions.toast(
+                                                    resources.getString(
+                                                        if (initial == null) {
+                                                            R.string.cal_sub_added_with_err_toast
+                                                        } else {
+                                                            R.string.cal_sub_saved_with_err_toast
+                                                        },
+                                                        fetchError,
+                                                    ),
+                                                )
+                                            } else {
+                                                actions.feedback(FeedbackEvent.SUCCESS)
+                                                actions.toast(
+                                                    resources.getString(
+                                                        if (initial == null) {
+                                                            R.string.cal_sub_added_toast
+                                                        } else {
+                                                            R.string.cal_sub_saved_toast
+                                                        },
+                                                    ),
+                                                )
+                                            }
                                             onSaved()
-                                        }.onFailure {
-                                            validationError = resources.getString(R.string.cal_sub_err_url_invalid)
+                                        }.onFailure { err ->
+                                            // ui-lint-ok: CalendarSubscriptionManager 已返回本地化校验与查找错误文案
+                                            val rawMessage = err.message
+                                            validationError =
+                                                rawMessage?.takeIf { it.isNotBlank() }
+                                                    ?: resources.getString(R.string.cal_sub_err_url_invalid)
                                         }
                                 }
                             }
@@ -613,33 +687,28 @@ private fun SubscriptionEditorSheet(
     }
 
     if (showDeleteConfirm && initial != null) {
-        AlertDialog(
-            onDismissRequest = { showDeleteConfirm = false },
-            title = { Text(stringResource(R.string.cal_sub_unsubscribe)) },
-            text = { Text(stringResource(R.string.cal_sub_unsubscribe_confirm, initial.title)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showDeleteConfirm = false
-                        scope.launch {
-                            app.calendarSubscriptions.deleteSubscription(initial.id)
-                            actions.feedback(FeedbackEvent.DELETE)
-                            actions.toast(resources.getString(R.string.cal_sub_deleted_toast))
-                            onSaved()
-                        }
-                    },
-                ) {
-                    Text(stringResource(R.string.cal_sub_unsubscribe), color = MaterialTheme.colorScheme.error)
+        ConfirmDialog(
+            title = stringResource(R.string.cal_sub_unsubscribe),
+            text = stringResource(R.string.cal_sub_unsubscribe_confirm, initial.title),
+            confirm = stringResource(R.string.cal_sub_unsubscribe),
+            danger = true,
+            onConfirm = {
+                scope.launch {
+                    app.calendarSubscriptions.deleteSubscription(initial.id)
+                    actions.feedback(FeedbackEvent.DELETE)
+                    actions.toast(resources.getString(R.string.cal_sub_deleted_toast))
+                    onSaved()
                 }
             },
-            dismissButton = {
-                TextButton(onClick = { showDeleteConfirm = false }) {
-                    Text(stringResource(R.string.cancel))
-                }
-            },
+            onDismiss = { showDeleteConfirm = false },
         )
     }
 }
+
+private data class RefreshInlineFeedback(
+    val message: String,
+    val isError: Boolean,
+)
 
 private fun intervalLabel(
     resources: Resources,

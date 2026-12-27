@@ -1491,13 +1491,9 @@ fun ImportScreen(
 
                         val imported = parsedImport
                         if (imported == null) {
-                            MintCard(color = MaterialTheme.colorScheme.errorContainer) {
-                                Text(
-                                    parseError ?: stringResource(R.string.import_failed),
-                                    color = MaterialTheme.colorScheme.onErrorContainer,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                )
-                            }
+                            MintErrorBanner(
+                                message = parseError ?: stringResource(R.string.import_failed),
+                            )
                             parseWarnings.take(5).forEach { w ->
                                 Text("· $w", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }

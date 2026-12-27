@@ -5,13 +5,17 @@ import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.view.View
 import android.widget.TextView
 import androidx.test.core.app.ApplicationProvider
 import app.goke.R
 import app.goke.SmokeTestApp
 import app.goke.core.model.Course
+import app.goke.core.model.Event
+import app.goke.core.model.EventKind
 import app.goke.core.model.Semester
 import app.goke.core.model.Snapshot
+import app.goke.core.model.Source
 import app.goke.data.Settings
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
@@ -283,6 +287,96 @@ class WidgetColdStartHydrationTest {
             assertEquals(expectedTodayBoundaryMillis(today, futureStart, futureEnd), shadowAm.peekNextScheduledAlarm()!!.triggerAtTime)
         }
 
+    @Test
+    fun examWidgetProviderOptionsChangedColdStartHydratesViaGoAsyncAndRendersRealExam() =
+        runBlocking {
+            val today = LocalDate.now()
+            seedSnapshot(snapshotWithUpcomingExam(today))
+
+            val mgr = AppWidgetManager.getInstance(app)
+            val shadowMgr = shadowOf(mgr)
+            val id = shadowMgr.createWidget(ExamWidgetProvider::class.java, R.layout.widget_exam_wide)
+
+            val finished = CountDownLatch(1)
+            WidgetKit.onAsyncBroadcastFinishedForTest = { finished.countDown() }
+
+            val ready = readyFlow()
+            ready.value = false
+
+            val wideOptions =
+                Bundle().apply {
+                    putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 320)
+                    putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, 320)
+                    putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 180)
+                    putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 180)
+                }
+
+            val provider = ExamWidgetProvider()
+            provider.onAppWidgetOptionsChanged(app, mgr, id, wideOptions)
+
+            assertTrue("ExamWidgetProvider.onAppWidgetOptionsChanged must call goAsync() on cold start", shadowOf(provider).wentAsync())
+            Thread.sleep(60)
+            assertEquals("PendingResult must stay open while waiting for repo hydration", 1L, finished.count)
+
+            ready.value = true
+            assertTrue("Async resize must finish after repo becomes ready", finished.await(5, TimeUnit.SECONDS))
+
+            val view = shadowMgr.getViewFor(id)
+            assertEquals(View.VISIBLE, view.findViewById<View>(R.id.exam_content_group).visibility)
+            assertEquals(View.GONE, view.findViewById<View>(R.id.exam_empty_group).visibility)
+            assertEquals("高等数学", view.findViewById<TextView>(R.id.exam_title)?.text?.toString())
+        }
+
+    @Test
+    fun examWidgetProviderOptionsChangedColdStartTimeoutPreservesPreviousExamView() =
+        runBlocking {
+            val today = LocalDate.now()
+            val snap = snapshotWithUpcomingExam(today)
+            seedSnapshot(snap)
+            readyFlow().value = true
+
+            val mgr = AppWidgetManager.getInstance(app)
+            val shadowMgr = shadowOf(mgr)
+            val id = shadowMgr.createWidget(ExamWidgetProvider::class.java, R.layout.widget_exam_wide)
+
+            val wideOptions =
+                Bundle().apply {
+                    putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 320)
+                    putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, 320)
+                    putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 180)
+                    putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 180)
+                }
+            // Pre-populate the widget with a real exam view before simulating a cold-start timeout
+            mgr.updateAppWidget(
+                id,
+                ExamWidgetProvider.build(app, snap, Settings(), size = WidgetKit.sizeClassFor(320, 180)),
+            )
+            assertEquals(
+                "高等数学",
+                shadowMgr
+                    .getViewFor(id)
+                    .findViewById<TextView>(R.id.exam_title)
+                    ?.text
+                    ?.toString(),
+            )
+
+            val finished = CountDownLatch(1)
+            WidgetKit.onAsyncBroadcastFinishedForTest = { finished.countDown() }
+            WidgetKit.coldStartHydrationTimeoutMs = 80L
+            readyFlow().value = false
+
+            val provider = ExamWidgetProvider()
+            provider.onAppWidgetOptionsChanged(app, mgr, id, wideOptions)
+
+            assertTrue("ExamWidgetProvider.onAppWidgetOptionsChanged must call goAsync() on cold start", shadowOf(provider).wentAsync())
+            assertTrue("PendingResult must finish cleanly on timeout", finished.await(2, TimeUnit.SECONDS))
+
+            val view = shadowMgr.getViewFor(id)
+            assertEquals(View.VISIBLE, view.findViewById<View>(R.id.exam_content_group).visibility)
+            assertEquals(View.GONE, view.findViewById<View>(R.id.exam_empty_group).visibility)
+            assertEquals("高等数学", view.findViewById<TextView>(R.id.exam_title)?.text?.toString())
+        }
+
     private fun expectedTodayBoundaryMillis(
         today: LocalDate,
         start: LocalTime,
@@ -330,6 +424,21 @@ class WidgetColdStartHydrationTest {
                 weeks = setOf(1),
             )
         return Snapshot(semesters = listOf(sem), courses = listOf(course))
+    }
+
+    private fun snapshotWithUpcomingExam(today: LocalDate): Snapshot {
+        val exam =
+            Event(
+                id = "e-cold-exam",
+                title = "考试：高等数学",
+                start = today.plusDays(3).atTime(9, 0),
+                end = today.plusDays(3).atTime(11, 0),
+                location = "教3-208",
+                note = "座位号 15",
+                kind = EventKind.EXAM,
+                source = Source.MANUAL,
+            )
+        return Snapshot(events = listOf(exam))
     }
 
     private suspend fun seedSnapshot(snap: Snapshot) {

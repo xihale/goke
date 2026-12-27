@@ -860,16 +860,13 @@ fun ErkeScreen(onBack: () -> Unit) {
                                         )
                                     }
                                     squareError?.let { err ->
-                                        MintCard(
+                                        MintErrorBanner(
+                                            message = ErrorMessageMapper.mapMessage(err, R.string.erke_load_failed),
                                             modifier = Modifier.padding(bottom = 10.dp),
-                                            color = MaterialTheme.colorScheme.errorContainer,
-                                        ) {
-                                            Text(
-                                                ErrorMessageMapper.mapMessage(err, R.string.erke_load_failed),
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                            )
-                                        }
+                                            primaryActionLabel = stringResource(R.string.error_banner_retry),
+                                            onPrimaryAction = { loadSquare(reset = true) },
+                                            primaryActionEnabled = !squareLoading,
+                                        )
                                     }
                                     MintContentSwap(
                                         targetState = squareBodyState,
