@@ -995,10 +995,15 @@
     <string name="cal_sub_unsubscribe">取消订阅</string>
     <string name="cal_sub_unsubscribe_confirm">确定取消订阅「%1$s」？本地缓存的订阅日程将被一并清除。</string>
     <string name="cal_sub_added_toast">已添加订阅并完成拉取</string>
+    <string name="cal_sub_added_with_err_toast">已添加订阅，但首次拉取失败：%1$s</string>
     <string name="cal_sub_saved_toast">已保存订阅设置</string>
+    <string name="cal_sub_saved_with_err_toast">已保存订阅，但拉取失败：%1$s</string>
     <string name="cal_sub_deleted_toast">已取消订阅并清除缓存</string>
     <string name="cal_sub_refreshed_toast">已刷新订阅（更新 %1$d · 未变更 %2$d）</string>
     <string name="cal_sub_refreshed_with_err_toast">刷新完成（更新 %1$d · 失败 %2$d）</string>
+    <string name="cal_sub_refresh_inline_updated">刷新成功，已同步 %1$d 条日程</string>
+    <string name="cal_sub_refresh_inline_not_modified">已是最新，暂无变更</string>
+    <string name="cal_sub_err_not_found">未找到该订阅</string>
     <string name="cal_sub_err_url_empty">请输入日历订阅链接</string>
     <string name="cal_sub_err_url_scheme">仅支持 https:// 或 webcal:// 链接</string>
     <string name="cal_sub_err_url_invalid">日历链接格式不正确</string>

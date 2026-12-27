@@ -95,9 +95,12 @@ fun CalendarSyncScreen(onBack: () -> Unit) {
             onRefresh = {
                 scope.launch {
                     val subRes = runCatching { app.calendarSubscriptions.refreshAll(dueOnly = false) }.getOrNull()
+                    val subHasFailures = subRes?.hasFailures == true
                     if (davState.prefs.isConfigured) {
                         app.webDavSync.syncNow().onSuccess { outcome ->
-                            actions.feedback(FeedbackEvent.SUCCESS)
+                            if (!subHasFailures) {
+                                actions.feedback(FeedbackEvent.SUCCESS)
+                            }
                             actions.toast(
                                 resources.getString(
                                     R.string.webdav_sync_done_toast,
@@ -109,12 +112,38 @@ fun CalendarSyncScreen(onBack: () -> Unit) {
                     }
                     if (calState.prefs.enabled && app.calendarSync.hasPermissions()) {
                         runCatching { app.calendarSync.syncNow() }.onSuccess { n ->
-                            actions.feedback(FeedbackEvent.SUCCESS)
-                            actions.toast(resources.getString(R.string.cal_sync_done_toast, n))
+                            if (subHasFailures && subRes != null) {
+                                actions.toast(
+                                    resources.getString(
+                                        R.string.cal_sub_refreshed_with_err_toast,
+                                        subRes.refreshedCount,
+                                        subRes.failedCount,
+                                    ),
+                                )
+                            } else {
+                                actions.feedback(FeedbackEvent.SUCCESS)
+                                actions.toast(resources.getString(R.string.cal_sync_done_toast, n))
+                            }
                         }
                     } else if (subRes != null) {
-                        actions.feedback(FeedbackEvent.SUCCESS)
-                        actions.toast(resources.getString(R.string.cal_sub_refreshed_toast, subRes.refreshedCount, subRes.notModifiedCount))
+                        if (subHasFailures) {
+                            actions.toast(
+                                resources.getString(
+                                    R.string.cal_sub_refreshed_with_err_toast,
+                                    subRes.refreshedCount,
+                                    subRes.failedCount,
+                                ),
+                            )
+                        } else {
+                            actions.feedback(FeedbackEvent.SUCCESS)
+                            actions.toast(
+                                resources.getString(
+                                    R.string.cal_sub_refreshed_toast,
+                                    subRes.refreshedCount,
+                                    subRes.notModifiedCount,
+                                ),
+                            )
+                        }
                     }
                 }
             },

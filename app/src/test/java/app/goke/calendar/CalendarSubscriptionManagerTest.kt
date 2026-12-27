@@ -208,7 +208,10 @@ class CalendarSubscriptionManagerTest {
                 )
 
             assertTrue(result.isSuccess)
-            val sub = result.getOrThrow()
+            val saveOutcome = result.getOrThrow()
+            val sub = saveOutcome.subscription
+            assertTrue(saveOutcome.refreshOutcome is SubscriptionRefreshOutcome.Updated)
+            assertNull(saveOutcome.refreshError)
             assertEquals("https://calendar.example.edu/holidays.ics", sub.url)
             assertEquals("School Holidays", sub.title)
             assertEquals(2, sub.eventCount)
@@ -257,7 +260,7 @@ class CalendarSubscriptionManagerTest {
                     allowInsecureHttp = true,
                 )
             assertTrue(allowed.isSuccess)
-            assertTrue(allowed.getOrThrow().allowInsecureHttp)
+            assertTrue(allowed.getOrThrow().subscription.allowInsecureHttp)
             assertEquals(1, client.requests.size)
         }
 
@@ -289,6 +292,7 @@ class CalendarSubscriptionManagerTest {
                         refreshInterval = SubscriptionRefreshInterval.HOURS_6,
                         allowInsecureHttp = false,
                     ).getOrThrow()
+                    .subscription
 
             val firstSynced = sub.lastSyncedAt
             fakeNow.addAndGet(60_000L)
@@ -321,12 +325,16 @@ class CalendarSubscriptionManagerTest {
                         refreshInterval = SubscriptionRefreshInterval.HOURS_12,
                         allowInsecureHttp = false,
                     ).getOrThrow()
+                    .subscription
 
             client.handler = { IcsFetchResult.Error(IcsFetchErrorCode.HTTP_STATUS, "503") }
             fakeNow.addAndGet(10_000L)
-            val failed = manager.refreshOne(sub.id)
-            assertNotNull(failed?.lastError)
-            assertEquals(2, failed?.eventCount)
+            val outcome = manager.refreshOne(sub.id)
+            assertTrue(outcome is SubscriptionRefreshOutcome.Failed)
+            val failedOutcome = outcome as SubscriptionRefreshOutcome.Failed
+            assertTrue(failedOutcome.errorMessage.contains("503"))
+            assertEquals(failedOutcome.errorMessage, failedOutcome.subscription.lastError)
+            assertEquals(2, failedOutcome.subscription.eventCount)
             assertEquals(2, manager.enabledOverlayEvents().size)
         }
 
@@ -345,6 +353,7 @@ class CalendarSubscriptionManagerTest {
                         refreshInterval = SubscriptionRefreshInterval.HOURS_12,
                         allowInsecureHttp = false,
                     ).getOrThrow()
+                    .subscription
 
             assertEquals(2, manager.enabledOverlayEvents().size)
 
@@ -448,6 +457,7 @@ class CalendarSubscriptionManagerTest {
                         refreshInterval = SubscriptionRefreshInterval.HOURS_12,
                         allowInsecureHttp = false,
                     ).getOrThrow()
+                    .subscription
 
             val first = manager.enabledOverlayEvents()
             val second = manager.enabledOverlayEvents()
@@ -516,6 +526,7 @@ class CalendarSubscriptionManagerTest {
                         refreshInterval = SubscriptionRefreshInterval.HOURS_12,
                         allowInsecureHttp = false,
                     ).getOrThrow()
+                    .subscription
             // Initial empty load -> null, adding 12h feed -> 12, refresh metadata save suppressed
             assertEquals(listOf<Int?>(null, 12), scheduleStates)
             scheduleStates.clear()
@@ -560,6 +571,7 @@ class CalendarSubscriptionManagerTest {
                         refreshInterval = SubscriptionRefreshInterval.HOURS_6,
                         allowInsecureHttp = false,
                     ).getOrThrow()
+                    .subscription
             assertEquals(listOf<Int?>(6), scheduleStates)
 
             // Adding a slower 24h subscription keeps minimum interval at 6
@@ -572,6 +584,7 @@ class CalendarSubscriptionManagerTest {
                         refreshInterval = SubscriptionRefreshInterval.HOURS_24,
                         allowInsecureHttp = false,
                     ).getOrThrow()
+                    .subscription
             assertEquals(listOf<Int?>(6), scheduleStates)
 
             // Changing 6h subscription to MANUAL raises minimum interval back to 12
@@ -625,6 +638,7 @@ class CalendarSubscriptionManagerTest {
                         refreshInterval = SubscriptionRefreshInterval.HOURS_12,
                         allowInsecureHttp = false,
                     ).getOrThrow()
+                    .subscription
             manager
                 .addSubscription(
                     rawUrl = "https://calendar.example.edu/manual.ics",
@@ -642,6 +656,7 @@ class CalendarSubscriptionManagerTest {
                         refreshInterval = SubscriptionRefreshInterval.HOURS_12,
                         allowInsecureHttp = false,
                     ).getOrThrow()
+                    .subscription
             manager.toggleEnabled(subDisabled.id, false)
             client.requests.clear()
 
@@ -764,6 +779,7 @@ class CalendarSubscriptionManagerTest {
                         refreshInterval = SubscriptionRefreshInterval.HOURS_12,
                         allowInsecureHttp = false,
                     ).getOrThrow()
+                    .subscription
             val subNotMod =
                 manager
                     .addSubscription(
@@ -773,6 +789,7 @@ class CalendarSubscriptionManagerTest {
                         refreshInterval = SubscriptionRefreshInterval.HOURS_12,
                         allowInsecureHttp = false,
                     ).getOrThrow()
+                    .subscription
             val subFail =
                 manager
                     .addSubscription(
@@ -782,6 +799,7 @@ class CalendarSubscriptionManagerTest {
                         refreshInterval = SubscriptionRefreshInterval.HOURS_12,
                         allowInsecureHttp = false,
                     ).getOrThrow()
+                    .subscription
 
             store.saveCount.set(0)
             scheduleStates.clear()
@@ -847,6 +865,7 @@ class CalendarSubscriptionManagerTest {
                         refreshInterval = SubscriptionRefreshInterval.HOURS_12,
                         allowInsecureHttp = false,
                     ).getOrThrow()
+                    .subscription
             val sub2 =
                 manager
                     .addSubscription(
@@ -856,6 +875,7 @@ class CalendarSubscriptionManagerTest {
                         refreshInterval = SubscriptionRefreshInterval.HOURS_12,
                         allowInsecureHttp = false,
                     ).getOrThrow()
+                    .subscription
             val sub3 =
                 manager
                     .addSubscription(
@@ -865,6 +885,7 @@ class CalendarSubscriptionManagerTest {
                         refreshInterval = SubscriptionRefreshInterval.HOURS_12,
                         allowInsecureHttp = false,
                     ).getOrThrow()
+                    .subscription
 
             blockInitialRefresh.set(1)
             var summary: SubscriptionRefreshSummary? = null
@@ -991,6 +1012,7 @@ class CalendarSubscriptionManagerTest {
                         refreshInterval = SubscriptionRefreshInterval.HOURS_12,
                         allowInsecureHttp = false,
                     ).getOrThrow()
+                    .subscription
             assertEquals(listOf<Int?>(null, 12), scheduleStates)
 
             // Subsequent refreshes do not re-trigger onScheduleChanged
@@ -1076,6 +1098,7 @@ class CalendarSubscriptionManagerTest {
                                 refreshInterval = SubscriptionRefreshInterval.HOURS_12,
                                 allowInsecureHttp = false,
                             ).getOrThrow()
+                            .subscription
                     }
                 assertEquals(1, defaultDispatcher.dispatchCount.get())
                 assertEquals(1, defaultDispatcher.executionThreadNames.size)
@@ -1114,8 +1137,9 @@ class CalendarSubscriptionManagerTest {
                         manager.refreshOne(sub.id)
                     }
                 assertEquals(3, defaultDispatcher.dispatchCount.get())
-                assertNotNull(invalidResult?.lastError)
-                assertEquals(2, invalidResult?.eventCount)
+                assertTrue(invalidResult is SubscriptionRefreshOutcome.Failed)
+                assertNotNull(invalidResult.subscriptionOrNull?.lastError)
+                assertEquals(2, invalidResult.subscriptionOrNull?.eventCount)
                 assertEquals(2, manager.enabledOverlayEvents().size)
             } finally {
                 callerDispatcher.close()
@@ -1151,6 +1175,7 @@ class CalendarSubscriptionManagerTest {
                             refreshInterval = SubscriptionRefreshInterval.HOURS_12,
                             allowInsecureHttp = false,
                         ).getOrThrow()
+                        .subscription
 
                 val manager =
                     createManager(
@@ -1219,16 +1244,19 @@ class CalendarSubscriptionManagerTest {
                                 refreshInterval = SubscriptionRefreshInterval.HOURS_12,
                                 allowInsecureHttp = false,
                             ).getOrThrow()
+                            .subscription
                     }
                 parseThreads.clear()
 
                 client.handler = { IcsFetchResult.Success(largeIcs, etag = "\"v2\"", lastModified = null) }
 
-                val refreshed =
+                val refreshedOutcome =
                     withContext(callerDispatcher) {
                         manager.refreshOne(sub.id)
                     }
 
+                assertTrue(refreshedOutcome is SubscriptionRefreshOutcome.Updated)
+                val refreshed = refreshedOutcome.subscriptionOrNull
                 assertNotNull(refreshed)
                 assertTrue((refreshed?.eventCount ?: 0) > 10_000)
                 assertEquals(2, defaultDispatcher.dispatchCount.get())
@@ -1242,4 +1270,155 @@ class CalendarSubscriptionManagerTest {
                 defaultDispatcher.close()
             }
         }
+
+    @Test
+    fun addSubscriptionPersistsAndPropagatesFailedInitialFetchOutcome() =
+        runBlocking {
+            val client = FakeFeedClient()
+            client.handler = { IcsFetchResult.Error(IcsFetchErrorCode.TIMEOUT, "timeout") }
+            val manager = createManager(client)
+
+            val result =
+                manager.addSubscription(
+                    rawUrl = "https://calendar.example.edu/offline.ics",
+                    title = "Campus Feed",
+                    colorIndex = 1,
+                    refreshInterval = SubscriptionRefreshInterval.HOURS_12,
+                    allowInsecureHttp = false,
+                )
+
+            assertTrue(result.isSuccess)
+            val saveOutcome = result.getOrThrow()
+            assertTrue(saveOutcome.refreshOutcome is SubscriptionRefreshOutcome.Failed)
+            val failed = saveOutcome.refreshOutcome as SubscriptionRefreshOutcome.Failed
+            assertEquals(failed.errorMessage, saveOutcome.refreshError)
+            assertEquals(failed.errorMessage, saveOutcome.subscription.lastError)
+            assertEquals(1, manager.state.value.subscriptions.size)
+            assertEquals(
+                saveOutcome.subscription.id,
+                manager.state.value.subscriptions
+                    .first()
+                    .id,
+            )
+        }
+
+    @Test
+    fun updateSubscriptionPropagatesFailedUrlChangeFetchAndRetainsCachedEvents() =
+        runBlocking {
+            val client = FakeFeedClient()
+            client.handler = { IcsFetchResult.Success(sampleIcs, etag = "\"v1\"", lastModified = null) }
+            val manager = createManager(client)
+
+            val added =
+                manager
+                    .addSubscription(
+                        rawUrl = "https://calendar.example.edu/initial.ics",
+                        title = "Initial",
+                        colorIndex = 2,
+                        refreshInterval = SubscriptionRefreshInterval.HOURS_12,
+                        allowInsecureHttp = false,
+                    ).getOrThrow()
+                    .subscription
+            assertEquals(2, manager.enabledOverlayEvents().size)
+
+            // Non-URL update does not trigger fetch and returns refreshOutcome == null
+            val metaUpdate =
+                manager
+                    .updateSubscription(
+                        id = added.id,
+                        rawUrl = added.url,
+                        title = "Renamed",
+                        colorIndex = 4,
+                        refreshInterval = SubscriptionRefreshInterval.HOURS_6,
+                        allowInsecureHttp = false,
+                    ).getOrThrow()
+            assertNull(metaUpdate.refreshOutcome)
+            assertNull(metaUpdate.refreshError)
+            assertEquals("Renamed", metaUpdate.subscription.title)
+
+            // URL change with failing fetch persists new URL, retains cached events, and propagates failure
+            client.handler = { IcsFetchResult.Error(IcsFetchErrorCode.HTTP_STATUS, "502") }
+            val urlUpdate =
+                manager
+                    .updateSubscription(
+                        id = added.id,
+                        rawUrl = "https://calendar.example.edu/broken.ics",
+                        title = "Renamed",
+                        colorIndex = 4,
+                        refreshInterval = SubscriptionRefreshInterval.HOURS_6,
+                        allowInsecureHttp = false,
+                    ).getOrThrow()
+            assertTrue(urlUpdate.refreshOutcome is SubscriptionRefreshOutcome.Failed)
+            assertNotNull(urlUpdate.refreshError)
+            assertTrue(urlUpdate.refreshError!!.contains("502"))
+            assertEquals("https://calendar.example.edu/broken.ics", urlUpdate.subscription.url)
+            assertEquals(urlUpdate.refreshError, urlUpdate.subscription.lastError)
+            assertEquals(2, manager.enabledOverlayEvents().size)
+        }
+
+    @Test
+    fun updateDeletedSubscriptionReturnsLocalizedNotFoundFailure() =
+        runBlocking {
+            val client = FakeFeedClient()
+            val manager = createManager(client)
+
+            val result =
+                manager.updateSubscription(
+                    id = "non-existent-id",
+                    rawUrl = "https://calendar.example.edu/feed.ics",
+                    title = "Ghost",
+                    colorIndex = 0,
+                    refreshInterval = SubscriptionRefreshInterval.HOURS_12,
+                    allowInsecureHttp = false,
+                )
+
+            assertTrue(result.isFailure)
+            val err = result.exceptionOrNull()
+            assertTrue(err is NoSuchElementException)
+            assertEquals("未找到该订阅", err?.message)
+        }
+
+    @Test
+    fun refreshOneReturnsTypedUpdatedNotModifiedFailedAndMissingOutcomes() =
+        runBlocking {
+            val client = FakeFeedClient()
+            client.handler = { IcsFetchResult.Success(sampleIcs, etag = "\"v1\"", lastModified = null) }
+            val manager = createManager(client)
+
+            assertEquals(SubscriptionRefreshOutcome.Missing, manager.refreshOne("missing-id"))
+
+            val sub =
+                manager
+                    .addSubscription(
+                        rawUrl = "https://calendar.example.edu/feed.ics",
+                        title = "Feed",
+                        colorIndex = 0,
+                        refreshInterval = SubscriptionRefreshInterval.HOURS_12,
+                        allowInsecureHttp = false,
+                    ).getOrThrow()
+                    .subscription
+
+            client.handler = { IcsFetchResult.NotModified(etag = "\"v1\"", lastModified = null) }
+            val notMod = manager.refreshOne(sub.id)
+            assertTrue(notMod is SubscriptionRefreshOutcome.NotModified)
+            assertNull(notMod.subscriptionOrNull?.lastError)
+
+            client.handler = { IcsFetchResult.Success(sampleIcs, etag = "\"v2\"", lastModified = null) }
+            val updated = manager.refreshOne(sub.id)
+            assertTrue(updated is SubscriptionRefreshOutcome.Updated)
+            assertEquals("\"v2\"", updated.subscriptionOrNull?.etag)
+
+            client.handler = { IcsFetchResult.Error(IcsFetchErrorCode.NETWORK, "offline") }
+            val failed = manager.refreshOne(sub.id)
+            assertTrue(failed is SubscriptionRefreshOutcome.Failed)
+            assertTrue((failed as SubscriptionRefreshOutcome.Failed).errorMessage.isNotBlank())
+            assertEquals(2, manager.enabledOverlayEvents().size)
+        }
+
+    @Test
+    fun refreshSummaryHasFailuresReflectsNonZeroFailedCount() {
+        assertFalse(SubscriptionRefreshSummary(refreshedCount = 2, notModifiedCount = 1, failedCount = 0).hasFailures)
+        assertTrue(SubscriptionRefreshSummary(refreshedCount = 1, notModifiedCount = 0, failedCount = 1).hasFailures)
+        assertTrue(SubscriptionRefreshSummary(refreshedCount = 0, notModifiedCount = 0, failedCount = 2).hasFailures)
+    }
 }
