@@ -494,8 +494,10 @@ class ReminderScheduler(
                 }
             }
 
+            val activeExKeys = HashSet<Pair<String, Int>>()
             for (ex in snap.exceptions) {
                 if (ex.deletedAt != null) continue
+                activeExKeys += ex.courseId to ex.week
                 if (ex.type != ExceptionType.CANCEL && ex.type != ExceptionType.RESCHEDULE) continue
                 val course = courseById[ex.courseId] ?: continue
                 val sem = semById[course.semesterId] ?: snap.currentSemester ?: continue
@@ -504,6 +506,25 @@ class ReminderScheduler(
                 if (date.isBefore(windowFrom) || date.isAfter(windowTo)) continue
                 val startClock = course.startTime ?: cal.startTime(course.startPeriod) ?: continue
                 addForOccurrence(course, date.atTime(startClock))
+            }
+
+            for (sem in snap.semesters) {
+                if (sem.deletedAt != null || sem.dayOverrides.isEmpty()) continue
+                val cal = SemesterCalendar(sem)
+                val semCourses = snap.courses.filter { it.deletedAt == null && it.semesterId == sem.id }
+                if (semCourses.isEmpty()) continue
+                for (ov in sem.dayOverrides) {
+                    if (ov.sourceDate.isBefore(windowFrom) || ov.sourceDate.isAfter(windowTo)) continue
+                    val sourceWeek = cal.weekOf(ov.sourceDate)
+                    val sourceDow = ov.sourceDate.dayOfWeek.value
+                    for (course in semCourses) {
+                        if (course.dayOfWeek != sourceDow || sourceWeek !in course.weeks) continue
+                        if (!ov.appliesTo(course)) continue
+                        if ((course.id to sourceWeek) in activeExKeys) continue
+                        val startClock = course.startTime ?: cal.startTime(course.startPeriod) ?: continue
+                        addForOccurrence(course, ov.sourceDate.atTime(startClock))
+                    }
+                }
             }
 
             for (course in snap.courses) {

@@ -144,6 +144,7 @@ import app.goke.core.change.Edits
 import app.goke.core.change.apply
 import app.goke.core.jxfw.JxfwSync
 import app.goke.core.model.Course
+import app.goke.core.model.DayScheduleOverrideMode
 import app.goke.core.model.PeriodTime
 import app.goke.core.model.Semester
 import app.goke.core.model.Snapshot
@@ -172,6 +173,7 @@ import app.goke.ui.Route
 import app.goke.ui.Tab
 import app.goke.ui.components.CourseProgressAxis
 import app.goke.ui.components.CourseSheet
+import app.goke.ui.components.DayOverrideSheet
 import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.ExpressiveGroupItem
 import app.goke.ui.components.ExpressiveHeroCard
@@ -517,6 +519,7 @@ fun TimetableScreen() {
     var showShiftImport by remember { mutableStateOf(false) }
     var showExportSheet by remember { mutableStateOf(false) }
     var showQuickSettingsSheet by remember { mutableStateOf(false) }
+    var showDayOverrideSheet by remember { mutableStateOf(false) }
     var showWeekPicker by remember { mutableStateOf(false) }
     var showSwitcherSheet by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
@@ -587,6 +590,7 @@ fun TimetableScreen() {
             showImportSheet ||
             showExportSheet ||
             showQuickSettingsSheet ||
+            showDayOverrideSheet ||
             showWeekPicker ||
             showSwitcherSheet ||
             showSyncDiffList ||
@@ -863,6 +867,7 @@ fun TimetableScreen() {
                         IconButton(onClick = { nav.push(Route.CourseEdit(null, semesterId = sem.id)) }) { Icon(Icons.Rounded.Add, stringResource(R.string.new_course)) }
                         IconButton(onClick = { showImportSheet = true }) { Icon(Icons.Rounded.IosImport, stringResource(R.string.timetable_import_sheet_title)) }
                         IconButton(onClick = { showExportSheet = true }) { Icon(Icons.Rounded.IosShare, stringResource(R.string.timetable_export_sheet_title)) }
+                        IconButton(onClick = { showDayOverrideSheet = true }) { Icon(Icons.Rounded.DateRange, stringResource(R.string.day_override_menu_title)) }
                         IconButton(onClick = { showQuickSettingsSheet = true }) { Icon(Icons.Rounded.Tune, stringResource(R.string.timetable_quick_settings)) }
                     } else {
                         IconButton(onClick = { nav.openGlobalSearch() }) { Icon(Icons.Rounded.Search, stringResource(R.string.global_search_open)) }
@@ -906,6 +911,14 @@ fun TimetableScreen() {
                                         },
                                     )
                                 }
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.day_override_menu_title)) },
+                                    leadingIcon = { Icon(Icons.Rounded.DateRange, null) },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        showDayOverrideSheet = true
+                                    },
+                                )
                                 DropdownMenuItem(
                                     text = { Text(stringResource(R.string.timetable_import_sheet_title)) },
                                     leadingIcon = { Icon(Icons.Rounded.IosImport, null) },
@@ -1345,6 +1358,46 @@ fun TimetableScreen() {
                     nav.push(Route.EditTimetable(semesterId = sem.id))
                 },
                 onDismiss = { showQuickSettingsSheet = false },
+            )
+            DayOverrideSheet(
+                visible = showDayOverrideSheet,
+                semester = sem,
+                snapshot = snap,
+                initialDate = cal.dateOf((pager.currentPage + 1).coerceIn(1, sem.totalWeeks), today.dayOfWeek.value),
+                onApply = { override ->
+                    val updated = sem.copy(dayOverrides = sem.dayOverrides + override)
+                    val targetDate = override.targetDate
+                    val desc =
+                        if (override.mode == DayScheduleOverrideMode.MOVE && targetDate != null) {
+                            resources.getString(
+                                R.string.day_override_commit_move_desc,
+                                override.sourceDate.toString(),
+                                targetDate.toString(),
+                            )
+                        } else {
+                            resources.getString(
+                                R.string.day_override_commit_cancel_desc,
+                                override.sourceDate.toString(),
+                            )
+                        }
+                    actions.commit(
+                        Edits.save(snap, updated, desc, System.currentTimeMillis()),
+                        resources.getString(R.string.day_override_applied_toast),
+                    )
+                },
+                onRevert = { override ->
+                    val updated = sem.copy(dayOverrides = sem.dayOverrides.filterNot { it.id == override.id })
+                    val desc =
+                        resources.getString(
+                            R.string.day_override_commit_revert_desc,
+                            override.sourceDate.toString(),
+                        )
+                    actions.commit(
+                        Edits.save(snap, updated, desc, System.currentTimeMillis()),
+                        resources.getString(R.string.day_override_reverted_toast),
+                    )
+                },
+                onDismiss = { showDayOverrideSheet = false },
             )
             WeekPickerSheet(
                 visible = showWeekPicker,

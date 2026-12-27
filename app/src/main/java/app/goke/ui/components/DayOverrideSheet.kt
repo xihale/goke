@@ -1,0 +1,429 @@
+package app.goke.ui.components
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import app.goke.R
+import app.goke.core.model.DayScheduleOverride
+import app.goke.core.model.DayScheduleOverrideMode
+import app.goke.core.model.Semester
+import app.goke.core.model.Snapshot
+import app.goke.core.recurrence.DayOverrideValidationError
+import app.goke.core.recurrence.DayScheduleOverrides
+import app.goke.ui.fullDate
+import java.time.LocalDate
+import java.util.UUID
+
+/**
+ * 学期级节假日整天调课 / 停课预览抽屉：
+ * 支持选择原日期与目标日期（或整天停课）、预览受影响课程与目标日冲突、
+ * 单次提交为可撤销 `ChangeSet`，并列出当前生效规则以便一键恢复。
+ */
+@Composable
+fun DayOverrideSheet(
+    visible: Boolean,
+    semester: Semester,
+    snapshot: Snapshot,
+    initialDate: LocalDate,
+    onApply: (DayScheduleOverride) -> Unit,
+    onRevert: (DayScheduleOverride) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    if (!visible) return
+
+    val ctx = LocalContext.current
+    val scheme = MaterialTheme.colorScheme
+    val typography = MaterialTheme.typography
+
+    var mode by remember(semester.id) { mutableStateOf(DayScheduleOverrideMode.MOVE) }
+    var sourceDate by remember(semester.id, initialDate) { mutableStateOf(initialDate) }
+    var targetDate by remember(semester.id, initialDate) { mutableStateOf(initialDate.plusDays(3)) }
+    var label by remember(semester.id) { mutableStateOf("") }
+    var includeExamsAndShifts by remember(semester.id) { mutableStateOf(false) }
+    var pickSource by remember { mutableStateOf(false) }
+    var pickTarget by remember { mutableStateOf(false) }
+
+    val candidate =
+        remember(mode, sourceDate, targetDate, label, includeExamsAndShifts) {
+            DayScheduleOverride(
+                id = UUID.randomUUID().toString(),
+                mode = mode,
+                sourceDate = sourceDate,
+                targetDate = if (mode == DayScheduleOverrideMode.MOVE) targetDate else null,
+                label = label.trim().ifEmpty { null },
+                includeExamsAndShifts = includeExamsAndShifts,
+            )
+        }
+
+    val preview =
+        remember(semester, snapshot.courses, snapshot.exceptions, candidate) {
+            DayScheduleOverrides.preview(
+                semester = semester,
+                courses = snapshot.courses,
+                exceptions = snapshot.exceptions,
+                candidate = candidate,
+            )
+        }
+
+    val sortedActiveOverrides =
+        remember(semester.dayOverrides) {
+            semester.dayOverrides.sortedBy { it.sourceDate }
+        }
+
+    MintBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 640.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = stringResource(R.string.day_override_sheet_title),
+                    style = typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = stringResource(R.string.day_override_sheet_subtitle),
+                    style = typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                )
+            }
+
+            InlineTabStrip(
+                options =
+                    listOf(
+                        DayScheduleOverrideMode.MOVE to stringResource(R.string.day_override_mode_move),
+                        DayScheduleOverrideMode.CANCEL to stringResource(R.string.day_override_mode_cancel),
+                    ),
+                selected = mode,
+                onSelect = { mode = it },
+                contentPadding = PaddingValues(0.dp),
+            )
+
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = scheme.surfaceContainerLow,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                    ValueRow(
+                        label = stringResource(R.string.day_override_source_date),
+                        value = ctx.fullDate(sourceDate),
+                        onClick = { pickSource = true },
+                    )
+                    if (mode == DayScheduleOverrideMode.MOVE) {
+                        ValueRow(
+                            label = stringResource(R.string.day_override_target_date),
+                            value = ctx.fullDate(targetDate),
+                            onClick = { pickTarget = true },
+                        )
+                    }
+                }
+            }
+
+            TonalField(
+                label = stringResource(R.string.day_override_label),
+                value = label,
+                onChange = { label = it },
+                placeholder = stringResource(R.string.day_override_label_placeholder),
+                singleLine = true,
+            )
+
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = scheme.surfaceContainerLow,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                    SwitchRow(
+                        title = stringResource(R.string.day_override_include_exams_title),
+                        subtitle = stringResource(R.string.day_override_include_exams_sub),
+                        checked = includeExamsAndShifts,
+                        onChange = { includeExamsAndShifts = it },
+                    )
+                }
+            }
+
+            val err = preview.validationError
+            if (err != null) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = scheme.errorContainer,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text =
+                            stringResource(
+                                when (err) {
+                                    DayOverrideValidationError.MISSING_TARGET_DATE -> R.string.day_override_err_missing_target
+                                    DayOverrideValidationError.SAME_SOURCE_AND_TARGET -> R.string.day_override_err_same_date
+                                    DayOverrideValidationError.DUPLICATE_SOURCE_DATE -> R.string.day_override_err_duplicate_source
+                                    DayOverrideValidationError.CIRCULAR_OVERRIDE -> R.string.day_override_err_circular
+                                },
+                            ),
+                        style = typography.bodySmall,
+                        color = scheme.onErrorContainer,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    )
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = scheme.surfaceContainerLow,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.day_override_preview_title),
+                        style = typography.labelLarge,
+                        color = scheme.primary,
+                    )
+                    if (preview.affectedOccurrences.isEmpty()) {
+                        Text(
+                            text = stringResource(R.string.day_override_preview_empty),
+                            style = typography.bodySmall,
+                            color = scheme.onSurfaceVariant,
+                        )
+                    } else {
+                        Text(
+                            text =
+                                if (mode == DayScheduleOverrideMode.MOVE) {
+                                    stringResource(R.string.day_override_preview_move_count, preview.affectedOccurrences.size)
+                                } else {
+                                    stringResource(R.string.day_override_preview_cancel_count, preview.affectedOccurrences.size)
+                                },
+                            style = typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        preview.affectedOccurrences.forEach { occ ->
+                            val periodText = stringResource(R.string.day_override_period_range, occ.startPeriod, occ.endPeriod)
+                            val detail =
+                                if (occ.room.isNotBlank()) {
+                                    "$periodText · ${occ.room}"
+                                } else {
+                                    periodText
+                                }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = occ.course.name,
+                                    style = typography.bodyMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f).padding(end = 8.dp),
+                                )
+                                Text(
+                                    text = detail,
+                                    style = typography.bodySmall,
+                                    color = scheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+
+                    if (preview.conflicts.isNotEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = scheme.errorContainer.copy(alpha = 0.7f),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.day_override_conflict_title, preview.conflicts.size),
+                                    style = typography.labelMedium,
+                                    color = scheme.onErrorContainer,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                preview.conflicts.forEach { conflict ->
+                                    Text(
+                                        text =
+                                            stringResource(
+                                                R.string.day_override_conflict_item,
+                                                conflict.moved.course.name,
+                                                conflict.existing.course.name,
+                                            ),
+                                        style = typography.bodySmall,
+                                        color = scheme.onErrorContainer,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (preview.skippedByExceptionCount > 0) {
+                        Text(
+                            text = stringResource(R.string.day_override_skipped_exception, preview.skippedByExceptionCount),
+                            style = typography.bodySmall,
+                            color = scheme.onSurfaceVariant,
+                        )
+                    }
+                    if (preview.excludedExamOrShiftCount > 0) {
+                        Text(
+                            text = stringResource(R.string.day_override_excluded_exams, preview.excludedExamOrShiftCount),
+                            style = typography.bodySmall,
+                            color = scheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+
+            Button(
+                onClick = {
+                    onApply(candidate)
+                    label = ""
+                },
+                enabled = preview.isValid,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text =
+                        stringResource(
+                            if (mode == DayScheduleOverrideMode.MOVE) {
+                                R.string.day_override_apply_move
+                            } else {
+                                R.string.day_override_apply_cancel
+                            },
+                        ),
+                    maxLines = 1,
+                )
+            }
+
+            Spacer(Modifier.height(4.dp))
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = stringResource(R.string.day_override_active_title, sortedActiveOverrides.size),
+                    style = typography.labelLarge,
+                    color = scheme.onSurfaceVariant,
+                )
+                if (sortedActiveOverrides.isEmpty()) {
+                    Text(
+                        text = stringResource(R.string.day_override_active_empty),
+                        style = typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                    )
+                } else {
+                    sortedActiveOverrides.forEach { ov ->
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = scheme.surfaceContainerLow,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    val ovTarget = ov.targetDate
+                                    val summary =
+                                        if (ov.mode == DayScheduleOverrideMode.MOVE && ovTarget != null) {
+                                            stringResource(
+                                                R.string.day_override_active_move_arrow,
+                                                ctx.fullDate(ov.sourceDate),
+                                                ctx.fullDate(ovTarget),
+                                            )
+                                        } else {
+                                            stringResource(
+                                                R.string.day_override_active_cancel_summary,
+                                                ctx.fullDate(ov.sourceDate),
+                                            )
+                                        }
+                                    Text(
+                                        text = summary,
+                                        style = typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    val metaParts =
+                                        buildList {
+                                            ov.label?.takeIf { it.isNotBlank() }?.let { add(it) }
+                                            if (ov.includeExamsAndShifts) {
+                                                add(stringResource(R.string.day_override_active_include_exams_tag))
+                                            }
+                                        }
+                                    if (metaParts.isNotEmpty()) {
+                                        Text(
+                                            text = metaParts.joinToString(" · "),
+                                            style = typography.bodySmall,
+                                            color = scheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                                TextButton(onClick = { onRevert(ov) }) {
+                                    Text(stringResource(R.string.day_override_revert_action), maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+        }
+    }
+
+    if (pickSource) {
+        DatePickerDlg(initial = sourceDate, onDismiss = { pickSource = false }) { picked ->
+            sourceDate = picked
+            if (mode == DayScheduleOverrideMode.MOVE && targetDate == picked) {
+                targetDate = picked.plusDays(1)
+            }
+        }
+    }
+    if (pickTarget) {
+        DatePickerDlg(initial = targetDate, onDismiss = { pickTarget = false }) { picked ->
+            targetDate = picked
+        }
+    }
+}
