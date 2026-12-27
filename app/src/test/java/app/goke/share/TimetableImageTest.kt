@@ -334,4 +334,145 @@ class TimetableImageTest {
         assertNotNull(pngFile)
         assertTrue(pngFile!!.length() > 0L)
     }
+
+    @Test
+    fun `computeLayout reuses freed lanes within an overlap cluster and breaks ties deterministically`() {
+        // Cluster 1 on Monday: long course (1..4) overlaps early (1..2) and late (3..4);
+        // late reuses early's lane so laneCount stays 2 instead of 3.
+        val longCourse =
+            Course(
+                id = "c-long",
+                semesterId = primarySem.id,
+                name = "软件工程",
+                dayOfWeek = 1,
+                startPeriod = 1,
+                endPeriod = 4,
+                weeks = setOf(1),
+                colorIndex = 0,
+            )
+        val earlyShort =
+            Course(
+                id = "c-early",
+                semesterId = primarySem.id,
+                name = "编译原理",
+                dayOfWeek = 1,
+                startPeriod = 1,
+                endPeriod = 2,
+                weeks = setOf(1),
+                colorIndex = 1,
+            )
+        val lateShort =
+            Course(
+                id = "c-late",
+                semesterId = primarySem.id,
+                name = "计算机网络",
+                dayOfWeek = 1,
+                startPeriod = 3,
+                endPeriod = 4,
+                weeks = setOf(1),
+                colorIndex = 2,
+            )
+
+        // Cluster 2 on Tuesday (narrow 7-day col with 3 simultaneous courses -> stacked):
+        // Verify 4-level comparator picks descending endRow, then name, then id as front anchor.
+        val stackedAnchor =
+            Course(
+                id = "id-a",
+                semesterId = primarySem.id,
+                name = "A算法",
+                dayOfWeek = 2,
+                startPeriod = 5,
+                endPeriod = 7,
+                weeks = setOf(1),
+                colorIndex = 3,
+            )
+        val stackedSameNameHigherId =
+            Course(
+                id = "id-b",
+                semesterId = primarySem.id,
+                name = "A算法",
+                dayOfWeek = 2,
+                startPeriod = 5,
+                endPeriod = 7,
+                weeks = setOf(1),
+                colorIndex = 4,
+            )
+        val stackedShorter =
+            Course(
+                id = "id-0",
+                semesterId = primarySem.id,
+                name = "0早排序但更短",
+                dayOfWeek = 2,
+                startPeriod = 5,
+                endPeriod = 6,
+                weeks = setOf(1),
+                colorIndex = 5,
+            )
+
+        // Pass courses in intentionally scrambled order
+        val occs =
+            CourseExpander.occurrencesInWeek(
+                primarySem,
+                listOf(lateShort, earlyShort, longCourse, stackedShorter, stackedSameNameHigherId, stackedAnchor),
+                emptyList(),
+                week = 1,
+            )
+        val days = TimetableImage.visibleDays(Settings(showWeekend = true, weekStartsMonday = true))
+        val rows = TimetableImage.resolvePeriodRows(primarySem.periods, occs)
+        val colW = (TimetableImage.W - TimetableImage.LEFT - TimetableImage.PAD) / days.size.toFloat()
+        val gridTop = (TimetableImage.TITLE_H + TimetableImage.HEADER).toFloat()
+
+        val placements = TimetableImage.computeLayout(occs, days, rows, colW, gridTop)
+
+        val monById = placements.filter { it.colIndex == 0 }.associateBy { it.occurrence.course.id }
+        assertEquals(3, monById.size)
+        assertTrue(monById.values.all { !it.stacked && it.lanes == 2 })
+        // Longer span (1..4) sorts before shorter span (1..2) -> lane 0
+        assertEquals(0, monById.getValue("c-long").lane)
+        assertEquals(1, monById.getValue("c-early").lane)
+        // Late short (3..4) reuses lane 1 freed after period 2
+        assertEquals(1, monById.getValue("c-late").lane)
+
+        // Stacked fallback chooses cluster[0] (longest span, then name, then id) as front anchor
+        val tueStacked = placements.filter { it.colIndex == 1 }.single()
+        assertTrue(tueStacked.stacked)
+        assertEquals("id-a", tueStacked.occurrence.course.id)
+        assertEquals(2, tueStacked.hiddenCount)
+        assertEquals(listOf(5, 4), tueStacked.peeks.map { it.colorIndex })
+    }
+
+    @Test
+    fun `rowIndexFor and computeLayout clamp out-of-range and reversed periods`() {
+        assertEquals(0, TimetableLaneLayout.rowIndexFor(emptyList(), 5))
+        val sparseRows =
+            listOf(
+                TimetableImage.PeriodRow(index = 2, startLabel = "", endLabel = ""),
+                TimetableImage.PeriodRow(index = 5, startLabel = "", endLabel = ""),
+                TimetableImage.PeriodRow(index = 8, startLabel = "", endLabel = ""),
+            )
+        assertEquals(0, TimetableLaneLayout.rowIndexFor(sparseRows, 1))
+        assertEquals(0, TimetableLaneLayout.rowIndexFor(sparseRows, 2))
+        assertEquals(1, TimetableLaneLayout.rowIndexFor(sparseRows, 3))
+        assertEquals(1, TimetableLaneLayout.rowIndexFor(sparseRows, 5))
+        assertEquals(2, TimetableLaneLayout.rowIndexFor(sparseRows, 7))
+        assertEquals(2, TimetableLaneLayout.rowIndexFor(sparseRows, 12))
+
+        val reversedCourse =
+            Course(
+                id = "c-rev",
+                semesterId = primarySem.id,
+                name = "倒序节次",
+                dayOfWeek = 1,
+                startPeriod = 6,
+                endPeriod = 3,
+                weeks = setOf(1),
+                colorIndex = 0,
+            )
+        val occs = CourseExpander.occurrencesInWeek(primarySem, listOf(reversedCourse), emptyList(), week = 1)
+        val placements = TimetableImage.computeLayout(occs, listOf(1), sparseRows, colW = 160f, gridTop = 200f)
+        val single = placements.single()
+        // startPeriod=6 snaps to row index 2 (period 8); endPeriod=3 snaps to 1 then clamps to startRow=2
+        assertEquals(2, single.startRow)
+        assertEquals(2, single.endRow)
+    }
 }

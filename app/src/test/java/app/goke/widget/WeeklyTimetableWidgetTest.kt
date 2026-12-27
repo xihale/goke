@@ -28,6 +28,7 @@ import app.goke.core.recurrence.CourseExpander
 import app.goke.data.CourseColorMode
 import app.goke.data.Settings
 import app.goke.data.TimetableCardStyle
+import app.goke.share.TimetableImage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -526,5 +527,104 @@ class WeeklyTimetableWidgetTest {
                 WeeklyTimetableWidgetProvider.build(ctx, 3, snap, st, now, size)
             }
         assertNotNull(responsiveRv)
+    }
+
+    @Test
+    fun computePlacementsReusesLanesBreaksTiesAndClampsOutOfRangePeriods() {
+        val sem = sampleSemester()
+        val courses =
+            listOf(
+                // Scrambled input order on Monday: long (1..4), early (1..2), late (3..4) -> 2 lanes with reuse
+                Course(
+                    id = "late",
+                    semesterId = sem.id,
+                    name = "晚段",
+                    dayOfWeek = 1,
+                    startPeriod = 3,
+                    endPeriod = 4,
+                    weeks = setOf(1),
+                ),
+                Course(
+                    id = "early",
+                    semesterId = sem.id,
+                    name = "早段",
+                    dayOfWeek = 1,
+                    startPeriod = 1,
+                    endPeriod = 2,
+                    weeks = setOf(1),
+                ),
+                Course(
+                    id = "long",
+                    semesterId = sem.id,
+                    name = "长课",
+                    dayOfWeek = 1,
+                    startPeriod = 1,
+                    endPeriod = 4,
+                    weeks = setOf(1),
+                ),
+                // Tie-breaking on Tuesday: identical span, same name -> id order; different name -> name order
+                Course(
+                    id = "id-2",
+                    semesterId = sem.id,
+                    name = "同课",
+                    dayOfWeek = 2,
+                    startPeriod = 2,
+                    endPeriod = 3,
+                    weeks = setOf(1),
+                ),
+                Course(
+                    id = "id-1",
+                    semesterId = sem.id,
+                    name = "同课",
+                    dayOfWeek = 2,
+                    startPeriod = 2,
+                    endPeriod = 3,
+                    weeks = setOf(1),
+                ),
+                // Out-of-range & reversed periods on Wednesday
+                Course(
+                    id = "clamped",
+                    semesterId = sem.id,
+                    name = "越界倒序",
+                    dayOfWeek = 3,
+                    startPeriod = 99,
+                    endPeriod = 1,
+                    weeks = setOf(1),
+                    startTime = LocalTime.of(21, 10),
+                    endTime = LocalTime.of(21, 55),
+                ),
+            )
+        val occs = CourseExpander.occurrencesInWeek(sem, courses, emptyList(), week = 1)
+        val rows = TimetableImage.resolvePeriodRows(sem.periods, emptyList())
+
+        val placements =
+            WeeklyTimetableRenderer.computePlacements(
+                occs = occs,
+                days = listOf(1, 2, 3),
+                rows = rows,
+                gridLeft = 10f,
+                gridTop = 20f,
+                colW = 100f,
+                rowH = 24f,
+                colGap = 4f,
+                insetPx = 2f,
+                laneGapPx = 2f,
+            )
+
+        val mon = placements.filter { it.colIndex == 0 }.associateBy { it.occurrence.course.id }
+        assertEquals(2, mon.getValue("long").laneCount)
+        assertEquals(0, mon.getValue("long").lane)
+        assertEquals(1, mon.getValue("early").lane)
+        assertEquals(1, mon.getValue("late").lane)
+        assertEquals(mon.getValue("early").rect.left, mon.getValue("late").rect.left, 0.01f)
+
+        val tue = placements.filter { it.colIndex == 1 }.associateBy { it.occurrence.course.id }
+        assertEquals(0, tue.getValue("id-1").lane)
+        assertEquals(1, tue.getValue("id-2").lane)
+        assertTrue(tue.getValue("id-1").rect.right < tue.getValue("id-2").rect.left)
+
+        val wed = placements.filter { it.colIndex == 2 }.single()
+        assertEquals(rows.lastIndex, wed.startRow)
+        assertEquals(rows.lastIndex, wed.endRow)
     }
 }
