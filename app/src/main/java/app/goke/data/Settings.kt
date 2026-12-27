@@ -137,7 +137,7 @@ data class Settings(
     val otherWallpaperBlurDp: Float = 24f,
     /** 其他页面背景遮罩浓度（0.00..0.80）。 */
     val otherWallpaperDim: Float = 0.24f,
-    /** 其他页面前景卡片/列表不透明度（0.06..0.95）。 */
+    /** 其他页面前景卡片/列表不透明度（0.20..0.95）。 */
     val otherCardOpacity: Float = 0.32f,
     /** 前景浮层（底栏/抽屉/横幅/玻璃卡片）实时磨砂模糊半径（dp，0..36）。 */
     val foregroundBlurDp: Float = 18f,
@@ -273,6 +273,31 @@ data class Settings(
 
     val workStudyCarryovers: List<WorkStudyCarryoverRecord>
         get() = WorkStudyBalancePlanner.decodeCarryovers(workStudyCarryoverJson)
+
+    fun resetFrostedDefaults(): Settings {
+        val defaults = Settings()
+        return copy(
+            timetableWallpaperBlurDp = defaults.timetableWallpaperBlurDp,
+            otherWallpaperBlurDp = defaults.otherWallpaperBlurDp,
+            otherWallpaperDim = defaults.otherWallpaperDim,
+            otherCardOpacity = defaults.otherCardOpacity,
+            foregroundBlurDp = defaults.foregroundBlurDp,
+        )
+    }
+
+    companion object {
+        const val MIN_TIMETABLE_WALLPAPER_BLUR_DP = 0f
+        const val MAX_TIMETABLE_WALLPAPER_BLUR_DP = 36f
+        const val MIN_OTHER_WALLPAPER_BLUR_DP = 8f
+        const val MAX_OTHER_WALLPAPER_BLUR_DP = 48f
+        const val MIN_OTHER_WALLPAPER_DIM = 0f
+        const val MAX_OTHER_WALLPAPER_DIM = 0.80f
+        const val MIN_OTHER_CARD_OPACITY = 0.20f
+        const val MAX_OTHER_CARD_OPACITY = 0.95f
+        const val MIN_SURFACE_CONTAINER_LOWEST_ALPHA = 0.18f
+        const val MIN_FOREGROUND_BLUR_DP = 0f
+        const val MAX_FOREGROUND_BLUR_DP = 36f
+    }
 }
 
 /** 轻量设置存储（SharedPreferences + StateFlow）。同步令牌等敏感值另存于 [SecretStore]，不进此处。 */
@@ -379,11 +404,31 @@ class SettingsStore(
             amoledBlack = sp.getBoolean("amoledBlack", d.amoledBlack),
             liquidGlass = sp.getBoolean("liquidGlass", d.liquidGlass),
             wallpaperAllScreens = sp.getBoolean("wallpaperAllScreens", d.wallpaperAllScreens),
-            timetableWallpaperBlurDp = sp.getFloat("timetableWallpaperBlurDp", d.timetableWallpaperBlurDp).coerceIn(0f, 36f),
-            otherWallpaperBlurDp = sp.getFloat("otherWallpaperBlurDp", d.otherWallpaperBlurDp).coerceIn(8f, 48f),
-            otherWallpaperDim = sp.getFloat("otherWallpaperDim", d.otherWallpaperDim).coerceIn(0f, 0.80f),
-            otherCardOpacity = sp.getFloat("otherCardOpacity", d.otherCardOpacity).coerceIn(0.06f, 0.95f),
-            foregroundBlurDp = sp.getFloat("foregroundBlurDp", d.foregroundBlurDp).coerceIn(0f, 36f),
+            timetableWallpaperBlurDp =
+                sp.getFloat("timetableWallpaperBlurDp", d.timetableWallpaperBlurDp).coerceIn(
+                    Settings.MIN_TIMETABLE_WALLPAPER_BLUR_DP,
+                    Settings.MAX_TIMETABLE_WALLPAPER_BLUR_DP,
+                ),
+            otherWallpaperBlurDp =
+                sp.getFloat("otherWallpaperBlurDp", d.otherWallpaperBlurDp).coerceIn(
+                    Settings.MIN_OTHER_WALLPAPER_BLUR_DP,
+                    Settings.MAX_OTHER_WALLPAPER_BLUR_DP,
+                ),
+            otherWallpaperDim =
+                sp.getFloat("otherWallpaperDim", d.otherWallpaperDim).coerceIn(
+                    Settings.MIN_OTHER_WALLPAPER_DIM,
+                    Settings.MAX_OTHER_WALLPAPER_DIM,
+                ),
+            otherCardOpacity =
+                sp.getFloat("otherCardOpacity", d.otherCardOpacity).coerceIn(
+                    Settings.MIN_OTHER_CARD_OPACITY,
+                    Settings.MAX_OTHER_CARD_OPACITY,
+                ),
+            foregroundBlurDp =
+                sp.getFloat("foregroundBlurDp", d.foregroundBlurDp).coerceIn(
+                    Settings.MIN_FOREGROUND_BLUR_DP,
+                    Settings.MAX_FOREGROUND_BLUR_DP,
+                ),
             expressiveColorSpec = sp.getBoolean("expressiveColorSpec", d.expressiveColorSpec),
             themeScopeShell = sp.getBoolean("themeScopeShell", d.themeScopeShell),
             themeScopeCampus = sp.getBoolean("themeScopeCampus", d.themeScopeCampus),
@@ -467,6 +512,31 @@ class SettingsStore(
                         QuickAddConfig.DEFAULT_REMIND_MINUTES
                     }
                 raw.copy(
+                    timetableWallpaperBlurDp =
+                        raw.timetableWallpaperBlurDp.coerceIn(
+                            Settings.MIN_TIMETABLE_WALLPAPER_BLUR_DP,
+                            Settings.MAX_TIMETABLE_WALLPAPER_BLUR_DP,
+                        ),
+                    otherWallpaperBlurDp =
+                        raw.otherWallpaperBlurDp.coerceIn(
+                            Settings.MIN_OTHER_WALLPAPER_BLUR_DP,
+                            Settings.MAX_OTHER_WALLPAPER_BLUR_DP,
+                        ),
+                    otherWallpaperDim =
+                        raw.otherWallpaperDim.coerceIn(
+                            Settings.MIN_OTHER_WALLPAPER_DIM,
+                            Settings.MAX_OTHER_WALLPAPER_DIM,
+                        ),
+                    otherCardOpacity =
+                        raw.otherCardOpacity.coerceIn(
+                            Settings.MIN_OTHER_CARD_OPACITY,
+                            Settings.MAX_OTHER_CARD_OPACITY,
+                        ),
+                    foregroundBlurDp =
+                        raw.foregroundBlurDp.coerceIn(
+                            Settings.MIN_FOREGROUND_BLUR_DP,
+                            Settings.MAX_FOREGROUND_BLUR_DP,
+                        ),
                     timetableCardStyle = raw.timetableCardStyle.normalized(),
                     courseRemindMinutes = list.first(),
                     courseRemindMinutesList = list,
@@ -487,11 +557,11 @@ class SettingsStore(
             putBoolean("amoledBlack", n.amoledBlack)
             putBoolean("liquidGlass", n.liquidGlass)
             putBoolean("wallpaperAllScreens", n.wallpaperAllScreens)
-            putFloat("timetableWallpaperBlurDp", n.timetableWallpaperBlurDp.coerceIn(0f, 36f))
-            putFloat("otherWallpaperBlurDp", n.otherWallpaperBlurDp.coerceIn(8f, 48f))
-            putFloat("otherWallpaperDim", n.otherWallpaperDim.coerceIn(0f, 0.80f))
-            putFloat("otherCardOpacity", n.otherCardOpacity.coerceIn(0.06f, 0.95f))
-            putFloat("foregroundBlurDp", n.foregroundBlurDp.coerceIn(0f, 36f))
+            putFloat("timetableWallpaperBlurDp", n.timetableWallpaperBlurDp)
+            putFloat("otherWallpaperBlurDp", n.otherWallpaperBlurDp)
+            putFloat("otherWallpaperDim", n.otherWallpaperDim)
+            putFloat("otherCardOpacity", n.otherCardOpacity)
+            putFloat("foregroundBlurDp", n.foregroundBlurDp)
             putBoolean("expressiveColorSpec", n.expressiveColorSpec)
             putBoolean("themeScopeShell", n.themeScopeShell)
             putBoolean("themeScopeCampus", n.themeScopeCampus)

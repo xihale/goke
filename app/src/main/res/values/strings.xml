@@ -348,6 +348,9 @@
     <string name="theme_liquid_glass_desc">底栏、浮窗与分段控件采用实时磨砂透明与哑光滑动透镜</string>
     <string name="theme_wallpaper_all_screens">全局磨砂背景</string>
     <string name="theme_wallpaper_all_screens_desc">其他页面同步显示自定义背景并保持模糊磨砂，卡片与列表自动半透明</string>
+    <string name="theme_wallpaper_all_screens_empty_title">尚未设置自定义背景</string>
+    <string name="theme_wallpaper_all_screens_empty_desc">前往课表样式选择背景图后，可调节全局磨砂模糊、遮罩与前景不透明度</string>
+    <string name="theme_wallpaper_all_screens_empty_action">去设置</string>
     <string name="theme_timetable_blur">课表背景模糊</string>
     <string name="theme_other_blur">其他页背景模糊</string>
     <string name="theme_other_dim">其他页遮罩浓度</string>
@@ -359,8 +362,6 @@
     <string name="theme_blur_dp_value">%1$d dp</string>
     <string name="theme_percent_value">%1$d%%</string>
     <string name="theme_scope_section">主题作用范围</string>
-    <string name="theme_scope_shell">全局壳层与设置页</string>
-    <string name="theme_scope_shell_desc">底栏、顶栏、抽屉与设置中枢跟随动态主题</string>
     <string name="theme_scope_campus">校园服务卡片与数据页</string>
     <string name="theme_scope_campus_desc">成绩、考试、空教室、热水与报修页面跟随主题</string>
     <string name="theme_scope_course_label">课表色块策略</string>
