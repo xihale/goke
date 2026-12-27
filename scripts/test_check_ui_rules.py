@@ -273,6 +273,34 @@ class CheckUiRulesComponentPrimitivesTest(unittest.TestCase):
         )
         self.assertEqual(violations, [])
 
+    def test_flags_raw_dropdown_menu_and_directs_to_mint_overflow_and_hold_drag(self) -> None:
+        violations = self._check_component(
+            """
+            @Composable
+            fun OverflowMenu() {
+                DropdownMenu(expanded = false, onDismissRequest = {}) {}
+            }
+            """,
+            filename="CourseSheet.kt",
+        )
+        self.assertEqual(len(violations), 1)
+        rule_id, _rel, _line, message = violations[0]
+        self.assertEqual(rule_id, "no-raw-dropdown-menu")
+        self.assertIn("HoldDragMenu", message)
+        self.assertIn("MintOverflowMenu", message)
+
+    def test_allows_mint_overflow_menu_without_opt_out(self) -> None:
+        violations = self._check_component(
+            """
+            @Composable
+            fun OverflowMenu() {
+                MintOverflowMenu(expanded = false, onDismissRequest = {}) {}
+            }
+            """,
+            filename="CourseSheet.kt",
+        )
+        self.assertEqual(violations, [])
+
 
 class CheckUiRulesWidgetScopeTest(unittest.TestCase):
     def _check_widget_snippet(
