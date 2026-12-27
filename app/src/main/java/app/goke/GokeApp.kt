@@ -3,6 +3,7 @@ package app.goke
 import android.app.Application
 import android.content.ComponentName
 import android.content.Context
+import android.os.Build
 import android.service.notification.NotificationListenerService
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.edit
@@ -230,6 +231,9 @@ open class GokeApp : Application() {
         updateChecker = UpdateChecker(settings)
         scope.launch {
             loadJob.join()
+            focusTimer.restore(
+                allowStartForegroundService = uiActive.value || Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM,
+            )
             workStudySync.seedBaseline(repo.snapshot.value)
             // 仅前台入口触发校园适配器全量水合、规则预热、快捷方式/通知渠道/过期更新包清理与一次性旧任务回收；
             // 后台唤醒（小组件 tick / 通知监听 / Worker）只由具体入口按需水合自身依赖

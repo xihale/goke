@@ -107,6 +107,7 @@ class FocusTimerManager(
     private val scope: CoroutineScope,
     private val uiActive: StateFlow<Boolean> = MutableStateFlow(true),
     private val alarmScheduler: FocusAlarmScheduler = AlarmManagerFocusAlarmScheduler(context),
+    private val store: FocusTimerStore = FocusTimerStore(context),
     private val clock: () -> Long = System::currentTimeMillis,
     private val ids: IdGenerator = Ids,
     private val tickIntervalMs: Long = DEFAULT_TICK_INTERVAL_MS,
@@ -129,8 +130,11 @@ class FocusTimerManager(
                 if (active) {
                     refreshNow()
                     val timer = _state.value.active
-                    if (timer != null && timer.isRunning && !timer.isFinished(clock())) {
-                        ensureTicker()
+                    if (timer != null) {
+                        if (timer.isRunning && !timer.isFinished(clock())) {
+                            ensureTicker()
+                        }
+                        FocusTimerService.startOrUpdate(context)
                     }
                 } else {
                     stopTicker()
@@ -176,6 +180,7 @@ class FocusTimerManager(
                 courseName = courseName,
                 completedBanner = null,
             )
+        store.save(timer, taskTitle, courseName)
         syncCompletionAlarm(timer)
         if (uiActive.value) {
             ensureTicker()
@@ -192,6 +197,7 @@ class FocusTimerManager(
         val next = if (active.isRunning) active.pause(now) else active.resume(now)
         _nowMs.value = now
         _state.value = cur.copy(active = next)
+        store.save(next, cur.taskTitle, cur.courseName)
         syncCompletionAlarm(next)
         if (next.isRunning && uiActive.value) {
             ensureTicker()
@@ -227,7 +233,7 @@ class FocusTimerManager(
      * lasting at least 1 minute. Sessions < 1 minute are discarded so they do not pollute stats.
      * Returns the saved [FocusSession] or null if discarded/break.
      */
-    suspend fun stopAndSave(): FocusSession? {
+    suspend fun stopAndSave(stopService: Boolean = true): FocusSession? {
         val cur = _state.value
         val active = cur.active ?: return null
         val now = clock()
@@ -236,7 +242,7 @@ class FocusTimerManager(
                 if (_state.value.active != active) {
                     false
                 } else {
-                    clearActive(banner = null, nowMs = now)
+                    clearActive(banner = null, nowMs = now, stopService = stopService)
                     true
                 }
             }
@@ -249,7 +255,55 @@ class FocusTimerManager(
     }
 
     fun cancelActive() {
-        clearActive(banner = null, nowMs = clock())
+        synchronized(completionLock) {
+            clearActive(banner = null, nowMs = clock())
+        }
+    }
+
+    internal fun hasPersistedSession(): Boolean = store.hasActive()
+
+    /**
+     * Restores an active focus timer persisted in [FocusTimerStore] after process death,
+     * app restart, or device reboot. Overdue Pomodoros are finalized immediately without
+     * double-saving, while ongoing sessions reschedule their completion alarm and optionally
+     * restart [FocusTimerService].
+     */
+    suspend fun restore(allowStartForegroundService: Boolean = true) {
+        val now = clock()
+        val hydrated =
+            synchronized(completionLock) {
+                val existing = _state.value
+                if (existing.active != null) {
+                    existing
+                } else {
+                    val persisted = store.load() ?: return
+                    val timer = persisted.toTimerState()
+                    val restoredUi =
+                        FocusTimerUiState(
+                            active = timer,
+                            taskTitle = persisted.taskTitle,
+                            courseName = persisted.courseName,
+                            completedBanner = null,
+                        )
+                    _nowMs.value = now
+                    _state.value = restoredUi
+                    restoredUi
+                }
+            }
+        val active = hydrated.active ?: return
+        if (active.isRunning && active.isFinished(now)) {
+            handlePomodoroFinished(hydrated, active, now)
+            return
+        }
+        syncCompletionAlarm(active)
+        if (active.isRunning && uiActive.value) {
+            ensureTicker()
+        } else {
+            stopTicker()
+        }
+        if (allowStartForegroundService) {
+            FocusTimerService.startOrUpdate(context)
+        }
     }
 
     /** Refreshes wall-clock state (e.g. when returning from background/screen lock). */
@@ -269,6 +323,9 @@ class FocusTimerManager(
      * Completes finished Pomodoro sessions, reschedules on early wakeups, and ignores stale alarms.
      */
     suspend fun onFinishAlarm() {
+        if (_state.value.active == null) {
+            restore(allowStartForegroundService = false)
+        }
         val cur = _state.value
         val active = cur.active ?: return
         if (!active.isRunning) return
@@ -395,9 +452,11 @@ class FocusTimerManager(
     private fun clearActive(
         banner: CompletedFocusBanner?,
         nowMs: Long,
+        stopService: Boolean = true,
     ) {
         stopTicker()
         alarmScheduler.cancel()
+        store.clear()
         _nowMs.value = nowMs
         _state.value =
             FocusTimerUiState(
@@ -406,7 +465,9 @@ class FocusTimerManager(
                 courseName = null,
                 completedBanner = banner,
             )
-        FocusTimerService.stop(context)
+        if (stopService) {
+            FocusTimerService.stop(context)
+        }
     }
 
     companion object {
