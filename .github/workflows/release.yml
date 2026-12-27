@@ -263,6 +263,13 @@ jobs:
         with:
           cache-read-only: true
 
+      - name: Install PostHog hog CLI
+        run: |
+          set -euo pipefail
+          curl -fsSL https://releases.posthog.com/hog/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/hog" --version
+
       - name: Build release APK
         env:
           SIGNING_KEYSTORE_FILE: ${{ runner.temp }}/release.keystore
