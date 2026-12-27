@@ -24,34 +24,6 @@ import java.time.LocalDateTime
  * 自定义壁纸与 `TimetableCardStyle` 同步，以及原生表头上一周/下一周/回本周切换。
  */
 class WeeklyTimetableWidgetProvider : AppWidgetProvider() {
-    override fun onReceive(
-        context: Context,
-        intent: Intent,
-    ) {
-        when (intent.action) {
-            ACTION_PREV_WEEK, ACTION_NEXT_WEEK, ACTION_RESET_WEEK -> {
-                val widgetId = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
-                if (widgetId == AppWidgetManager.INVALID_APPWIDGET_ID) return
-                val action = intent.action
-                WidgetKit.runAfterRepoReady(this, context) { appCtx, snap, st ->
-                    val currentOffset = readWeekOffset(appCtx, widgetId)
-                    val rawNext =
-                        when (action) {
-                            ACTION_PREV_WEEK -> currentOffset - 1
-                            ACTION_NEXT_WEEK -> currentOffset + 1
-                            else -> 0
-                        }
-                    val clamped = clampWeekOffset(snap, rawNext, LocalDateTime.now())
-                    writeWeekOffset(appCtx, widgetId, clamped)
-                    val mgr = AppWidgetManager.getInstance(appCtx)
-                    updateWidget(appCtx, mgr, widgetId, snap, st)
-                }
-                return
-            }
-        }
-        super.onReceive(context, intent)
-    }
-
     override fun onUpdate(
         context: Context,
         manager: AppWidgetManager,
@@ -143,7 +115,7 @@ class WeeklyTimetableWidgetProvider : AppWidgetProvider() {
             }
         }
 
-        private fun clampWeekOffset(
+        internal fun clampWeekOffset(
             snap: Snapshot?,
             desiredOffset: Int,
             now: LocalDateTime,
@@ -172,7 +144,7 @@ class WeeklyTimetableWidgetProvider : AppWidgetProvider() {
             WidgetKit.syncTickAlarm(ctx, snap, st, now)
         }
 
-        private fun updateWidget(
+        internal fun updateWidget(
             ctx: Context,
             manager: AppWidgetManager,
             widgetId: Int,
@@ -234,7 +206,7 @@ class WeeklyTimetableWidgetProvider : AppWidgetProvider() {
             PendingIntent.getBroadcast(
                 ctx,
                 71000 + widgetId * 4 + slotOffset,
-                Intent(ctx, WeeklyTimetableWidgetProvider::class.java)
+                Intent(ctx, WidgetActionReceiver::class.java)
                     .setAction(action)
                     .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
