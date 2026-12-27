@@ -61,7 +61,7 @@ class JxfwGradeCheckWorker(
 
         val beforeGrades = gs.grades
         val hadBaseline = gs.fetchedAt != null
-        val res = jxfw.refreshGrades()
+        val res = jxfw.refreshGrades(includeBreakdowns = false, includePlan = false)
         if (res.isFailure) {
             val err = res.exceptionOrNull() as? JxfwException
             return if (err?.kind == JxfwException.Kind.NETWORK && runAttemptCount < MAX_NETWORK_RETRIES) {

@@ -205,7 +205,11 @@ private class UnavailableJxfwAdapter(
 
     override suspend fun weeklySync(auto: Boolean): JxfwPlan? = null
 
-    override suspend fun refreshGrades(termCode: String): Result<List<JxfwGrade>> {
+    override suspend fun refreshGrades(
+        termCode: String,
+        includeBreakdowns: Boolean,
+        includePlan: Boolean,
+    ): Result<List<JxfwGrade>> {
         val err = unsupported()
         _gradesState.update { it.copy(busy = false, lastError = err.message, lastErrorKind = err.kind) }
         return Result.failure(err)
