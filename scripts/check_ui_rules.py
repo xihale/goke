@@ -269,7 +269,7 @@ def check_kotlin_file(path: pathlib.Path, violations: list[tuple[str, str, int, 
             (
                 "no-raw-dropdown-menu",
                 re.compile(r"(?<![.\w])DropdownMenu\s*\("),
-                "禁止直接使用原始 DropdownMenu，工具栏高频档位请改用 HoldDragMenu（溢出菜单需用 // ui-lint-ok: 显式豁免）",
+                "禁止直接使用原始 DropdownMenu，工具栏高频档位请改用 HoldDragMenu，溢出菜单请改用 MintOverflowMenu（确需豁免请加 // ui-lint-ok:）",
             ),
             (
                 "no-raw-chip",
