@@ -57,6 +57,7 @@ data class HotWaterConfig(
 }
 
 /** 消费账单单条记录。 */
+@Serializable
 data class HotWaterOrder(
     val orderId: String,
     val usePrice: String,
@@ -72,6 +73,7 @@ data class HotWaterOrderPage(
     val orders: List<HotWaterOrder>,
     val totalAmount: Double? = null,
     val hasMore: Boolean = false,
+    val totalCount: Int? = null,
 )
 
 enum class HotWaterPhase {

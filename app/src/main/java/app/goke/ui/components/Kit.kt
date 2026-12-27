@@ -1731,7 +1731,8 @@ private class PressScaleNode(
             currentScale = target
             return
         }
-        if (currentValueOf(LocalReduceMotion)) {
+        val reduce = currentValueOf(LocalReduceMotion)
+        if (reduce) {
             if (currentScale != 1f) {
                 currentScale = 1f
                 invalidateDraw()
