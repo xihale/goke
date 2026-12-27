@@ -1,6 +1,8 @@
 package app.goke.focus
 
+import android.Manifest
 import android.app.AlarmManager
+import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.os.Looper
@@ -9,9 +11,12 @@ import app.goke.SmokeTestApp
 import app.goke.core.change.Change
 import app.goke.core.change.ChangeSet
 import app.goke.core.focus.FocusPhase
+import app.goke.core.focus.FocusTimerState
 import app.goke.core.model.FocusMode
 import app.goke.core.model.Source
 import app.goke.core.util.IdGenerator
+import app.goke.notify.BootReceiver
+import app.goke.notify.Notifications
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -491,5 +496,253 @@ class FocusTimerManagerTest {
         scheduler.cancel()
         assertNull("Expected alarm to be cancelled", shadowAm.nextScheduledAlarm)
         ShadowAlarmManager.setCanScheduleExactAlarms(true)
+    }
+
+    @Test
+    fun storePersistsStartPauseResumeClearAndHandlesCorruptJson() {
+        val sp = app.getSharedPreferences("focus_timer_store_test", Context.MODE_PRIVATE)
+        sp.edit().clear().commit()
+        val store = FocusTimerStore(sp)
+        val now = AtomicLong(30_000_000L)
+        val alarms = FakeAlarmScheduler()
+        val manager =
+            FocusTimerManager(
+                context = app,
+                repo = app.repo,
+                scope = newScope(),
+                uiActive = MutableStateFlow(false),
+                alarmScheduler = alarms,
+                store = store,
+                clock = now::get,
+                ids = SequentialIds(),
+            )
+
+        assertNull(store.load())
+
+        // Start persists active state, taskTitle, and courseName
+        manager.start(
+            taskId = "task-persist",
+            taskTitle = "Operating Systems",
+            courseId = "course-os",
+            courseName = "CS301",
+            mode = FocusMode.POMODORO,
+            workMinutes = 25,
+            breakMinutes = 5,
+        )
+        val started = requireNotNull(store.load())
+        assertEquals("task-persist", started.taskId)
+        assertEquals("Operating Systems", started.taskTitle)
+        assertEquals("CS301", started.courseName)
+        assertNull(started.pausedAtMs)
+        assertEquals(0L, started.accumulatedPausedMs)
+
+        // Pause persists pausedAtMs
+        now.addAndGet(5 * 60_000L)
+        manager.togglePauseResume()
+        val paused = requireNotNull(store.load())
+        assertEquals(now.get(), paused.pausedAtMs)
+
+        // Resume persists accumulatedPausedMs and clears pausedAtMs
+        now.addAndGet(2 * 60_000L)
+        manager.togglePauseResume()
+        val resumed = requireNotNull(store.load())
+        assertNull(resumed.pausedAtMs)
+        assertEquals(2 * 60_000L, resumed.accumulatedPausedMs)
+
+        // Clear removes persisted state
+        manager.cancelActive()
+        assertNull(store.load())
+
+        // Corrupt JSON is cleared gracefully and returns null
+        sp.edit().putString(FocusTimerStore.KEY_ACTIVE_SESSION, "{not-valid-json").commit()
+        assertNull(store.load())
+        assertFalse(store.hasActive())
+    }
+
+    @Test
+    fun restoreRecoversActiveSessionAndFinalizesOverduePomodoroOnce() =
+        runBlocking {
+            val sp = app.getSharedPreferences("focus_timer_restore_test", Context.MODE_PRIVATE)
+            sp.edit().clear().commit()
+            val store = FocusTimerStore(sp)
+            val now = AtomicLong(40_000_000L)
+            val alarms1 = FakeAlarmScheduler()
+            val manager1 =
+                FocusTimerManager(
+                    context = app,
+                    repo = app.repo,
+                    scope = newScope(),
+                    uiActive = MutableStateFlow(false),
+                    alarmScheduler = alarms1,
+                    store = store,
+                    clock = now::get,
+                    ids = SequentialIds(),
+                )
+            manager1.start(
+                taskId = "task-restore-active",
+                taskTitle = "Compiler Design",
+                courseId = "c-comp",
+                courseName = "Compilers",
+                mode = FocusMode.POMODORO,
+                workMinutes = 25,
+            )
+
+            // Simulate cold start with a fresh manager 10 minutes later (still active)
+            now.addAndGet(10 * 60_000L)
+            val alarms2 = FakeAlarmScheduler()
+            val manager2 =
+                FocusTimerManager(
+                    context = app,
+                    repo = app.repo,
+                    scope = newScope(),
+                    uiActive = MutableStateFlow(false),
+                    alarmScheduler = alarms2,
+                    store = store,
+                    clock = now::get,
+                    ids = SequentialIds(),
+                )
+            manager2.restore(allowStartForegroundService = false)
+            assertEquals(
+                "task-restore-active",
+                manager2.state.value.active
+                    ?.taskId,
+            )
+            assertEquals("Compiler Design", manager2.state.value.taskTitle)
+            assertEquals("Compilers", manager2.state.value.courseName)
+            assertEquals(40_000_000L + 25 * 60_000L, alarms2.activeAlarmAtMs)
+
+            // Simulate another cold start after Pomodoro has expired (overdue)
+            now.addAndGet(20 * 60_000L)
+            val alarms3 = FakeAlarmScheduler()
+            val scope3 = CoroutineScope(SupervisorJob() + Dispatchers.Default).also { scopes += it }
+            val manager3 =
+                FocusTimerManager(
+                    context = app,
+                    repo = app.repo,
+                    scope = scope3,
+                    uiActive = MutableStateFlow(false),
+                    alarmScheduler = alarms3,
+                    store = store,
+                    clock = now::get,
+                    ids = SequentialIds(),
+                )
+            // Concurrent restore calls must only persist once
+            listOf(
+                async(Dispatchers.Default) { manager3.restore(allowStartForegroundService = false) },
+                async(Dispatchers.Default) { manager3.restore(allowStartForegroundService = false) },
+            ).awaitAll()
+
+            assertNull("Overdue Pomodoro must be cleared after restore", manager3.state.value.active)
+            assertNull("Persisted store must be cleared after overdue completion", store.load())
+            assertNull("Alarm must be cancelled after overdue completion", alarms3.activeAlarmAtMs)
+            val sessions =
+                app.repo.snapshot.value.focusSessions
+                    .filter { it.taskId == "task-restore-active" }
+            assertEquals("Overdue Pomodoro must persist exactly once", 1, sessions.size)
+            assertEquals(25, sessions.single().focusedMinutes)
+        }
+
+    @Test
+    fun coldStartFinishReceiverRestoresPersistedPomodoroSavesOnceAndPostsAlert() {
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.cancelAll()
+
+        // Ensure in-memory state is empty (simulating process kill) while SharedPreferences holds an overdue Pomodoro
+        app.focusTimer.cancelActive()
+        val overdueStart = System.currentTimeMillis() - 3 * 60_000L
+        FocusTimerStore(app).save(
+            state =
+                FocusTimerState(
+                    taskId = "task-cold-alarm",
+                    mode = FocusMode.POMODORO,
+                    phase = FocusPhase.WORK,
+                    workMinutes = 2,
+                    startedAtMs = overdueStart,
+                ),
+            taskTitle = "Cold alarm task",
+            courseName = null,
+        )
+        assertNull(app.focusTimer.state.value.active)
+
+        val receiver = FocusTimerFinishReceiver()
+        val intent = Intent(app, FocusTimerFinishReceiver::class.java).setAction(FocusTimerFinishReceiver.ACTION_FOCUS_FINISHED)
+        receiver.onReceive(app, intent)
+
+        assertTrue(shadowOf(receiver).wentAsync())
+        val deadline = System.currentTimeMillis() + 3_000L
+        while (app.repo.snapshot.value.focusSessions
+                .none { it.taskId == "task-cold-alarm" } && System.currentTimeMillis() < deadline
+        ) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(10L)
+        }
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val saved =
+            app.repo.snapshot.value.focusSessions
+                .filter { it.taskId == "task-cold-alarm" }
+        assertEquals(1, saved.size)
+        assertEquals(2, saved.single().focusedMinutes)
+        assertNull(FocusTimerStore(app).load())
+        assertNotNull(
+            "Expected completion alert notification",
+            shadowOf(nm).getNotification(Notifications.NOTIFY_FOCUS_ALERT_ID),
+        )
+    }
+
+    @Test
+    fun bootReceiverRestoresActiveTimerReschedulesAlarmWithoutStartingFgsOnSdk35() {
+        val am = app.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val shadowAm = shadowOf(am)
+        shadowAm.scheduledAlarms.forEach { it.operation?.let(am::cancel) }
+
+        app.focusTimer.cancelActive()
+        shadowOf(app).clearStartedServices()
+
+        val startedAt = System.currentTimeMillis() - 2 * 60_000L
+        val expectedFinish = startedAt + 25 * 60_000L
+        FocusTimerStore(app).save(
+            state =
+                FocusTimerState(
+                    taskId = "task-boot-restore",
+                    mode = FocusMode.POMODORO,
+                    phase = FocusPhase.WORK,
+                    workMinutes = 25,
+                    startedAtMs = startedAt,
+                ),
+            taskTitle = "Reboot study",
+            courseName = "Math",
+        )
+
+        val receiver = BootReceiver()
+        receiver.onReceive(app, Intent(Intent.ACTION_BOOT_COMPLETED))
+        assertTrue(shadowOf(receiver).wentAsync())
+
+        val deadline = System.currentTimeMillis() + 3_000L
+        while (app.focusTimer.state.value.active == null && System.currentTimeMillis() < deadline) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(10L)
+        }
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(
+            "task-boot-restore",
+            app.focusTimer.state.value.active
+                ?.taskId,
+        )
+        assertTrue(
+            "BootReceiver must reschedule the Pomodoro completion alarm",
+            shadowAm.scheduledAlarms.any { it.triggerAtTime == expectedFinish },
+        )
+        // On SDK 35 (Android 15), BootReceiver must not start FocusTimerService as a dataSync FGS
+        var startedFocusService = false
+        while (true) {
+            val nextService = shadowOf(app).nextStartedService ?: break
+            if (nextService.component?.className == FocusTimerService::class.java.name) {
+                startedFocusService = true
+            }
+        }
+        assertFalse("BootReceiver must not start FocusTimerService on Android 15+", startedFocusService)
     }
 }

@@ -66,7 +66,44 @@ data class SubscriptionRefreshSummary(
     val refreshedCount: Int,
     val notModifiedCount: Int,
     val failedCount: Int,
-)
+) {
+    val hasFailures: Boolean
+        get() = failedCount > 0
+}
+
+sealed interface SubscriptionRefreshOutcome {
+    val subscriptionOrNull: CalendarSubscription?
+        get() =
+            when (this) {
+                is Updated -> subscription
+                is NotModified -> subscription
+                is Failed -> subscription
+                Missing -> null
+            }
+
+    data class Updated(
+        val subscription: CalendarSubscription,
+    ) : SubscriptionRefreshOutcome
+
+    data class NotModified(
+        val subscription: CalendarSubscription,
+    ) : SubscriptionRefreshOutcome
+
+    data class Failed(
+        val subscription: CalendarSubscription,
+        val errorMessage: String,
+    ) : SubscriptionRefreshOutcome
+
+    data object Missing : SubscriptionRefreshOutcome
+}
+
+data class SubscriptionSaveOutcome(
+    val subscription: CalendarSubscription,
+    val refreshOutcome: SubscriptionRefreshOutcome? = null,
+) {
+    val refreshError: String?
+        get() = (refreshOutcome as? SubscriptionRefreshOutcome.Failed)?.errorMessage
+}
 
 /**
  * 远程 ICS URL 日历订阅管理器：
@@ -135,7 +172,7 @@ class CalendarSubscriptionManager(
         colorIndex: Int,
         refreshInterval: SubscriptionRefreshInterval,
         allowInsecureHttp: Boolean,
-    ): Result<CalendarSubscription> {
+    ): Result<SubscriptionSaveOutcome> {
         ensureLoaded()
         val validation = SubscriptionUrlValidator.validate(rawUrl, allowInsecureHttp = allowInsecureHttp)
         val valid =
@@ -159,8 +196,9 @@ class CalendarSubscriptionManager(
             val nextSubs = _state.value.subscriptions + newSub
             persistLocked(nextSubs, _state.value.eventsBySubscription)
         }
-        val refreshed = refreshOneInternal(newSub.id, adoptFeedTitleIfEmpty = !customTitleProvided)
-        return Result.success(refreshed ?: newSub)
+        val outcome = refreshOneWithOutcome(newSub.id, adoptFeedTitleIfEmpty = !customTitleProvided)
+        val latest = outcome.subscriptionOrNull ?: _state.value.subscriptions.firstOrNull { it.id == newSub.id } ?: newSub
+        return Result.success(SubscriptionSaveOutcome(subscription = latest, refreshOutcome = outcome))
     }
 
     suspend fun updateSubscription(
@@ -170,7 +208,7 @@ class CalendarSubscriptionManager(
         colorIndex: Int,
         refreshInterval: SubscriptionRefreshInterval,
         allowInsecureHttp: Boolean,
-    ): Result<CalendarSubscription> {
+    ): Result<SubscriptionSaveOutcome> {
         ensureLoaded()
         val validation = SubscriptionUrlValidator.validate(rawUrl, allowInsecureHttp = allowInsecureHttp)
         val valid =
@@ -182,7 +220,9 @@ class CalendarSubscriptionManager(
         var updated: CalendarSubscription? = null
         mutex.withLock {
             val cur = _state.value
-            val existing = cur.subscriptions.firstOrNull { it.id == id } ?: return Result.failure(NoSuchElementException("not_found"))
+            val existing =
+                cur.subscriptions.firstOrNull { it.id == id }
+                    ?: return Result.failure(NoSuchElementException(notFoundMessage()))
             urlChanged = existing.url != valid.normalizedUrl
             val safeColor = ((colorIndex % 8) + 8) % 8
             val nextSub =
@@ -204,10 +244,14 @@ class CalendarSubscriptionManager(
             persistLocked(nextSubs, nextEvents)
             updated = nextSub
         }
-        if (urlChanged) {
-            refreshOneInternal(id, adoptFeedTitleIfEmpty = false)
-        }
-        return Result.success(_state.value.subscriptions.firstOrNull { it.id == id } ?: updated!!)
+        val outcome =
+            if (urlChanged) {
+                refreshOneWithOutcome(id, adoptFeedTitleIfEmpty = false)
+            } else {
+                null
+            }
+        val latest = outcome?.subscriptionOrNull ?: _state.value.subscriptions.firstOrNull { it.id == id } ?: updated!!
+        return Result.success(SubscriptionSaveOutcome(subscription = latest, refreshOutcome = outcome))
     }
 
     suspend fun toggleEnabled(
@@ -232,9 +276,9 @@ class CalendarSubscriptionManager(
         }
     }
 
-    suspend fun refreshOne(id: String): CalendarSubscription? {
+    suspend fun refreshOne(id: String): SubscriptionRefreshOutcome {
         ensureLoaded()
-        return refreshOneInternal(id, adoptFeedTitleIfEmpty = false)
+        return refreshOneWithOutcome(id, adoptFeedTitleIfEmpty = false)
     }
 
     suspend fun refreshAll(
@@ -288,22 +332,22 @@ class CalendarSubscriptionManager(
                             adoptFeedTitleIfEmpty = false,
                         )
                     ) {
-                        RefreshOutcome.UPDATED -> {
+                        is SubscriptionRefreshOutcome.Updated -> {
                             refreshed++
                             changed = true
                         }
 
-                        RefreshOutcome.NOT_MODIFIED -> {
+                        is SubscriptionRefreshOutcome.NotModified -> {
                             notModified++
                             changed = true
                         }
 
-                        RefreshOutcome.FAILED -> {
+                        is SubscriptionRefreshOutcome.Failed -> {
                             failed++
                             changed = true
                         }
 
-                        RefreshOutcome.MISSING -> {
+                        SubscriptionRefreshOutcome.Missing -> {
                             Unit
                         }
                     }
@@ -317,8 +361,6 @@ class CalendarSubscriptionManager(
         }
         return SubscriptionRefreshSummary(refreshed, notModified, failed)
     }
-
-    private enum class RefreshOutcome { UPDATED, NOT_MODIFIED, FAILED, MISSING }
 
     private sealed interface FeedRefreshResult {
         val target: CalendarSubscription
@@ -347,19 +389,11 @@ class CalendarSubscriptionManager(
         ) : FeedRefreshResult
     }
 
-    private suspend fun refreshOneInternal(
-        id: String,
-        adoptFeedTitleIfEmpty: Boolean,
-    ): CalendarSubscription? {
-        refreshOneWithOutcome(id, adoptFeedTitleIfEmpty)
-        return _state.value.subscriptions.firstOrNull { it.id == id }
-    }
-
     private suspend fun refreshOneWithOutcome(
         id: String,
         adoptFeedTitleIfEmpty: Boolean,
-    ): RefreshOutcome {
-        val target = _state.value.subscriptions.firstOrNull { it.id == id } ?: return RefreshOutcome.MISSING
+    ): SubscriptionRefreshOutcome {
+        val target = _state.value.subscriptions.firstOrNull { it.id == id } ?: return SubscriptionRefreshOutcome.Missing
         _state.update { it.copy(refreshingIds = it.refreshingIds + id) }
         return try {
             val result = fetchAndParseFeed(target)
@@ -374,7 +408,7 @@ class CalendarSubscriptionManager(
                         result = result,
                         adoptFeedTitleIfEmpty = adoptFeedTitleIfEmpty,
                     )
-                if (outcome != RefreshOutcome.MISSING) {
+                if (outcome != SubscriptionRefreshOutcome.Missing) {
                     persistLocked(nextSubs, nextEvents)
                 }
                 outcome
@@ -449,15 +483,15 @@ class CalendarSubscriptionManager(
         eventsBySubscription: MutableMap<String, List<Event>>,
         result: FeedRefreshResult,
         adoptFeedTitleIfEmpty: Boolean,
-    ): RefreshOutcome {
+    ): SubscriptionRefreshOutcome {
         val index = subscriptions.indexOfFirst { it.id == result.target.id }
-        if (index < 0) return RefreshOutcome.MISSING
+        if (index < 0) return SubscriptionRefreshOutcome.Missing
         val current = subscriptions[index]
-        if (current.url != result.target.url) return RefreshOutcome.MISSING
+        if (current.url != result.target.url) return SubscriptionRefreshOutcome.Missing
 
         return when (result) {
             is FeedRefreshResult.NotModified -> {
-                subscriptions[index] =
+                val updated =
                     current.copy(
                         etag = result.etag ?: current.etag,
                         lastModified = result.lastModified ?: current.lastModified,
@@ -465,7 +499,8 @@ class CalendarSubscriptionManager(
                         lastSyncedAt = current.lastSyncedAt ?: result.checkedAt,
                         lastError = null,
                     )
-                RefreshOutcome.NOT_MODIFIED
+                subscriptions[index] = updated
+                SubscriptionRefreshOutcome.NotModified(updated)
             }
 
             is FeedRefreshResult.Updated -> {
@@ -481,7 +516,7 @@ class CalendarSubscriptionManager(
                     } else {
                         result.events.map { it.copy(colorIndex = current.colorIndex) }
                     }
-                subscriptions[index] =
+                val updated =
                     current.copy(
                         title = nextTitle,
                         etag = result.etag,
@@ -491,18 +526,20 @@ class CalendarSubscriptionManager(
                         eventCount = events.size,
                         lastError = null,
                     )
+                subscriptions[index] = updated
                 eventsBySubscription[current.id] = events
-                RefreshOutcome.UPDATED
+                SubscriptionRefreshOutcome.Updated(updated)
             }
 
             is FeedRefreshResult.Failed -> {
                 // 保留原有缓存日程，不因单次拉取失败清空
-                subscriptions[index] =
+                val updated =
                     current.copy(
                         lastCheckedAt = result.checkedAt,
                         lastError = result.errorMessage,
                     )
-                RefreshOutcome.FAILED
+                subscriptions[index] = updated
+                SubscriptionRefreshOutcome.Failed(updated, result.errorMessage)
             }
         }
     }
@@ -552,6 +589,8 @@ class CalendarSubscriptionManager(
         }
 
     private fun invalidIcsMessage(): String = str(R.string.cal_sub_err_invalid_ics, "返回的不是有效的 ICS 日历文件")
+
+    private fun notFoundMessage(): String = str(R.string.cal_sub_err_not_found, "未找到该订阅")
 
     private fun fetchErrorMessage(err: IcsFetchResult.Error): String =
         when (err.code) {

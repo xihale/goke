@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -27,14 +28,13 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -42,7 +42,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -58,6 +57,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
@@ -87,11 +87,18 @@ import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
 import app.goke.ui.LocalRecompositionCounter
 import app.goke.ui.Route
+import app.goke.ui.components.ConfirmDialog
+import app.goke.ui.components.EmptyState
+import app.goke.ui.components.ExpressiveGroupItem
+import app.goke.ui.components.ExpressiveHeroCard
+import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintBottomSheet
+import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SegmentedPill
 import app.goke.ui.components.Tag
 import app.goke.ui.components.mintClickable
+import app.goke.ui.icons.Checklist
 import app.goke.ui.icons.History
 import app.goke.ui.icons.Schedule
 import app.goke.ui.theme.MintTheme
@@ -196,41 +203,20 @@ fun FocusTimerScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             if (task == null) {
-                Surface(
-                    shape = MaterialTheme.shapes.large,
-                    color = scheme.surfaceContainerLow,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(
-                        Modifier.padding(20.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Icon(Icons.Rounded.Schedule, null, tint = scheme.primary, modifier = Modifier.size(36.dp))
-                        Text(
-                            text = stringResource(R.string.focus_no_task_selected),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = scheme.onSurfaceVariant,
-                        )
-                        Button(
-                            onClick = { taskPickerOpen = true },
-                            modifier = Modifier.testTag("focus_timer_pick_task_btn"),
-                        ) {
-                            Icon(Icons.Rounded.PlayArrow, null, Modifier.size(18.dp))
-                            Spacer(Modifier.size(6.dp))
-                            Text(stringResource(R.string.focus_pick_task))
-                        }
-                    }
-                }
+                EmptyState(
+                    title = stringResource(R.string.focus_no_task_selected),
+                    icon = Icons.Rounded.Schedule,
+                    actionLabel = stringResource(R.string.focus_pick_task),
+                    onAction = { taskPickerOpen = true },
+                    actionModifier = Modifier.testTag("focus_timer_pick_task_btn"),
+                )
             } else {
                 // Linked task & course header
-                Surface(
-                    shape = MaterialTheme.shapes.large,
-                    color = scheme.surfaceContainerLow,
+                MintCard(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(
-                        Modifier.padding(16.dp),
+                        Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
@@ -279,13 +265,13 @@ fun FocusTimerScreen(
                     label = "focus-completed-banner",
                 ) {
                     val banner = matchingBanner ?: lastBanner ?: return@AnimatedVisibility
-                    Surface(
-                        shape = MaterialTheme.shapes.large,
-                        color = scheme.primaryContainer,
+                    ExpressiveHeroCard(
+                        containerColor = scheme.primaryContainer,
+                        contentPadding = PaddingValues(16.dp),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(
-                            Modifier.padding(16.dp),
+                            Modifier.fillMaxWidth(),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             Text(
@@ -484,44 +470,30 @@ fun FocusTimerScreen(
 
     // Single-active-timer confirmation dialog when switching tasks
     if (pendingSwitchTaskId != null && task != null && active != null) {
-        AlertDialog(
-            onDismissRequest = { pendingSwitchTaskId = null },
-            title = { Text(stringResource(R.string.focus_switch_task_title)) },
-            text = {
-                Text(
-                    stringResource(
-                        R.string.focus_switch_task_body,
-                        timerState.taskTitle.ifBlank { stringResource(R.string.focus_title) },
-                        task.title,
-                    ),
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        pendingSwitchTaskId = null
-                        scope.launch {
-                            app.focusTimer.stopAndSave()
-                            app.focusTimer.start(
-                                taskId = task.id,
-                                taskTitle = task.title,
-                                courseId = task.courseId,
-                                courseName = course?.name,
-                                mode = selectedMode,
-                                workMinutes = workMinutes,
-                                breakMinutes = breakMinutes,
-                            )
-                        }
-                    },
-                ) {
-                    Text(stringResource(R.string.focus_switch_task_confirm))
+        ConfirmDialog(
+            title = stringResource(R.string.focus_switch_task_title),
+            text =
+                stringResource(
+                    R.string.focus_switch_task_body,
+                    timerState.taskTitle.ifBlank { stringResource(R.string.focus_title) },
+                    task.title,
+                ),
+            confirm = stringResource(R.string.focus_switch_task_confirm),
+            onConfirm = {
+                scope.launch {
+                    app.focusTimer.stopAndSave()
+                    app.focusTimer.start(
+                        taskId = task.id,
+                        taskTitle = task.title,
+                        courseId = task.courseId,
+                        courseName = course?.name,
+                        mode = selectedMode,
+                        workMinutes = workMinutes,
+                        breakMinutes = breakMinutes,
+                    )
                 }
             },
-            dismissButton = {
-                TextButton(onClick = { pendingSwitchTaskId = null }) {
-                    Text(stringResource(R.string.cancel))
-                }
-            },
+            onDismiss = { pendingSwitchTaskId = null },
         )
     }
 
@@ -570,17 +542,6 @@ private fun FocusTimerClockReadout(
     val scheme = MaterialTheme.colorScheme
     val nowMsState = nowMsFlow.collectAsStateWithLifecycle()
     val trackColor = scheme.surfaceContainerHighest
-    val progress =
-        if (isSameTaskActive && active != null) {
-            active.progress(nowMsState.value)
-        } else {
-            0f
-        }
-    val animatedProgress by animateFloatAsState(
-        targetValue = progress.coerceIn(0f, 1f),
-        animationSpec = MintTheme.spec(),
-        label = "focus-progress",
-    )
     val ringColor by animateColorAsState(
         targetValue =
             if (isSameTaskActive && active?.phase == FocusPhase.BREAK) {
@@ -603,23 +564,13 @@ private fun FocusTimerClockReadout(
         modifier = Modifier.size(236.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Canvas(Modifier.fillMaxSize().padding(10.dp)) {
-            val stroke = Stroke(width = 12.dp.toPx(), cap = StrokeCap.Round)
-            drawArc(
-                color = trackColor,
-                startAngle = -90f,
-                sweepAngle = 360f,
-                useCenter = false,
-                style = stroke,
-            )
-            drawArc(
-                color = ringColor,
-                startAngle = -90f,
-                sweepAngle = 360f * animatedProgress,
-                useCenter = false,
-                style = stroke,
-            )
-        }
+        FocusTimerProgressRing(
+            active = active,
+            isSameTaskActive = isSameTaskActive,
+            trackColor = trackColor,
+            ringColor = ringColor,
+            nowMsProvider = { nowMsState.value },
+        )
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             FocusTimerClockText(
                 active = active,
@@ -648,6 +599,44 @@ private fun FocusTimerClockReadout(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun FocusTimerProgressRing(
+    active: FocusTimerState?,
+    isSameTaskActive: Boolean,
+    trackColor: Color,
+    ringColor: Color,
+    nowMsProvider: () -> Long,
+) {
+    val progress =
+        if (isSameTaskActive && active != null) {
+            active.progress(nowMsProvider())
+        } else {
+            0f
+        }
+    val animatedProgress by animateFloatAsState(
+        targetValue = progress.coerceIn(0f, 1f),
+        animationSpec = MintTheme.spec(),
+        label = "focus-progress",
+    )
+    Canvas(Modifier.fillMaxSize().padding(10.dp)) {
+        val stroke = Stroke(width = 12.dp.toPx(), cap = StrokeCap.Round)
+        drawArc(
+            color = trackColor,
+            startAngle = -90f,
+            sweepAngle = 360f,
+            useCenter = false,
+            style = stroke,
+        )
+        drawArc(
+            color = ringColor,
+            startAngle = -90f,
+            sweepAngle = 360f * animatedProgress,
+            useCenter = false,
+            style = stroke,
+        )
     }
 }
 
@@ -694,33 +683,42 @@ private fun FocusCancelConfirmDialog(
     LocalRecompositionCounter.current?.invoke("FocusCancelConfirmDialog")
     val nowMs by nowMsFlow.collectAsStateWithLifecycle()
     val elapsedLabel = formatTimerClock(active.elapsedMs(nowMs))
-    AlertDialog(
+    var handled by remember { mutableStateOf(false) }
+    MintAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.focus_cancel_confirm_title)) },
         text = { Text(stringResource(R.string.focus_cancel_confirm_body, elapsedLabel)) },
         confirmButton = {
-            Button(
-                onClick = onSave,
+            TextButton(
+                enabled = !handled,
+                onClick = {
+                    if (handled) return@TextButton
+                    handled = true
+                    onSave()
+                },
                 modifier = Modifier.testTag("focus_cancel_dialog_save"),
             ) {
                 Text(stringResource(R.string.focus_stop_save))
             }
         },
         dismissButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                TextButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.testTag("focus_cancel_dialog_keep"),
-                ) {
-                    Text(stringResource(R.string.focus_keep_focusing))
-                }
-                TextButton(
-                    onClick = onDiscard,
-                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                    modifier = Modifier.testTag("focus_cancel_dialog_discard"),
-                ) {
-                    Text(stringResource(R.string.focus_discard_session))
-                }
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("focus_cancel_dialog_keep"),
+            ) {
+                Text(stringResource(R.string.focus_keep_focusing))
+            }
+            TextButton(
+                enabled = !handled,
+                onClick = {
+                    if (handled) return@TextButton
+                    handled = true
+                    onDiscard()
+                },
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                modifier = Modifier.testTag("focus_cancel_dialog_discard"),
+            ) {
+                Text(stringResource(R.string.focus_discard_session))
             }
         },
     )
@@ -756,39 +754,30 @@ internal fun FocusTaskPickerSheet(
                 color = scheme.onSurface,
             )
             if (openTasks.isEmpty()) {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Text(
-                        text = stringResource(R.string.focus_picker_no_tasks),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = scheme.onSurfaceVariant,
-                    )
-                    FilledTonalButton(onClick = onCreateTask) {
-                        Text(stringResource(R.string.focus_picker_create_task))
-                    }
-                }
+                EmptyState(
+                    title = stringResource(R.string.focus_picker_no_tasks),
+                    icon = Icons.Rounded.Checklist,
+                    actionLabel = stringResource(R.string.focus_picker_create_task),
+                    onAction = onCreateTask,
+                )
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    items(openTasks, key = { it.id }) { item ->
+                    itemsIndexed(openTasks, key = { _, it -> it.id }) { index, item ->
                         val course = item.courseId?.let { coursesById[it] }
-                        Surface(
-                            shape = MaterialTheme.shapes.medium,
+                        ExpressiveGroupItem(
+                            index = index,
+                            count = openTasks.size,
                             color = scheme.surfaceContainerHigh,
                             modifier =
                                 Modifier
-                                    .fillMaxWidth()
-                                    .clip(MaterialTheme.shapes.medium)
                                     .mintClickable(pressedScale = 0.98f, role = Role.Button) { onSelectTask(item) }
                                     .testTag("focus_picker_task_${item.id}"),
                         ) {
                             Row(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
