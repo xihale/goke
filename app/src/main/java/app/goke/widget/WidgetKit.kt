@@ -28,6 +28,7 @@ import app.goke.core.agenda.BlockItem
 import app.goke.core.agenda.CourseItem
 import app.goke.core.agenda.EventItem
 import app.goke.core.agenda.ExamSchedule
+import app.goke.core.jxfw.JxfwGrade
 import app.goke.core.jxfw.JxfwSync
 import app.goke.core.model.Event
 import app.goke.core.model.EventKind
@@ -693,6 +694,15 @@ internal object WidgetKit {
         }
     }
 
+    /** 读取当前内存缓存的教务成绩列表，供考试小组件签名、差异规划与闹钟协调复用。 */
+    private fun readCachedGrades(ctx: Context): List<JxfwGrade> =
+        (ctx.applicationContext as? GokeApp)
+            ?.jxfw
+            ?.gradesState
+            ?.value
+            ?.grades
+            .orEmpty()
+
     /** 统一协调器：按当前活跃的时间敏感小组件合并且只注册 1 个非唤醒 RTC 边界闹钟；无活跃实例时取消闹钟。 */
     fun syncTickAlarm(
         ctx: Context,
@@ -700,6 +710,7 @@ internal object WidgetKit {
         st: Settings,
         now: LocalDateTime = LocalDateTime.now(),
         excludingProvider: Class<*>? = null,
+        grades: List<JxfwGrade> = readCachedGrades(ctx),
     ): LocalDateTime? {
         val active = activeTimeAwareWidgets(ctx, excludingProvider)
         if (active.isEmpty()) {
@@ -726,13 +737,6 @@ internal object WidgetKit {
                     }
                 }
                 if (WidgetTarget.EXAM in active) {
-                    val grades =
-                        (ctx.applicationContext as? GokeApp)
-                            ?.jxfw
-                            ?.gradesState
-                            ?.value
-                            ?.grades
-                            .orEmpty()
                     val exams =
                         ExamSchedule
                             .build(
@@ -786,6 +790,7 @@ internal object WidgetKit {
         now: LocalDateTime = LocalDateTime.now(),
         bootCount: Int = ReminderScheduler.readBootCount(ctx),
         zoneId: String = ZoneId.systemDefault().id,
+        grades: List<JxfwGrade> = readCachedGrades(ctx),
     ): String {
         val md = MessageDigest.getInstance("SHA-256")
 
@@ -794,7 +799,7 @@ internal object WidgetKit {
             md.update(0x1F)
         }
 
-        feed("v1")
+        feed("v2")
         feed(bootCount.toString())
         feed(zoneId)
         feed(now.toLocalDate().toString())
@@ -813,6 +818,8 @@ internal object WidgetKit {
         for (key in st.deferredExamKeys.sorted()) feed(key)
         feed(st.dismissedAutoDeferredExamKeys.size.toString())
         for (key in st.dismissedAutoDeferredExamKeys.sorted()) feed(key)
+        feed(grades.size.toString())
+        for (item in grades) feed(item.toString())
         feed(snap.semesters.size.toString())
         for (item in snap.semesters) feed(item.toString())
         feed(snap.courses.size.toString())
@@ -841,9 +848,11 @@ internal object WidgetKit {
         currSettings: Settings,
         now: LocalDateTime = LocalDateTime.now(),
         bootCount: Int = ReminderScheduler.readBootCount(ctx),
+        prevGrades: List<JxfwGrade>? = null,
+        currGrades: List<JxfwGrade> = readCachedGrades(ctx),
     ): WidgetRefreshPlan {
         if (prevSnap == null || prevSettings == null) {
-            val sig = computeStateSignature(ctx, currSnap, currSettings, now, bootCount)
+            val sig = computeStateSignature(ctx, currSnap, currSettings, now, bootCount, grades = currGrades)
             val persisted = ctx.getSharedPreferences(SIG_PREFS_NAME, Context.MODE_PRIVATE).getString(KEY_STATE_SIGNATURE, null)
             if (persisted == sig) {
                 return WidgetRefreshPlan(targets = emptySet(), rescheduleTick = false)
@@ -853,7 +862,14 @@ internal object WidgetKit {
                 rescheduleTick = true,
             )
         }
-        return planRefresh(prevSnap, currSnap, prevSettings, currSettings)
+        return planRefresh(
+            prevSnap = prevSnap,
+            currSnap = currSnap,
+            prevSettings = prevSettings,
+            currSettings = currSettings,
+            prevGrades = prevGrades ?: currGrades,
+            currGrades = currGrades,
+        )
     }
 
     /** 对比前后快照切片与小组件相关设置，计算仅需刷新的小组件集合及是否需要重算共享边界闹钟。 */
@@ -862,6 +878,8 @@ internal object WidgetKit {
         currSnap: Snapshot,
         prevSettings: Settings?,
         currSettings: Settings,
+        prevGrades: List<JxfwGrade> = emptyList(),
+        currGrades: List<JxfwGrade> = prevGrades,
     ): WidgetRefreshPlan {
         if (prevSnap == null || prevSettings == null) {
             return WidgetRefreshPlan(
@@ -900,6 +918,7 @@ internal object WidgetKit {
         val deferredExamsChanged =
             prevSettings.deferredExamKeys != currSettings.deferredExamKeys ||
                 prevSettings.dismissedAutoDeferredExamKeys != currSettings.dismissedAutoDeferredExamKeys
+        val gradesChanged = prevGrades !== currGrades && prevGrades != currGrades
 
         val courseSliceChanged = semestersChanged || coursesChanged || exceptionsChanged
         val courseAppearanceChanged = showTeacherChanged || themeScopeChanged || courseColorChanged
@@ -921,7 +940,7 @@ internal object WidgetKit {
         if (parcelTasksChanged) {
             targets += WidgetTarget.PARCEL
         }
-        if (courseSliceChanged || eventsChanged || nonParcelTasksChanged || deferredExamsChanged || themeScopeChanged) {
+        if (courseSliceChanged || eventsChanged || nonParcelTasksChanged || deferredExamsChanged || themeScopeChanged || gradesChanged) {
             targets += WidgetTarget.EXAM
         }
 
@@ -931,7 +950,8 @@ internal object WidgetKit {
                 nonParcelTasksChanged ||
                 parcelTasksChanged ||
                 defaultBlockChanged ||
-                deferredExamsChanged
+                deferredExamsChanged ||
+                gradesChanged
 
         return WidgetRefreshPlan(targets = targets, rescheduleTick = rescheduleTick)
     }
@@ -943,6 +963,7 @@ internal object WidgetKit {
         snap: Snapshot,
         st: Settings,
         now: LocalDateTime = LocalDateTime.now(),
+        grades: List<JxfwGrade> = readCachedGrades(ctx),
     ) {
         if (WidgetTarget.TODO in plan.targets) {
             TodoWidgetProvider.refreshAll(ctx, rescheduleTick = false)
@@ -966,9 +987,9 @@ internal object WidgetKit {
             ExamWidgetProvider.refreshAll(ctx, snap, st, rescheduleTick = false)
         }
         if (plan.rescheduleTick) {
-            syncTickAlarm(ctx, snap, st, now)
+            syncTickAlarm(ctx, snap, st, now, grades = grades)
         }
-        val sig = computeStateSignature(ctx, snap, st, now)
+        val sig = computeStateSignature(ctx, snap, st, now, grades = grades)
         ctx.getSharedPreferences(SIG_PREFS_NAME, Context.MODE_PRIVATE).edit {
             putString(KEY_STATE_SIGNATURE, sig)
         }

@@ -336,4 +336,67 @@ class ExamCountdownWidgetTest {
         assertFalse(WidgetKit.WidgetTarget.EXAM in WidgetKit.activeTimeAwareWidgets(ctx, excludingProvider = ExamWidgetProvider::class.java))
         assertTrue(appWidgetManager.getAppWidgetIds(provider).isNotEmpty())
     }
+
+    @Test
+    fun planRefreshTargetsOnlyExamAndReschedulesTickWhenOnlyGradesChange() {
+        val snap = sampleSnapshot()
+        val st = Settings()
+        val initialGrades = emptyList<JxfwGrade>()
+        val deferredGrades = listOf(JxfwGrade(term = "202602", name = "高等数学", status = "缓考"))
+
+        val noopPlan =
+            WidgetKit.planRefresh(
+                prevSnap = snap,
+                currSnap = snap,
+                prevSettings = st,
+                currSettings = st,
+                prevGrades = initialGrades,
+                currGrades = initialGrades,
+            )
+        assertTrue("Unchanged grades must produce an empty plan", noopPlan.isEmpty)
+
+        val gradePlan =
+            WidgetKit.planRefresh(
+                prevSnap = snap,
+                currSnap = snap,
+                prevSettings = st,
+                currSettings = st,
+                prevGrades = initialGrades,
+                currGrades = deferredGrades,
+            )
+        assertEquals(setOf(WidgetKit.WidgetTarget.EXAM), gradePlan.targets)
+        assertTrue("Grade changes must reschedule the shared tick alarm", gradePlan.rescheduleTick)
+        assertFalse(WidgetKit.WidgetTarget.TODAY in gradePlan.targets)
+        assertFalse(WidgetKit.WidgetTarget.SCHEDULE in gradePlan.targets)
+        assertFalse(WidgetKit.WidgetTarget.WEEKLY in gradePlan.targets)
+        assertFalse(WidgetKit.WidgetTarget.NEXT in gradePlan.targets)
+        assertFalse(WidgetKit.WidgetTarget.TODO in gradePlan.targets)
+        assertFalse(WidgetKit.WidgetTarget.PARCEL in gradePlan.targets)
+    }
+
+    @Test
+    fun computeStateSignatureAndColdStartPlanRefreshInvalidateWhenGradesChange() {
+        val snap = sampleSnapshot()
+        val st = Settings()
+        val now = LocalDateTime.of(2026, 6, 15, 8, 30)
+        val emptyGrades = emptyList<JxfwGrade>()
+        val deferredGrades = listOf(JxfwGrade(term = "202602", name = "高等数学", status = "缓考"))
+
+        val sigWithoutGrades = WidgetKit.computeStateSignature(ctx, snap, st, now, bootCount = 1, grades = emptyGrades)
+        val sigWithGrades = WidgetKit.computeStateSignature(ctx, snap, st, now, bootCount = 1, grades = deferredGrades)
+        assertFalse("State signature must change when cached grades change", sigWithoutGrades == sigWithGrades)
+
+        WidgetKit.clearPersistedSignature(ctx)
+        val initialPlan = WidgetKit.planRefresh(ctx, null, snap, null, st, now, currGrades = emptyGrades)
+        assertFalse(initialPlan.isEmpty)
+        WidgetKit.applyRefreshPlan(ctx, initialPlan, snap, st, now, grades = emptyGrades)
+
+        val unchangedColdPlan = WidgetKit.planRefresh(ctx, null, snap, null, st, now, currGrades = emptyGrades)
+        assertTrue("Matching persisted signature with unchanged grades must skip cold-start refresh", unchangedColdPlan.isEmpty)
+
+        val changedGradesColdPlan = WidgetKit.planRefresh(ctx, null, snap, null, st, now, currGrades = deferredGrades)
+        assertFalse("Changed cached grades must invalidate the persisted cold-start signature", changedGradesColdPlan.isEmpty)
+        assertTrue(WidgetKit.WidgetTarget.EXAM in changedGradesColdPlan.targets)
+        assertTrue(changedGradesColdPlan.rescheduleTick)
+    }
 }
