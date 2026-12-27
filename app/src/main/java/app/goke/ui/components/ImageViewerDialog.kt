@@ -19,6 +19,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -32,6 +33,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -66,16 +69,20 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.R
 import app.goke.core.model.Attachment
 import app.goke.data.Attachments
+import app.goke.sync.AttachmentDownloadResult
 import app.goke.ui.Actions
 import app.goke.ui.LocalActions
+import app.goke.ui.LocalApp
 import app.goke.ui.icons.DeleteOutline
 import app.goke.ui.icons.Download
 import app.goke.ui.icons.IosShare
@@ -106,7 +113,9 @@ internal fun ImageViewerDialog(
 
     val ctx = LocalContext.current
     val resources = LocalResources.current
+    val app = LocalApp.current
     val actions = LocalActions.current
+    val attachmentRevision by app.webDavSync.attachmentRevision.collectAsStateWithLifecycle()
     val pagerState =
         rememberPagerState(
             initialPage = initialIndex.coerceIn(0, images.lastIndex),
@@ -118,6 +127,9 @@ internal fun ImageViewerDialog(
     var saving by remember { mutableStateOf(false) }
 
     val currentImage = images.getOrNull(pagerState.currentPage) ?: images.first()
+    val currentImageExists by produceState(false, currentImage.file, attachmentRevision) {
+        value = withContext(Dispatchers.IO) { Attachments.exists(ctx, currentImage.file) }
+    }
     val currentScale = pageScales[currentImage.file] ?: 1f
 
     val scope = rememberCoroutineScope()
@@ -206,7 +218,10 @@ internal fun ImageViewerDialog(
                 ZoomableImagePage(
                     file = file,
                     name = item.name,
+                    attachmentRevision = attachmentRevision,
+                    isCurrentPage = page == pagerState.currentPage,
                     resetTrigger = if (page == pagerState.currentPage) resetTrigger else 0,
+                    onEnsureDownloaded = { app.webDavSync.ensureAttachmentDownloaded(item.file) },
                     onScaleChanged = { s -> pageScales[item.file] = s },
                     onTap = { showChrome = !showChrome },
                 )
@@ -302,7 +317,7 @@ internal fun ImageViewerDialog(
                     ViewerActionItem(
                         icon = Icons.Rounded.Download,
                         label = stringResource(R.string.attachment_save_gallery),
-                        enabled = !saving,
+                        enabled = !saving && currentImageExists,
                     ) {
                         saving = true
                         actions.scope.launch {
@@ -319,6 +334,7 @@ internal fun ImageViewerDialog(
                     ViewerActionItem(
                         icon = Icons.Rounded.IosShare,
                         label = stringResource(R.string.attachment_share),
+                        enabled = currentImageExists,
                     ) {
                         shareImage(ctx, currentImage, actions)
                     }
@@ -343,11 +359,43 @@ internal fun ImageViewerDialog(
 private fun ZoomableImagePage(
     file: File?,
     name: String,
+    attachmentRevision: Long,
+    isCurrentPage: Boolean,
     resetTrigger: Int,
+    onEnsureDownloaded: suspend () -> AttachmentDownloadResult,
     onScaleChanged: (Float) -> Unit,
     onTap: () -> Unit,
 ) {
-    val decoded by produceState<DecodedImage?>(null, file) {
+    val resources = LocalResources.current
+    val onEnsureDownloadedRef by rememberUpdatedState(onEnsureDownloaded)
+    var downloading by remember(file) { mutableStateOf(false) }
+    var downloadError by remember(file) { mutableStateOf<String?>(null) }
+    var retryNonce by remember(file) { mutableIntStateOf(0) }
+
+    LaunchedEffect(file, isCurrentPage, attachmentRevision, retryNonce) {
+        if (!isCurrentPage) return@LaunchedEffect
+        val exists = withContext(Dispatchers.IO) { file?.isFile == true }
+        if (exists) {
+            downloading = false
+            downloadError = null
+            return@LaunchedEffect
+        }
+        downloading = true
+        downloadError = null
+        when (val result = onEnsureDownloadedRef()) {
+            AttachmentDownloadResult.Success -> {
+                downloading = false
+                downloadError = null
+            }
+
+            else -> {
+                downloading = false
+                downloadError = attachmentDownloadErrorMessage(resources, result)
+            }
+        }
+    }
+
+    val decoded by produceState<DecodedImage?>(null, file, attachmentRevision) {
         value = if (file != null) withContext(Dispatchers.IO) { decodeImageWithMeta(file, 2560) } else null
     }
     val scope = rememberCoroutineScope()
@@ -465,24 +513,54 @@ private fun ZoomableImagePage(
                 },
         contentAlignment = Alignment.Center,
     ) {
-        decoded?.let { img ->
-            Image(
-                bitmap = img.bitmap,
-                contentDescription = name,
-                contentScale = ContentScale.Fit,
-                modifier =
-                    Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            val sx = scaleAnim.value.takeIf { it.isFinite() && it > 0f } ?: 1f
-                            val tx = offsetAnim.value.x.takeIf { it.isFinite() } ?: 0f
-                            val ty = offsetAnim.value.y.takeIf { it.isFinite() } ?: 0f
-                            scaleX = sx
-                            scaleY = sx
-                            translationX = tx
-                            translationY = ty
-                        },
-            )
+        when {
+            decoded != null -> {
+                val img = decoded!!
+                Image(
+                    bitmap = img.bitmap,
+                    contentDescription = name,
+                    contentScale = ContentScale.Fit,
+                    modifier =
+                        Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                val sx = scaleAnim.value.takeIf { it.isFinite() && it > 0f } ?: 1f
+                                val tx = offsetAnim.value.x.takeIf { it.isFinite() } ?: 0f
+                                val ty = offsetAnim.value.y.takeIf { it.isFinite() } ?: 0f
+                                scaleX = sx
+                                scaleY = sx
+                                translationX = tx
+                                translationY = ty
+                            },
+                )
+            }
+
+            downloading -> {
+                val downloadingDesc = stringResource(R.string.attachment_downloading)
+                CircularProgressIndicator(
+                    color = Color.White,
+                    modifier = Modifier.size(36.dp).semantics { contentDescription = downloadingDesc },
+                    strokeWidth = 3.dp,
+                )
+            }
+
+            downloadError != null -> {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.padding(horizontal = 32.dp),
+                ) {
+                    Text(
+                        text = downloadError.orEmpty(),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color.White.copy(alpha = 0.9f),
+                        textAlign = TextAlign.Center,
+                    )
+                    FilledTonalButton(onClick = { retryNonce++ }) {
+                        Text(stringResource(R.string.error_banner_retry))
+                    }
+                }
+            }
         }
     }
 }
