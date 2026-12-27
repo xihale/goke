@@ -8,8 +8,10 @@ import app.goke.core.repair.RepairBuilding
 import app.goke.core.repair.RepairCategoryGroup
 import app.goke.core.repair.RepairConstants
 import app.goke.core.repair.RepairFaultType
+import app.goke.core.repair.RepairLocationPreset
 import app.goke.core.repair.RepairOrder
 import app.goke.core.repair.RepairQuickDraftPrefs
+import app.goke.core.repair.RepairSchool
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -205,6 +207,183 @@ class ErkeAndRepairHelpersTest {
             )
         assertEquals(listOf("f1"), filterRepairFaults(cats, "空调").map { it.id })
         assertEquals(listOf("f1", "f2"), filterRepairFaults(cats, "电器").map { it.id })
+    }
+
+    @Test
+    fun repairProfileEditGateRequiresSessionWhenMetadataMissing() {
+        val schools = listOf(RepairSchool("p002", "大学城校区生活区"))
+        val buildings = mapOf("p002" to listOf(RepairBuilding("b2004", "东四栋")))
+        val presetWithCachedBuildings =
+            RepairLocationPreset(
+                id = "preset-1",
+                label = "宿舍",
+                schoolId = "p002",
+                schoolName = "大学城校区生活区",
+                buildingId = "b2004",
+                buildingName = "东四栋",
+                address = "302室",
+            )
+        val presetWithoutCachedBuildings =
+            presetWithCachedBuildings.copy(
+                id = "preset-2",
+                schoolId = "p003",
+                schoolName = "东风路校区",
+            )
+        val presetBlankSchool = presetWithCachedBuildings.copy(id = "preset-3", schoolId = "")
+
+        // Active session never requires re-gating
+        assertFalse(
+            needsRepairSessionForProfileEdit(
+                sessionAuthenticated = true,
+                cachedSchools = emptyList(),
+                cachedBuildingsBySchool = emptyMap(),
+                editingPreset = null,
+            ),
+        )
+        assertFalse(
+            needsRepairSessionForProfileEdit(
+                sessionAuthenticated = true,
+                cachedSchools = emptyList(),
+                cachedBuildingsBySchool = emptyMap(),
+                editingPreset = presetWithoutCachedBuildings,
+            ),
+        )
+
+        // Unauthenticated with no cached schools gates both Add and Edit
+        assertTrue(
+            needsRepairSessionForProfileEdit(
+                sessionAuthenticated = false,
+                cachedSchools = emptyList(),
+                cachedBuildingsBySchool = emptyMap(),
+                editingPreset = null,
+            ),
+        )
+        assertTrue(
+            needsRepairSessionForProfileEdit(
+                sessionAuthenticated = false,
+                cachedSchools = emptyList(),
+                cachedBuildingsBySchool = buildings,
+                editingPreset = presetWithCachedBuildings,
+            ),
+        )
+
+        // Unauthenticated with cached schools allows Add and Edit when buildings are cached
+        assertFalse(
+            needsRepairSessionForProfileEdit(
+                sessionAuthenticated = false,
+                cachedSchools = schools,
+                cachedBuildingsBySchool = buildings,
+                editingPreset = null,
+            ),
+        )
+        assertFalse(
+            needsRepairSessionForProfileEdit(
+                sessionAuthenticated = false,
+                cachedSchools = schools,
+                cachedBuildingsBySchool = buildings,
+                editingPreset = presetWithCachedBuildings,
+            ),
+        )
+
+        // Unauthenticated Edit without cached buildings for the preset's school requires session
+        assertTrue(
+            needsRepairSessionForProfileEdit(
+                sessionAuthenticated = false,
+                cachedSchools = schools,
+                cachedBuildingsBySchool = buildings,
+                editingPreset = presetWithoutCachedBuildings,
+            ),
+        )
+        assertTrue(
+            needsRepairSessionForProfileEdit(
+                sessionAuthenticated = false,
+                cachedSchools = schools,
+                cachedBuildingsBySchool = buildings,
+                editingPreset = presetBlankSchool,
+            ),
+        )
+    }
+
+    @Test
+    fun repairSheetLoadStateTransitionsCoverCacheConsentErrorsAndExpiry() {
+        // Preload state
+        assertEquals(
+            RepairSheetLoadState.Ready,
+            resolveRepairResourcePreloadState(
+                hasCachedData = true,
+                sessionAuthenticated = false,
+                hasPendingConsent = false,
+            ),
+        )
+        assertEquals(
+            RepairSheetLoadState.Loading,
+            resolveRepairResourcePreloadState(
+                hasCachedData = false,
+                sessionAuthenticated = true,
+                hasPendingConsent = false,
+            ),
+        )
+        assertEquals(
+            RepairSheetLoadState.Loading,
+            resolveRepairResourcePreloadState(
+                hasCachedData = false,
+                sessionAuthenticated = false,
+                hasPendingConsent = true,
+            ),
+        )
+        assertEquals(
+            RepairSheetLoadState.AuthRequired(),
+            resolveRepairResourcePreloadState(
+                hasCachedData = false,
+                sessionAuthenticated = false,
+                hasPendingConsent = false,
+            ),
+        )
+
+        // Post-fetch result state
+        assertEquals(
+            RepairSheetLoadState.Ready,
+            resolveRepairResourceFetchResult(
+                succeeded = true,
+                sessionAuthenticated = true,
+            ),
+        )
+        assertEquals(
+            RepairSheetLoadState.Error("网络连接异常"),
+            resolveRepairResourceFetchResult(
+                succeeded = false,
+                sessionAuthenticated = true,
+                mappedErrorMessage = "网络连接异常",
+                suggestsRelogin = false,
+            ),
+        )
+        assertEquals(
+            RepairSheetLoadState.AuthRequired("登录已过期"),
+            resolveRepairResourceFetchResult(
+                succeeded = false,
+                sessionAuthenticated = false,
+                mappedErrorMessage = "登录已过期",
+                suggestsRelogin = false,
+            ),
+        )
+        assertEquals(
+            RepairSheetLoadState.AuthRequired("登录已过期"),
+            resolveRepairResourceFetchResult(
+                succeeded = false,
+                sessionAuthenticated = true,
+                mappedErrorMessage = "登录已过期",
+                suggestsRelogin = true,
+            ),
+        )
+        assertEquals(
+            RepairSheetLoadState.AuthRequired(null),
+            resolveRepairResourceFetchResult(
+                succeeded = false,
+                sessionAuthenticated = false,
+                mappedErrorMessage = "   ",
+                suggestsRelogin = false,
+            ),
+        )
     }
 
     @Test

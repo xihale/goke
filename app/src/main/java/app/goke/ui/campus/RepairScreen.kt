@@ -183,6 +183,67 @@ private data class RepairSubmitSeed(
     val acBrand: String = "",
 )
 
+internal sealed interface RepairSheetLoadState {
+    data object Idle : RepairSheetLoadState
+
+    data object Loading : RepairSheetLoadState
+
+    data object Ready : RepairSheetLoadState
+
+    data class AuthRequired(
+        val message: String? = null,
+    ) : RepairSheetLoadState
+
+    data class Error(
+        val message: String,
+    ) : RepairSheetLoadState
+}
+
+internal fun needsRepairSessionForProfileEdit(
+    sessionAuthenticated: Boolean,
+    cachedSchools: List<RepairSchool>,
+    cachedBuildingsBySchool: Map<String, List<RepairBuilding>>,
+    editingPreset: RepairLocationPreset?,
+): Boolean {
+    if (sessionAuthenticated) return false
+    if (cachedSchools.isEmpty()) return true
+    if (editingPreset != null && cachedBuildingsBySchool[editingPreset.schoolId].isNullOrEmpty()) {
+        return true
+    }
+    return false
+}
+
+internal fun resolveRepairResourcePreloadState(
+    hasCachedData: Boolean,
+    sessionAuthenticated: Boolean,
+    hasPendingConsent: Boolean,
+): RepairSheetLoadState =
+    when {
+        hasCachedData -> RepairSheetLoadState.Ready
+        sessionAuthenticated || hasPendingConsent -> RepairSheetLoadState.Loading
+        else -> RepairSheetLoadState.AuthRequired()
+    }
+
+internal fun resolveRepairResourceFetchResult(
+    succeeded: Boolean,
+    sessionAuthenticated: Boolean,
+    mappedErrorMessage: String = "",
+    suggestsRelogin: Boolean = false,
+): RepairSheetLoadState =
+    when {
+        succeeded -> {
+            RepairSheetLoadState.Ready
+        }
+
+        !sessionAuthenticated || suggestsRelogin -> {
+            RepairSheetLoadState.AuthRequired(message = mappedErrorMessage.ifBlank { null })
+        }
+
+        else -> {
+            RepairSheetLoadState.Error(message = mappedErrorMessage)
+        }
+    }
+
 internal fun sniffAcBrandFromContent(content: String): String {
     val trimmed = content.trim()
     return RepairConstants.AC_BRANDS.firstOrNull { brand ->
@@ -502,9 +563,15 @@ fun RepairScreen(onBack: () -> Unit) {
     var showCleartextConsentDialog by remember { mutableStateOf(false) }
     var pendingConsentedAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     var sessionAuthenticated by remember { mutableStateOf(app.repair.isSessionAuthenticated) }
+    var hasPendingCleartextConsent by remember { mutableStateOf(false) }
 
     val isBusy = repairState.phase == RepairPhase.LOADING || repairState.phase == RepairPhase.SUBMITTING
     val locallyCompletedIds = settings.repairDraftPrefs.locallyCompletedOrderIds
+
+    fun syncSessionState() {
+        sessionAuthenticated = app.repair.isSessionAuthenticated
+        hasPendingCleartextConsent = false
+    }
 
     LaunchedEffect(repairState.phase, repairState.lastSyncAt, repairState.message) {
         sessionAuthenticated = app.repair.isSessionAuthenticated
@@ -556,13 +623,13 @@ fun RepairScreen(onBack: () -> Unit) {
             app.repair
                 .refreshOrders()
                 .onSuccess {
-                    sessionAuthenticated = app.repair.isSessionAuthenticated
+                    syncSessionState()
                     if (showToast) {
                         actions.feedback(FeedbackEvent.SUCCESS)
                         actions.toast(resources.getString(R.string.repair_refreshed_toast))
                     }
                 }.onFailure {
-                    sessionAuthenticated = app.repair.isSessionAuthenticated
+                    syncSessionState()
                 }
         }
     }
@@ -846,14 +913,42 @@ fun RepairScreen(onBack: () -> Unit) {
                 }
             },
             onAddProfile = {
-                showProfilesSheet = false
-                editingProfile = null
-                showProfileEditor = true
+                val openEditor = {
+                    showProfilesSheet = false
+                    editingProfile = null
+                    showProfileEditor = true
+                }
+                if (
+                    needsRepairSessionForProfileEdit(
+                        sessionAuthenticated = app.repair.isSessionAuthenticated,
+                        cachedSchools = repairState.schools,
+                        cachedBuildingsBySchool = repairState.buildingsBySchool,
+                        editingPreset = null,
+                    )
+                ) {
+                    requireCleartextSessionThen(openEditor)
+                } else {
+                    openEditor()
+                }
             },
             onEditProfile = { preset ->
-                showProfilesSheet = false
-                editingProfile = preset
-                showProfileEditor = true
+                val openEditor = {
+                    showProfilesSheet = false
+                    editingProfile = preset
+                    showProfileEditor = true
+                }
+                if (
+                    needsRepairSessionForProfileEdit(
+                        sessionAuthenticated = app.repair.isSessionAuthenticated,
+                        cachedSchools = repairState.schools,
+                        cachedBuildingsBySchool = repairState.buildingsBySchool,
+                        editingPreset = preset,
+                    )
+                ) {
+                    requireCleartextSessionThen(openEditor)
+                } else {
+                    openEditor()
+                }
             },
             onDeleteProfile = { preset ->
                 app.settings.update { cur ->
@@ -881,6 +976,10 @@ fun RepairScreen(onBack: () -> Unit) {
             orders = repairState.orders,
             schools = repairState.schools,
             buildingsBySchool = repairState.buildingsBySchool,
+            sessionAuthenticated = sessionAuthenticated,
+            hasPendingCleartextConsent = hasPendingCleartextConsent,
+            onRequestConnect = { onConsented -> requireCleartextSessionThen(onConsented) },
+            onSessionChanged = ::syncSessionState,
             onDismiss = {
                 showProfileEditor = false
                 editingProfile = null
@@ -910,6 +1009,10 @@ fun RepairScreen(onBack: () -> Unit) {
             buildingsBySchool = repairState.buildingsBySchool,
             faultCategories = repairState.faultCategories,
             seed = submitSeed,
+            sessionAuthenticated = sessionAuthenticated,
+            hasPendingCleartextConsent = hasPendingCleartextConsent,
+            onRequestConnect = { onConsented -> requireCleartextSessionThen(onConsented) },
+            onSessionChanged = ::syncSessionState,
             onDismiss = {
                 app.repair.resetPendingPhotos()
                 showSubmitSheet = false
@@ -942,6 +1045,10 @@ fun RepairScreen(onBack: () -> Unit) {
             effectivelyActive = effectivelyActive,
             isManuallyCompleted = manualDone,
             isAutoCompleted = autoDone,
+            sessionAuthenticated = sessionAuthenticated,
+            hasPendingCleartextConsent = hasPendingCleartextConsent,
+            onRequestConnect = { onConsented -> requireCleartextSessionThen(onConsented) },
+            onSessionChanged = ::syncSessionState,
             onDismiss = { detailOrder = null },
             onDial = { dialPhone(ctx, order.workerPhone) },
             onMarkComplete = {
@@ -985,6 +1092,7 @@ fun RepairScreen(onBack: () -> Unit) {
                 val action = pendingConsentedAction
                 pendingConsentedAction = null
                 app.repair.grantCleartextLoginConsent()
+                hasPendingCleartextConsent = true
                 action?.invoke()
             },
             neutral = stringResource(R.string.repair_open_portal_action),
@@ -1011,9 +1119,11 @@ fun RepairScreen(onBack: () -> Unit) {
                     app.repair
                         .cancelOrder(order.id)
                         .onSuccess {
+                            syncSessionState()
                             actions.feedback(FeedbackEvent.SUCCESS)
                             actions.toast(resources.getString(R.string.repair_cancel_success))
                         }.onFailure { err ->
+                            syncSessionState()
                             actions.toast(ErrorMessageMapper.mapMessage(ctx, err, R.string.repair_action_failed))
                         }
                 }
@@ -1025,6 +1135,7 @@ fun RepairScreen(onBack: () -> Unit) {
     rateTarget?.let { order ->
         RepairRatingSheet(
             order = order,
+            onSessionChanged = ::syncSessionState,
             onDismiss = { rateTarget = null },
             onSubmitted = { msg ->
                 rateTarget = null
@@ -1230,11 +1341,44 @@ private fun RepairStatusBadge(
 }
 
 @Composable
+private fun RepairSheetStatusCard(
+    message: String,
+    actionLabel: String,
+    isError: Boolean,
+    onAction: () -> Unit,
+) {
+    if (isError) {
+        MintErrorBanner(
+            message = message,
+            primaryActionLabel = actionLabel,
+            onPrimaryAction = onAction,
+        )
+    } else {
+        MintCard {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                FilledTonalButton(onClick = onAction) {
+                    Text(actionLabel)
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun RepairOrderDetailSheet(
     order: RepairOrder,
     effectivelyActive: Boolean,
     isManuallyCompleted: Boolean,
     isAutoCompleted: Boolean,
+    sessionAuthenticated: Boolean,
+    hasPendingCleartextConsent: Boolean,
+    onRequestConnect: (onConsented: () -> Unit) -> Unit,
+    onSessionChanged: () -> Unit,
     onDismiss: () -> Unit,
     onDial: () -> Unit,
     onMarkComplete: () -> Unit,
@@ -1243,18 +1387,42 @@ private fun RepairOrderDetailSheet(
     onCancel: () -> Unit,
     onRate: () -> Unit,
 ) {
+    val ctx = LocalContext.current
     val app = LocalApp.current
     var detail by remember(order.id) { mutableStateOf<RepairOrderDetail?>(null) }
-    var loading by remember(order.id) { mutableStateOf(true) }
+    var detailLoadState by remember(order.id) { mutableStateOf<RepairSheetLoadState>(RepairSheetLoadState.Idle) }
+    var reloadNonce by remember(order.id) { mutableIntStateOf(0) }
 
-    LaunchedEffect(order.id) {
-        if (!app.repair.isSessionAuthenticated) {
-            loading = false
+    LaunchedEffect(order.id, sessionAuthenticated, reloadNonce) {
+        if (detail != null) {
+            detailLoadState = RepairSheetLoadState.Ready
             return@LaunchedEffect
         }
-        loading = true
-        detail = app.repair.fetchOrderDetail(order.id).getOrNull()
-        loading = false
+        val preload =
+            resolveRepairResourcePreloadState(
+                hasCachedData = false,
+                sessionAuthenticated = sessionAuthenticated || app.repair.isSessionAuthenticated,
+                hasPendingConsent = hasPendingCleartextConsent,
+            )
+        detailLoadState = preload
+        if (preload != RepairSheetLoadState.Loading) return@LaunchedEffect
+        app.repair
+            .fetchOrderDetail(order.id)
+            .onSuccess { loaded ->
+                detail = loaded
+                onSessionChanged()
+                detailLoadState = RepairSheetLoadState.Ready
+            }.onFailure { err ->
+                onSessionChanged()
+                val mapped = ErrorMessageMapper.mapMessage(ctx, err, R.string.repair_detail_load_failed)
+                detailLoadState =
+                    resolveRepairResourceFetchResult(
+                        succeeded = false,
+                        sessionAuthenticated = app.repair.isSessionAuthenticated,
+                        mappedErrorMessage = mapped,
+                        suggestsRelogin = ErrorMessageMapper.suggestsRelogin(mapped),
+                    )
+            }
     }
 
     val badgeText =
@@ -1340,64 +1508,86 @@ private fun RepairOrderDetailSheet(
                 }
             }
 
-            if (loading) {
-                Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
-                }
-            } else {
-                val photos = detail?.photoUrls.orEmpty()
-                if (photos.isNotEmpty()) {
-                    SectionLabel(stringResource(R.string.repair_detail_photos))
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(photos, key = { it }) { url ->
-                            RemotePhotoThumb(url)
-                        }
+            when (val loadState = detailLoadState) {
+                RepairSheetLoadState.Loading -> {
+                    Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
                     }
                 }
-                val timeline = detail?.timeline.orEmpty()
-                if (timeline.isNotEmpty()) {
-                    Spacer(Modifier.height(4.dp))
-                    SectionLabel(stringResource(R.string.repair_detail_timeline))
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        timeline.forEachIndexed { idx, node ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalAlignment = Alignment.Top,
-                            ) {
-                                Box(
-                                    modifier =
-                                        Modifier
-                                            .padding(top = 6.dp)
-                                            .size(8.dp)
-                                            .clip(CircleShape)
-                                            .background(
-                                                if (idx == 0) {
-                                                    MaterialTheme.colorScheme.primary
-                                                } else {
-                                                    MaterialTheme.colorScheme.outlineVariant
-                                                },
-                                            ),
-                                )
-                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(
-                                        text = node.title,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = if (idx == 0) FontWeight.SemiBold else FontWeight.Normal,
+
+                is RepairSheetLoadState.AuthRequired -> {
+                    RepairSheetStatusCard(
+                        message = loadState.message ?: stringResource(R.string.repair_detail_connect_hint),
+                        actionLabel = stringResource(R.string.repair_sheet_connect_action),
+                        isError = loadState.message != null,
+                        onAction = { onRequestConnect { reloadNonce++ } },
+                    )
+                }
+
+                is RepairSheetLoadState.Error -> {
+                    RepairSheetStatusCard(
+                        message = loadState.message,
+                        actionLabel = stringResource(R.string.error_banner_retry),
+                        isError = true,
+                        onAction = { reloadNonce++ },
+                    )
+                }
+
+                RepairSheetLoadState.Idle, RepairSheetLoadState.Ready -> {
+                    val photos = detail?.photoUrls.orEmpty()
+                    if (photos.isNotEmpty()) {
+                        SectionLabel(stringResource(R.string.repair_detail_photos))
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(photos, key = { it }) { url ->
+                                RemotePhotoThumb(url)
+                            }
+                        }
+                    }
+                    val timeline = detail?.timeline.orEmpty()
+                    if (timeline.isNotEmpty()) {
+                        Spacer(Modifier.height(4.dp))
+                        SectionLabel(stringResource(R.string.repair_detail_timeline))
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            timeline.forEachIndexed { idx, node ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.Top,
+                                ) {
+                                    Box(
+                                        modifier =
+                                            Modifier
+                                                .padding(top = 6.dp)
+                                                .size(8.dp)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    if (idx == 0) {
+                                                        MaterialTheme.colorScheme.primary
+                                                    } else {
+                                                        MaterialTheme.colorScheme.outlineVariant
+                                                    },
+                                                ),
                                     )
-                                    if (node.time.isNotBlank()) {
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                         Text(
-                                            text = node.time,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            text = node.title,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = if (idx == 0) FontWeight.SemiBold else FontWeight.Normal,
                                         )
-                                    }
-                                    node.details.forEach { field ->
-                                        Text(
-                                            text = "${field.label}: ${field.value}",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
+                                        if (node.time.isNotBlank()) {
+                                            Text(
+                                                text = node.time,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                        node.details.forEach { field ->
+                                            Text(
+                                                text = "${field.label}: ${field.value}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1514,6 +1704,7 @@ private fun RepairDetailRow(
 @Composable
 private fun RepairRatingSheet(
     order: RepairOrder,
+    onSessionChanged: () -> Unit,
     onDismiss: () -> Unit,
     onSubmitted: (String) -> Unit,
 ) {
@@ -1530,6 +1721,7 @@ private fun RepairRatingSheet(
     LaunchedEffect(order.id) {
         if (!app.repair.isSessionAuthenticated) return@LaunchedEffect
         existingRatings = app.repair.fetchRatings(order.id).getOrDefault(emptyList())
+        onSessionChanged()
     }
 
     MintBottomSheet(onDismissRequest = onDismiss) {
@@ -1609,8 +1801,10 @@ private fun RepairRatingSheet(
                                 stars = stars,
                                 memo = memo.trim(),
                             ).onSuccess { msg ->
+                                onSessionChanged()
                                 onSubmitted(msg)
                             }.onFailure { err ->
+                                onSessionChanged()
                                 errorMsg = ErrorMessageMapper.mapMessage(ctx, err, R.string.repair_action_failed)
                             }
                         submitting = false
@@ -1774,6 +1968,10 @@ private fun RepairProfileEditorSheet(
     orders: List<RepairOrder>,
     schools: List<RepairSchool>,
     buildingsBySchool: Map<String, List<RepairBuilding>>,
+    sessionAuthenticated: Boolean,
+    hasPendingCleartextConsent: Boolean,
+    onRequestConnect: (onConsented: () -> Unit) -> Unit,
+    onSessionChanged: () -> Unit,
     onDismiss: () -> Unit,
     onSaved: (RepairQuickDraftPrefs, String) -> Unit,
 ) {
@@ -1790,25 +1988,80 @@ private fun RepairProfileEditorSheet(
     var address by remember(editingPreset?.id) { mutableStateOf(editingPreset?.address.orEmpty()) }
     var phone by remember(editingPreset?.id) { mutableStateOf(savedPhone) }
     var acBrand by remember(editingPreset?.id) { mutableStateOf(editingPreset?.defaultAcBrand.orEmpty()) }
-    var loadingSchools by remember { mutableStateOf(false) }
+    var schoolsLoadState by remember {
+        mutableStateOf<RepairSheetLoadState>(
+            if (schools.isNotEmpty()) RepairSheetLoadState.Ready else RepairSheetLoadState.Idle,
+        )
+    }
+    var buildingsLoadState by remember(editingPreset?.id) {
+        mutableStateOf<RepairSheetLoadState>(RepairSheetLoadState.Idle)
+    }
+    var schoolsReloadNonce by remember { mutableIntStateOf(0) }
+    var buildingsReloadNonce by remember { mutableIntStateOf(0) }
     var coldBackfilled by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
     val buildings = remember(buildingsBySchool, schoolId) { buildingsBySchool[schoolId].orEmpty() }
     val filteredBuildings = remember(buildings, buildingQuery) { filterRepairBuildings(buildings, buildingQuery) }
 
-    LaunchedEffect(Unit) {
-        if (schools.isEmpty()) {
-            loadingSchools = true
-            app.repair.fetchSchools()
-            loadingSchools = false
-        }
+    LaunchedEffect(schoolsReloadNonce) {
+        val preload =
+            resolveRepairResourcePreloadState(
+                hasCachedData = schools.isNotEmpty(),
+                sessionAuthenticated = sessionAuthenticated || app.repair.isSessionAuthenticated,
+                hasPendingConsent = hasPendingCleartextConsent,
+            )
+        schoolsLoadState = preload
+        if (preload != RepairSheetLoadState.Loading) return@LaunchedEffect
+        app.repair
+            .fetchSchools(forceRefresh = schoolsReloadNonce > 0)
+            .onSuccess {
+                onSessionChanged()
+                schoolsLoadState = RepairSheetLoadState.Ready
+            }.onFailure { err ->
+                onSessionChanged()
+                val mapped = ErrorMessageMapper.mapMessage(ctx, err, R.string.repair_schools_load_failed)
+                schoolsLoadState =
+                    resolveRepairResourceFetchResult(
+                        succeeded = false,
+                        sessionAuthenticated = app.repair.isSessionAuthenticated,
+                        mappedErrorMessage = mapped,
+                        suggestsRelogin = ErrorMessageMapper.suggestsRelogin(mapped),
+                    )
+            }
     }
 
-    LaunchedEffect(schoolId) {
-        if (schoolId.isNotBlank() && buildingsBySchool[schoolId].isNullOrEmpty()) {
-            app.repair.fetchBuildings(schoolId)
+    LaunchedEffect(schoolId, schoolsLoadState, buildingsReloadNonce) {
+        if (schoolId.isBlank()) {
+            buildingsLoadState = RepairSheetLoadState.Idle
+            return@LaunchedEffect
         }
+        if (schoolsLoadState == RepairSheetLoadState.Loading) return@LaunchedEffect
+        val cachedBuildings = buildingsBySchool[schoolId].orEmpty()
+        val preload =
+            resolveRepairResourcePreloadState(
+                hasCachedData = cachedBuildings.isNotEmpty(),
+                sessionAuthenticated = sessionAuthenticated || app.repair.isSessionAuthenticated,
+                hasPendingConsent = hasPendingCleartextConsent,
+            )
+        buildingsLoadState = preload
+        if (preload != RepairSheetLoadState.Loading) return@LaunchedEffect
+        app.repair
+            .fetchBuildings(schoolId, forceRefresh = buildingsReloadNonce > 0)
+            .onSuccess {
+                onSessionChanged()
+                buildingsLoadState = RepairSheetLoadState.Ready
+            }.onFailure { err ->
+                onSessionChanged()
+                val mapped = ErrorMessageMapper.mapMessage(ctx, err, R.string.repair_buildings_load_failed)
+                buildingsLoadState =
+                    resolveRepairResourceFetchResult(
+                        succeeded = false,
+                        sessionAuthenticated = app.repair.isSessionAuthenticated,
+                        mappedErrorMessage = mapped,
+                        suggestsRelogin = ErrorMessageMapper.suggestsRelogin(mapped),
+                    )
+            }
     }
 
     // 冷启动无档案时从最新历史报修单自动回填
@@ -1865,7 +2118,7 @@ private fun RepairProfileEditorSheet(
                 fontWeight = FontWeight.SemiBold,
             )
 
-            if (loadingSchools) {
+            if (schoolsLoadState == RepairSheetLoadState.Loading || buildingsLoadState == RepairSheetLoadState.Loading) {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth().clip(CircleShape))
             }
 
@@ -1878,12 +2131,12 @@ private fun RepairProfileEditorSheet(
                 placeholder = stringResource(R.string.repair_preset_name_placeholder),
             )
 
+            Text(
+                stringResource(R.string.repair_school_label),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             if (schools.isNotEmpty()) {
-                Text(
-                    stringResource(R.string.repair_school_label),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
                 InlineTabStrip(
                     options = schools.map { it.id to it.name },
                     selected = schoolId,
@@ -1898,6 +2151,47 @@ private fun RepairProfileEditorSheet(
                     },
                     contentPadding = PaddingValues(0.dp),
                 )
+            } else {
+                when (val state = schoolsLoadState) {
+                    RepairSheetLoadState.Loading -> {
+                        Text(
+                            stringResource(R.string.repair_loading_schools),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+
+                    is RepairSheetLoadState.AuthRequired -> {
+                        RepairSheetStatusCard(
+                            message = state.message ?: stringResource(R.string.repair_sheet_connect_hint),
+                            actionLabel = stringResource(R.string.repair_sheet_connect_action),
+                            isError = state.message != null,
+                            onAction = { onRequestConnect { schoolsReloadNonce++ } },
+                        )
+                    }
+
+                    is RepairSheetLoadState.Error -> {
+                        RepairSheetStatusCard(
+                            message = state.message,
+                            actionLabel = stringResource(R.string.error_banner_retry),
+                            isError = true,
+                            onAction = { schoolsReloadNonce++ },
+                        )
+                    }
+
+                    RepairSheetLoadState.Ready -> {
+                        RepairSheetStatusCard(
+                            message = stringResource(R.string.repair_schools_empty),
+                            actionLabel = stringResource(R.string.error_banner_retry),
+                            isError = false,
+                            onAction = { schoolsReloadNonce++ },
+                        )
+                    }
+
+                    RepairSheetLoadState.Idle -> {
+                        Unit
+                    }
+                }
             }
 
             if (schoolId.isNotBlank()) {
@@ -1906,13 +2200,7 @@ private fun RepairProfileEditorSheet(
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                if (buildings.isEmpty()) {
-                    Text(
-                        stringResource(R.string.repair_loading_buildings),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                } else {
+                if (buildings.isNotEmpty()) {
                     MintSearchBar(
                         value = buildingQuery,
                         onValueChange = { buildingQuery = it.take(30) },
@@ -1934,6 +2222,47 @@ private fun RepairProfileEditorSheet(
                                 buildingName = buildings.firstOrNull { it.id == nextId }?.name.orEmpty()
                             },
                         )
+                    }
+                } else {
+                    when (val state = buildingsLoadState) {
+                        RepairSheetLoadState.Loading -> {
+                            Text(
+                                stringResource(R.string.repair_loading_buildings),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+
+                        is RepairSheetLoadState.AuthRequired -> {
+                            RepairSheetStatusCard(
+                                message = state.message ?: stringResource(R.string.repair_sheet_connect_hint),
+                                actionLabel = stringResource(R.string.repair_sheet_connect_action),
+                                isError = state.message != null,
+                                onAction = { onRequestConnect { buildingsReloadNonce++ } },
+                            )
+                        }
+
+                        is RepairSheetLoadState.Error -> {
+                            RepairSheetStatusCard(
+                                message = state.message,
+                                actionLabel = stringResource(R.string.error_banner_retry),
+                                isError = true,
+                                onAction = { buildingsReloadNonce++ },
+                            )
+                        }
+
+                        RepairSheetLoadState.Ready -> {
+                            RepairSheetStatusCard(
+                                message = stringResource(R.string.repair_buildings_empty),
+                                actionLabel = stringResource(R.string.error_banner_retry),
+                                isError = false,
+                                onAction = { buildingsReloadNonce++ },
+                            )
+                        }
+
+                        RepairSheetLoadState.Idle -> {
+                            Unit
+                        }
                     }
                 }
             }
@@ -2015,6 +2344,10 @@ private fun RepairQuickSubmitSheet(
     buildingsBySchool: Map<String, List<RepairBuilding>>,
     faultCategories: List<RepairCategoryGroup>,
     seed: RepairSubmitSeed?,
+    sessionAuthenticated: Boolean,
+    hasPendingCleartextConsent: Boolean,
+    onRequestConnect: (onConsented: () -> Unit) -> Unit,
+    onSessionChanged: () -> Unit,
     onDismiss: () -> Unit,
     onManageProfiles: () -> Unit,
     onSavePrefs: (RepairQuickDraftPrefs, String) -> Unit,
@@ -2050,9 +2383,22 @@ private fun RepairQuickSubmitSheet(
     var onTime by remember { mutableStateOf("") }
 
     val uploadedPhotos = remember { mutableStateListOf<UploadedRepairPhoto>() }
+    var deletingPhotoIndices by remember { mutableStateOf<Set<Int>>(emptySet()) }
     var uploadingPhoto by remember { mutableStateOf(false) }
     var submitting by remember { mutableStateOf(false) }
-    var loadingMeta by remember { mutableStateOf(false) }
+    var schoolsLoadState by remember {
+        mutableStateOf<RepairSheetLoadState>(
+            if (schools.isNotEmpty()) RepairSheetLoadState.Ready else RepairSheetLoadState.Idle,
+        )
+    }
+    var faultsLoadState by remember {
+        mutableStateOf<RepairSheetLoadState>(
+            if (faultCategories.isNotEmpty()) RepairSheetLoadState.Ready else RepairSheetLoadState.Idle,
+        )
+    }
+    var buildingsLoadState by remember { mutableStateOf<RepairSheetLoadState>(RepairSheetLoadState.Idle) }
+    var metaReloadNonce by remember { mutableIntStateOf(0) }
+    var buildingsReloadNonce by remember { mutableIntStateOf(0) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
     val quickFaultHints =
@@ -2069,22 +2415,102 @@ private fun RepairQuickSubmitSheet(
     val searchedFaults = remember(faultCategories, faultQuery) { filterRepairFaults(faultCategories, faultQuery) }
     val selectedFault = remember(allFaults, selectedFaultId) { allFaults.firstOrNull { it.id == selectedFaultId } }
     val buildings = remember(buildingsBySchool, schoolId) { buildingsBySchool[schoolId].orEmpty() }
+    val loadingMeta =
+        schoolsLoadState == RepairSheetLoadState.Loading ||
+            faultsLoadState == RepairSheetLoadState.Loading ||
+            buildingsLoadState == RepairSheetLoadState.Loading
 
     DisposableEffect(Unit) {
         onDispose { app.repair.resetPendingPhotos() }
     }
 
-    LaunchedEffect(Unit) {
-        loadingMeta = true
-        app.repair.fetchSchools()
-        app.repair.fetchFaultTypes()
-        loadingMeta = false
+    LaunchedEffect(metaReloadNonce) {
+        val schoolsPreload =
+            resolveRepairResourcePreloadState(
+                hasCachedData = schools.isNotEmpty(),
+                sessionAuthenticated = sessionAuthenticated || app.repair.isSessionAuthenticated,
+                hasPendingConsent = hasPendingCleartextConsent,
+            )
+        schoolsLoadState = schoolsPreload
+        if (schoolsPreload == RepairSheetLoadState.Loading) {
+            app.repair
+                .fetchSchools(forceRefresh = metaReloadNonce > 0)
+                .onSuccess {
+                    onSessionChanged()
+                    schoolsLoadState = RepairSheetLoadState.Ready
+                }.onFailure { err ->
+                    onSessionChanged()
+                    val mapped = ErrorMessageMapper.mapMessage(ctx, err, R.string.repair_schools_load_failed)
+                    schoolsLoadState =
+                        resolveRepairResourceFetchResult(
+                            succeeded = false,
+                            sessionAuthenticated = app.repair.isSessionAuthenticated,
+                            mappedErrorMessage = mapped,
+                            suggestsRelogin = ErrorMessageMapper.suggestsRelogin(mapped),
+                        )
+                }
+        }
+
+        val faultsPreload =
+            resolveRepairResourcePreloadState(
+                hasCachedData = faultCategories.isNotEmpty(),
+                sessionAuthenticated = sessionAuthenticated || app.repair.isSessionAuthenticated,
+                hasPendingConsent = hasPendingCleartextConsent,
+            )
+        faultsLoadState = faultsPreload
+        if (faultsPreload == RepairSheetLoadState.Loading) {
+            app.repair
+                .fetchFaultTypes(forceRefresh = metaReloadNonce > 0)
+                .onSuccess {
+                    onSessionChanged()
+                    faultsLoadState = RepairSheetLoadState.Ready
+                }.onFailure { err ->
+                    onSessionChanged()
+                    val mapped = ErrorMessageMapper.mapMessage(ctx, err, R.string.repair_faults_load_failed)
+                    faultsLoadState =
+                        resolveRepairResourceFetchResult(
+                            succeeded = false,
+                            sessionAuthenticated = app.repair.isSessionAuthenticated,
+                            mappedErrorMessage = mapped,
+                            suggestsRelogin = ErrorMessageMapper.suggestsRelogin(mapped),
+                        )
+                }
+        }
     }
 
-    LaunchedEffect(schoolId) {
-        if (schoolId.isNotBlank() && buildingsBySchool[schoolId].isNullOrEmpty()) {
-            app.repair.fetchBuildings(schoolId)
+    LaunchedEffect(schoolId, schoolsLoadState, faultsLoadState, buildingsReloadNonce) {
+        if (schoolId.isBlank()) {
+            buildingsLoadState = RepairSheetLoadState.Idle
+            return@LaunchedEffect
         }
+        if (schoolsLoadState == RepairSheetLoadState.Loading || faultsLoadState == RepairSheetLoadState.Loading) {
+            return@LaunchedEffect
+        }
+        val cachedBuildings = buildingsBySchool[schoolId].orEmpty()
+        val preload =
+            resolveRepairResourcePreloadState(
+                hasCachedData = cachedBuildings.isNotEmpty(),
+                sessionAuthenticated = sessionAuthenticated || app.repair.isSessionAuthenticated,
+                hasPendingConsent = hasPendingCleartextConsent,
+            )
+        buildingsLoadState = preload
+        if (preload != RepairSheetLoadState.Loading) return@LaunchedEffect
+        app.repair
+            .fetchBuildings(schoolId, forceRefresh = buildingsReloadNonce > 0)
+            .onSuccess {
+                onSessionChanged()
+                buildingsLoadState = RepairSheetLoadState.Ready
+            }.onFailure { err ->
+                onSessionChanged()
+                val mapped = ErrorMessageMapper.mapMessage(ctx, err, R.string.repair_buildings_load_failed)
+                buildingsLoadState =
+                    resolveRepairResourceFetchResult(
+                        succeeded = false,
+                        sessionAuthenticated = app.repair.isSessionAuthenticated,
+                        mappedErrorMessage = mapped,
+                        suggestsRelogin = ErrorMessageMapper.suggestsRelogin(mapped),
+                    )
+            }
     }
 
     // 再次报修时自动反查 schoolId / buildingId
@@ -2138,8 +2564,10 @@ private fun RepairQuickSubmitSheet(
                     app.repair
                         .uploadPhoto(bytes)
                         .onSuccess { serverIndex ->
+                            onSessionChanged()
                             uploadedPhotos.add(UploadedRepairPhoto(serverIndex = serverIndex, preview = preview))
                         }.onFailure { err ->
+                            onSessionChanged()
                             errorMsg = ErrorMessageMapper.mapMessage(ctx, err, R.string.repair_photo_upload_failed)
                         }
                 }
@@ -2215,62 +2643,151 @@ private fun RepairQuickSubmitSheet(
                 }
             }
 
-            // 2. 故障类型：可搜索 + 快捷胶囊 + 全部两级分类
-            SectionLabel(stringResource(R.string.repair_fault_section))
-            MintSearchBar(
-                value = faultQuery,
-                onValueChange = { faultQuery = it.take(30) },
-                placeholder = stringResource(R.string.repair_fault_search_placeholder),
-                clearContentDescription = stringResource(R.string.settings_search_clear_cd),
-            )
-
-            if (faultQuery.isNotBlank()) {
-                if (searchedFaults.isEmpty()) {
-                    Text(
-                        text = stringResource(R.string.repair_fault_search_empty),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+            when (val locationMetaState = schoolsLoadState) {
+                is RepairSheetLoadState.AuthRequired -> {
+                    RepairSheetStatusCard(
+                        message = locationMetaState.message ?: stringResource(R.string.repair_sheet_connect_hint),
+                        actionLabel = stringResource(R.string.repair_sheet_connect_action),
+                        isError = locationMetaState.message != null,
+                        onAction = { onRequestConnect { metaReloadNonce++ } },
                     )
-                } else {
-                    Column(Modifier.fillMaxWidth()) {
-                        searchedFaults.forEach { fault ->
-                            FlatOptionRow(
-                                label = "${fault.largeName} · ${fault.name}",
-                                selected = selectedFaultId == fault.id,
-                                onClick = {
-                                    selectedFaultId = fault.id
-                                    faultQuery = ""
-                                },
+                }
+
+                is RepairSheetLoadState.Error -> {
+                    RepairSheetStatusCard(
+                        message = locationMetaState.message,
+                        actionLabel = stringResource(R.string.error_banner_retry),
+                        isError = true,
+                        onAction = { metaReloadNonce++ },
+                    )
+                }
+
+                else -> {
+                    when (val buildingState = buildingsLoadState) {
+                        is RepairSheetLoadState.AuthRequired -> {
+                            RepairSheetStatusCard(
+                                message = buildingState.message ?: stringResource(R.string.repair_sheet_connect_hint),
+                                actionLabel = stringResource(R.string.repair_sheet_connect_action),
+                                isError = buildingState.message != null,
+                                onAction = { onRequestConnect { buildingsReloadNonce++ } },
                             )
+                        }
+
+                        is RepairSheetLoadState.Error -> {
+                            RepairSheetStatusCard(
+                                message = buildingState.message,
+                                actionLabel = stringResource(R.string.error_banner_retry),
+                                isError = true,
+                                onAction = { buildingsReloadNonce++ },
+                            )
+                        }
+
+                        else -> {
+                            Unit
                         }
                     }
                 }
-            } else if (quickFaults.isNotEmpty()) {
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    quickFaults.forEach { fault ->
-                        InlineTabItem(
-                            label = fault.name,
-                            selected = selectedFaultId == fault.id,
-                            onClick = { selectedFaultId = fault.id },
+            }
+
+            // 2. 故障类型：可搜索 + 快捷胶囊 + 全部两级分类
+            SectionLabel(stringResource(R.string.repair_fault_section))
+            if (faultCategories.isEmpty()) {
+                when (val faultState = faultsLoadState) {
+                    RepairSheetLoadState.Loading -> {
+                        Text(
+                            text = stringResource(R.string.repair_loading_faults),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    InlineTabItem(
-                        label =
-                            stringResource(
-                                if (showAllFaults) R.string.repair_fault_collapse_all else R.string.repair_fault_show_all,
-                            ),
-                        selected = null,
-                        onClick = {
-                            showAllFaults = !showAllFaults
-                            if (showAllFaults && selectedCategoryName.isBlank()) {
-                                selectedCategoryName = faultCategories.firstOrNull()?.largeName.orEmpty()
+
+                    is RepairSheetLoadState.AuthRequired -> {
+                        RepairSheetStatusCard(
+                            message = faultState.message ?: stringResource(R.string.repair_sheet_connect_hint),
+                            actionLabel = stringResource(R.string.repair_sheet_connect_action),
+                            isError = faultState.message != null,
+                            onAction = { onRequestConnect { metaReloadNonce++ } },
+                        )
+                    }
+
+                    is RepairSheetLoadState.Error -> {
+                        RepairSheetStatusCard(
+                            message = faultState.message,
+                            actionLabel = stringResource(R.string.error_banner_retry),
+                            isError = true,
+                            onAction = { metaReloadNonce++ },
+                        )
+                    }
+
+                    RepairSheetLoadState.Ready -> {
+                        RepairSheetStatusCard(
+                            message = stringResource(R.string.repair_faults_empty),
+                            actionLabel = stringResource(R.string.error_banner_retry),
+                            isError = false,
+                            onAction = { metaReloadNonce++ },
+                        )
+                    }
+
+                    RepairSheetLoadState.Idle -> {
+                        Unit
+                    }
+                }
+            } else {
+                MintSearchBar(
+                    value = faultQuery,
+                    onValueChange = { faultQuery = it.take(30) },
+                    placeholder = stringResource(R.string.repair_fault_search_placeholder),
+                    clearContentDescription = stringResource(R.string.settings_search_clear_cd),
+                )
+
+                if (faultQuery.isNotBlank()) {
+                    if (searchedFaults.isEmpty()) {
+                        Text(
+                            text = stringResource(R.string.repair_fault_search_empty),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        Column(Modifier.fillMaxWidth()) {
+                            searchedFaults.forEach { fault ->
+                                FlatOptionRow(
+                                    label = "${fault.largeName} · ${fault.name}",
+                                    selected = selectedFaultId == fault.id,
+                                    onClick = {
+                                        selectedFaultId = fault.id
+                                        faultQuery = ""
+                                    },
+                                )
                             }
-                        },
-                    )
+                        }
+                    }
+                } else if (quickFaults.isNotEmpty()) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        quickFaults.forEach { fault ->
+                            InlineTabItem(
+                                label = fault.name,
+                                selected = selectedFaultId == fault.id,
+                                onClick = { selectedFaultId = fault.id },
+                            )
+                        }
+                        InlineTabItem(
+                            label =
+                                stringResource(
+                                    if (showAllFaults) R.string.repair_fault_collapse_all else R.string.repair_fault_show_all,
+                                ),
+                            selected = null,
+                            onClick = {
+                                showAllFaults = !showAllFaults
+                                if (showAllFaults && selectedCategoryName.isBlank()) {
+                                    selectedCategoryName = faultCategories.firstOrNull()?.largeName.orEmpty()
+                                }
+                            },
+                        )
+                    }
                 }
             }
 
@@ -2385,6 +2902,7 @@ private fun RepairQuickSubmitSheet(
                                     modifier = Modifier.fillMaxSize(),
                                 )
                             }
+                            val isDeleting = item.serverIndex in deletingPhotoIndices
                             Box(
                                 modifier =
                                     Modifier
@@ -2393,21 +2911,42 @@ private fun RepairQuickSubmitSheet(
                                         .size(22.dp)
                                         .clip(CircleShape)
                                         .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.85f))
-                                        .mintClickable(role = Role.Button) {
+                                        .mintClickable(enabled = !isDeleting && !submitting, role = Role.Button) {
+                                            if (item.serverIndex in deletingPhotoIndices) return@mintClickable
                                             scope.launch {
-                                                app.repair.deletePhoto(item.serverIndex).onSuccess {
-                                                    uploadedPhotos.removeAll { it.serverIndex == item.serverIndex }
-                                                }
+                                                deletingPhotoIndices = deletingPhotoIndices + item.serverIndex
+                                                errorMsg = null
+                                                app.repair
+                                                    .deletePhoto(item.serverIndex)
+                                                    .onSuccess {
+                                                        uploadedPhotos.removeAll { it.serverIndex == item.serverIndex }
+                                                    }.onFailure { err ->
+                                                        errorMsg =
+                                                            ErrorMessageMapper.mapMessage(
+                                                                ctx,
+                                                                err,
+                                                                R.string.repair_photo_delete_failed,
+                                                            )
+                                                    }
+                                                onSessionChanged()
+                                                deletingPhotoIndices = deletingPhotoIndices - item.serverIndex
                                             }
                                         },
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Icon(
-                                    Icons.Rounded.Close,
-                                    contentDescription = stringResource(R.string.repair_photo_remove),
-                                    tint = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(14.dp),
-                                )
+                                if (isDeleting) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(12.dp),
+                                        strokeWidth = 1.5.dp,
+                                    )
+                                } else {
+                                    Icon(
+                                        Icons.Rounded.Close,
+                                        contentDescription = stringResource(R.string.repair_photo_remove),
+                                        tint = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                }
                             }
                         }
                     }
@@ -2420,7 +2959,7 @@ private fun RepairQuickSubmitSheet(
 
             val needAcBrand = selectedFault?.requiresAcBrand == true
             Button(
-                enabled = !submitting && !uploadingPhoto,
+                enabled = !submitting && !uploadingPhoto && deletingPhotoIndices.isEmpty(),
                 onClick = {
                     val cleanAddress = address.trim()
                     val cleanPhone = phone.trim()
@@ -2464,6 +3003,7 @@ private fun RepairQuickSubmitSheet(
                                 app.repair
                                     .submitRepair(req)
                                     .onSuccess { msg ->
+                                        onSessionChanged()
                                         val nextPrefs =
                                             upsertRepairPrefsOnSubmit(
                                                 current = prefs,
@@ -2482,6 +3022,7 @@ private fun RepairQuickSubmitSheet(
                                         app.repair.resetPendingPhotos()
                                         onSubmitted(msg)
                                     }.onFailure { err ->
+                                        onSessionChanged()
                                         errorMsg = ErrorMessageMapper.mapMessage(ctx, err, R.string.repair_action_failed)
                                     }
                                 submitting = false

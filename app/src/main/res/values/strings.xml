@@ -2429,8 +2429,13 @@
     <string name="repair_edit_location">编辑档案</string>
     <string name="repair_location_section">报修地点与联系</string>
     <string name="repair_school_label">校区 / 区域</string>
+    <string name="repair_loading_schools">正在加载校区列表…</string>
+    <string name="repair_schools_empty">暂未获取到校区列表</string>
+    <string name="repair_schools_load_failed">校区列表加载失败，请重试</string>
     <string name="repair_building_label">楼宇</string>
     <string name="repair_loading_buildings">正在加载楼宇列表…</string>
+    <string name="repair_buildings_empty">当前校区暂无可选楼宇</string>
+    <string name="repair_buildings_load_failed">楼宇列表加载失败，请重试</string>
     <string name="repair_address_label">房间号 / 具体位置</string>
     <string name="repair_address_placeholder">如 302室</string>
     <string name="repair_phone_label">联系电话</string>
@@ -2438,6 +2443,9 @@
     <string name="repair_preset_name_label">地点备注（可选）</string>
     <string name="repair_preset_name_placeholder">如 宿舍、实验室（默认取楼宇与房号）</string>
     <string name="repair_fault_section">故障类型</string>
+    <string name="repair_loading_faults">正在加载故障类型…</string>
+    <string name="repair_faults_empty">暂未获取到故障类型</string>
+    <string name="repair_faults_load_failed">故障类型加载失败，请重试</string>
     <string name="repair_quick_fault_hints">空调,水龙头,跳闸,光管,锁,厕所</string>
     <string name="repair_fault_show_all">全部类别</string>
     <string name="repair_fault_collapse_all">收起类别</string>
@@ -2453,6 +2461,11 @@
     <string name="repair_photo_remove">移除照片</string>
     <string name="repair_photo_read_failed">图片读取失败</string>
     <string name="repair_photo_upload_failed">图片上传失败</string>
+    <string name="repair_photo_delete_failed">照片移除失败，请重试</string>
+    <string name="repair_detail_connect_hint">连接后勤系统后可查看报修附图与受理进度</string>
+    <string name="repair_detail_load_failed">报修详情加载失败，请重试</string>
+    <string name="repair_sheet_connect_hint">请先确认连接后勤系统以加载最新选项</string>
+    <string name="repair_sheet_connect_action">确认并连接</string>
     <string name="repair_err_location_required">请先完善校区、楼宇与房号</string>
     <string name="repair_err_phone_required">请填写联系电话</string>
     <string name="repair_err_fault_required">请选择故障类型</string>
