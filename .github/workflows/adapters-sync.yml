@@ -1,0 +1,260 @@
+name: Sync Private Adapters Ref
+
+# Checks whether xihale/goke-adapters main has Android-path commits ahead of .adapters-ref.
+# When drift is detected, mounts xihale/goke-adapters at main, runs scoped unit tests
+# (:core:test, :adapters:testDebugUnitTest, :app:testDebugUnitTest), and opens or updates
+# a single deduplicated pull request updating .adapters-ref.
+#
+# Secret scoping notes:
+# - ADAPTERS_SSH_KEY must be exposed via a repository secret or a dedicated non-release CI
+#   environment (never `environment: release`) so release signing keys and PostHog credentials
+#   are never accessible to this workflow.
+# - Pull requests opened with the default GITHUB_TOKEN do not trigger ci.yml automatically.
+#   Configure a scoped PAT or GitHub App token as ADAPTERS_SYNC_TOKEN if sync PRs should
+#   trigger branch-protection checks automatically without manual intervention.
+on:
+  schedule:
+    # Weekly on Monday at 02:00 UTC (10:00 UTC+8)
+    - cron: '0 2 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: adapters-sync-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify-sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      should_sync: ${{ steps.drift.outputs.has_android_drift == 'true' }}
+      pinned_sha: ${{ steps.drift.outputs.pinned_sha }}
+      target_sha: ${{ steps.drift.outputs.target_sha }}
+      android_behind: ${{ steps.drift.outputs.android_behind }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate .adapters-ref
+        id: adapters_ref
+        run: |
+          set -euo pipefail
+          RAW_SHA="$(python3 scripts/check_adapters_ref.py --print-sha)"
+          echo "adapters_sha=${RAW_SHA}" >> "$GITHUB_OUTPUT"
+
+      - name: Check private adapters secret
+        id: adapters_secret
+        env:
+          ADAPTERS_SSH_KEY: ${{ secrets.ADAPTERS_SSH_KEY }}
+        run: |
+          if [ -n "$ADAPTERS_SSH_KEY" ]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "ADAPTERS_SSH_KEY is unavailable; skipping private adapters sync."
+          fi
+
+      - name: Checkout private adapters at main
+        if: steps.adapters_secret.outputs.available == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: xihale/goke-adapters
+          ref: main
+          ssh-key: ${{ secrets.ADAPTERS_SSH_KEY }}
+          path: adapters
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify private adapters mounted
+        if: steps.adapters_secret.outputs.available == 'true'
+        run: |
+          if [ ! -f adapters/build.gradle.kts ]; then
+            echo "::error::adapters/build.gradle.kts is missing; private adapters checkout failed."
+            exit 1
+          fi
+
+      - name: Check Android-path drift against origin/main
+        id: drift
+        if: steps.adapters_secret.outputs.available == 'true'
+        run: |
+          set -euo pipefail
+          python3 scripts/check_adapters_drift.py \
+            --adapters-dir adapters \
+            --pinned-sha "${{ steps.adapters_ref.outputs.adapters_sha }}" \
+            --target-ref origin/main \
+            --strict \
+            --github-output "$GITHUB_OUTPUT"
+
+      - name: Set up JDK 21
+        if: steps.drift.outputs.has_android_drift == 'true'
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Setup Gradle
+        if: steps.drift.outputs.has_android_drift == 'true'
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-read-only: true
+
+      - name: Verify scoped unit tests against adapters main
+        if: steps.drift.outputs.has_android_drift == 'true'
+        run: ./gradlew :core:test :adapters:testDebugUnitTest :app:testDebugUnitTest --stacktrace
+
+      - name: Summarize failing commit range on test failure
+        if: failure() && steps.drift.outputs.has_android_drift == 'true'
+        env:
+          PINNED_SHA: ${{ steps.drift.outputs.pinned_sha }}
+          TARGET_SHA: ${{ steps.drift.outputs.target_sha }}
+          ANDROID_BEHIND: ${{ steps.drift.outputs.android_behind }}
+          COMMIT_SUMMARY: ${{ steps.drift.outputs.commit_summary }}
+        run: |
+          set -euo pipefail
+          {
+            echo "### Private Adapters Sync Failed Verification"
+            echo "- Repository: \`xihale/goke-adapters\`"
+            echo "- Failing commit range: \`${PINNED_SHA}..${TARGET_SHA}\`"
+            echo "- Pending Android commits: \`${ANDROID_BEHIND}\`"
+            echo "- Blocked PR creation until \`:core:test\`, \`:adapters:testDebugUnitTest\`, and \`:app:testDebugUnitTest\` pass."
+            if [ -n "$COMMIT_SUMMARY" ]; then
+              echo ""
+              echo "Commits in failing range:"
+              printf '%s\n' "$COMMIT_SUMMARY"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload test reports on failure
+        if: failure() && steps.drift.outputs.has_android_drift == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: adapters-sync-test-reports
+          path: |
+            core/build/reports/tests/
+            adapters/build/reports/tests/
+            app/build/reports/tests/
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Prepare sync PR body
+        if: steps.drift.outputs.has_android_drift == 'true'
+        env:
+          PINNED_SHA: ${{ steps.drift.outputs.pinned_sha }}
+          TARGET_SHA: ${{ steps.drift.outputs.target_sha }}
+          ANDROID_BEHIND: ${{ steps.drift.outputs.android_behind }}
+          COMMIT_SUMMARY: ${{ steps.drift.outputs.commit_summary }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/sync-pr"
+          {
+            echo "## Summary"
+            echo ""
+            echo "Automated bump of \`.adapters-ref\` to the latest verified Android-touching commit on \`xihale/goke-adapters\` \`main\`."
+            echo ""
+            echo "- Previous pin: \`${PINNED_SHA}\`"
+            echo "- Verified pin: \`${TARGET_SHA}\`"
+            echo "- Android-path commits included: \`${ANDROID_BEHIND}\`"
+            echo ""
+            echo "### Included Android-path commits (\`src/\`, \`build.gradle.kts\`, \`consumer-rules.pro\`)"
+            echo ""
+            if [ -n "$COMMIT_SUMMARY" ]; then
+              printf '%s\n' "$COMMIT_SUMMARY"
+            else
+              echo "- \`${TARGET_SHA}\`"
+            fi
+            echo ""
+            echo "### Verification"
+            echo ""
+            echo "- \`./gradlew :core:test :adapters:testDebugUnitTest :app:testDebugUnitTest --stacktrace\` passed against \`xihale/goke-adapters@${TARGET_SHA}\`."
+          } > "$RUNNER_TEMP/sync-pr/body.md"
+
+      - name: Upload sync PR body
+        if: steps.drift.outputs.has_android_drift == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: adapters-sync-pr-body
+          path: ${{ runner.temp }}/sync-pr/body.md
+          if-no-files-found: error
+          retention-days: 1
+
+  open-sync-pr:
+    needs: verify-sync
+    if: needs.verify-sync.outputs.should_sync == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          token: ${{ secrets.ADAPTERS_SYNC_TOKEN || github.token }}
+
+      - name: Download sync PR body
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: adapters-sync-pr-body
+          path: ${{ runner.temp }}/sync-pr
+
+      - name: Create or update deduplicated .adapters-ref sync PR
+        env:
+          GH_TOKEN: ${{ secrets.ADAPTERS_SYNC_TOKEN || github.token }}
+          GH_REPO: ${{ github.repository }}
+          TARGET_SHA: ${{ needs.verify-sync.outputs.target_sha }}
+          SYNC_BRANCH: chore/sync-adapters-ref
+          PR_BODY_FILE: ${{ runner.temp }}/sync-pr/body.md
+        run: |
+          set -euo pipefail
+          SHORT_SHA="${TARGET_SHA:0:7}"
+          PR_TITLE="chore(adapters): sync .adapters-ref to ${SHORT_SHA}"
+
+          python3 scripts/check_adapters_ref.py --sha "$TARGET_SHA" >/dev/null
+
+          REMOTE_EXISTS=false
+          NEEDS_PUSH=true
+          if git ls-remote --exit-code --heads origin "$SYNC_BRANCH" >/dev/null 2>&1; then
+            REMOTE_EXISTS=true
+            git fetch origin "$SYNC_BRANCH"
+            REMOTE_PIN="$(git show "origin/${SYNC_BRANCH}:.adapters-ref" 2>/dev/null | tr -d '[:space:]' || true)"
+            if [ "$REMOTE_PIN" = "$TARGET_SHA" ] && git merge-base --is-ancestor origin/main "origin/${SYNC_BRANCH}"; then
+              NEEDS_PUSH=false
+              echo "Remote branch ${SYNC_BRANCH} already pins ${TARGET_SHA} on top of main."
+            fi
+          fi
+
+          if [ "$NEEDS_PUSH" = "true" ]; then
+            git checkout -B "$SYNC_BRANCH" origin/main
+            printf '%s\n' "$TARGET_SHA" > .adapters-ref
+            python3 scripts/check_adapters_ref.py
+            git add .adapters-ref
+            if git diff --cached --quiet -- .adapters-ref; then
+              echo ".adapters-ref on main already matches ${TARGET_SHA}; skipping PR."
+              exit 0
+            fi
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -m "$PR_TITLE"
+            if [ "$REMOTE_EXISTS" = "true" ]; then
+              git push --force-with-lease origin "$SYNC_BRANCH"
+            else
+              git push origin "$SYNC_BRANCH"
+            fi
+          fi
+
+          EXISTING_PR="$(gh pr list --head "$SYNC_BRANCH" --base main --state open --json number --jq '.[0].number // ""')"
+          if [ -n "$EXISTING_PR" ]; then
+            gh pr edit "$EXISTING_PR" --title "$PR_TITLE" --body-file "$PR_BODY_FILE"
+            echo "Updated existing sync PR #${EXISTING_PR} for ${TARGET_SHA}."
+          else
+            gh pr create --base main --head "$SYNC_BRANCH" --title "$PR_TITLE" --body-file "$PR_BODY_FILE"
+            echo "Created sync PR for ${TARGET_SHA}."
+          fi

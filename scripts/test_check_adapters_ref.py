@@ -105,6 +105,39 @@ class CheckAdaptersRefTest(unittest.TestCase):
             self.assertIn(VALID_SHA, stdout.getvalue())
             self.assertEqual(stderr.getvalue(), "")
 
+    def test_main_print_sha_outputs_raw_sha(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            ref = self._write_ref(tmp_dir, f"{VALID_SHA}\n")
+            stdout = io.StringIO()
+            stderr = io.StringIO()
+            with redirect_stdout(stdout), redirect_stderr(stderr):
+                code = check_adapters_ref.main(["--print-sha", str(ref)])
+            self.assertEqual(code, 0)
+            self.assertEqual(stdout.getvalue().strip(), VALID_SHA)
+            self.assertEqual(stderr.getvalue(), "")
+
+    def test_main_sha_flag_validates_raw_sha(self) -> None:
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            code = check_adapters_ref.main(["--sha", f" {VALID_SHA}\r\n", "--print-sha"])
+        self.assertEqual(code, 0)
+        self.assertEqual(stdout.getvalue().strip(), VALID_SHA)
+        self.assertEqual(stderr.getvalue(), "")
+
+    def test_main_sha_flag_rejects_invalid_sha(self) -> None:
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            code = check_adapters_ref.main(["--sha", VALID_SHA.upper()])
+        self.assertEqual(code, 1)
+        self.assertEqual(stdout.getvalue(), "")
+        self.assertIn("::error::", stderr.getvalue())
+
+    def test_validate_sha_rejects_multiline(self) -> None:
+        with self.assertRaisesRegex(ValueError, "40-character lowercase hex SHA"):
+            check_adapters_ref.validate_sha(f"{VALID_SHA}\n{VALID_SHA}", source="--sha")
+
     def test_main_failure_exits_nonzero(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             ref = self._write_ref(tmp_dir, "not-a-sha\n")
