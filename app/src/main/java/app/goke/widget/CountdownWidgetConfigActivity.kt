@@ -96,17 +96,24 @@ class CountdownWidgetConfigActivity : ComponentActivity() {
                     upcoming = upcoming,
                     onBack = { finish() },
                     onSave = { selectedEventId ->
-                        CountdownWidgetPrefs.setEventId(this, appWidgetId, selectedEventId)
-                        CountdownWidgetProvider.refreshWidget(this, appWidgetId)
-                        setResult(
-                            RESULT_OK,
-                            Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId),
-                        )
-                        finish()
+                        saveSelection(appWidgetId, selectedEventId)
                     },
                 )
             }
         }
+    }
+
+    internal fun saveSelection(
+        appWidgetId: Int,
+        selectedEventId: String?,
+    ) {
+        CountdownWidgetPrefs.setEventId(this, appWidgetId, selectedEventId)
+        CountdownWidgetProvider.refreshWidgetAsync(applicationContext, appWidgetId)
+        setResult(
+            RESULT_OK,
+            Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId),
+        )
+        finish()
     }
 }
 

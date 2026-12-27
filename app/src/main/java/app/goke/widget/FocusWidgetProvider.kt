@@ -17,6 +17,7 @@ import app.goke.R
 import app.goke.core.focus.FocusAnalytics
 import app.goke.core.focus.FocusPhase
 import app.goke.core.focus.FocusTimerState
+import app.goke.core.focus.TodayFocusTotals
 import app.goke.core.model.FocusMode
 import app.goke.core.model.Snapshot
 import app.goke.data.Settings
@@ -33,7 +34,7 @@ class FocusWidgetProvider : AppWidgetProvider() {
     ) {
         if (appWidgetIds.isEmpty()) return
         val ids = appWidgetIds.copyOf()
-        WidgetKit.runAfterRepoReady(this, context) { appCtx, snap, st ->
+        WidgetKit.runAsyncAfterRepoReady(this, context) { appCtx, snap, st ->
             val uiState = appCtx.gokeApp.focusTimer.state.value
             val nowWallMs = System.currentTimeMillis()
             val nowElapsedMs = SystemClock.elapsedRealtime()
@@ -41,16 +42,17 @@ class FocusWidgetProvider : AppWidgetProvider() {
                 ctx = appCtx,
                 manager = manager,
                 appWidgetIds = ids,
-                prepare = { uiState },
+                prepare = { prepareState(uiState, snap, nowWallMs) },
                 build = { _, size, state ->
                     build(
                         ctx = appCtx,
                         snap = snap,
                         st = st,
-                        uiState = state,
+                        uiState = state.uiState,
                         nowWallMs = nowWallMs,
                         nowElapsedRealtimeMs = nowElapsedMs,
                         size = size,
+                        precomputedTodayTotals = state.todayTotals,
                     )
                 },
             )
@@ -64,20 +66,23 @@ class FocusWidgetProvider : AppWidgetProvider() {
         appWidgetId: Int,
         newOptions: Bundle,
     ) {
-        WidgetKit.runAfterRepoReady(this, context) { appCtx, snap, st ->
+        val optionsCopy = Bundle(newOptions)
+        WidgetKit.runAsyncAfterRepoReady(this, context) { appCtx, snap, st ->
             val uiState = appCtx.gokeApp.focusTimer.state.value
             val nowWallMs = System.currentTimeMillis()
             val nowElapsedMs = SystemClock.elapsedRealtime()
+            val prepared = prepareState(uiState, snap, nowWallMs)
             val rv =
-                WidgetKit.buildResponsive(appCtx, newOptions) { size ->
+                WidgetKit.buildResponsive(appCtx, optionsCopy) { size ->
                     build(
                         ctx = appCtx,
                         snap = snap,
                         st = st,
-                        uiState = uiState,
+                        uiState = prepared.uiState,
                         nowWallMs = nowWallMs,
                         nowElapsedRealtimeMs = nowElapsedMs,
                         size = size,
+                        precomputedTodayTotals = prepared.todayTotals,
                     )
                 }
             appWidgetManager.updateAppWidget(appWidgetId, rv)
@@ -98,12 +103,39 @@ class FocusWidgetProvider : AppWidgetProvider() {
         private const val RC_TOGGLE_PAUSE = 3203
         private const val RC_STOP = 3204
 
+        private data class PreparedFocusWidgetState(
+            val uiState: FocusTimerUiState,
+            val todayTotals: TodayFocusTotals?,
+        )
+
+        internal var onComputeTodayTotalsForTest: (() -> Unit)? = null
+        internal var onRefreshAllForTest: ((rescheduleTick: Boolean) -> Unit)? = null
+
+        private fun computeTodayTotals(
+            snap: Snapshot,
+            nowWallMs: Long,
+        ): TodayFocusTotals {
+            onComputeTodayTotalsForTest?.invoke()
+            return FocusAnalytics.todayTotals(snap, nowWallMs)
+        }
+
+        private fun prepareState(
+            uiState: FocusTimerUiState,
+            snap: Snapshot,
+            nowWallMs: Long,
+        ): PreparedFocusWidgetState =
+            PreparedFocusWidgetState(
+                uiState = uiState,
+                todayTotals = if (uiState.active == null) computeTodayTotals(snap, nowWallMs) else null,
+            )
+
         fun refreshAll(
             ctx: Context,
             snap: Snapshot = ctx.gokeApp.repo.snapshot.value,
             st: Settings = ctx.gokeApp.settings.value,
             rescheduleTick: Boolean = true,
         ) {
+            onRefreshAllForTest?.invoke(rescheduleTick)
             val mgr = AppWidgetManager.getInstance(ctx)
             val ids = mgr.getAppWidgetIds(ComponentName(ctx, FocusWidgetProvider::class.java))
             if (ids.isEmpty()) return
@@ -114,16 +146,17 @@ class FocusWidgetProvider : AppWidgetProvider() {
                 ctx = ctx,
                 manager = mgr,
                 appWidgetIds = ids,
-                prepare = { uiState },
+                prepare = { prepareState(uiState, snap, nowWallMs) },
                 build = { _, size, state ->
                     build(
                         ctx = ctx,
                         snap = snap,
                         st = st,
-                        uiState = state,
+                        uiState = state.uiState,
                         nowWallMs = nowWallMs,
                         nowElapsedRealtimeMs = nowElapsedMs,
                         size = size,
+                        precomputedTodayTotals = state.todayTotals,
                     )
                 },
             )
@@ -175,6 +208,7 @@ class FocusWidgetProvider : AppWidgetProvider() {
             nowWallMs: Long = System.currentTimeMillis(),
             nowElapsedRealtimeMs: Long = SystemClock.elapsedRealtime(),
             size: WidgetKit.SizeClass = WidgetKit.SizeClass(),
+            precomputedTodayTotals: TodayFocusTotals? = null,
         ): RemoteViews {
             val isCompact = size.ultraCompactWidth
             val layoutRes = if (isCompact) R.layout.widget_focus_compact else R.layout.widget_focus
@@ -194,12 +228,12 @@ class FocusWidgetProvider : AppWidgetProvider() {
 
             val active = uiState.active
             if (active == null) {
-                val summary = FocusAnalytics.summarize(snap, nowWallMs)
+                val totals = precomputedTodayTotals ?: computeTodayTotals(snap, nowWallMs)
                 val statusLabel = ctx.getString(R.string.widget_focus_name)
-                val mainText = ctx.getString(R.string.focus_minutes_short, summary.todayMinutes)
+                val mainText = ctx.getString(R.string.focus_minutes_short, totals.todayMinutes)
                 val subText =
-                    if (summary.todaySessions > 0) {
-                        ctx.getString(R.string.widget_focus_today_summary, summary.todaySessions, summary.todayMinutes)
+                    if (totals.todaySessions > 0) {
+                        ctx.getString(R.string.widget_focus_today_summary, totals.todaySessions, totals.todayMinutes)
                     } else {
                         ctx.getString(R.string.widget_focus_today_empty)
                     }

@@ -89,6 +89,7 @@ class WidgetActionReceiver : BroadcastReceiver() {
                     if (manager.state.value.active == null && manager.hasPersistedSession()) {
                         manager.restore(allowStartForegroundService = false)
                     }
+                    var handledByManager = false
                     when (action) {
                         FocusWidgetProvider.ACTION_START -> {
                             if (manager.state.value.active == null) {
@@ -101,18 +102,29 @@ class WidgetActionReceiver : BroadcastReceiver() {
                                     workMinutes = FocusTimerState.DEFAULT_WORK_MINUTES,
                                     breakMinutes = FocusTimerState.DEFAULT_BREAK_MINUTES,
                                 )
+                                handledByManager = true
                             }
                         }
 
                         FocusWidgetProvider.ACTION_TOGGLE_PAUSE -> {
-                            manager.togglePauseResume()
+                            if (manager.state.value.active != null) {
+                                manager.togglePauseResume()
+                                handledByManager = true
+                            }
                         }
 
                         FocusWidgetProvider.ACTION_STOP -> {
-                            manager.stopAndSave()
+                            if (manager.state.value.active != null) {
+                                manager.stopAndSave()
+                                handledByManager = true
+                            }
                         }
                     }
-                    FocusWidgetProvider.refreshAll(appCtx)
+                    if (handledByManager) {
+                        manager.awaitPendingWidgetRefresh()
+                    } else {
+                        FocusWidgetProvider.refreshAll(appCtx, rescheduleTick = false)
+                    }
                 } finally {
                     try {
                         pending?.finish()

@@ -16,6 +16,7 @@ import app.goke.core.util.Ids
 import app.goke.data.Repository
 import app.goke.notify.Notifications
 import app.goke.widget.FocusWidgetProvider
+import app.goke.widget.WidgetKit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -124,6 +125,9 @@ class FocusTimerManager(
     private val completionLock = Any()
     private var completingTimer: FocusTimerState? = null
     private var tickJob: Job? = null
+    private val widgetRefreshLock = Any()
+    private var widgetRefreshDirty = false
+    private var widgetRefreshJob: Job? = null
 
     internal val isTickerActive: Boolean
         get() = tickJob?.isActive == true
@@ -263,10 +267,15 @@ class FocusTimerManager(
             if (session != null) {
                 persistSession(session, cur.taskTitle, now)
             }
+            var cleared = false
             synchronized(completionLock) {
                 if (_state.value.active == active) {
                     clearActive(banner = null, nowMs = now, stopService = stopService)
+                    cleared = true
                 }
+            }
+            if (cleared) {
+                refreshFocusWidgets()
             }
             session
         } finally {
@@ -282,6 +291,7 @@ class FocusTimerManager(
         synchronized(completionLock) {
             clearActive(banner = null, nowMs = clock())
         }
+        refreshFocusWidgets()
     }
 
     internal fun hasPersistedSession(): Boolean = store.hasActive()
@@ -439,10 +449,15 @@ class FocusTimerManager(
                 if (session != null) {
                     persistSession(session, cur.taskTitle, now)
                 }
+                var cleared = false
                 synchronized(completionLock) {
                     if (_state.value.active == active) {
                         clearActive(banner = banner, nowMs = now)
+                        cleared = true
                     }
+                }
+                if (cleared) {
+                    refreshFocusWidgets()
                 }
                 Notifications.postFocusCompletedAlert(
                     ctx = context,
@@ -459,10 +474,15 @@ class FocusTimerManager(
                         breakMinutes = active.breakMinutes,
                         fromBreak = true,
                     )
+                var cleared = false
                 synchronized(completionLock) {
                     if (_state.value.active == active) {
                         clearActive(banner = banner, nowMs = now)
+                        cleared = true
                     }
+                }
+                if (cleared) {
+                    refreshFocusWidgets()
                 }
                 Notifications.postFocusCompletedAlert(
                     ctx = context,
@@ -510,11 +530,48 @@ class FocusTimerManager(
         if (stopService) {
             FocusTimerService.stop(context)
         }
-        refreshFocusWidgets()
     }
 
     private fun refreshFocusWidgets() {
-        runCatching { FocusWidgetProvider.refreshAll(context) }
+        synchronized(widgetRefreshLock) {
+            widgetRefreshDirty = true
+            if (widgetRefreshJob?.isActive == true) return
+            widgetRefreshJob =
+                scope.launch(WidgetKit.asyncBroadcastDispatcher) {
+                    val self = currentCoroutineContext()[Job]
+                    try {
+                        while (true) {
+                            val shouldRun =
+                                synchronized(widgetRefreshLock) {
+                                    if (widgetRefreshDirty) {
+                                        widgetRefreshDirty = false
+                                        true
+                                    } else {
+                                        if (widgetRefreshJob === self) {
+                                            widgetRefreshJob = null
+                                        }
+                                        false
+                                    }
+                                }
+                            if (!shouldRun) break
+                            runCatching { FocusWidgetProvider.refreshAll(context, rescheduleTick = false) }
+                        }
+                    } finally {
+                        synchronized(widgetRefreshLock) {
+                            if (widgetRefreshJob === self) {
+                                widgetRefreshJob = null
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
+    internal suspend fun awaitPendingWidgetRefresh() {
+        while (true) {
+            val job = synchronized(widgetRefreshLock) { widgetRefreshJob } ?: return
+            job.join()
+        }
     }
 
     private fun syncAmbientAudio(active: FocusTimerState?) {

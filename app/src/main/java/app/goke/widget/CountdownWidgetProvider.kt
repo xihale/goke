@@ -16,6 +16,8 @@ import app.goke.core.agenda.CountdownScheduleState
 import app.goke.core.model.Snapshot
 import app.goke.data.Settings
 import app.goke.ui.weekdayShort
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
@@ -96,6 +98,7 @@ class CountdownWidgetProvider : AppWidgetProvider() {
         private const val RC_OPEN_COUNTDOWNS = 611
         private const val RC_CREATE_COUNTDOWN = 612
         private val SHORT_DATE = DateTimeFormatter.ofPattern("MM/dd")
+        internal var onRefreshWidgetFinishedForTest: (() -> Unit)? = null
 
         fun refreshAll(
             ctx: Context,
@@ -125,6 +128,23 @@ class CountdownWidgetProvider : AppWidgetProvider() {
                     )
                 },
             )
+        }
+
+        fun refreshWidgetAsync(
+            ctx: Context,
+            appWidgetId: Int,
+        ): Job? {
+            val appCtx = ctx.applicationContext ?: ctx
+            val app = appCtx as? GokeApp ?: return null
+            return app.scope.launch(WidgetKit.asyncBroadcastDispatcher) {
+                try {
+                    if (WidgetKit.awaitRepoReady(app)) {
+                        refreshWidget(appCtx, appWidgetId)
+                    }
+                } finally {
+                    onRefreshWidgetFinishedForTest?.invoke()
+                }
+            }
         }
 
         fun refreshWidget(

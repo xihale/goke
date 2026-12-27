@@ -1,10 +1,12 @@
 package app.goke.widget
 
+import android.app.Activity
 import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.os.Looper
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.RemoteViews
@@ -19,11 +21,18 @@ import app.goke.core.model.EventKind
 import app.goke.core.model.Snapshot
 import app.goke.core.model.Source
 import app.goke.data.Settings
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
@@ -32,12 +41,23 @@ import java.io.File
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "w411dp-h891dp-xxhdpi", application = SmokeTestApp::class)
 class CountdownWidgetTest {
     private val ctx: Context get() = ApplicationProvider.getApplicationContext()
+    private val app: SmokeTestApp get() = ApplicationProvider.getApplicationContext()
+
+    @After
+    fun tearDown() {
+        WidgetKit.asyncBroadcastDispatcher = Dispatchers.IO
+        CountdownWidgetProvider.onRefreshWidgetFinishedForTest = null
+    }
 
     private val now = LocalDateTime.of(2026, 6, 1, 9, 0)
 
@@ -204,5 +224,101 @@ class CountdownWidgetTest {
             WidgetKit.WidgetTarget.COUNTDOWN in
                 WidgetKit.activeTimeAwareWidgets(ctx, excludingProvider = CountdownWidgetProvider::class.java),
         )
+    }
+
+    @Test
+    fun refreshWidgetAsyncRunsOffMainThreadAndUpdatesPinnedMilestone() =
+        runBlocking {
+            seedSnapshot(sampleSnapshot())
+            val mgr = AppWidgetManager.getInstance(ctx)
+            val shadowMgr = shadowOf(mgr)
+            val widgetId = shadowMgr.createWidget(CountdownWidgetProvider::class.java, R.layout.widget_countdown_wide)
+            CountdownWidgetPrefs.setEventId(ctx, widgetId, "cet6")
+
+            val executor = Executors.newSingleThreadExecutor()
+            WidgetKit.asyncBroadcastDispatcher = executor.asCoroutineDispatcher()
+            try {
+                val gate = CountDownLatch(1)
+                val finished = CountDownLatch(1)
+                val finishedOnMain = AtomicBoolean(true)
+                executor.submit { gate.await(5, TimeUnit.SECONDS) }
+
+                CountdownWidgetProvider.onRefreshWidgetFinishedForTest = {
+                    finishedOnMain.set(Looper.getMainLooper().isCurrentThread)
+                    finished.countDown()
+                }
+
+                CountdownWidgetProvider.refreshWidgetAsync(ctx, widgetId)
+                assertEquals("refreshWidgetAsync must not execute synchronously on the main thread", 1L, finished.count)
+
+                gate.countDown()
+                assertTrue("refreshWidgetAsync must finish", finished.await(5, TimeUnit.SECONDS))
+                assertFalse("refreshWidgetAsync must execute off the main thread", finishedOnMain.get())
+
+                val view = shadowMgr.getViewFor(widgetId)
+                assertEquals("CET-6", view.findViewById<TextView>(R.id.countdown_title).text.toString())
+            } finally {
+                executor.shutdownNow()
+                CountdownWidgetPrefs.deleteAll(ctx, intArrayOf(widgetId))
+            }
+        }
+
+    @Test
+    fun configActivitySavePersistsEventDispatchesAsyncRefreshAndFinishesImmediately() =
+        runBlocking {
+            val mgr = AppWidgetManager.getInstance(ctx)
+            val shadowMgr = shadowOf(mgr)
+            val widgetId = shadowMgr.createWidget(CountdownWidgetProvider::class.java, R.layout.widget_countdown_wide)
+
+            val launchIntent =
+                Intent(ctx, CountdownWidgetConfigActivity::class.java)
+                    .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
+            val controller = Robolectric.buildActivity(CountdownWidgetConfigActivity::class.java, launchIntent).setup()
+            val activity = controller.get()
+            seedSnapshot(sampleSnapshot())
+
+            val executor = Executors.newSingleThreadExecutor()
+            WidgetKit.asyncBroadcastDispatcher = executor.asCoroutineDispatcher()
+            try {
+                val gate = CountDownLatch(1)
+                val finished = CountDownLatch(1)
+                val finishedOnMain = AtomicBoolean(true)
+                executor.submit { gate.await(5, TimeUnit.SECONDS) }
+
+                CountdownWidgetProvider.onRefreshWidgetFinishedForTest = {
+                    finishedOnMain.set(Looper.getMainLooper().isCurrentThread)
+                    finished.countDown()
+                }
+
+                activity.saveSelection(widgetId, "kaoyan")
+
+                assertEquals("kaoyan", CountdownWidgetPrefs.getEventId(ctx, widgetId))
+                assertTrue("Config activity must finish immediately without waiting for widget refresh", activity.isFinishing)
+                assertEquals(Activity.RESULT_OK, shadowOf(activity).resultCode)
+                assertEquals("Widget refresh must still be queued on background dispatcher", 1L, finished.count)
+
+                gate.countDown()
+                assertTrue("Async widget refresh must complete after activity finishes", finished.await(5, TimeUnit.SECONDS))
+                assertFalse("Countdown refresh must run off the main thread", finishedOnMain.get())
+
+                val view = shadowMgr.getViewFor(widgetId)
+                assertEquals("Graduate Entrance Exam", view.findViewById<TextView>(R.id.countdown_title).text.toString())
+            } finally {
+                executor.shutdownNow()
+                CountdownWidgetPrefs.deleteAll(ctx, intArrayOf(widgetId))
+            }
+        }
+
+    private suspend fun seedSnapshot(snap: Snapshot) {
+        app.repo.load()
+        app.repo.ready.first { it }
+        val snapField =
+            app.repo.javaClass
+                .getDeclaredField("_snapshot")
+                .apply { isAccessible = true }
+
+        @Suppress("UNCHECKED_CAST")
+        val snapFlow = snapField.get(app.repo) as MutableStateFlow<Snapshot>
+        snapFlow.value = snap
     }
 }
