@@ -44,7 +44,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -1113,10 +1112,14 @@ private fun RestorePreviewSheet(
             ) {
                 Text(stringResource(R.string.restore_merge_action))
             }
-            OutlinedButton(
+            FilledTonalButton(
                 onClick = onRequestReplace,
                 enabled = !busy,
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                colors =
+                    ButtonDefaults.filledTonalButtonColors(
+                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    ),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(stringResource(R.string.restore_action))
@@ -2207,7 +2210,7 @@ internal fun ImportHubCards(
             }
         }
         Spacer(Modifier.height(14.dp))
-        OutlinedButton(
+        FilledTonalButton(
             onClick = onDownloadTemplate,
             enabled = !exportingTemplate,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),

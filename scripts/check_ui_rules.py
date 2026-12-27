@@ -314,6 +314,28 @@ def check_kotlin_file(path: pathlib.Path, violations: list[tuple[str, str, int, 
                         )
                     )
 
+    # 8c. no-outlined-button & no-surface-border-stroke
+    tonal_hierarchy_rules = (
+        (
+            "no-outlined-button",
+            re.compile(r"(?<![.\w])OutlinedButton\s*\("),
+            "禁止直接使用 OutlinedButton，请改用 FilledTonalButton 或 TextButton 遵循无描边色调层级（确需豁免请加 // ui-lint-ok:）",
+        ),
+        (
+            "no-surface-border-stroke",
+            re.compile(r"(?<![.\w])BorderStroke\s*\("),
+            "禁止在 UI 表面使用 BorderStroke 描边，请改用 surfaceContainer* 色调分层（确需豁免请加 // ui-lint-ok:）",
+        ),
+    )
+    for i, line in enumerate(lines, 1):
+        stripped = line.lstrip()
+        if stripped.startswith("//") or stripped.startswith("*") or stripped.startswith("import "):
+            continue
+        code_part = line.split("//", 1)[0]
+        for rule_id, pattern, message in tonal_hierarchy_rules:
+            if pattern.search(code_part) and not has_opt_out(lines, i, KT_OPT_OUT):
+                violations.append((rule_id, rel, i, message))
+
     # 9. no-raw-exception-message & 10. no-internal-adapter-jargon
     if path.name != "ErrorMessageMapper.kt":
         for i, line in enumerate(lines, 1):
