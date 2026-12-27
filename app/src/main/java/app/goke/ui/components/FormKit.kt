@@ -140,6 +140,8 @@ fun TonalField(
     modifier: Modifier = Modifier,
     singleLine: Boolean = true,
     minLines: Int = 1,
+    maxLines: Int = if (singleLine) 1 else Int.MAX_VALUE,
+    enabled: Boolean = true,
     number: Boolean = false,
     secret: Boolean = false,
     placeholder: String? = null,
@@ -159,15 +161,24 @@ fun TonalField(
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     var revealSecret by remember { mutableStateOf(false) }
+    val effectiveMinLines = if (singleLine) 1 else minLines.coerceAtLeast(1)
+    val effectiveMaxLines = if (singleLine) 1 else maxLines.coerceAtLeast(effectiveMinLines)
+    val effectiveContainerColor =
+        if (enabled || containerColor == Color.Transparent) {
+            containerColor
+        } else {
+            containerColor.copy(alpha = containerColor.alpha * 0.6f)
+        }
     val labelColor =
         when {
+            !enabled -> scheme.onSurfaceVariant.copy(alpha = 0.5f)
             isError -> scheme.error
             focused -> scheme.primary
             else -> scheme.onSurfaceVariant
         }
     val borderColor by animateColorAsState(
         when {
-            !showFocusBorder -> Color.Transparent
+            !showFocusBorder || !enabled -> Color.Transparent
             isError -> scheme.error
             focused -> scheme.primary.copy(alpha = 0.65f)
             else -> Color.Transparent
@@ -200,16 +211,18 @@ fun TonalField(
         BasicTextField(
             value = value,
             onValueChange = onChange,
+            enabled = enabled,
             interactionSource = interaction,
             modifier =
                 Modifier
                     .fillMaxWidth()
                     .let { if (focusRequester != null) it.focusRequester(focusRequester) else it }
                     .semantics { if (label.isNotBlank()) contentDescription = label },
-            textStyle = textStyle.copy(color = scheme.onSurface),
+            textStyle = textStyle.copy(color = if (enabled) scheme.onSurface else scheme.onSurface.copy(alpha = 0.5f)),
             cursorBrush = SolidColor(scheme.primary),
             singleLine = singleLine,
-            minLines = if (singleLine) 1 else minLines,
+            minLines = effectiveMinLines,
+            maxLines = effectiveMaxLines,
             visualTransformation = if (secret && !revealSecret) PasswordVisualTransformation() else VisualTransformation.None,
             keyboardOptions =
                 KeyboardOptions(
@@ -228,7 +241,7 @@ fun TonalField(
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)
                         .clip(shape)
-                        .background(containerColor)
+                        .background(effectiveContainerColor)
                         .let { if (showFocusBorder) it.border(1.5.dp, borderColor, shape) else it }
                         .padding(
                             start = if (containerColor == Color.Transparent) 0.dp else 14.dp,
@@ -251,8 +264,8 @@ fun TonalField(
                             Text(
                                 placeholder,
                                 style = textStyle,
-                                color = scheme.onSurfaceVariant.copy(alpha = 0.55f),
-                                maxLines = if (singleLine) 1 else Int.MAX_VALUE,
+                                color = scheme.onSurfaceVariant.copy(alpha = if (enabled) 0.55f else 0.38f),
+                                maxLines = effectiveMaxLines,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
@@ -263,13 +276,15 @@ fun TonalField(
                             Modifier
                                 .size(36.dp)
                                 .clip(CircleShape)
-                                .mintClickable(pressedScale = 0.96f, role = Role.Button) { revealSecret = !revealSecret },
+                                .mintClickable(enabled = enabled, pressedScale = 0.96f, role = Role.Button) {
+                                    revealSecret = !revealSecret
+                                },
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
                                 if (revealSecret) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
                                 contentDescription = null,
-                                tint = scheme.onSurfaceVariant,
+                                tint = if (enabled) scheme.onSurfaceVariant else scheme.onSurfaceVariant.copy(alpha = 0.5f),
                                 modifier = Modifier.size(18.dp),
                             )
                         }
@@ -284,7 +299,12 @@ fun TonalField(
             Text(
                 supporting,
                 style = MaterialTheme.typography.bodySmall,
-                color = if (isError) scheme.error else scheme.onSurfaceVariant,
+                color =
+                    when {
+                        !enabled -> scheme.onSurfaceVariant.copy(alpha = 0.5f)
+                        isError -> scheme.error
+                        else -> scheme.onSurfaceVariant
+                    },
                 modifier = Modifier.padding(start = 4.dp, top = 4.dp),
             )
         }

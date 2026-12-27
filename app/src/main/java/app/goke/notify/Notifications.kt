@@ -53,6 +53,7 @@ object Notifications {
     const val NOTIFY_LAN_WEB_ID = 9003
     const val NOTIFY_FOCUS_TIMER_ID = 9004
     const val NOTIFY_FOCUS_ALERT_ID = 9005
+    const val NOTIFY_FOCUS_STATUS_ID = 9006
     private const val BURST_COOLDOWN_MS = 3_000L
     private const val VOLUME_DISMISS_WINDOW_MS = 10 * 60_000L
 
@@ -321,6 +322,41 @@ object Notifications {
                 .build()
         try {
             NotificationManagerCompat.from(ctx).notify(NOTIFY_FOCUS_ALERT_ID, n)
+        } catch (_: SecurityException) {
+            // Permission revoked concurrently after canPost(ctx).
+        }
+    }
+
+    fun postFocusStopFeedback(
+        ctx: Context,
+        taskId: String,
+        title: String,
+        body: String,
+    ) {
+        if (!canPost(ctx)) return
+        ensureChannels(ctx)
+        val open =
+            PendingIntent.getActivity(
+                ctx,
+                NOTIFY_FOCUS_STATUS_ID,
+                Intent(Intent.ACTION_VIEW, DeepLinks.focusTimerUri(taskId), ctx, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+        val n =
+            NotificationCompat
+                .Builder(ctx, CHANNEL_FOCUS_TIMER)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle(title)
+                .setContentText(body)
+                .setContentIntent(open)
+                .setOngoing(false)
+                .setAutoCancel(true)
+                .setSilent(true)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .build()
+        try {
+            NotificationManagerCompat.from(ctx).notify(NOTIFY_FOCUS_STATUS_ID, n)
         } catch (_: SecurityException) {
             // Permission revoked concurrently after canPost(ctx).
         }
