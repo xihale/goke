@@ -1,0 +1,113 @@
+name: Verify Private Adapters
+
+# Runs scoped private-adapter integration unit tests (:adapters:testDebugUnitTest and
+# :app:testDebugUnitTest) with xihale/goke-adapters mounted at the commit pinned by
+# .adapters-ref. Never triggers on pull_request and never accesses release signing or
+# PostHog secrets.
+#
+# Secret scoping note:
+# - ADAPTERS_SSH_KEY must be exposed via a repository secret or a dedicated non-release CI
+#   environment (never `environment: release`) so release signing keys and PostHog credentials
+#   remain isolated from verification runs.
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.adapters-ref'
+      - 'app/**'
+      - 'core/**'
+      - 'gradle/**'
+      - 'build.gradle.kts'
+      - 'settings.gradle.kts'
+      - 'gradle.properties'
+      - 'gradlew'
+      - '.github/workflows/adapters-verify.yml'
+      - 'scripts/check_adapters_ref.py'
+  schedule:
+    # Weekly on Monday at 03:00 UTC (11:00 UTC+8)
+    - cron: '0 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: adapters-verify-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
+
+jobs:
+  verify-adapters:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate .adapters-ref
+        id: adapters_ref
+        run: |
+          set -euo pipefail
+          RAW_SHA="$(python3 scripts/check_adapters_ref.py --print-sha)"
+          echo "adapters_sha=${RAW_SHA}" >> "$GITHUB_OUTPUT"
+
+      - name: Check private adapters secret
+        id: adapters_secret
+        env:
+          ADAPTERS_SSH_KEY: ${{ secrets.ADAPTERS_SSH_KEY }}
+        run: |
+          if [ -n "$ADAPTERS_SSH_KEY" ]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "ADAPTERS_SSH_KEY is unavailable; skipping private adapters integration verification."
+          fi
+
+      - name: Checkout private adapters at .adapters-ref
+        if: steps.adapters_secret.outputs.available == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: xihale/goke-adapters
+          ref: ${{ steps.adapters_ref.outputs.adapters_sha }}
+          ssh-key: ${{ secrets.ADAPTERS_SSH_KEY }}
+          path: adapters
+          persist-credentials: false
+
+      - name: Verify private adapters mounted
+        if: steps.adapters_secret.outputs.available == 'true'
+        run: |
+          if [ ! -f adapters/build.gradle.kts ]; then
+            echo "::error::adapters/build.gradle.kts is missing; private adapters checkout failed."
+            exit 1
+          fi
+
+      - name: Set up JDK 21
+        if: steps.adapters_secret.outputs.available == 'true'
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Setup Gradle
+        if: steps.adapters_secret.outputs.available == 'true'
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-read-only: true
+
+      - name: Run private adapter and app unit tests
+        if: steps.adapters_secret.outputs.available == 'true'
+        run: ./gradlew :adapters:testDebugUnitTest :app:testDebugUnitTest --stacktrace
+
+      - name: Upload test reports on failure
+        if: failure() && steps.adapters_secret.outputs.available == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: adapters-verify-test-reports
+          path: |
+            adapters/build/reports/tests/
+            app/build/reports/tests/
+          if-no-files-found: ignore
+          retention-days: 7

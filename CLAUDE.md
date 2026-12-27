@@ -53,11 +53,13 @@
 git -C adapters fetch origin && git -C adapters checkout "$(tr -d '[:space:]' < .adapters-ref)"  # 按 .adapters-ref 检出锁定提交
 git -C adapters rev-parse HEAD > .adapters-ref                                                   # 将 .adapters-ref 更新为当前 adapters/ HEAD
 python3 scripts/check_adapters_ref.py                                                            # 校验 .adapters-ref（与 CI static-checks 门禁一致）
-python3 -m unittest discover -s scripts -p "test_check_adapters_ref.py" -v                       # .adapters-ref 校验脚本单测
+python3 scripts/check_adapters_drift.py                                                          # 检查 .adapters-ref 相对 origin/main 的 Android 路径漂移
+python3 -m unittest discover -s scripts -p "test_check_adapters_*.py" -v                         # .adapters-ref 与漂移检查脚本单测
 
 # Android 构建、测试与规范检查
 ./gradlew :core:test                                       # :core JUnit 5 JVM 单测（默认排除 @Tag("benchmark")）
 ./gradlew :core:benchmarkTest                              # :core JVM 微基准测试（仅运行 @Tag("benchmark")，不纳入 CI 门禁）
+./gradlew :adapters:testDebugUnitTest                      # 私有适配器单元/协议测试（需挂载 adapters/）
 ./gradlew :app:testDebugUnitTest                           # :app Robolectric 冒烟 + 截图 app/build/shots/
 ./gradlew :app:assembleDebug                               # 构建 Debug APK
 ./gradlew :app:lintDebug                                   # Android Lint 静态检查（严格模式，基线见 app/lint-baseline.xml）
