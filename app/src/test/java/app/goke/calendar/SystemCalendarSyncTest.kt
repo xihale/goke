@@ -527,6 +527,147 @@ class SystemCalendarSyncTest {
             nowMs.set(expectedDeadline)
             assertFalse(restartedSync.isWithinSelfWriteSuppressionWindow())
         }
+
+    @Test
+    fun foregroundResumeRespects60sCooldownWithZeroJsonDecodesAndHandlesClockSkew() =
+        runBlocking {
+            app.repo.load()
+            val nowMs = AtomicLong(2_000_000L)
+            val prefsName = "cal_resume_cooldown_${UUID.randomUUID()}"
+            val seedCourseLinks = listOf(CourseExportLink("c1:w1:2026-09-07:1-2", 1L, 999L, "h1"))
+            app
+                .getSharedPreferences(prefsName, android.content.Context.MODE_PRIVATE)
+                .edit()
+                .putString("course_links", MintJson.encodeToString(ListSerializer(CourseExportLink.serializer()), seedCourseLinks))
+                .commit()
+
+            val courseDecodes = AtomicInteger(0)
+            val taskDecodes = AtomicInteger(0)
+            val store =
+                CalendarSyncStore(
+                    context = app,
+                    prefsName = prefsName,
+                    courseLinksDecoder = { raw ->
+                        courseDecodes.incrementAndGet()
+                        MintJson.decodeFromString(ListSerializer(CourseExportLink.serializer()), raw)
+                    },
+                    taskLinksDecoder = { raw ->
+                        taskDecodes.incrementAndGet()
+                        MintJson.decodeFromString(ListSerializer(CalendarTaskLink.serializer()), raw)
+                    },
+                )
+            store.writePrefs(
+                CalendarSyncPrefs(
+                    enabled = true,
+                    selectedCalendarIds = setOf(1L),
+                    primaryCalendarId = 1L,
+                    exportCourses = false,
+                ),
+            )
+
+            val sync = SystemCalendarSync(app, app.repo, app.settings, store, testScope, clock = { nowMs.get() })
+
+            // Initial sync succeeds and records lastSyncAt = 2_000_000L
+            sync.syncNow()
+            val queriesAfterInitial = provider.queryCalls.get()
+            assertTrue(queriesAfterInitial > 0)
+            val courseDecodesAfterInitial = courseDecodes.get()
+            val taskDecodesAfterInitial = taskDecodes.get()
+
+            // Foreground resume 30s later (within 60s cooldown) is skipped with 0 queries and 0 JSON decodes
+            nowMs.addAndGet(30_000L)
+            sync.requestSync(delayMs = 0L, respectResumeCooldown = true)
+            sync.awaitPendingSync()
+            assertEquals(queriesAfterInitial, provider.queryCalls.get())
+            assertEquals(courseDecodesAfterInitial, courseDecodes.get())
+            assertEquals(taskDecodesAfterInitial, taskDecodes.get())
+
+            // Non-resume requestSync (e.g., ContentObserver / local edit) still runs during cooldown
+            sync.requestSync(delayMs = 0L, respectResumeCooldown = false)
+            sync.awaitPendingSync()
+            val queriesAfterNonResume = provider.queryCalls.get()
+            assertTrue(queriesAfterNonResume > queriesAfterInitial)
+
+            // Foreground resume at +60s after last sync runs
+            nowMs.addAndGet(SystemCalendarSync.FOREGROUND_RESUME_COOLDOWN_MS)
+            sync.requestSync(delayMs = 0L, respectResumeCooldown = true)
+            sync.awaitPendingSync()
+            val queriesAfterCooldown = provider.queryCalls.get()
+            assertTrue(queriesAfterCooldown > queriesAfterNonResume)
+
+            // Clock skew backwards (elapsed < 0) does not stall resume sync
+            nowMs.addAndGet(-5_000L)
+            sync.requestSync(delayMs = 0L, respectResumeCooldown = true)
+            sync.awaitPendingSync()
+            assertTrue(provider.queryCalls.get() > queriesAfterCooldown)
+
+            // Main-thread requestSync with respectResumeCooldown = true performs zero JSON decodes on a fresh instance
+            val freshDecodes = AtomicInteger(0)
+            val freshStore =
+                CalendarSyncStore(
+                    context = app,
+                    prefsName = prefsName,
+                    courseLinksDecoder = { raw ->
+                        freshDecodes.incrementAndGet()
+                        MintJson.decodeFromString(ListSerializer(CourseExportLink.serializer()), raw)
+                    },
+                )
+            freshStore.writePrefs(
+                CalendarSyncPrefs(
+                    enabled = true,
+                    selectedCalendarIds = setOf(1L),
+                    primaryCalendarId = 1L,
+                    exportCourses = false,
+                    lastSyncAt = nowMs.get(),
+                ),
+            )
+            val lazyScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            try {
+                val freshSync = SystemCalendarSync(app, app.repo, app.settings, freshStore, lazyScope, clock = { nowMs.get() })
+                freshSync.requestSync(delayMs = 60_000L, respectResumeCooldown = true)
+                assertEquals(0, freshDecodes.get())
+            } finally {
+                lazyScope.cancel()
+            }
+
+            // Failed syncNow() (leaving lastSyncAt == null) still records lastAttemptAt and throttles resume within 60s
+            val failPrefsName = "cal_resume_fail_${UUID.randomUUID()}"
+            app
+                .getSharedPreferences(failPrefsName, android.content.Context.MODE_PRIVATE)
+                .edit()
+                .putString(
+                    "task_links",
+                    MintJson.encodeToString(
+                        ListSerializer(CalendarTaskLink.serializer()),
+                        listOf(CalendarTaskLink("missing-task", 1L, 888L, "th", "eh", 1L)),
+                    ),
+                ).commit()
+            val failStore =
+                CalendarSyncStore(
+                    context = app,
+                    prefsName = failPrefsName,
+                    taskLinksEncoder = { throw IllegalStateException("simulated encode failure") },
+                )
+            failStore.writePrefs(
+                CalendarSyncPrefs(
+                    enabled = true,
+                    selectedCalendarIds = setOf(1L),
+                    primaryCalendarId = 1L,
+                    exportCourses = false,
+                ),
+            )
+            val failSync = SystemCalendarSync(app, app.repo, app.settings, failStore, testScope, clock = { nowMs.get() })
+            provider.resetCounters()
+            failSync.syncNow()
+            val queriesAfterFailure = provider.queryCalls.get()
+            assertTrue(queriesAfterFailure > 0)
+            assertEquals(null, failSync.state.value.prefs.lastSyncAt)
+
+            nowMs.addAndGet(30_000L)
+            failSync.requestSync(delayMs = 0L, respectResumeCooldown = true)
+            failSync.awaitPendingSync()
+            assertEquals(queriesAfterFailure, provider.queryCalls.get())
+        }
 }
 
 class FakeCalendarProvider : ContentProvider() {

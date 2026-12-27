@@ -71,6 +71,12 @@ class WebDavSyncManager(
     @Volatile
     private var applyingRemote = false
 
+    @Volatile
+    private var lastAttemptAt: Long? = null
+
+    @Volatile
+    private var consecutiveFailures: Int = 0
+
     fun storedPassword(): String = vault.webDavPassword().orEmpty()
 
     fun storedPassphrase(): String = vault.webDavPassphrase().orEmpty()
@@ -134,6 +140,7 @@ class WebDavSyncManager(
                 lastSyncedSnapshotHash = if (syncTargetChanged) null else current.lastSyncedSnapshotHash,
             )
         store.save(updated)
+        resetFailureBackoff()
         _state.update { it.copy(prefs = updated, lastError = null) }
     }
 
@@ -169,10 +176,30 @@ class WebDavSyncManager(
         debounceJob?.join()
     }
 
+    private fun resetFailureBackoff() {
+        lastAttemptAt = null
+        consecutiveFailures = 0
+    }
+
     private fun isWithinForegroundResumeCooldown(prefs: WebDavPrefs): Boolean {
-        val lastSyncAt = prefs.lastSyncAt ?: return false
-        val elapsed = clock() - lastSyncAt
-        return elapsed in 0 until FOREGROUND_RESUME_COOLDOWN_MS
+        val now = clock()
+        val lastSyncAt = prefs.lastSyncAt
+        if (lastSyncAt != null) {
+            val elapsedSinceSuccess = now - lastSyncAt
+            if (elapsedSinceSuccess in 0 until FOREGROUND_RESUME_COOLDOWN_MS) {
+                return true
+            }
+        }
+        val failures = consecutiveFailures
+        val attemptAt = lastAttemptAt
+        if (failures > 0 && attemptAt != null) {
+            val backoffMs = failureBackoffMs(failures)
+            val elapsedSinceAttempt = now - attemptAt
+            if (elapsedSinceAttempt in 0 until backoffMs) {
+                return true
+            }
+        }
+        return false
     }
 
     suspend fun syncNow(): Result<WebDavSyncOutcome> =
@@ -241,6 +268,7 @@ class WebDavSyncManager(
                             lastRemoteBackupAt = if (outcome.remoteBackupCreated) outcome.syncedAt else prefs.lastRemoteBackupAt,
                         )
                     store.save(nextPrefs)
+                    resetFailureBackoff()
                     _state.update { it.copy(prefs = nextPrefs, syncing = false, lastError = null, connectionVerified = true) }
                     val referenced =
                         app.goke.core.model.AttachmentRefs
@@ -257,6 +285,8 @@ class WebDavSyncManager(
                     }
                     Result.success(outcome)
                 } catch (e: Exception) {
+                    lastAttemptAt = clock()
+                    consecutiveFailures += 1
                     val msg = localizedError(e)
                     Telemetry.captureException("WebDavSync", e)
                     _state.update { it.copy(syncing = false, lastError = msg) }
@@ -353,6 +383,7 @@ class WebDavSyncManager(
                             lastSyncedSnapshotHash = snapshotHash(bundle.snapshot),
                         )
                     store.save(nextPrefs)
+                    resetFailureBackoff()
                     _state.update { it.copy(prefs = nextPrefs, syncing = false, lastError = null) }
                     Result.success(Unit)
                 } catch (e: Exception) {
@@ -368,6 +399,7 @@ class WebDavSyncManager(
     fun disconnect() {
         debounceJob?.cancel()
         debounceJob = null
+        resetFailureBackoff()
         vault.clearWebDavCredentials()
         store.clear()
         _state.value = WebDavSyncState(prefs = WebDavPrefs())
@@ -416,7 +448,14 @@ class WebDavSyncManager(
     companion object {
         const val DEBOUNCE_MS = 3_000L
         const val FOREGROUND_RESUME_COOLDOWN_MS = 10L * 60L * 1000L
+        const val FAILURE_BACKOFF_BASE_MS = 60_000L
         const val REMOTE_BACKUP_INTERVAL_MS = 24L * 60L * 60L * 1000L
+
+        internal fun failureBackoffMs(failures: Int): Long {
+            if (failures <= 0) return 0L
+            val shift = (failures - 1).coerceAtMost(10)
+            return minOf(FAILURE_BACKOFF_BASE_MS shl shift, FOREGROUND_RESUME_COOLDOWN_MS)
+        }
 
         internal fun snapshotHash(snapshot: Snapshot): String {
             val canonical =

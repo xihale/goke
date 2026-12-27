@@ -248,13 +248,17 @@ open class GokeApp : Application() {
                 uiActive.collect { active ->
                     calendarSync.updateObserving(active)
                     if (active) {
-                        calendarSync.requestSync(1200)
+                        calendarSync.requestSync(delayMs = 1200, respectResumeCooldown = true)
                         launch { calendarSubscriptions.refreshAll(dueOnly = true) }
                         webDavSync.requestDebouncedSync(delayMs = 1500, respectResumeCooldown = true)
                         launch { jxfw.catchUp() }
                         if (settings.value.smsCaptureEnabled) {
                             launch(Dispatchers.IO) {
-                                ParcelCapture.scanRecentSmsInbox(this@GokeApp)
+                                ParcelCapture.scanRecentSmsInbox(
+                                    this@GokeApp,
+                                    respectResumeCooldown = true,
+                                    holdWakeLock = false,
+                                )
                                 if (!ParcelListenerService.isConnected &&
                                     NotificationManagerCompat.getEnabledListenerPackages(this@GokeApp).contains(packageName)
                                 ) {

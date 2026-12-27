@@ -81,6 +81,9 @@ class SystemCalendarSync(
     @Volatile
     private var lastSyncedSnap: Snapshot? = null
 
+    @Volatile
+    private var lastAttemptAt: Long? = null
+
     private var observerRegistered = false
     private val contentObserver =
         object : ContentObserver(Handler(Looper.getMainLooper())) {
@@ -228,8 +231,12 @@ class SystemCalendarSync(
         requestSync()
     }
 
-    fun requestSync(delayMs: Long = 1_500L) {
+    fun requestSync(
+        delayMs: Long = 1_500L,
+        respectResumeCooldown: Boolean = false,
+    ) {
         val prefs = _state.value.prefs
+        if (respectResumeCooldown && isWithinForegroundResumeCooldown(prefs)) return
         if (!prefs.enabled && !store.hasCourseLinks()) return
         debounceJob?.cancel()
         debounceJob =
@@ -239,11 +246,31 @@ class SystemCalendarSync(
             }
     }
 
+    internal suspend fun awaitPendingSync() {
+        debounceJob?.join()
+    }
+
+    private fun isWithinForegroundResumeCooldown(prefs: CalendarSyncPrefs): Boolean {
+        val now = clock()
+        val lastSyncAt = prefs.lastSyncAt
+        if (lastSyncAt != null) {
+            val elapsed = now - lastSyncAt
+            if (elapsed in 0 until FOREGROUND_RESUME_COOLDOWN_MS) return true
+        }
+        val attemptAt = lastAttemptAt
+        if (attemptAt != null) {
+            val elapsed = now - attemptAt
+            if (elapsed in 0 until FOREGROUND_RESUME_COOLDOWN_MS) return true
+        }
+        return false
+    }
+
     suspend fun syncNow(): Int =
         lock.withLock {
             if (!hasPermissions()) return@withLock 0
             val prefs = store.readPrefs()
             if (!prefs.enabled && !store.hasCourseLinks()) return@withLock 0
+            lastAttemptAt = clock()
             _state.value = _state.value.copy(syncing = true, lastError = null)
             try {
                 withContext(Dispatchers.IO) {
@@ -409,6 +436,7 @@ class SystemCalendarSync(
 
                     lastSyncedSnap = repo.snapshot.value
                     val finishedAt = clock()
+                    lastAttemptAt = finishedAt
                     val nextPrefs = prefs.copy(lastSyncAt = finishedAt)
                     val persistedLastSyncAt = prefs.lastSyncAt
                     val shouldPersistLastSyncAt =
@@ -426,6 +454,7 @@ class SystemCalendarSync(
                 _state.value = _state.value.copy(syncing = false)
                 throw e
             } catch (e: Throwable) {
+                lastAttemptAt = clock()
                 _state.value = _state.value.copy(syncing = false, lastError = e.message ?: e::class.simpleName)
                 if (e !is SecurityException) {
                     Telemetry.captureException("CalendarSync", e)
@@ -859,6 +888,7 @@ class SystemCalendarSync(
         const val LOCAL_ACCOUNT_NAME = "Goke"
         internal const val MAX_BATCH_OPS = 100
         internal const val SELF_WRITE_SUPPRESSION_WINDOW_MS = 12_000L
+        internal const val FOREGROUND_RESUME_COOLDOWN_MS = 60_000L
         internal const val LAST_SYNC_PERSIST_INTERVAL_MS = 15L * 60L * 1_000L
         private const val DEFAULT_CALENDAR_COLOR = 0xFF2B6CB0.toInt()
     }

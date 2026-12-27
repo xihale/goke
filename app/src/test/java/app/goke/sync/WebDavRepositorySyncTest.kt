@@ -430,6 +430,178 @@ class WebDavRepositorySyncTest {
         }
 
     @Test
+    fun foregroundResumeAppliesExponentialFailureBackoffAndResetsOnConfigDisconnectOrSuccess() =
+        runBlocking {
+            val db = MintDb(app, name = "webdav-failure-backoff-${UUID.randomUUID()}.db")
+            val nowMs = AtomicLong(10_000_000L)
+            val repo = Repository(db = db, clock = { nowMs.get() })
+            repo.load()
+
+            var shouldFail = true
+            val attemptCount = AtomicInteger(0)
+            var remoteBytes: ByteArray? = null
+            val transport =
+                object : WebDavTransport {
+                    override fun execute(request: WebDavHttpRequest): WebDavHttpResponse {
+                        if (request.method == "PROPFIND" || request.method == "GET") {
+                            attemptCount.incrementAndGet()
+                        }
+                        if (shouldFail) {
+                            throw WebDavException(WebDavErrorCode.NETWORK_ERROR, "offline")
+                        }
+                        return when (request.method) {
+                            "PROPFIND" -> {
+                                WebDavHttpResponse(207)
+                            }
+
+                            "GET" -> {
+                                val bytes = remoteBytes
+                                if (bytes == null) {
+                                    WebDavHttpResponse(404)
+                                } else {
+                                    WebDavHttpResponse(200, mapOf("ETag" to "\"e1\""), bytes)
+                                }
+                            }
+
+                            "PUT" -> {
+                                if (!request.url.contains("/backups/")) {
+                                    remoteBytes = request.body ?: ByteArray(0)
+                                }
+                                WebDavHttpResponse(204, mapOf("ETag" to "\"e2\""))
+                            }
+
+                            else -> {
+                                WebDavHttpResponse(200)
+                            }
+                        }
+                    }
+                }
+
+            val vault = MemoryWebDavVault()
+            val store = WebDavSyncStore(app)
+            store.clear()
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+            try {
+                val mgr =
+                    WebDavSyncManager(
+                        context = app,
+                        repo = repo,
+                        store = store,
+                        vault = vault,
+                        scope = scope,
+                        client = WebDavClient(transport = transport, clock = { nowMs.get() }),
+                        clock = { nowMs.get() },
+                        debounceMs = 0L,
+                    )
+                mgr.saveConfig(
+                    serverUrl = "https://dav.example.com",
+                    username = "student",
+                    password = "app-password",
+                    remotePath = "/goke-sync",
+                    passphrase = "",
+                    allowInsecureHttp = false,
+                    enabled = true,
+                )
+
+                // Verify exponential backoff progression and cap
+                assertEquals(60_000L, WebDavSyncManager.failureBackoffMs(1))
+                assertEquals(120_000L, WebDavSyncManager.failureBackoffMs(2))
+                assertEquals(240_000L, WebDavSyncManager.failureBackoffMs(3))
+                assertEquals(480_000L, WebDavSyncManager.failureBackoffMs(4))
+                assertEquals(WebDavSyncManager.FOREGROUND_RESUME_COOLDOWN_MS, WebDavSyncManager.failureBackoffMs(5))
+                assertEquals(WebDavSyncManager.FOREGROUND_RESUME_COOLDOWN_MS, WebDavSyncManager.failureBackoffMs(20))
+
+                // 1st failure -> 60s backoff
+                assertTrue(mgr.syncNow().isFailure)
+                val afterFirstFailure = attemptCount.get()
+                assertTrue(afterFirstFailure > 0)
+
+                // Resume 30s later is skipped
+                nowMs.addAndGet(30_000L)
+                mgr.requestDebouncedSync(delayMs = 0L, respectResumeCooldown = true)
+                mgr.awaitPendingDebouncedSync()
+                assertEquals(afterFirstFailure, attemptCount.get())
+
+                // Local edit bypasses failure backoff
+                mgr.onLocalSnapshotChanged()
+                mgr.awaitPendingDebouncedSync()
+                val afterLocalEditFailure = attemptCount.get()
+                assertTrue(afterLocalEditFailure > afterFirstFailure)
+                // Now at 2 consecutive failures -> 120s backoff
+
+                // Resume 60s later is still within 120s backoff -> skipped
+                nowMs.addAndGet(60_000L)
+                mgr.requestDebouncedSync(delayMs = 0L, respectResumeCooldown = true)
+                mgr.awaitPendingDebouncedSync()
+                assertEquals(afterLocalEditFailure, attemptCount.get())
+
+                // Resume at +120s after 2nd failure retries (3rd consecutive failure -> 240s backoff)
+                nowMs.addAndGet(60_000L)
+                mgr.requestDebouncedSync(delayMs = 0L, respectResumeCooldown = true)
+                mgr.awaitPendingDebouncedSync()
+                val afterThirdFailure = attemptCount.get()
+                assertTrue(afterThirdFailure > afterLocalEditFailure)
+
+                // Clock skew backwards (elapsed < 0) does not stall resume sync
+                nowMs.addAndGet(-10_000L)
+                mgr.requestDebouncedSync(delayMs = 0L, respectResumeCooldown = true)
+                mgr.awaitPendingDebouncedSync()
+                val afterClockSkewRetry = attemptCount.get()
+                assertTrue(afterClockSkewRetry > afterThirdFailure)
+
+                // saveConfig resets failure backoff immediately so fixed credentials sync on next resume
+                mgr.saveConfig(
+                    serverUrl = "https://dav.example.com",
+                    username = "student",
+                    password = "fixed-password",
+                    remotePath = "/goke-sync",
+                    passphrase = "",
+                    allowInsecureHttp = false,
+                    enabled = true,
+                )
+                mgr.requestDebouncedSync(delayMs = 0L, respectResumeCooldown = true)
+                mgr.awaitPendingDebouncedSync()
+                val afterSaveConfigRetry = attemptCount.get()
+                assertTrue(afterSaveConfigRetry > afterClockSkewRetry)
+
+                // disconnect resets failure backoff as well
+                mgr.disconnect()
+                mgr.saveConfig(
+                    serverUrl = "https://dav.example.com",
+                    username = "student",
+                    password = "fixed-password",
+                    remotePath = "/goke-sync",
+                    passphrase = "",
+                    allowInsecureHttp = false,
+                    enabled = true,
+                )
+                shouldFail = false
+                mgr.requestDebouncedSync(delayMs = 0L, respectResumeCooldown = true)
+                mgr.awaitPendingDebouncedSync()
+                val afterSuccess = attemptCount.get()
+                assertTrue(afterSuccess > afterSaveConfigRetry)
+                assertNotNull(mgr.state.value.prefs.lastSyncAt)
+
+                // After success, normal 10-minute cooldown applies; after 10 minutes + new failure, backoff restarts at 60s
+                shouldFail = true
+                nowMs.addAndGet(WebDavSyncManager.FOREGROUND_RESUME_COOLDOWN_MS)
+                mgr.requestDebouncedSync(delayMs = 0L, respectResumeCooldown = true)
+                mgr.awaitPendingDebouncedSync()
+                val afterResetFailure = attemptCount.get()
+                assertTrue(afterResetFailure > afterSuccess)
+
+                // Verify backoff restarted at 60s (retries after 60s, not 120s+)
+                nowMs.addAndGet(60_000L)
+                mgr.requestDebouncedSync(delayMs = 0L, respectResumeCooldown = true)
+                mgr.awaitPendingDebouncedSync()
+                assertTrue(attemptCount.get() > afterResetFailure)
+            } finally {
+                scope.cancel()
+                db.close()
+            }
+        }
+
+    @Test
     fun remoteBackupIntervalPreventsBackupsWithin24Hours() =
         runBlocking {
             val db = MintDb(app, name = "webdav-backup-interval-${UUID.randomUUID()}.db")
