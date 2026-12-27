@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -128,30 +129,38 @@ internal fun TimetableViewingBanner(
             modifier = Modifier.weight(1f),
         )
         if (hasPrimary) {
-            Row(
+            Box(
                 Modifier
-                    .heightIn(min = 30.dp)
+                    .heightIn(min = 48.dp)
+                    .widthIn(min = 48.dp)
                     .clip(RoundedCornerShape(999.dp))
-                    .background(scheme.surface)
-                    .mintClickable(pressedScale = 0.96f, role = Role.Button, onClick = onReturnToPrimary)
-                    .padding(horizontal = 10.dp, vertical = 5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    .mintClickable(pressedScale = 0.96f, role = Role.Button, onClick = onReturnToPrimary),
+                contentAlignment = Alignment.Center,
             ) {
-                Icon(
-                    Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = null,
-                    tint = scheme.primary,
-                    modifier = Modifier.size(14.dp),
-                )
-                Text(
-                    text = stringResource(R.string.timetable_return_primary),
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Medium,
-                    color = scheme.primary,
-                    maxLines = 1,
-                    softWrap = false,
-                )
+                Row(
+                    Modifier
+                        .heightIn(min = 30.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(scheme.surface)
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = null,
+                        tint = scheme.primary,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.timetable_return_primary),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = scheme.primary,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
             }
         }
     }
@@ -604,50 +613,66 @@ internal fun SemesterAccentColorPicker(
             color = scheme.onSurfaceVariant,
         )
         FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(0.dp),
+            verticalArrangement = Arrangement.spacedBy(0.dp),
         ) {
             val defaultSelected = accentColorIndex == null
             Box(
                 Modifier
-                    .heightIn(min = 28.dp)
+                    .heightIn(min = 48.dp)
+                    .widthIn(min = 48.dp)
                     .clip(RoundedCornerShape(999.dp))
-                    .background(if (defaultSelected) scheme.primaryContainer else scheme.surfaceContainerHigh)
-                    .mintClickable(pressedScale = 0.95f, role = Role.Button) { onSelect(null) }
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                    .mintClickable(pressedScale = 0.95f, role = Role.Button) { onSelect(null) },
                 contentAlignment = Alignment.Center,
             ) {
-                Text(
-                    stringResource(R.string.timetable_accent_default),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (defaultSelected) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
-                )
+                Box(
+                    Modifier
+                        .heightIn(min = 28.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(if (defaultSelected) scheme.primaryContainer else scheme.surfaceContainerHigh)
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        stringResource(R.string.timetable_accent_default),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (defaultSelected) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+                    )
+                }
             }
             for (idx in 0 until 8) {
                 val selected = accentColorIndex == idx
                 val fg = MintTheme.colors.fg(idx)
                 Box(
                     Modifier
-                        .size(28.dp)
+                        .size(48.dp)
                         .testTag("accent_color_$idx")
                         .clip(CircleShape)
-                        .background(fg)
-                        .then(
-                            if (selected) {
-                                Modifier.border(2.dp, scheme.onSurface, CircleShape)
-                            } else {
-                                Modifier
-                            },
-                        ).mintClickable(pressedScale = 0.92f, role = Role.Button) { onSelect(idx) },
+                        .mintClickable(pressedScale = 0.92f, role = Role.Button) { onSelect(idx) },
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (selected) {
-                        Icon(
-                            Icons.Rounded.Check,
-                            contentDescription = null,
-                            tint = scheme.surface,
-                            modifier = Modifier.size(16.dp),
-                        )
+                    Box(
+                        Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(fg)
+                            .then(
+                                if (selected) {
+                                    Modifier.border(2.dp, scheme.onSurface, CircleShape)
+                                } else {
+                                    Modifier
+                                },
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (selected) {
+                            Icon(
+                                Icons.Rounded.Check,
+                                contentDescription = null,
+                                tint = scheme.surface,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
                     }
                 }
             }

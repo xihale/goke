@@ -606,14 +606,14 @@ internal fun GradesSimulatorCard(
                 ) {
                     Button(
                         onClick = onAddPlannedCourse,
-                        modifier = Modifier.weight(1f).heightIn(min = 44.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                     ) {
                         Text(stringResource(R.string.grades_sim_add_planned), maxLines = 1)
                     }
                     FilledTonalButton(
                         enabled = hasModifications || targetGpaText.isNotBlank() || plannedCreditsText.isNotBlank(),
                         onClick = onResetSimulation,
-                        modifier = Modifier.widthIn(min = 88.dp).heightIn(min = 44.dp),
+                        modifier = Modifier.widthIn(min = 88.dp).heightIn(min = 48.dp),
                     ) {
                         Text(stringResource(R.string.grades_sim_reset), maxLines = 1)
                     }

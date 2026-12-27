@@ -40,6 +40,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -1586,7 +1587,7 @@ private fun ClassroomBuildingPickerSheet(
                                     color = if (isSelected) scheme.primaryContainer else scheme.surfaceContainerHigh,
                                     modifier =
                                         Modifier
-                                            .heightIn(min = 40.dp)
+                                            .heightIn(min = 48.dp)
                                             .clip(RoundedCornerShape(12.dp))
                                             .mintClickable(pressedScale = 0.96f, role = Role.Button) {
                                                 onSelect(building)
@@ -1620,34 +1621,39 @@ private fun ClassroomBuildingPickerSheet(
                 ) {
                     if (campuses.size > 1) {
                         val campusLabel = pickedCampus ?: stringResource(R.string.classroom_picker_step_campus)
-                        Surface(
-                            shape = CircleShape,
-                            color =
-                                if (step == BuildingPickerStep.CAMPUS) {
-                                    scheme.primaryContainer
-                                } else {
-                                    scheme.surfaceContainerHighest
+                        Box(
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .widthIn(min = 48.dp)
+                                .clip(CircleShape)
+                                .mintClickable(pressedScale = 0.96f, role = Role.Button) {
+                                    step = BuildingPickerStep.CAMPUS
                                 },
-                            modifier =
-                                Modifier
-                                    .clip(CircleShape)
-                                    .mintClickable(pressedScale = 0.96f, role = Role.Button) {
-                                        step = BuildingPickerStep.CAMPUS
-                                    },
+                            contentAlignment = Alignment.Center,
                         ) {
-                            Text(
-                                campusLabel,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = if (step == BuildingPickerStep.CAMPUS) FontWeight.SemiBold else FontWeight.Medium,
+                            Surface(
+                                shape = CircleShape,
                                 color =
                                     if (step == BuildingPickerStep.CAMPUS) {
-                                        scheme.onPrimaryContainer
+                                        scheme.primaryContainer
                                     } else {
-                                        scheme.onSurfaceVariant
+                                        scheme.surfaceContainerHighest
                                     },
-                                maxLines = 1,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            )
+                            ) {
+                                Text(
+                                    campusLabel,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (step == BuildingPickerStep.CAMPUS) FontWeight.SemiBold else FontWeight.Medium,
+                                    color =
+                                        if (step == BuildingPickerStep.CAMPUS) {
+                                            scheme.onPrimaryContainer
+                                        } else {
+                                            scheme.onSurfaceVariant
+                                        },
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                )
+                            }
                         }
                         Icon(
                             Icons.AutoMirrored.Rounded.KeyboardArrowRight,
@@ -1659,34 +1665,39 @@ private fun ClassroomBuildingPickerSheet(
 
                     if (categoriesInCampus.size > 1) {
                         val catLabel = pickedCategory?.label() ?: stringResource(R.string.classroom_picker_step_category)
-                        Surface(
-                            shape = CircleShape,
-                            color =
-                                if (step == BuildingPickerStep.CATEGORY) {
-                                    scheme.primaryContainer
-                                } else {
-                                    scheme.surfaceContainerHighest
+                        Box(
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .widthIn(min = 48.dp)
+                                .clip(CircleShape)
+                                .mintClickable(pressedScale = 0.96f, role = Role.Button) {
+                                    step = BuildingPickerStep.CATEGORY
                                 },
-                            modifier =
-                                Modifier
-                                    .clip(CircleShape)
-                                    .mintClickable(pressedScale = 0.96f, role = Role.Button) {
-                                        step = BuildingPickerStep.CATEGORY
-                                    },
+                            contentAlignment = Alignment.Center,
                         ) {
-                            Text(
-                                catLabel,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = if (step == BuildingPickerStep.CATEGORY) FontWeight.SemiBold else FontWeight.Medium,
+                            Surface(
+                                shape = CircleShape,
                                 color =
                                     if (step == BuildingPickerStep.CATEGORY) {
-                                        scheme.onPrimaryContainer
+                                        scheme.primaryContainer
                                     } else {
-                                        scheme.onSurfaceVariant
+                                        scheme.surfaceContainerHighest
                                     },
-                                maxLines = 1,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            )
+                            ) {
+                                Text(
+                                    catLabel,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (step == BuildingPickerStep.CATEGORY) FontWeight.SemiBold else FontWeight.Medium,
+                                    color =
+                                        if (step == BuildingPickerStep.CATEGORY) {
+                                            scheme.onPrimaryContainer
+                                        } else {
+                                            scheme.onSurfaceVariant
+                                        },
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                )
+                            }
                         }
                         if (step == BuildingPickerStep.BUILDING) {
                             Icon(

@@ -1540,7 +1540,7 @@ fun TodoEditScreen(
                                     Row(
                                         Modifier
                                             .fillMaxWidth()
-                                            .heightIn(min = 42.dp)
+                                            .heightIn(min = 48.dp)
                                             .clip(RoundedCornerShape(12.dp))
                                             .background(rowBg)
                                             .semantics { this.selected = selected }
@@ -2514,37 +2514,44 @@ private fun ActiveTagChips(
     FlowRow(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(0.dp),
     ) {
         tags.forEach { tag ->
             val removeDesc = stringResource(R.string.todo_edit_remove_tag_desc, tag)
-            Surface(
-                shape = CircleShape,
-                color = scheme.secondaryContainer.copy(alpha = 0.72f),
-                contentColor = scheme.onSecondaryContainer,
+            Box(
+                Modifier
+                    .heightIn(min = 48.dp)
+                    .widthIn(min = 48.dp)
+                    .clip(CircleShape)
+                    .mintClickable(pressedScale = 0.96f, role = Role.Button) { onRemove(tag) }
+                    .semantics { contentDescription = removeDesc },
+                contentAlignment = Alignment.Center,
             ) {
-                Row(
-                    Modifier
-                        .heightIn(min = 32.dp)
-                        .clip(CircleShape)
-                        .mintClickable(pressedScale = 0.96f, role = Role.Button) { onRemove(tag) }
-                        .semantics { contentDescription = removeDesc }
-                        .padding(start = 10.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                Surface(
+                    shape = CircleShape,
+                    color = scheme.secondaryContainer.copy(alpha = 0.72f),
+                    contentColor = scheme.onSecondaryContainer,
                 ) {
-                    Text(
-                        "@$tag",
-                        style = MaterialTheme.typography.labelMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Icon(
-                        Icons.Rounded.Close,
-                        null,
-                        tint = scheme.onSecondaryContainer.copy(alpha = 0.72f),
-                        modifier = Modifier.size(14.dp),
-                    )
+                    Row(
+                        Modifier
+                            .heightIn(min = 32.dp)
+                            .padding(start = 10.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            "@$tag",
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Icon(
+                            Icons.Rounded.Close,
+                            null,
+                            tint = scheme.onSecondaryContainer.copy(alpha = 0.72f),
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
                 }
             }
         }

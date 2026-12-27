@@ -1247,7 +1247,6 @@ private fun RepairOrderCard(
                     if (order.workerPhone.isNotBlank()) {
                         IconButton(
                             onClick = onDial,
-                            modifier = Modifier.size(36.dp),
                         ) {
                             Icon(
                                 Icons.Rounded.Call,
@@ -2899,10 +2898,8 @@ private fun RepairQuickSubmitSheet(
                                 modifier =
                                     Modifier
                                         .align(Alignment.TopEnd)
-                                        .padding(4.dp)
-                                        .size(22.dp)
+                                        .size(48.dp)
                                         .clip(CircleShape)
-                                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.85f))
                                         .mintClickable(enabled = !isDeleting && !submitting, role = Role.Button) {
                                             if (item.serverIndex in deletingPhotoIndices) return@mintClickable
                                             scope.launch {
@@ -2924,20 +2921,30 @@ private fun RepairQuickSubmitSheet(
                                                 deletingPhotoIndices = deletingPhotoIndices - item.serverIndex
                                             }
                                         },
-                                contentAlignment = Alignment.Center,
+                                contentAlignment = Alignment.TopEnd,
                             ) {
-                                if (isDeleting) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(12.dp),
-                                        strokeWidth = 1.5.dp,
-                                    )
-                                } else {
-                                    Icon(
-                                        Icons.Rounded.Close,
-                                        contentDescription = stringResource(R.string.repair_photo_remove),
-                                        tint = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.size(14.dp),
-                                    )
+                                Box(
+                                    modifier =
+                                        Modifier
+                                            .padding(4.dp)
+                                            .size(22.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (isDeleting) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(12.dp),
+                                            strokeWidth = 1.5.dp,
+                                        )
+                                    } else {
+                                        Icon(
+                                            Icons.Rounded.Close,
+                                            contentDescription = stringResource(R.string.repair_photo_remove),
+                                            tint = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.size(14.dp),
+                                        )
+                                    }
                                 }
                             }
                         }

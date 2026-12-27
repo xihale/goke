@@ -48,6 +48,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -72,7 +73,6 @@ import app.goke.core.change.ChangeSet
 import app.goke.core.change.SnapshotDiff
 import app.goke.core.change.Unify
 import app.goke.core.export.BackupArchive
-import app.goke.core.export.BackupArchiveContent
 import app.goke.core.export.BackupArchiveLimitException
 import app.goke.core.export.ExportBundle
 import app.goke.core.export.SharedTimetable
@@ -146,6 +146,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
 import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
@@ -155,6 +156,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.util.UUID
 
 internal const val MAX_BACKUP_BYTES = 16 * 1024 * 1024
 internal const val MAX_IMPORT_BYTES = 10 * 1024 * 1024
@@ -188,49 +190,163 @@ private class PreSnapshotFailedException(
     cause: Throwable,
 ) : Exception(cause)
 
+private const val BACKUP_STAGING_DIR = "backup-staging"
+
+internal fun backupStagingDir(ctx: Context): File = File(ctx.cacheDir, BACKUP_STAGING_DIR).apply { mkdirs() }
+
+internal fun sweepStaleStagedBackups(stagingDir: File) {
+    if (!stagingDir.isDirectory) return
+    stagingDir.listFiles()?.forEach { file ->
+        if (file.isFile) {
+            file.delete()
+        }
+    }
+}
+
+internal fun deleteStagedZipFile(file: File?) {
+    if (file != null && file.exists()) {
+        file.delete()
+    }
+}
+
+private fun defaultBackupStagingDir(): File = File(System.getProperty("java.io.tmpdir"), "goke-$BACKUP_STAGING_DIR").apply { mkdirs() }
+
+private fun mapBackupParseException(e: Throwable): Throwable =
+    when (e) {
+        is BackupLoadException -> e
+        is BackupArchiveLimitException -> BackupLoadException.TooLarge(isZip = true, limitKind = e.limitKind, cause = e)
+        is UnsupportedBackupVersionException -> BackupLoadException.UnsupportedVersion(e.foundVersion, e)
+        is SerializationException -> BackupLoadException.InvalidFormat(e)
+        is IllegalArgumentException -> BackupLoadException.InvalidFormat(e)
+        is IllegalStateException -> BackupLoadException.InvalidFormat(e)
+        is IOException -> BackupLoadException.IoError(e)
+        is SecurityException -> BackupLoadException.IoError(e)
+        else -> e
+    }
+
+private fun spoolZipStreamToStagingFile(
+    input: InputStream,
+    stagingDir: File,
+    maxZipBytes: Long,
+): File {
+    stagingDir.mkdirs()
+    sweepStaleStagedBackups(stagingDir)
+    val stagedFile = File(stagingDir, "staged-${UUID.randomUUID()}.zip")
+    try {
+        var total = 0L
+        BufferedOutputStream(stagedFile.outputStream()).use { out ->
+            val buf = ByteArray(8192)
+            while (true) {
+                val n = input.read(buf)
+                if (n <= 0) break
+                total += n
+                if (total > maxZipBytes) {
+                    throw BackupLoadException.TooLarge(
+                        isZip = true,
+                        limitKind = BackupArchiveLimitException.LimitKind.TOTAL_BYTES,
+                    )
+                }
+                out.write(buf, 0, n)
+            }
+        }
+        return stagedFile
+    } catch (e: BackupLoadException) {
+        stagedFile.delete()
+        throw e
+    } catch (e: IOException) {
+        stagedFile.delete()
+        throw BackupLoadException.IoError(e)
+    } catch (e: SecurityException) {
+        stagedFile.delete()
+        throw BackupLoadException.IoError(e)
+    }
+}
+
+internal data class StagedBackupArchive(
+    val bundle: ExportBundle,
+    val stagedZipFile: File? = null,
+    val attachmentNames: Set<String> = emptySet(),
+)
+
 internal data class RestorePreview(
     val fileName: String,
     val bundle: ExportBundle,
-    val attachments: Map<String, ByteArray> = emptyMap(),
+    val stagedZipFile: File? = null,
+    val attachmentNames: Set<String> = emptySet(),
 )
 
 internal fun parseBackupStream(
     input: InputStream,
     maxBytes: Int = MAX_BACKUP_BYTES,
-): ExportBundle = parseBackupArchiveStream(input, maxBytes).bundle
+): ExportBundle {
+    val staged = parseBackupArchiveStream(input, maxBytes)
+    deleteStagedZipFile(staged.stagedZipFile)
+    return staged.bundle
+}
 
 internal fun parseBackupArchiveStream(
     input: InputStream,
     maxBytes: Int = MAX_BACKUP_BYTES,
-): BackupArchiveContent {
+    stagingDir: File? = null,
+    maxZipBytes: Long = BackupArchive.DEFAULT_MAX_TOTAL_BYTES,
+): StagedBackupArchive {
+    val buffered = BufferedInputStream(input)
+    val isZip =
+        try {
+            buffered.mark(4)
+            val header = ByteArray(4)
+            var headerLen = 0
+            while (headerLen < header.size) {
+                val n = buffered.read(header, headerLen, header.size - headerLen)
+                if (n <= 0) break
+                headerLen += n
+            }
+            buffered.reset()
+            headerLen == 4 && BackupArchive.isZipHeader(header)
+        } catch (e: IOException) {
+            throw BackupLoadException.IoError(e)
+        } catch (e: SecurityException) {
+            throw BackupLoadException.IoError(e)
+        }
+
+    if (isZip) {
+        val targetDir = stagingDir ?: defaultBackupStagingDir()
+        val streamLimit = maxOf(maxBytes.toLong(), maxZipBytes)
+        val stagedFile = spoolZipStreamToStagingFile(buffered, targetDir, streamLimit)
+        return try {
+            val summary = BackupArchive.inspectZip(stagedFile, maxJsonBytes = maxBytes)
+            val keepFile =
+                if (summary.attachmentNames.isEmpty()) {
+                    deleteStagedZipFile(stagedFile)
+                    null
+                } else {
+                    stagedFile
+                }
+            StagedBackupArchive(
+                bundle = summary.bundle,
+                stagedZipFile = keepFile,
+                attachmentNames = summary.attachmentNames,
+            )
+        } catch (e: Throwable) {
+            deleteStagedZipFile(stagedFile)
+            throw mapBackupParseException(e)
+        }
+    }
+
     val rawBytes =
         try {
             val out = ByteArrayOutputStream()
             val buf = ByteArray(8192)
             var total = 0L
-            val zipHeaderChecked = BooleanArray(1)
-            var isZip = false
-            val streamLimit =
-                maxOf(maxBytes.toLong(), BackupArchive.DEFAULT_MAX_TOTAL_BYTES)
             while (true) {
-                val n = input.read(buf)
+                val n = buffered.read(buf)
                 if (n <= 0) break
                 out.write(buf, 0, n)
                 total += n
-                if (!zipHeaderChecked[0] && total >= 4) {
-                    zipHeaderChecked[0] = true
-                    isZip = BackupArchive.isZipHeader(out.toByteArray())
-                }
-                val limit = if (isZip) streamLimit else maxBytes.toLong()
-                if (total > limit) {
+                if (total > maxBytes.toLong()) {
                     throw BackupLoadException.TooLarge(
-                        isZip = isZip,
-                        limitKind =
-                            if (isZip) {
-                                BackupArchiveLimitException.LimitKind.TOTAL_BYTES
-                            } else {
-                                BackupArchiveLimitException.LimitKind.JSON_BYTES
-                            },
+                        isZip = false,
+                        limitKind = BackupArchiveLimitException.LimitKind.JSON_BYTES,
                     )
                 }
             }
@@ -243,21 +359,9 @@ internal fun parseBackupArchiveStream(
             throw BackupLoadException.IoError(e)
         }
     return try {
-        if (BackupArchive.isZipHeader(rawBytes)) {
-            BackupArchive.readZip(rawBytes.inputStream(), maxJsonBytes = maxBytes)
-        } else {
-            BackupArchiveContent(ExportBundle.fromJson(rawBytes.toString(Charsets.UTF_8)))
-        }
-    } catch (e: BackupArchiveLimitException) {
-        throw BackupLoadException.TooLarge(isZip = true, limitKind = e.limitKind, cause = e)
-    } catch (e: UnsupportedBackupVersionException) {
-        throw BackupLoadException.UnsupportedVersion(e.foundVersion, e)
-    } catch (e: SerializationException) {
-        throw BackupLoadException.InvalidFormat(e)
-    } catch (e: IllegalArgumentException) {
-        throw BackupLoadException.InvalidFormat(e)
-    } catch (e: IllegalStateException) {
-        throw BackupLoadException.InvalidFormat(e)
+        StagedBackupArchive(bundle = ExportBundle.fromJson(rawBytes.toString(Charsets.UTF_8)))
+    } catch (e: Throwable) {
+        throw mapBackupParseException(e)
     }
 }
 
@@ -318,17 +422,19 @@ internal data class BackupReplaceResult(
     val failedAttachments: Int = 0,
 )
 
-internal fun writeBackupAttachments(
-    attachments: Map<String, ByteArray>,
-    writeAttachment: (String, ByteArray) -> Boolean,
+internal fun extractBackupAttachments(
+    stagedZipFile: File?,
+    attachmentNames: Set<String>,
+    writeAttachmentStream: (String, InputStream) -> Boolean,
 ): Int {
-    var failed = 0
-    for ((fileName, bytes) in attachments) {
-        if (!writeAttachment(fileName, bytes)) {
-            failed++
-        }
-    }
-    return failed
+    if (attachmentNames.isEmpty()) return 0
+    val zipFile = stagedZipFile ?: return attachmentNames.size
+    if (!zipFile.isFile) return attachmentNames.size
+    return BackupArchive.extractAttachments(
+        file = zipFile,
+        targetNames = attachmentNames,
+        onEntry = writeAttachmentStream,
+    )
 }
 
 internal suspend fun executeBackupMerge(
@@ -337,8 +443,8 @@ internal suspend fun executeBackupMerge(
     actions: Actions,
     preview: RestorePreview,
     mergeDescription: String,
-    writeAttachment: (String, ByteArray) -> Boolean = { fileName, bytes ->
-        Attachments.writeBytes(ctx, fileName, bytes)
+    writeAttachmentStream: (String, InputStream) -> Boolean = { fileName, input ->
+        Attachments.writeStream(ctx, fileName, input)
     },
 ): BackupMergeResult {
     val current = app.repo.snapshot.value
@@ -351,15 +457,16 @@ internal suspend fun executeBackupMerge(
             )
         }
     if (cs.isEmpty) {
+        withContext(Dispatchers.IO) { deleteStagedZipFile(preview.stagedZipFile) }
         return BackupMergeResult(changeSet = cs, failedAttachments = 0)
     }
     val failedAttachments =
-        if (preview.attachments.isNotEmpty()) {
-            withContext(Dispatchers.IO) {
-                writeBackupAttachments(preview.attachments, writeAttachment)
+        withContext(Dispatchers.IO) {
+            try {
+                extractBackupAttachments(preview.stagedZipFile, preview.attachmentNames, writeAttachmentStream)
+            } finally {
+                deleteStagedZipFile(preview.stagedZipFile)
             }
-        } else {
-            0
         }
     val toastMsg =
         if (failedAttachments > 0) {
@@ -380,8 +487,8 @@ internal suspend fun executeBackupReplace(
     app: GokeApp,
     preview: RestorePreview,
     skipPreSnapshot: Boolean = false,
-    writeAttachment: (String, ByteArray) -> Boolean = { fileName, bytes ->
-        Attachments.writeBytes(ctx, fileName, bytes)
+    writeAttachmentStream: (String, InputStream) -> Boolean = { fileName, input ->
+        Attachments.writeStream(ctx, fileName, input)
     },
     pruneOrphans: (Snapshot) -> Int = { snap ->
         Attachments.pruneOrphans(ctx, snap)
@@ -399,9 +506,13 @@ internal suspend fun executeBackupReplace(
     app.repo.replaceAll(preview.bundle.snapshot, beforeReplace = beforeReplace)
     val failedAttachments =
         withContext(Dispatchers.IO) {
-            val failed = writeBackupAttachments(preview.attachments, writeAttachment)
-            pruneOrphans(preview.bundle.snapshot)
-            failed
+            try {
+                val failed = extractBackupAttachments(preview.stagedZipFile, preview.attachmentNames, writeAttachmentStream)
+                pruneOrphans(preview.bundle.snapshot)
+                failed
+            } finally {
+                deleteStagedZipFile(preview.stagedZipFile)
+            }
         }
     return BackupReplaceResult(failedAttachments = failedAttachments)
 }
@@ -455,23 +566,6 @@ internal fun readBytesBounded(
     tooLargeMessage: String,
 ): ByteArray = readIntoBoundedBuffer(input, maxBytes, tooLargeMessage).toByteArray()
 
-private fun readBytesBoundedOrNull(
-    input: InputStream,
-    maxBytes: Long,
-): ByteArray? {
-    val out = ByteArrayOutputStream()
-    val buf = ByteArray(8192)
-    var total = 0L
-    while (true) {
-        val n = input.read(buf)
-        if (n <= 0) break
-        total += n
-        if (total > maxBytes) return null
-        out.write(buf, 0, n)
-    }
-    return out.toByteArray()
-}
-
 @Composable
 fun DataScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
@@ -499,6 +593,13 @@ fun DataScreen(onBack: () -> Unit) {
         localBackups = withContext(Dispatchers.IO) { AutoBackup.listBackups(ctx) }
     }
 
+    DisposableEffect(restorePreview?.stagedZipFile) {
+        val stagedFile = restorePreview?.stagedZipFile
+        onDispose {
+            deleteStagedZipFile(stagedFile)
+        }
+    }
+
     fun loadBackupFromUri(uri: Uri) {
         if (busy) return
         scope.launch {
@@ -508,8 +609,15 @@ fun DataScreen(onBack: () -> Unit) {
                     withContext(Dispatchers.IO) {
                         val name = readName(ctx, uri).ifBlank { resources.getString(R.string.restore_json) }
                         val stream = ctx.contentResolver.openInputStream(uri) ?: throw BackupLoadException.IoError()
-                        val archive = stream.use { parseBackupArchiveStream(it, MAX_BACKUP_BYTES) }
-                        RestorePreview(name, archive.bundle, archive.attachments)
+                        val archive =
+                            stream.use {
+                                parseBackupArchiveStream(
+                                    input = it,
+                                    maxBytes = MAX_BACKUP_BYTES,
+                                    stagingDir = backupStagingDir(ctx),
+                                )
+                            }
+                        RestorePreview(name, archive.bundle, archive.stagedZipFile, archive.attachmentNames)
                     }
                 restorePreview = preview
             } catch (e: CancellationException) {
@@ -530,8 +638,15 @@ fun DataScreen(onBack: () -> Unit) {
                 val preview =
                     withContext(Dispatchers.IO) {
                         if (!file.exists()) throw BackupLoadException.IoError()
-                        val archive = file.inputStream().use { parseBackupArchiveStream(it, MAX_BACKUP_BYTES) }
-                        RestorePreview(file.name, archive.bundle, archive.attachments)
+                        val archive =
+                            file.inputStream().use {
+                                parseBackupArchiveStream(
+                                    input = it,
+                                    maxBytes = MAX_BACKUP_BYTES,
+                                    stagingDir = backupStagingDir(ctx),
+                                )
+                            }
+                        RestorePreview(file.name, archive.bundle, archive.stagedZipFile, archive.attachmentNames)
                     }
                 restorePreview = preview
             } catch (e: CancellationException) {
@@ -894,7 +1009,12 @@ fun DataScreen(onBack: () -> Unit) {
         RestorePreviewSheet(
             preview = preview,
             busy = busy,
-            onDismiss = { if (!busy) restorePreview = null },
+            onDismiss = {
+                if (!busy) {
+                    deleteStagedZipFile(preview.stagedZipFile)
+                    restorePreview = null
+                }
+            },
             onMerge = { performMerge(preview) },
             onRequestReplace = { confirmReplace = preview },
         )
@@ -1019,7 +1139,7 @@ private fun LocalBackupRow(
 }
 
 @Composable
-private fun RestorePreviewSheet(
+internal fun RestorePreviewSheet(
     preview: RestorePreview,
     busy: Boolean,
     onDismiss: () -> Unit,
@@ -1096,7 +1216,7 @@ private fun RestorePreviewSheet(
                 )
                 PreviewInfoRow(
                     label = stringResource(R.string.restore_preview_attachments),
-                    value = preview.attachments.size.toString(),
+                    value = preview.attachmentNames.size.toString(),
                     tabular = true,
                 )
             }
@@ -1203,7 +1323,8 @@ internal sealed interface ImportState {
         val bytes: ByteArray?,
         val text: String?,
         val backupBundle: ExportBundle? = null,
-        val backupAttachments: Map<String, ByteArray> = emptyMap(),
+        val stagedZipFile: File? = null,
+        val attachmentNames: Set<String> = emptySet(),
         val sharedTimetable: SharedTimetablePayload? = null,
     ) : ImportState
 
@@ -1232,41 +1353,55 @@ internal fun loadImportStream(
     input.reset()
     val isZip = headerLen == 4 && BackupArchive.isZipHeader(header)
     if (isZip) {
-        val bytes =
-            readBytesBoundedOrNull(input, maxBackupZipBytes)
-                ?: return ImportState.Failed(
-                    backupLoadErrorMessage(
-                        ctx,
-                        BackupLoadException.TooLarge(
-                            isZip = true,
-                            limitKind = BackupArchiveLimitException.LimitKind.TOTAL_BYTES,
-                        ),
-                    ),
+        val stagedFile =
+            try {
+                spoolZipStreamToStagingFile(
+                    input = input,
+                    stagingDir = backupStagingDir(ctx),
+                    maxZipBytes = maxBackupZipBytes,
                 )
-        if (BackupArchive.containsBackupJson(bytes)) {
+            } catch (e: BackupLoadException) {
+                return ImportState.Failed(backupLoadErrorMessage(ctx, e))
+            }
+        if (BackupArchive.containsBackupJson(stagedFile)) {
             return try {
-                val archive = parseBackupArchiveStream(bytes.inputStream(), maxBackupJsonBytes)
+                val summary = BackupArchive.inspectZip(stagedFile, maxJsonBytes = maxBackupJsonBytes)
+                val keepFile =
+                    if (summary.attachmentNames.isEmpty()) {
+                        deleteStagedZipFile(stagedFile)
+                        null
+                    } else {
+                        stagedFile
+                    }
                 ImportState.Ready(
                     kind = ImportState.Kind.BACKUP_ZIP,
                     bytes = null,
                     text = null,
-                    backupBundle = archive.bundle,
-                    backupAttachments = archive.attachments,
+                    backupBundle = summary.bundle,
+                    stagedZipFile = keepFile,
+                    attachmentNames = summary.attachmentNames,
                 )
-            } catch (e: BackupLoadException) {
-                ImportState.Failed(backupLoadErrorMessage(ctx, e))
+            } catch (e: Throwable) {
+                deleteStagedZipFile(stagedFile)
+                ImportState.Failed(backupLoadErrorMessage(ctx, mapBackupParseException(e)))
             }
         }
-        if (bytes.size > maxImportBytes) {
-            return ImportState.Failed(tooLargeMsg)
-        }
-        val kind =
-            if (ShiftCsvImporter.looksLikeShiftXlsx(bytes)) {
-                ImportState.Kind.SHIFT_XLSX
+        return try {
+            if (stagedFile.length() > maxImportBytes.toLong()) {
+                ImportState.Failed(tooLargeMsg)
             } else {
-                ImportState.Kind.XLSX
+                val bytes = stagedFile.readBytes()
+                val kind =
+                    if (ShiftCsvImporter.looksLikeShiftXlsx(bytes)) {
+                        ImportState.Kind.SHIFT_XLSX
+                    } else {
+                        ImportState.Kind.XLSX
+                    }
+                ImportState.Ready(kind, bytes, null)
             }
-        return ImportState.Ready(kind, bytes, null)
+        } finally {
+            deleteStagedZipFile(stagedFile)
+        }
     }
     val bytes = readBytesBounded(input, maxImportBytes, tooLargeMsg)
     return if (EasHtmlTimetableImporter.looksLikeHtmlBytes(name, bytes)) {
@@ -1374,6 +1509,12 @@ fun ImportScreen(
         targetSemesterId?.let { id -> activeSemesters.firstOrNull { it.id == id } }
             ?: snap.currentSemester
     var state by remember { mutableStateOf<ImportState>(if (uri == null) ImportState.Pick else ImportState.Loading) }
+    DisposableEffect((state as? ImportState.Ready)?.stagedZipFile) {
+        val stagedFile = (state as? ImportState.Ready)?.stagedZipFile
+        onDispose {
+            deleteStagedZipFile(stagedFile)
+        }
+    }
     var fileName by remember { mutableStateOf("") }
     var mode by remember { mutableStateOf(IcsMode.COURSES) }
     var useSuggestedWeek1 by remember { mutableStateOf(false) }
@@ -1495,11 +1636,12 @@ fun ImportScreen(
                 is ImportState.Ready -> {
                     if ((s.kind == ImportState.Kind.BACKUP_JSON || s.kind == ImportState.Kind.BACKUP_ZIP) && s.backupBundle != null) {
                         val preview =
-                            remember(fileName, s.backupBundle, s.backupAttachments) {
+                            remember(fileName, s.backupBundle, s.stagedZipFile, s.attachmentNames) {
                                 RestorePreview(
                                     fileName = fileName.ifBlank { resources.getString(R.string.restore_json) },
                                     bundle = s.backupBundle,
-                                    attachments = s.backupAttachments,
+                                    stagedZipFile = s.stagedZipFile,
+                                    attachmentNames = s.attachmentNames,
                                 )
                             }
                         var backupBusy by remember(s) { mutableStateOf(false) }

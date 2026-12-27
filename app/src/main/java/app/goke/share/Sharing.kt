@@ -14,7 +14,9 @@ import app.goke.core.model.AttachmentRefs
 import app.goke.core.model.Snapshot
 import app.goke.data.Attachments
 import app.goke.data.Settings
+import java.io.BufferedOutputStream
 import java.io.File
+import java.util.UUID
 
 /** 导出与分享：文件写入缓存目录，经 FileProvider 交给系统分享面板（用户可存到文件、发给他人）。 */
 object Sharing {
@@ -65,9 +67,26 @@ object Sharing {
         val hasLocalAttachments = referenced.any { Attachments.exists(ctx, it) }
         return if (hasLocalAttachments) {
             val bundle = ExportBundle(exportedAt = System.currentTimeMillis(), snapshot = snap)
-            val zipBytes = BackupArchive.writeZip(bundle, readAttachment = { fileName -> Attachments.readBytes(ctx, fileName) })
-            val file = File(dir(ctx), "goke-backup.zip").also { it.writeBytes(zipBytes) }
-            file to MIME_ZIP
+            val shareDir = dir(ctx)
+            val dest = File(shareDir, "goke-backup.zip")
+            val tmp = File(shareDir, ".tmp-goke-backup-${UUID.randomUUID()}.zip")
+            try {
+                BufferedOutputStream(tmp.outputStream()).use { out ->
+                    BackupArchive.writeZip(
+                        bundle = bundle,
+                        output = out,
+                        openAttachment = { fileName -> Attachments.openInputStream(ctx, fileName) },
+                    )
+                }
+                if (!tmp.renameTo(dest)) {
+                    tmp.copyTo(dest, overwrite = true)
+                    tmp.delete()
+                }
+                dest to MIME_ZIP
+            } catch (t: Throwable) {
+                tmp.delete()
+                throw t
+            }
         } else {
             exportJson(ctx, snap) to MIME_JSON
         }

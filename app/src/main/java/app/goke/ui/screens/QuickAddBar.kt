@@ -988,7 +988,7 @@ internal fun QuickAddComposer(
                             Row(
                                 Modifier
                                     .fillMaxWidth()
-                                    .heightIn(min = 40.dp)
+                                    .heightIn(min = 48.dp)
                                     .clip(RoundedCornerShape(12.dp))
                                     .background(rowBg)
                                     .semantics { this.selected = selected }
@@ -1105,7 +1105,7 @@ internal fun QuickAddComposer(
             Row(
                 modifier =
                     Modifier
-                        .heightIn(min = 44.dp)
+                        .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .mintClickable(pressedScale = 0.96f, role = Role.Button) { onOpenWhenPanel() }
                         .semantics { if (whenLabel == null) contentDescription = pickDateDesc }
@@ -1150,12 +1150,11 @@ internal fun QuickAddComposer(
                     )
                 val dismissRepeatDesc = stringResource(R.string.quick_add_dismiss_repeat, repeatText)
                 val canDismissRepeat = onDismissToken != null && parsedRepeatToken != null
-                Row(
+                Box(
                     modifier =
                         Modifier
-                            .heightIn(min = 36.dp)
+                            .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(10.dp))
-                            .background(scheme.primaryContainer.copy(alpha = 0.55f))
                             .then(
                                 if (canDismissRepeat) {
                                     Modifier
@@ -1165,31 +1164,41 @@ internal fun QuickAddComposer(
                                 } else {
                                     Modifier
                                 },
-                            ).padding(horizontal = 8.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Icon(
-                        Icons.Rounded.Repeat,
-                        null,
-                        tint = scheme.primary,
-                        modifier = Modifier.size(15.dp),
-                    )
-                    Text(
-                        repeatText,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = scheme.primary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = 96.dp),
-                    )
-                    if (canDismissRepeat) {
+                    Row(
+                        modifier =
+                            Modifier
+                                .heightIn(min = 36.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(scheme.primaryContainer.copy(alpha = 0.55f))
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
                         Icon(
-                            Icons.Rounded.Close,
+                            Icons.Rounded.Repeat,
                             null,
-                            tint = scheme.primary.copy(alpha = 0.72f),
-                            modifier = Modifier.size(14.dp),
+                            tint = scheme.primary,
+                            modifier = Modifier.size(15.dp),
                         )
+                        Text(
+                            repeatText,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = scheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = 96.dp),
+                        )
+                        if (canDismissRepeat) {
+                            Icon(
+                                Icons.Rounded.Close,
+                                null,
+                                tint = scheme.primary.copy(alpha = 0.72f),
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -1364,7 +1373,7 @@ internal fun QuickAddComposer(
             Row(
                 modifier =
                     Modifier
-                        .heightIn(min = 44.dp)
+                        .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .mintClickable(pressedScale = 0.96f, role = Role.Button) {
                             if (snap.lists.isEmpty() && onCreateList == null) {
@@ -1461,7 +1470,7 @@ private fun QuickTemplateOptionRow(
     Row(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = 44.dp)
+            .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(12.dp))
             .mintClickable(pressedScale = 0.98f, role = Role.Button, onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 8.dp),
@@ -1504,7 +1513,7 @@ private fun QuickComposerIconBtn(
     Box(
         modifier =
             Modifier
-                .size(40.dp)
+                .size(48.dp)
                 .clip(CircleShape)
                 .mintClickable(pressedScale = 0.96f, role = Role.Button, onClick = onClick)
                 .semantics { this.contentDescription = contentDescription },
