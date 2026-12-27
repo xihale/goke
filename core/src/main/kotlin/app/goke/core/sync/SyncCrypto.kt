@@ -19,6 +19,7 @@ import java.io.OutputStream
 import java.security.GeneralSecurityException
 import java.security.SecureRandom
 import java.util.Base64
+import java.util.concurrent.ConcurrentHashMap
 import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.SecretKeyFactory
@@ -39,6 +40,16 @@ class SyncCryptoException(
     message: String,
     cause: Throwable? = null,
 ) : Exception(message, cause)
+
+/**
+ * Pre-derived AES-256 key and salt metadata for encrypting a batch of attachment blobs
+ * within a single sync pass without repeating PBKDF2 key derivation per file.
+ */
+class SyncDerivedKey internal constructor(
+    internal val secretKey: SecretKeySpec,
+    val saltBase64: String,
+    val iterations: Int,
+)
 
 /**
  * Versioned client-side encryption envelope stored on WebDAV hosts.
@@ -222,22 +233,35 @@ object SyncCrypto {
                 "Attachment exceeds maximum allowed size ($MAX_ATTACHMENT_BYTES bytes)",
             )
         }
-        require(iterations in SyncEnvelope.MIN_ITERATIONS..SyncEnvelope.MAX_ITERATIONS) {
-            "Iterations out of range: $iterations"
+        val derivedKey = deriveBatchKey(keyPass, iterations)
+        encodeAttachmentBlobToStream(plaintext, derivedKey, output)
+    }
+
+    /**
+     * Streams a `SyncEnvelope` v1 encrypted attachment blob directly to [output] using a pre-derived
+     * [derivedKey] (reusing its salt and PBKDF2 key while generating a fresh random 12-byte GCM nonce).
+     */
+    fun encodeAttachmentBlobToStream(
+        plaintext: ByteArray,
+        derivedKey: SyncDerivedKey,
+        output: OutputStream,
+    ) {
+        if (plaintext.size.toLong() > MAX_ATTACHMENT_BYTES) {
+            throw SyncCryptoException(
+                SyncCryptoErrorCode.INVALID_PAYLOAD,
+                "Attachment exceeds maximum allowed size ($MAX_ATTACHMENT_BYTES bytes)",
+            )
         }
-        val salt = ByteArray(SyncEnvelope.SALT_BYTES).also(random::nextBytes)
         val nonce = ByteArray(SyncEnvelope.NONCE_BYTES).also(random::nextBytes)
-        val key = deriveKey(keyPass, salt, iterations)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(SyncEnvelope.TAG_BITS, nonce))
+        cipher.init(Cipher.ENCRYPT_MODE, derivedKey.secretKey, GCMParameterSpec(SyncEnvelope.TAG_BITS, nonce))
         cipher.updateAAD(SyncEnvelope.AAD_BYTES)
         val ciphertext = cipher.doFinal(plaintext)
 
         val b64 = Base64.getEncoder()
-        val saltB64 = b64.encodeToString(salt)
         val nonceB64 = b64.encodeToString(nonce)
         val prefix =
-            """{"format":"${SyncEnvelope.FORMAT}","version":${SyncEnvelope.VERSION},"encrypted":true,"kdf":"${SyncEnvelope.KDF_PBKDF2_SHA256}","iterations":$iterations,"salt":"$saltB64","cipher":"${SyncEnvelope.CIPHER_AES_256_GCM}","nonce":"$nonceB64","ciphertext":""""
+            """{"format":"${SyncEnvelope.FORMAT}","version":${SyncEnvelope.VERSION},"encrypted":true,"kdf":"${SyncEnvelope.KDF_PBKDF2_SHA256}","iterations":${derivedKey.iterations},"salt":"${derivedKey.saltBase64}","cipher":"${SyncEnvelope.CIPHER_AES_256_GCM}","nonce":"$nonceB64","ciphertext":""""
         output.write(prefix.toByteArray(Charsets.US_ASCII))
         b64.wrap(NonClosingOutputStream(output)).use { b64Out ->
             b64Out.write(ciphertext)
@@ -277,10 +301,20 @@ object SyncCrypto {
      * Decrypts a [SyncEnvelope]-wrapped attachment binary directly from [input] without building an
      * intermediate `JsonObject` DOM tree, and enforces [MAX_ATTACHMENT_BYTES] (20 MB).
      */
+    fun decodeAttachmentBlob(
+        input: InputStream,
+        passphrase: String?,
+    ): ByteArray = decodeAttachmentBlob(input, passphrase, keyCache = null)
+
+    /**
+     * Decrypts a [SyncEnvelope]-wrapped attachment binary directly from [input], reusing PBKDF2 keys
+     * cached by `(salt, iterations)` in [keyCache] for the duration of a single sync pass.
+     */
     @OptIn(ExperimentalSerializationApi::class)
     fun decodeAttachmentBlob(
         input: InputStream,
         passphrase: String?,
+        keyCache: ConcurrentHashMap<Pair<String, Int>, SecretKeySpec>?,
     ): ByteArray {
         val keyPass =
             passphrase?.takeIf { it.isNotEmpty() }
@@ -329,7 +363,7 @@ object SyncCrypto {
                 nonce = nonce,
                 ciphertext = ciphertext,
             )
-        val plain = decryptBytes(envelope, keyPass)
+        val plain = decryptBytes(envelope, keyPass, keyCache)
         if (plain.size.toLong() > MAX_ATTACHMENT_BYTES) {
             throw SyncCryptoException(
                 SyncCryptoErrorCode.INVALID_PAYLOAD,
@@ -345,7 +379,17 @@ object SyncCrypto {
     fun decodeAttachmentBlob(
         payload: ByteArray,
         passphrase: String?,
-    ): ByteArray = decodeAttachmentBlob(ByteArrayInputStream(payload), passphrase)
+    ): ByteArray = decodeAttachmentBlob(ByteArrayInputStream(payload), passphrase, keyCache = null)
+
+    /**
+     * Decrypts a [SyncEnvelope]-wrapped attachment binary, reusing PBKDF2 keys cached by
+     * `(salt, iterations)` in [keyCache] for the duration of a single sync pass.
+     */
+    fun decodeAttachmentBlob(
+        payload: ByteArray,
+        passphrase: String?,
+        keyCache: ConcurrentHashMap<Pair<String, Int>, SecretKeySpec>?,
+    ): ByteArray = decodeAttachmentBlob(ByteArrayInputStream(payload), passphrase, keyCache)
 
     private val ENVELOPE_SUFFIX_BYTES: ByteArray = "\"}".toByteArray(Charsets.US_ASCII)
 
@@ -383,6 +427,7 @@ object SyncCrypto {
     internal fun decryptBytes(
         envelope: SyncEnvelope,
         passphrase: String,
+        keyCache: ConcurrentHashMap<Pair<String, Int>, SecretKeySpec>? = null,
     ): ByteArray {
         if (envelope.format != SyncEnvelope.FORMAT ||
             envelope.version != SyncEnvelope.VERSION ||
@@ -413,7 +458,13 @@ object SyncCrypto {
         if (salt.size != SyncEnvelope.SALT_BYTES || nonce.size != SyncEnvelope.NONCE_BYTES || ciphertext.size < 16) {
             throw SyncCryptoException(SyncCryptoErrorCode.INVALID_PAYLOAD, "Invalid salt/nonce/ciphertext length")
         }
-        val key = deriveKey(passphrase, salt, envelope.iterations)
+        val key =
+            if (keyCache != null) {
+                val cacheKey = Base64.getEncoder().encodeToString(salt) to envelope.iterations
+                keyCache.computeIfAbsent(cacheKey) { deriveKey(passphrase, salt, envelope.iterations) }
+            } else {
+                deriveKey(passphrase, salt, envelope.iterations)
+            }
         return try {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(SyncEnvelope.TAG_BITS, nonce))
@@ -432,6 +483,32 @@ object SyncCrypto {
                 e,
             )
         }
+    }
+
+    /**
+     * Derives a single AES-256 key with a fresh random 16-byte salt for encrypting a batch
+     * of attachment blobs within one sync pass.
+     */
+    fun deriveBatchKey(
+        passphrase: String?,
+        iterations: Int = SyncEnvelope.DEFAULT_ITERATIONS,
+    ): SyncDerivedKey {
+        val keyPass =
+            passphrase?.takeIf { it.isNotEmpty() }
+                ?: throw SyncCryptoException(
+                    SyncCryptoErrorCode.PASSPHRASE_REQUIRED,
+                    "Passphrase is required to encrypt attachment blobs",
+                )
+        require(iterations in SyncEnvelope.MIN_ITERATIONS..SyncEnvelope.MAX_ITERATIONS) {
+            "Iterations out of range: $iterations"
+        }
+        val salt = ByteArray(SyncEnvelope.SALT_BYTES).also(random::nextBytes)
+        val key = deriveKey(keyPass, salt, iterations)
+        return SyncDerivedKey(
+            secretKey = key,
+            saltBase64 = Base64.getEncoder().encodeToString(salt),
+            iterations = iterations,
+        )
     }
 
     internal fun deriveKey(

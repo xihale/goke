@@ -17,6 +17,7 @@ import app.goke.core.sync.WebDavConfig
 import app.goke.core.sync.WebDavHttpRequest
 import app.goke.core.sync.WebDavHttpResponse
 import app.goke.core.sync.WebDavTransport
+import kotlinx.coroutines.runBlocking
 import java.io.BufferedOutputStream
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -175,107 +176,108 @@ class CourseAttachmentTest {
     }
 
     @Test
-    fun `WebDavClient syncAttachments uploads downloads and prunes orphans encrypted-only`() {
-        val remoteFiles = linkedMapOf<String, ByteArray>()
-        val fakeTransport =
-            object : WebDavTransport {
-                override fun execute(request: WebDavHttpRequest): WebDavHttpResponse =
-                    when (request.method) {
-                        "MKCOL" -> {
-                            WebDavHttpResponse(201, emptyMap(), ByteArray(0))
-                        }
+    fun `WebDavClient syncAttachments uploads downloads and prunes orphans encrypted-only`() =
+        runBlocking {
+            val remoteFiles = linkedMapOf<String, ByteArray>()
+            val fakeTransport =
+                object : WebDavTransport {
+                    override fun execute(request: WebDavHttpRequest): WebDavHttpResponse =
+                        when (request.method) {
+                            "MKCOL" -> {
+                                WebDavHttpResponse(201, emptyMap(), ByteArray(0))
+                            }
 
-                        "PROPFIND" -> {
-                            val items =
-                                remoteFiles.keys.joinToString("\n") { path ->
-                                    "<d:response><d:href>$path</d:href></d:response>"
+                            "PROPFIND" -> {
+                                val items =
+                                    remoteFiles.keys.joinToString("\n") { path ->
+                                        "<d:response><d:href>$path</d:href></d:response>"
+                                    }
+                                val xml = """<?xml version="1.0"?><d:multistatus xmlns:d="DAV:">$items</d:multistatus>"""
+                                WebDavHttpResponse(207, emptyMap(), xml.encodeToByteArray())
+                            }
+
+                            "PUT" -> {
+                                remoteFiles[request.url] = request.body ?: ByteArray(0)
+                                WebDavHttpResponse(201, emptyMap(), ByteArray(0))
+                            }
+
+                            "GET" -> {
+                                val data = remoteFiles[request.url]
+                                if (data != null) {
+                                    WebDavHttpResponse(200, emptyMap(), data)
+                                } else {
+                                    WebDavHttpResponse(404, emptyMap(), ByteArray(0))
                                 }
-                            val xml = """<?xml version="1.0"?><d:multistatus xmlns:d="DAV:">$items</d:multistatus>"""
-                            WebDavHttpResponse(207, emptyMap(), xml.encodeToByteArray())
-                        }
+                            }
 
-                        "PUT" -> {
-                            remoteFiles[request.url] = request.body ?: ByteArray(0)
-                            WebDavHttpResponse(201, emptyMap(), ByteArray(0))
-                        }
+                            "DELETE" -> {
+                                remoteFiles.remove(request.url)
+                                WebDavHttpResponse(204, emptyMap(), ByteArray(0))
+                            }
 
-                        "GET" -> {
-                            val data = remoteFiles[request.url]
-                            if (data != null) {
-                                WebDavHttpResponse(200, emptyMap(), data)
-                            } else {
-                                WebDavHttpResponse(404, emptyMap(), ByteArray(0))
+                            else -> {
+                                WebDavHttpResponse(405, emptyMap(), ByteArray(0))
                             }
                         }
+                }
 
-                        "DELETE" -> {
-                            remoteFiles.remove(request.url)
-                            WebDavHttpResponse(204, emptyMap(), ByteArray(0))
-                        }
+            val client = WebDavClient(fakeTransport)
+            val cfgNoPass =
+                WebDavConfig(
+                    serverUrl = "https://dav.example.com/root/",
+                    username = "u",
+                    password = "p",
+                    remotePath = "/goke",
+                    passphrase = "",
+                )
+            val cfg = cfgNoPass.copy(passphrase = "strong-pass")
 
-                        else -> {
-                            WebDavHttpResponse(405, emptyMap(), ByteArray(0))
-                        }
-                    }
-            }
+            val localAtt = Attachment(name = "local.pdf", mime = "application/pdf", file = "local.pdf")
+            val remoteAtt = Attachment(name = "remote.png", mime = "image/png", file = "remote.png")
+            val snap = Snapshot(courses = listOf(sampleCourse(attachments = listOf(localAtt, remoteAtt))))
 
-        val client = WebDavClient(fakeTransport)
-        val cfgNoPass =
-            WebDavConfig(
-                serverUrl = "https://dav.example.com/root/",
-                username = "u",
-                password = "p",
-                remotePath = "/goke",
-                passphrase = "",
-            )
-        val cfg = cfgNoPass.copy(passphrase = "strong-pass")
+            val localStore = linkedMapOf("local.pdf" to "local-pdf-content".encodeToByteArray())
+            val remoteDir = "https://dav.example.com/root/goke/attachments/"
+            remoteFiles["${remoteDir}remote.png.enc"] = SyncCrypto.encodeAttachmentBlob("remote-png-bytes".encodeToByteArray(), cfg.passphrase)
+            remoteFiles["${remoteDir}orphan.jpg.enc"] = SyncCrypto.encodeAttachmentBlob("old".encodeToByteArray(), cfg.passphrase)
 
-        val localAtt = Attachment(name = "local.pdf", mime = "application/pdf", file = "local.pdf")
-        val remoteAtt = Attachment(name = "remote.png", mime = "image/png", file = "remote.png")
-        val snap = Snapshot(courses = listOf(sampleCourse(attachments = listOf(localAtt, remoteAtt))))
+            // Without passphrase, no upload or download happens
+            val skipped =
+                client.syncAttachments(
+                    config = cfgNoPass,
+                    snapshot = snap,
+                    hasLocal = { it in localStore },
+                    readLocal = { localStore[it] },
+                    writeLocal = { k, v ->
+                        localStore[k] = v
+                        true
+                    },
+                )
+            assertEquals(0, skipped.uploaded)
+            assertEquals(0, skipped.downloaded)
+            assertEquals(0, skipped.deletedRemote)
+            assertFalse("${remoteDir}local.pdf.enc" in remoteFiles)
 
-        val localStore = linkedMapOf("local.pdf" to "local-pdf-content".encodeToByteArray())
-        val remoteDir = "https://dav.example.com/root/goke/attachments/"
-        remoteFiles["${remoteDir}remote.png.enc"] = SyncCrypto.encodeAttachmentBlob("remote-png-bytes".encodeToByteArray(), cfg.passphrase)
-        remoteFiles["${remoteDir}orphan.jpg.enc"] = SyncCrypto.encodeAttachmentBlob("old".encodeToByteArray(), cfg.passphrase)
-
-        // Without passphrase, no upload or download happens
-        val skipped =
-            client.syncAttachments(
-                config = cfgNoPass,
-                snapshot = snap,
-                hasLocal = { it in localStore },
-                readLocal = { localStore[it] },
-                writeLocal = { k, v ->
-                    localStore[k] = v
-                    true
-                },
-            )
-        assertEquals(0, skipped.uploaded)
-        assertEquals(0, skipped.downloaded)
-        assertEquals(0, skipped.deletedRemote)
-        assertFalse("${remoteDir}local.pdf.enc" in remoteFiles)
-
-        // With passphrase, uploads local.pdf, downloads remote.png, and deletes orphan.jpg
-        val summary =
-            client.syncAttachments(
-                config = cfg,
-                snapshot = snap,
-                hasLocal = { it in localStore },
-                readLocal = { localStore[it] },
-                writeLocal = { k, v ->
-                    localStore[k] = v
-                    true
-                },
-            )
-        assertEquals(1, summary.uploaded)
-        assertEquals(1, summary.downloaded)
-        assertEquals(1, summary.deletedRemote)
-        assertTrue("${remoteDir}local.pdf.enc" in remoteFiles)
-        assertFalse("${remoteDir}orphan.jpg.enc" in remoteFiles)
-        assertContentEquals("remote-png-bytes".encodeToByteArray(), localStore["remote.png"])
-        assertFalse(remoteFiles["${remoteDir}local.pdf.enc"]!!.decodeToString().contains("local-pdf-content"))
-    }
+            // With passphrase, uploads local.pdf, downloads remote.png, and deletes orphan.jpg
+            val summary =
+                client.syncAttachments(
+                    config = cfg,
+                    snapshot = snap,
+                    hasLocal = { it in localStore },
+                    readLocal = { localStore[it] },
+                    writeLocal = { k, v ->
+                        localStore[k] = v
+                        true
+                    },
+                )
+            assertEquals(1, summary.uploaded)
+            assertEquals(1, summary.downloaded)
+            assertEquals(1, summary.deletedRemote)
+            assertTrue("${remoteDir}local.pdf.enc" in remoteFiles)
+            assertFalse("${remoteDir}orphan.jpg.enc" in remoteFiles)
+            assertContentEquals("remote-png-bytes".encodeToByteArray(), localStore["remote.png"])
+            assertFalse(remoteFiles["${remoteDir}local.pdf.enc"]!!.decodeToString().contains("local-pdf-content"))
+        }
 
     @Test
     fun `BackupArchive round-trips ZIP bundle and rejects zip-slip and oversized entries`() {
