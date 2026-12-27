@@ -3,7 +3,6 @@ package app.goke.sync
 import android.content.Context
 import app.goke.R
 import app.goke.core.model.Snapshot
-import app.goke.core.model.isSafeAttachmentFileName
 import app.goke.core.sync.RemoteBackupInfo
 import app.goke.core.sync.SyncCryptoErrorCode
 import app.goke.core.sync.SyncCryptoException
@@ -292,21 +291,6 @@ class WebDavSyncManager(
                 }
             }
     }
-
-    /** Lazily downloads a single missing attachment from WebDAV on demand when a user opens it. */
-    suspend fun ensureAttachmentDownloaded(fileName: String): Boolean =
-        withContext(Dispatchers.IO) {
-            if (!isSafeAttachmentFileName(fileName)) return@withContext false
-            if (Attachments.exists(context, fileName)) return@withContext true
-            val prefs = _state.value.prefs
-            if (!prefs.enabled || !prefs.isConfigured) return@withContext false
-            val cfg = currentConfig(prefs)
-            if (cfg.passphrase.isNullOrEmpty()) return@withContext false
-            runCatching {
-                val plain = client.downloadAttachment(cfg, fileName) ?: return@runCatching false
-                Attachments.writeBytes(context, fileName, plain)
-            }.getOrDefault(false)
-        }
 
     suspend fun refreshRemoteBackups(): Result<List<RemoteBackupInfo>> =
         withContext(Dispatchers.IO) {

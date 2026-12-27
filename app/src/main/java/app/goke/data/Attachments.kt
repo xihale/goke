@@ -185,8 +185,6 @@ object Attachments {
         }.getOrDefault(false)
     }
 
-    fun listFileNames(ctx: Context): Set<String> = listFileNamesInDir(dir(ctx))
-
     internal fun listFileNamesInDir(baseDir: File): Set<String> {
         if (!baseDir.isDirectory) return emptySet()
         return baseDir
