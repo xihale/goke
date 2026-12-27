@@ -203,9 +203,15 @@ class WorkStudyScreenTest {
             rule.waitForIdle()
 
             rule.onNodeWithText(ctx.getString(R.string.work_study_shifts_section)).assertIsDisplayed()
-            rule.onNodeWithContentDescription(ctx.getString(R.string.work_study_import_shifts)).assertIsDisplayed()
+            rule.onNodeWithContentDescription(ctx.getString(R.string.work_study_refresh_action)).assertIsDisplayed()
+            rule.onNodeWithContentDescription(ctx.getString(R.string.more_options)).assertIsDisplayed()
 
-            rule.onNodeWithContentDescription(ctx.getString(R.string.work_study_import_shifts)).performClick()
+            rule.onNodeWithContentDescription(ctx.getString(R.string.more_options)).performClick()
+            rule.waitForIdle()
+            rule.onNodeWithText(ctx.getString(R.string.work_study_settings_action)).assertIsDisplayed()
+            rule.onNodeWithText(ctx.getString(R.string.work_study_import_shifts)).assertIsDisplayed()
+
+            rule.onNodeWithText(ctx.getString(R.string.work_study_import_shifts)).performClick()
             rule.waitForIdle()
             rule.onNodeWithText(ctx.getString(R.string.shift_pick_file)).assertIsDisplayed()
         }

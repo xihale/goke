@@ -42,6 +42,7 @@ ALPHA_IDENTIFIER_RE = re.compile(r"(?:alpha|opacity)", re.IGNORECASE)
 LABEL_ARG_RE = re.compile(r'\blabel\s*=\s*"([^"]*)"')
 ADHOC_MOTION_SPEC_RE = re.compile(r"(?<![.\w])(?:spring|tween)\s*(?:<[^>]+>\s*)?\(")
 COMPOSE_FILE_RE = re.compile(r"@Composable\b|(?<![.\w])setContent\s*[\({]")
+COURSE_COLOR_BYPASS_RE = re.compile(r"\bMintTheme\.colors\.(bg|fg)\s*\(([^)]*)\)")
 
 
 def is_compose_kotlin_file(path: pathlib.Path) -> bool:
@@ -90,6 +91,39 @@ def find_balanced_parens(text: str, open_paren_idx: int) -> int | None:
             elif ch == "(":
                 depth += 1
             elif ch == ")":
+                depth -= 1
+                if depth == 0:
+                    return i + 1
+        i += 1
+    return None
+
+
+def find_balanced_braces(text: str, open_brace_idx: int) -> int | None:
+    """从 '{' 位置起扫描匹配的 '}'，跳过双引号字符串与注释。"""
+    depth = 0
+    i = open_brace_idx
+    n = len(text)
+    in_str = False
+    while i < n:
+        ch = text[i]
+        if in_str:
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch == '"':
+                in_str = False
+        else:
+            if ch == '"':
+                in_str = True
+            elif ch == "/" and i + 1 < n and text[i + 1] == "/":
+                nl = text.find("\n", i)
+                if nl == -1:
+                    return None
+                i = nl + 1
+                continue
+            elif ch == "{":
+                depth += 1
+            elif ch == "}":
                 depth -= 1
                 if depth == 0:
                     return i + 1
@@ -293,6 +327,96 @@ def check_kotlin_file(path: pathlib.Path, violations: list[tuple[str, str, int, 
             for rule_id, pattern, message in primitive_rules:
                 if pattern.search(line) and not has_opt_out(lines, i, KT_OPT_OUT):
                     violations.append((rule_id, rel, i, message))
+
+    # 8c. MintScreen action cap, custom MintDialog confirmation layout, and Course color bypass
+    # Scoped to ui/ files outside canonical primitive files (Kit.kt, FormKit.kt).
+    if path.is_relative_to(UI_DIR) and not in_canonical_primitives:
+        for _name, start, call in iter_calls(text, ("MintScreen",)):
+            call_start_line = text[:start].count("\n") + 1
+            m_actions = re.search(r"\bactions\s*=\s*\{", call)
+            if not m_actions:
+                continue
+            brace_open = m_actions.end() - 1
+            brace_end = find_balanced_braces(call, brace_open)
+            if brace_end is None:
+                continue
+            actions_body = re.sub(r"//[^\n]*", "", call[brace_open:brace_end])
+            icon_btn_count = len(re.findall(r"(?<![.\w])IconButton\s*\(", actions_body))
+            if icon_btn_count > 2:
+                actions_line = text[: start + m_actions.start()].count("\n") + 1
+                if not has_opt_out(lines, call_start_line, KT_OPT_OUT) and not has_opt_out(
+                    lines, actions_line, KT_OPT_OUT
+                ):
+                    violations.append(
+                        (
+                            "no-mint-screen-excess-actions",
+                            rel,
+                            actions_line,
+                            f"MintScreen 顶栏右侧动作超过 2 个（当前 {icon_btn_count} 个 IconButton），请将次要操作收拢进 MoreVert 溢出菜单（确需豁免请加 // ui-lint-ok:）",
+                        )
+                    )
+
+        for _name, start, call in iter_calls(text, ("MintDialog",)):
+            call_start_line = text[:start].count("\n") + 1
+            stripped = lines[call_start_line - 1].lstrip()
+            if (
+                stripped.startswith("//")
+                or stripped.startswith("*")
+                or stripped.startswith("import ")
+            ):
+                continue
+            end_of_call = start + len(call)
+            m_ws = re.match(r"\s*\{", text[end_of_call:])
+            if not m_ws:
+                continue
+            brace_open = end_of_call + m_ws.end() - 1
+            brace_end = find_balanced_braces(text, brace_open)
+            if brace_end is None:
+                continue
+            dialog_body = re.sub(r"//[^\n]*", "", text[brace_open:brace_end])
+            has_surface = bool(re.search(r"(?<![.\w])Surface\s*[\({]", dialog_body))
+            has_button = bool(re.search(r"(?<![.\w])Button\s*\(", dialog_body))
+            has_text_button = bool(re.search(r"(?<![.\w])TextButton\s*\(", dialog_body))
+            has_confirm_cue = bool(
+                re.search(r"\b(?:R\.string\.cancel|onConfirm|confirmButton)\b", dialog_body)
+            )
+            is_confirm_layout = has_surface and (
+                (has_button and has_text_button)
+                or (has_confirm_cue and (has_button or has_text_button))
+            )
+            if is_confirm_layout and not has_opt_out(lines, call_start_line, KT_OPT_OUT):
+                violations.append(
+                    (
+                        "no-custom-mint-dialog-confirm",
+                        rel,
+                        call_start_line,
+                        "禁止用 MintDialog 手写确认弹窗 Surface 布局，请改用 ConfirmDialog 或 MintAlertDialog（确需豁免请加 // ui-lint-ok:）",
+                    )
+                )
+
+        if path.name != "Theme.kt":
+            for i, line in enumerate(lines, 1):
+                stripped = line.lstrip()
+                if (
+                    stripped.startswith("//")
+                    or stripped.startswith("*")
+                    or stripped.startswith("import ")
+                ):
+                    continue
+                code_part = line.split("//", 1)[0]
+                for m_color in COURSE_COLOR_BYPASS_RE.finditer(code_part):
+                    arg = m_color.group(2)
+                    if re.search(r"course", arg, re.IGNORECASE) and not has_opt_out(
+                        lines, i, KT_OPT_OUT
+                    ):
+                        violations.append(
+                            (
+                                "no-course-color-bypass",
+                                rel,
+                                i,
+                                f"课程取色禁止直接调用 MintTheme.colors.{m_color.group(1)}(...) 绕过 Course.customColor，请改用 MintTheme.colors.resolveBg / resolveFg（确需豁免请加 // ui-lint-ok:）",
+                            )
+                        )
 
     # 8b. no-tonal-field-search (all ui/ files excluding FormKit.kt)
     if path.name != "FormKit.kt":

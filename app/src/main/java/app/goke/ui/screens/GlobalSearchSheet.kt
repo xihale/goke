@@ -9,13 +9,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -38,7 +35,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.goke.R
@@ -53,6 +49,8 @@ import app.goke.ui.components.EmptyState
 import app.goke.ui.components.InlineTabStrip
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintSearchBar
+import app.goke.ui.components.SectionLabel
+import app.goke.ui.components.TonalIconBadge
 import app.goke.ui.components.expressiveItemShape
 import app.goke.ui.components.mintClickable
 import app.goke.ui.icons.Event
@@ -181,7 +179,7 @@ fun GlobalSearchSheet(
                 LazyColumn(
                     modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp).testTag("global-search-results"),
                     contentPadding = PaddingValues(bottom = 20.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     val sections =
                         listOf(
@@ -193,12 +191,9 @@ fun GlobalSearchSheet(
 
                     for ((sectionCat, titleRes, hits) in sections) {
                         item(key = "sec-${sectionCat.name}") {
-                            Text(
+                            SectionLabel(
                                 text = stringResource(R.string.global_search_section_count, stringResource(titleRes), hits.size),
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.Medium,
-                                modifier = Modifier.padding(top = 8.dp, bottom = 4.dp, start = 4.dp),
+                                modifier = Modifier.padding(top = 8.dp),
                             )
                         }
                         itemsIndexed(
@@ -253,14 +248,14 @@ private fun GlobalSearchHitRow(
         }
     val accent =
         when (hit.category) {
-            GlobalSearchCategory.COURSES -> MintTheme.colors.bg(hit.course?.colorIndex ?: 0)
+            GlobalSearchCategory.COURSES -> MintTheme.colors.resolveBg(hit.course?.colorIndex ?: 0, hit.course?.customColor)
             GlobalSearchCategory.EXAMS -> scheme.errorContainer
             GlobalSearchCategory.EVENTS -> scheme.tertiaryContainer
             GlobalSearchCategory.TODOS, GlobalSearchCategory.ALL -> scheme.secondaryContainer
         }
     val iconTint =
         when (hit.category) {
-            GlobalSearchCategory.COURSES -> MintTheme.colors.fg(hit.course?.colorIndex ?: 0)
+            GlobalSearchCategory.COURSES -> MintTheme.colors.resolveFg(hit.course?.colorIndex ?: 0, hit.course?.customColor)
             GlobalSearchCategory.EXAMS -> scheme.onErrorContainer
             GlobalSearchCategory.EVENTS -> scheme.onTertiaryContainer
             GlobalSearchCategory.TODOS, GlobalSearchCategory.ALL -> scheme.onSecondaryContainer
@@ -285,17 +280,11 @@ private fun GlobalSearchHitRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Box(
-            modifier = Modifier.size(34.dp).clip(CircleShape).background(accent),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = iconTint,
-                modifier = Modifier.size(18.dp),
-            )
-        }
+        TonalIconBadge(
+            icon = icon,
+            containerColor = accent,
+            contentColor = iconTint,
+        )
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 text = hit.title,
