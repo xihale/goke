@@ -299,7 +299,7 @@ object CourseEditPlanner {
         val affectedCourses: List<Course>
         val origAffectedWeeks: Set<Int>
         val targetWeeks: Set<Int>
-        if (useCustomWeeks && customWeeks != null) {
+        if (useCustomWeeks) {
             val desired = customWeeks.filter { it >= 1 }.toSet()
             if (desired.isEmpty()) return emptyList()
             affectedCourses = group

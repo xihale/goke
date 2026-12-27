@@ -300,6 +300,7 @@ android {
             // Macrobenchmark 目标：release 的 R8 / 资源收缩（真实流畅度）+ debug 签名（可直接安装）。
             // 包名再加后缀，避免覆盖用户已装的 release 包与真实数据。
             initWith(getByName("release"))
+            matchingFallbacks += listOf("release")
             signingConfig = signingConfigs.getByName("debug")
             applicationIdSuffix = ".bench"
             versionNameSuffix = "-bench"
@@ -364,6 +365,11 @@ gradle.taskGraph.whenReady {
 
 val minifyLanwebScript = layout.projectDirectory.file("../scripts/minify_lanweb.py").asFile
 tasks.configureEach {
+    // 多变体同时编译会耗尽 Kotlin 守护进程的 2 GiB 堆。只约束已入队的任务，单变体不额外编译。
+    when (name) {
+        "compileReleaseKotlin" -> mustRunAfter("compileDebugKotlin")
+        "compileBenchmarkKotlin" -> mustRunAfter("compileDebugKotlin", "compileReleaseKotlin")
+    }
     if (name == "mergeReleaseAssets") {
         inputs.file(minifyLanwebScript)
         doLast(MinifyLanwebAssetsAction(minifyLanwebScript.absolutePath))

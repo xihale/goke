@@ -335,7 +335,7 @@ class CourseOccurrenceIndexTest {
         val copiedIdx = copied.courseOccurrenceIndex
         assertNotNull(copiedIdx)
         assertNotSame(firstIdx, copiedIdx)
-        assertNotNull(firstIdx!!.occurrence(course.id, 1))
+        assertNotNull(firstIdx.occurrence(course.id, 1))
         assertNull(copiedIdx.occurrence(course.id, 1))
 
         // Equality and JSON serialization omit the lazy property

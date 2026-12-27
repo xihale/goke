@@ -78,12 +78,12 @@ class WidgetColdStartHydrationTest {
         assertEquals(expectedBoundary, scheduled)
         assertEquals(1, shadowAm.scheduledAlarms.size)
         val expectedMillis = expectedBoundary.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
-        assertEquals(expectedMillis, shadowAm.peekNextScheduledAlarm()!!.triggerAtTime)
+        assertEquals(expectedMillis, shadowAm.peekNextScheduledAlarm()!!.triggerAtMs)
 
         // Calling syncTickAlarm with snap = null must NOT overwrite the 09:00 alarm with tomorrow 00:01
         assertNull(WidgetKit.syncTickAlarm(app, null, Settings(), now))
         assertEquals(1, shadowAm.scheduledAlarms.size)
-        assertEquals(expectedMillis, shadowAm.peekNextScheduledAlarm()!!.triggerAtTime)
+        assertEquals(expectedMillis, shadowAm.peekNextScheduledAlarm()!!.triggerAtMs)
     }
 
     @Test
@@ -99,7 +99,7 @@ class WidgetColdStartHydrationTest {
             val nextId = shadowMgr.createWidget(NextWidgetProvider::class.java, R.layout.widget_next)
             val am = app.getSystemService(Context.ALARM_SERVICE) as AlarmManager
             val shadowAm = shadowOf(am)
-            clearAlarms(am)
+            am.cancelAll()
 
             val finished = AtomicBoolean(false)
             WidgetKit.onColdStartHydrationFinishedForTest = { finished.set(true) }
@@ -130,7 +130,7 @@ class WidgetColdStartHydrationTest {
             assertEquals("Algorithms", title)
 
             val expectedTrigger = expectedTodayBoundaryMillis(today, futureStart, futureEnd)
-            assertEquals(expectedTrigger, shadowAm.peekNextScheduledAlarm()!!.triggerAtTime)
+            assertEquals(expectedTrigger, shadowAm.peekNextScheduledAlarm()!!.triggerAtMs)
         }
 
     @Test
@@ -141,7 +141,7 @@ class WidgetColdStartHydrationTest {
             shadowMgr.createWidget(ScheduleWidgetProvider::class.java, R.layout.widget_schedule)
             val am = app.getSystemService(Context.ALARM_SERVICE) as AlarmManager
             val shadowAm = shadowOf(am)
-            clearAlarms(am)
+            am.cancelAll()
 
             val finished = AtomicBoolean(false)
             WidgetKit.onColdStartHydrationFinishedForTest = { finished.set(true) }
@@ -173,7 +173,7 @@ class WidgetColdStartHydrationTest {
 
             val am = app.getSystemService(Context.ALARM_SERVICE) as AlarmManager
             val shadowAm = shadowOf(am)
-            clearAlarms(am)
+            am.cancelAll()
 
             var buildCalls = 0
             ScheduleWidgetProvider.onBuildRowsForTest = { buildCalls++ }
@@ -198,7 +198,7 @@ class WidgetColdStartHydrationTest {
             assertEquals(1, buildCalls)
             val view = shadowMgr.getViewFor(id)
             assertEquals("Algorithms", view.findViewById<TextView>(R.id.sched_mini_title)?.text?.toString())
-            assertEquals(expectedTodayBoundaryMillis(today, futureStart, futureEnd), shadowAm.peekNextScheduledAlarm()!!.triggerAtTime)
+            assertEquals(expectedTodayBoundaryMillis(today, futureStart, futureEnd), shadowAm.peekNextScheduledAlarm()!!.triggerAtMs)
         }
 
     @Test
@@ -214,7 +214,7 @@ class WidgetColdStartHydrationTest {
             val id = shadowMgr.createWidget(NextWidgetProvider::class.java, R.layout.widget_next)
             val am = app.getSystemService(Context.ALARM_SERVICE) as AlarmManager
             val shadowAm = shadowOf(am)
-            clearAlarms(am)
+            am.cancelAll()
 
             var pickCalls = 0
             NextWidgetProvider.onPickSummariesForTest = { pickCalls++ }
@@ -239,7 +239,7 @@ class WidgetColdStartHydrationTest {
             assertEquals(1, pickCalls)
             val view = shadowMgr.getViewFor(id)
             assertEquals("Algorithms", view.findViewById<TextView>(R.id.next_title)?.text?.toString())
-            assertEquals(expectedTodayBoundaryMillis(today, futureStart, futureEnd), shadowAm.peekNextScheduledAlarm()!!.triggerAtTime)
+            assertEquals(expectedTodayBoundaryMillis(today, futureStart, futureEnd), shadowAm.peekNextScheduledAlarm()!!.triggerAtMs)
         }
 
     @Test
@@ -259,7 +259,7 @@ class WidgetColdStartHydrationTest {
 
             val am = app.getSystemService(Context.ALARM_SERVICE) as AlarmManager
             val shadowAm = shadowOf(am)
-            clearAlarms(am)
+            am.cancelAll()
 
             var buildCalls = 0
             TodayWidgetProvider.onBuildRowsForTest = { buildCalls++ }
@@ -284,7 +284,7 @@ class WidgetColdStartHydrationTest {
             assertEquals(1, buildCalls)
             val view = shadowMgr.getViewFor(id)
             assertEquals("Algorithms", view.findViewById<TextView>(R.id.today_mini_title)?.text?.toString())
-            assertEquals(expectedTodayBoundaryMillis(today, futureStart, futureEnd), shadowAm.peekNextScheduledAlarm()!!.triggerAtTime)
+            assertEquals(expectedTodayBoundaryMillis(today, futureStart, futureEnd), shadowAm.peekNextScheduledAlarm()!!.triggerAtMs)
         }
 
     @Test
@@ -461,14 +461,6 @@ class WidgetColdStartHydrationTest {
 
         @Suppress("UNCHECKED_CAST")
         return readyField.get(app.repo) as MutableStateFlow<Boolean>
-    }
-
-    private fun clearAlarms(am: AlarmManager) {
-        val shadowAm = shadowOf(am)
-        shadowAm.scheduledAlarms.toList().forEach { alarm ->
-            @Suppress("DEPRECATION")
-            alarm.operation?.let(am::cancel)
-        }
     }
 
     private fun awaitAsyncBroadcast(action: () -> Unit) {

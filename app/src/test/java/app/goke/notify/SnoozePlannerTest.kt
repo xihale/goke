@@ -11,6 +11,7 @@ import app.goke.GokeApp
 import app.goke.SmokeTestApp
 import app.goke.core.change.Edits
 import app.goke.core.model.Task
+import app.goke.fireBroadcast
 import app.goke.widget.TodoWidgetProvider
 import app.goke.widget.WidgetOverlayActivity
 import kotlinx.coroutines.runBlocking
@@ -163,15 +164,15 @@ class SnoozePlannerTest {
         )
 
         val am = app.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        val scheduled = shadowOf(am).scheduledAlarms.firstOrNull { it.triggerAtTime == fireAtMs }
+        val scheduled = shadowOf(am).scheduledAlarms.firstOrNull { it.triggerAtMs == fireAtMs }
         assertNotNull(scheduled)
-        val saved = shadowOf(scheduled!!.operation).savedIntent
+        val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        assertNull(shadowOf(nm).getNotification(4242))
+
+        val saved = shadowOf(am).fireBroadcast(requireNotNull(scheduled))
         assertEquals(ReminderReceiver::class.java.name, saved.component?.className)
         assertEquals("task-42", saved.getStringExtra(ReminderReceiver.EXTRA_TASK_ID))
         assertEquals(targetAtMs, saved.getLongExtra(ReminderReceiver.EXTRA_TARGET_AT_MS, 0L))
-
-        val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        assertNull(shadowOf(nm).getNotification(4242))
     }
 
     @Test

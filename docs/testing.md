@@ -10,6 +10,8 @@
 ./gradlew :app:lintDebug                                   # Android Lint 静态检查（严格模式，基线见 app/lint-baseline.xml）
 ./gradlew :app:assembleDebug                               # Debug APK（包名 app.goke.debug）
 ./gradlew :benchmark:compileBenchmarkKotlin                # 编译 Macrobenchmark 模块源码
+# 排查编译警告时强制重跑，避免缓存跳过 Kotlin 编译和资源合并
+./gradlew :app:assembleDebug :app:compileDebugUnitTestKotlin :core:compileTestKotlin :app:compileBenchmarkKotlin :benchmark:compileBenchmarkKotlin --rerun-tasks --warning-mode all -Dorg.gradle.internal.problem.summary.threshold=1000
 ./gradlew spotlessCheck                                    # ktlint 格式检查（spotlessApply 自动修复）
 ```
 

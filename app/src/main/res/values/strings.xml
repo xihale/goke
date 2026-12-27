@@ -2271,7 +2271,7 @@
     <string name="tzcs_calc_invalid_int">格式有误，请输入非负整数</string>
     <string name="tzcs_calc_invalid_time">格式如 3\'45\"、3:45 或 225</string>
     <string name="tzcs_grad_section">毕业体测预估</string>
-    <string name="tzcs_grad_rule">大一~大三均分 × 50% + 大四 × 50%（满 50 分毕业，60 分及格）</string>
+    <string name="tzcs_grad_rule" formatted="false">大一~大三均分 × 50% + 大四 × 50%（满 50 分毕业，60 分及格）</string>
     <string name="tzcs_grad_progress">已锁定 %1$s 分 · 剩 %2$d 学年</string>
     <string name="tzcs_grad_final_label">毕业体测总分</string>
     <string name="tzcs_grad_lower_avg">大一~大三均分 %1$s 分</string>

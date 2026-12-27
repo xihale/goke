@@ -325,11 +325,11 @@ class LiveClassNotifierTest {
         val legacyFirst = NextUps.find(snap, now, horizonDays = 1)!!
         val legacyFollowing = NextUps.find(snap, legacyFirst.occurrence.end, horizonDays = 1)?.occurrence?.takeIf { it.date == legacyFirst.occurrence.date }
 
-        assertNotNull(singlePass.state)
-        assertEquals(legacyFirst.occurrence.course.id, singlePass.state!!.courseId)
-        assertEquals(legacyFirst.tasks.size, singlePass.state!!.pendingTaskCount)
-        assertEquals(legacyFollowing?.course?.name, singlePass.state!!.nextCourseName)
-        assertEquals(legacyFollowing?.room, singlePass.state!!.nextCourseRoom)
+        val state = requireNotNull(singlePass.state)
+        assertEquals(legacyFirst.occurrence.course.id, state.courseId)
+        assertEquals(legacyFirst.tasks.size, state.pendingTaskCount)
+        assertEquals(legacyFollowing?.course?.name, state.nextCourseName)
+        assertEquals(legacyFollowing?.room, state.nextCourseRoom)
         assertEquals(LocalDateTime.of(monday, LocalTime.of(9, 40, 0)), singlePass.nextPhaseBoundaryAt)
         // 8:15 距 8:00 开课已进行 15%（课程共 100 分钟），下一个 10% 进度档位在 8:20（恰好满足 5 分钟下限）
         assertEquals(LocalDateTime.of(monday, LocalTime.of(8, 20, 0)), singlePass.nextProgressStepAt)

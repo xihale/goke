@@ -125,17 +125,18 @@ class JxfwWeeklySyncWorkerTest {
                 legacyIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )!!
+        val previousAlarms = shadowAm.scheduledAlarms.toSet()
         am.setInexactRepeating(
             AlarmManager.RTC_WAKEUP,
             System.currentTimeMillis() + TimeUnit.HOURS.toMillis(1),
             AlarmManager.INTERVAL_DAY * 7,
             legacyPi,
         )
-        assertTrue(shadowAm.scheduledAlarms.any { it.operation == legacyPi })
+        val legacyAlarm = (shadowAm.scheduledAlarms - previousAlarms).single()
 
         JxfwWeeklySyncWorker.cancelLegacyAlarm(app)
 
-        assertTrue(shadowAm.scheduledAlarms.none { it.operation == legacyPi })
+        assertTrue(legacyAlarm !in shadowAm.scheduledAlarms)
         val afterPi =
             PendingIntent.getBroadcast(
                 app,

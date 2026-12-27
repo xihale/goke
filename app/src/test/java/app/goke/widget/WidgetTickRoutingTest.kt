@@ -18,6 +18,7 @@ import app.goke.core.model.Semester
 import app.goke.core.model.Snapshot
 import app.goke.core.model.Task
 import app.goke.data.Settings
+import app.goke.fireBroadcast
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -123,9 +124,9 @@ class WidgetTickRoutingTest {
 
     private fun scheduledTickIntent(): Intent {
         val am = app.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        val alarm = Shadows.shadowOf(am).nextScheduledAlarm
-        assertNotNull("Expected a scheduled tick alarm", alarm)
-        return Shadows.shadowOf(alarm!!.operation).savedIntent
+        val alarms = Shadows.shadowOf(am)
+        val alarm = requireNotNull(alarms.peekNextScheduledAlarm()) { "Expected a scheduled tick alarm" }
+        return alarms.fireBroadcast(alarm)
     }
 
     private fun scheduledTargets(intent: Intent): Set<WidgetKit.WidgetTarget> =

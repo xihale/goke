@@ -41,6 +41,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowAlarmManager
+import org.robolectric.util.ReflectionHelpers
 import java.time.Duration
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -446,12 +447,7 @@ class FocusTimerManagerTest {
         )
 
         // Backdate startedAtMs by 2 minutes so the active Pomodoro is finished
-        @Suppress("UNCHECKED_CAST")
-        val stateField =
-            app.focusTimer.javaClass
-                .getDeclaredField("_state")
-                .apply { isAccessible = true }
-        val stateFlow = stateField.get(app.focusTimer) as MutableStateFlow<FocusTimerUiState>
+        val stateFlow = ReflectionHelpers.getField<MutableStateFlow<FocusTimerUiState>>(app.focusTimer, "_state")
         val cur = stateFlow.value
         val active = requireNotNull(cur.active)
         stateFlow.value = cur.copy(active = active.copy(startedAtMs = active.startedAtMs - 2 * 60_000L))
@@ -479,28 +475,28 @@ class FocusTimerManagerTest {
     fun alarmManagerSchedulerSupportsExactInexactFallbackAndCancel() {
         val am = app.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val shadowAm = shadowOf(am)
-        shadowAm.scheduledAlarms.forEach { it.operation?.let(am::cancel) }
+        am.cancelAll()
         val scheduler = AlarmManagerFocusAlarmScheduler(app)
         val triggerAt = System.currentTimeMillis() + 60_000L
 
         // Exact alarm permitted
         ShadowAlarmManager.setCanScheduleExactAlarms(true)
         scheduler.schedule(triggerAt)
-        val exactAlarm = requireNotNull(shadowAm.nextScheduledAlarm)
-        assertEquals(triggerAt, exactAlarm.triggerAtTime)
-        assertTrue(exactAlarm.allowWhileIdle)
+        val exactAlarm = requireNotNull(shadowAm.peekNextScheduledAlarm())
+        assertEquals(triggerAt, exactAlarm.triggerAtMs)
+        assertTrue(exactAlarm.isAllowWhileIdle)
 
         // Exact alarm denied -> falls back to inexact allowWhileIdle
         val laterTriggerAt = triggerAt + 30_000L
         ShadowAlarmManager.setCanScheduleExactAlarms(false)
         scheduler.schedule(laterTriggerAt)
-        val inexactAlarm = requireNotNull(shadowAm.nextScheduledAlarm)
-        assertEquals(laterTriggerAt, inexactAlarm.triggerAtTime)
-        assertTrue(inexactAlarm.allowWhileIdle)
+        val inexactAlarm = requireNotNull(shadowAm.peekNextScheduledAlarm())
+        assertEquals(laterTriggerAt, inexactAlarm.triggerAtMs)
+        assertTrue(inexactAlarm.isAllowWhileIdle)
 
         // Cancel clears the alarm
         scheduler.cancel()
-        assertNull("Expected alarm to be cancelled", shadowAm.nextScheduledAlarm)
+        assertNull("Expected alarm to be cancelled", shadowAm.peekNextScheduledAlarm())
         ShadowAlarmManager.setCanScheduleExactAlarms(true)
     }
 
@@ -701,7 +697,7 @@ class FocusTimerManagerTest {
     fun bootReceiverRestoresActiveTimerReschedulesAlarmWithoutStartingFgsOnSdk35() {
         val am = app.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val shadowAm = shadowOf(am)
-        shadowAm.scheduledAlarms.forEach { it.operation?.let(am::cancel) }
+        am.cancelAll()
 
         app.focusTimer.cancelActive()
         shadowOf(app).clearStartedServices()
@@ -739,7 +735,7 @@ class FocusTimerManagerTest {
         )
         assertTrue(
             "BootReceiver must reschedule the Pomodoro completion alarm",
-            shadowAm.scheduledAlarms.any { it.triggerAtTime == expectedFinish },
+            shadowAm.scheduledAlarms.any { it.triggerAtMs == expectedFinish },
         )
         // On SDK 35 (Android 15), BootReceiver must not start FocusTimerService as a dataSync FGS
         var startedFocusService = false

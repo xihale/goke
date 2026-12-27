@@ -15,6 +15,7 @@ import android.media.AudioManager
 import android.net.Uri
 import android.os.Process
 import android.os.SystemClock
+import android.os.UserHandle
 import android.provider.Telephony
 import android.service.notification.StatusBarNotification
 import android.service.quicksettings.TileService
@@ -41,7 +42,7 @@ import app.goke.core.show.ShowParser
 import app.goke.data.Settings
 import app.goke.links.AddTaskTileService
 import app.goke.widget.WidgetOverlayActivity
-import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
@@ -62,6 +63,8 @@ import org.robolectric.annotation.Implements
 import org.robolectric.shadows.ShadowContentResolver
 import org.robolectric.shadows.ShadowNotificationManager
 import org.robolectric.shadows.ShadowPowerManager
+import org.robolectric.util.ReflectionHelpers
+import org.robolectric.util.ReflectionHelpers.ClassParameter.from
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -72,6 +75,26 @@ import java.util.concurrent.atomic.AtomicLong
 @Config(sdk = [35], application = SmokeTestApp::class)
 class NotifyFixesTest {
     private val app get() = ApplicationProvider.getApplicationContext<GokeApp>()
+
+    // The SDK 35 framework constructor accepts an override group key instead of the obsolete score.
+    private fun buildSbn(
+        pkg: String,
+        notification: Notification,
+        id: Int,
+    ): StatusBarNotification =
+        ReflectionHelpers.callConstructor(
+            StatusBarNotification::class.java,
+            from(String::class.java, pkg),
+            from(String::class.java, pkg),
+            from(Int::class.javaPrimitiveType, id),
+            from(String::class.java, null),
+            from(Int::class.javaPrimitiveType, 1000),
+            from(Int::class.javaPrimitiveType, 1000),
+            from(Notification::class.java, notification),
+            from(UserHandle::class.java, Process.myUserHandle()),
+            from(String::class.java, null),
+            from(Long::class.javaPrimitiveType, System.currentTimeMillis()),
+        )
 
     @Before
     fun setUp() {
@@ -100,7 +123,13 @@ class NotifyFixesTest {
         ParcelCapture.cancelPendingCatchUpForTest()
         ParcelCapture.resetResumeScanStateForTest()
         app.uiActive.value = false
-        app.scope.coroutineContext.cancelChildren()
+        // A cancelled inbox scan must resume on Main to release its mutex before Robolectric resets the looper.
+        val jobs =
+            app.scope.coroutineContext.job.children
+                .toList()
+        jobs.forEach { it.cancel() }
+        awaitMainCondition { jobs.all { it.isCompleted } }
+        assertTrue("Application jobs must finish cancellation before teardown", jobs.all { it.isCompleted })
     }
 
     @Test
@@ -515,7 +544,8 @@ class NotifyFixesTest {
         )
         val burstSecond = shadowOf(nm).getNotification(889)
         assertNotNull(burstSecond)
-        assertNull(burstSecond!!.sound)
+        assertEquals(Notification.GROUP_ALERT_SUMMARY, burstSecond!!.groupAlertBehavior)
+        assertFalse(NotificationCompat.isGroupSummary(burstSecond))
 
         // 每日摘要走独立温和渠道，且不受普通提醒退避影响
         Notifications.resetAlertCooldownForTest()
@@ -855,24 +885,6 @@ class NotifyFixesTest {
                     .setContentTitle("菜鸟驿站")
                     .setContentText(parcelText)
             }
-
-            fun buildSbn(
-                pkg: String,
-                notification: Notification,
-                id: Int,
-            ): StatusBarNotification =
-                StatusBarNotification(
-                    pkg,
-                    pkg,
-                    id,
-                    null,
-                    1000,
-                    1000,
-                    0,
-                    notification,
-                    Process.myUserHandle(),
-                    System.currentTimeMillis(),
-                )
 
             val skippedCases =
                 listOf(
@@ -1276,19 +1288,7 @@ class NotifyFixesTest {
                     .setContentTitle("信息")
                     .setContentText("敏感通知内容已隐藏")
                     .build()
-            val redactedSbn =
-                StatusBarNotification(
-                    "com.android.mms",
-                    "com.android.mms",
-                    501,
-                    null,
-                    1000,
-                    1000,
-                    0,
-                    redactedNotif,
-                    Process.myUserHandle(),
-                    System.currentTimeMillis(),
-                )
+            val redactedSbn = buildSbn("com.android.mms", redactedNotif, 501)
             service.onNotificationPosted(redactedSbn)
             awaitMainCondition { queryCount.get() >= 1 }
             ParcelCapture.cancelPendingCatchUpForTest()

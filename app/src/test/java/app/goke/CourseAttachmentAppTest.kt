@@ -146,7 +146,7 @@ class CourseAttachmentAppTest {
         assertNotNull(jsonParsed)
         assertEquals(
             listOf(att),
-            jsonParsed!!
+            jsonParsed
                 .bundle.snapshot.courses
                 .single()
                 .attachments,
@@ -159,7 +159,7 @@ class CourseAttachmentAppTest {
         assertNotNull(zipParsed)
         assertEquals(
             listOf(att),
-            zipParsed!!
+            zipParsed
                 .bundle.snapshot.courses
                 .single()
                 .attachments,

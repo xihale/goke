@@ -37,12 +37,14 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -190,14 +192,14 @@ fun FocusTimerScreen(
     val isOtherTaskActive = active != null && active.taskId != targetTaskId
 
     LaunchedEffect(active?.mode) {
-        if (isSameTaskActive && active != null) {
+        if (isSameTaskActive) {
             selectedMode = active.mode
             workMinutes = active.workMinutes
             breakMinutes = active.breakMinutes
         }
     }
 
-    val displayMode = if (isSameTaskActive && active != null) active.mode else selectedMode
+    val displayMode = if (isSameTaskActive) active.mode else selectedMode
 
     MintScreen(
         title = stringResource(R.string.focus_title),
@@ -455,7 +457,7 @@ fun FocusTimerScreen(
 
             // Action controls
             var lastRunning by remember(targetTaskId) { mutableStateOf(active?.isRunning ?: true) }
-            if (isSameTaskActive && active != null) lastRunning = active.isRunning
+            if (isSameTaskActive) lastRunning = active.isRunning
             val controlsFadeSpec = MintTheme.fastEffects<Float>()
             val controlsSizeSpec = MintTheme.spec<IntSize>()
             AnimatedContent(
@@ -891,6 +893,7 @@ internal fun FocusTaskPickerSheet(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun FocusAmbientSoundSheet(
     config: FocusAmbientConfig,
@@ -902,6 +905,8 @@ internal fun FocusAmbientSoundSheet(
     val scheme = MaterialTheme.colorScheme
     val options = FocusAmbientSound.entries
     val volumePercent = (config.volume * 100f).roundToInt().coerceIn(0, 100)
+    val volumeState = remember { SliderState(value = config.volume, trackRange = 0f..1f) }
+    LaunchedEffect(config.volume) { volumeState.value = config.volume }
 
     MintBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -998,9 +1003,11 @@ internal fun FocusAmbientSoundSheet(
                     )
                 }
                 Slider(
-                    value = config.volume,
-                    onValueChange = onVolumeChange,
-                    valueRange = 0f..1f,
+                    state = volumeState,
+                    onValueChange = {
+                        volumeState.value = it
+                        onVolumeChange(it)
+                    },
                     enabled = config.sound != FocusAmbientSound.OFF,
                     modifier = Modifier.fillMaxWidth().testTag("focus_sound_volume_slider"),
                 )

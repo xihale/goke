@@ -434,7 +434,7 @@ object SharedTimetable {
         val basePlan =
             planImport(
                 snapshot = snapshot,
-                semester = if (isNewSemester) targetSemester else existingSemester!!,
+                semester = if (isNewSemester) targetSemester else existingSemester,
                 imported = imported,
                 now = now,
                 description = description,

@@ -112,7 +112,7 @@ fun CalendarSyncScreen(onBack: () -> Unit) {
                     }
                     if (calState.prefs.enabled && app.calendarSync.hasPermissions()) {
                         runCatching { app.calendarSync.syncNow() }.onSuccess { n ->
-                            if (subHasFailures && subRes != null) {
+                            if (subHasFailures) {
                                 actions.toast(
                                     resources.getString(
                                         R.string.cal_sub_refreshed_with_err_toast,

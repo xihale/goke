@@ -27,18 +27,19 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -721,7 +722,7 @@ private fun ResubmitConfirmDialog(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 private fun EvaluationDetailSheet(
     item: EvalItem,
@@ -737,7 +738,7 @@ private fun EvaluationDetailSheet(
     var answers by remember(form) {
         mutableStateOf(form?.let { EvalLogic.buildPresetAnswers(it, defaultPreset) } ?: emptyMap())
     }
-    var impressionScore by remember(form) { mutableIntStateOf(defaultPreset.impressionDefault) }
+    val impressionState = remember(form) { SliderState(value = defaultPreset.impressionDefault.toFloat(), trackRange = 1f..100f) }
     var comment by remember(item.pdm) { mutableStateOf("") }
     var scoreReason by remember(item.pdm) { mutableStateOf("") }
 
@@ -837,7 +838,7 @@ private fun EvaluationDetailSheet(
                                 selected = null,
                                 onClick = {
                                     answers = EvalLogic.buildPresetAnswers(form, p)
-                                    impressionScore = p.impressionDefault
+                                    impressionState.value = p.impressionDefault.toFloat()
                                 },
                             )
                         }
@@ -861,14 +862,13 @@ private fun EvaluationDetailSheet(
                         if (item.requireImpression) {
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(
-                                    stringResource(R.string.eval_impression_label, impressionScore),
+                                    stringResource(R.string.eval_impression_label, impressionState.value.roundToInt()),
                                     style = MaterialTheme.typography.labelLarge,
                                     color = MaterialTheme.colorScheme.onSurface,
                                 )
                                 Slider(
-                                    value = impressionScore.toFloat(),
-                                    onValueChange = { impressionScore = it.roundToInt().coerceIn(1, 100) },
-                                    valueRange = 1f..100f,
+                                    state = impressionState,
+                                    onValueChange = { impressionState.value = it.roundToInt().toFloat() },
                                 )
                             }
                         }
@@ -929,7 +929,7 @@ private fun EvaluationDetailSheet(
                                 EvalSubmission(
                                     item = item,
                                     selectedOptionIds = answers,
-                                    impressionScore = if (item.requireImpression) impressionScore else null,
+                                    impressionScore = if (item.requireImpression) impressionState.value.roundToInt() else null,
                                     comment = comment,
                                     scoreReason = scoreReason,
                                 ),

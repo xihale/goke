@@ -328,7 +328,7 @@ class ExamCountdownWidgetTest {
         assertEquals(LocalDateTime.of(2026, 6, 16, 0, 1), afterExam)
 
         val am = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        assertNotNull(shadowOf(am).nextScheduledAlarm)
+        assertNotNull(shadowOf(am).peekNextScheduledAlarm())
 
         // Excluding ExamWidgetProvider cancels the tick alarm when no other widget is active
         val disabled = WidgetKit.syncTickAlarm(ctx, snap, Settings(), now = LocalDateTime.of(2026, 6, 15, 16, 5), excludingProvider = ExamWidgetProvider::class.java)

@@ -347,9 +347,7 @@ class CalendarSubscriptionManager(
                             changed = true
                         }
 
-                        SubscriptionRefreshOutcome.Missing -> {
-                            Unit
-                        }
+                        SubscriptionRefreshOutcome.Missing -> {}
                     }
                 }
                 if (changed) {

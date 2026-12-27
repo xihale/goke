@@ -1254,11 +1254,11 @@ private fun WorkStudyPushSheet(
     val today = remember { LocalDate.now() }
 
     val effectivePolicy = remember(policy, balanceEnabled) { policy.copy(enabled = balanceEnabled) }
-    val remoteItems = remember(isRemoteFresh, monthCache) { if (isRemoteFresh && monthCache != null) monthCache.items else emptyList() }
+    val remoteItems = remember(isRemoteFresh, monthCache) { if (isRemoteFresh) monthCache.items else emptyList() }
     val existingDates = remember(remoteItems) { remoteItems.map { it.workDate.trim() }.toSet() }
     val cloudHours =
         remember(isRemoteFresh, monthCache) {
-            if (isRemoteFresh && monthCache != null) {
+            if (isRemoteFresh) {
                 monthCache.brief?.workingHours ?: monthCache.items.sumOf { it.workingHours }
             } else {
                 0.0

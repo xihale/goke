@@ -210,7 +210,7 @@ class ColdStartGuardTest {
             assertTrue("First cold start must schedule alarms", shadowAm.scheduledAlarms.isNotEmpty())
 
             // Clear scheduled alarms to detect whether a second cold start touches AlarmManager
-            clearAlarms(am)
+            am.cancelAll()
 
             // Second cold start with unchanged data/settings/bootCount/timezone: skips AlarmManager completely
             val second = ReminderScheduler(app, bootCountProvider = { bootCount.get() })
@@ -224,7 +224,7 @@ class ColdStartGuardTest {
             assertTrue("Boot count change must force alarm rescheduling", shadowAm.scheduledAlarms.isNotEmpty())
 
             // Changing timezone also forces reschedule
-            clearAlarms(am)
+            am.cancelAll()
             val originalTz = TimeZone.getDefault()
             try {
                 TimeZone.setDefault(TimeZone.getTimeZone(if (originalTz.id == "UTC") "Asia/Shanghai" else "UTC"))
@@ -308,22 +308,11 @@ class ColdStartGuardTest {
 
             val am = app.getSystemService(Context.ALARM_SERVICE) as AlarmManager
             val shadowAm = shadowOf(am)
-            clearAlarms(am)
+            am.cancelAll()
 
             BootReceiver().onReceive(app, Intent(Intent.ACTION_BOOT_COMPLETED))
-            waitUntil {
-                val alarms = shadowAm.scheduledAlarms
-                alarms.any { shadowOf(it.operation).savedIntent.action == WidgetTickReceiver.ACTION_TICK } &&
-                    alarms.size >= 2
-            }
-
-            // Verify both reminder alarms and widget tick alarm were rescheduled
-            val hasTickAlarm =
-                shadowAm.scheduledAlarms.any {
-                    shadowOf(it.operation).savedIntent.action == WidgetTickReceiver.ACTION_TICK
-                }
-            assertTrue("BootReceiver must reschedule widget tick alarm", hasTickAlarm)
-            assertTrue("BootReceiver must reschedule reminder alarms", shadowAm.scheduledAlarms.size >= 2)
+            assertTickScheduled(am, minimumAlarms = 2)
+            assertTrue("BootReceiver must reschedule reminder alarms", shadowAm.scheduledAlarms.isNotEmpty())
         }
 
     @Test
@@ -335,7 +324,7 @@ class ColdStartGuardTest {
 
             val am = app.getSystemService(Context.ALARM_SERVICE) as AlarmManager
             val shadowAm = shadowOf(am)
-            clearAlarms(am)
+            am.cancelAll()
 
             // Simulate cold start where repo.ready is initially false
             val readyField =
@@ -353,11 +342,7 @@ class ColdStartGuardTest {
 
             // Once repo becomes ready, WidgetTickReceiver refreshes widgets and schedules next tick
             readyFlow.value = true
-            waitUntil {
-                shadowAm.scheduledAlarms.any {
-                    shadowOf(it.operation).savedIntent.action == WidgetTickReceiver.ACTION_TICK
-                }
-            }
+            assertTickScheduled(am)
         }
 
     private fun sampleSnapshot(today: LocalDate): Snapshot {
@@ -388,12 +373,20 @@ class ColdStartGuardTest {
         )
     }
 
-    private fun clearAlarms(am: AlarmManager) {
+    private fun assertTickScheduled(
+        am: AlarmManager,
+        minimumAlarms: Int = 1,
+    ) {
         val shadowAm = shadowOf(am)
-        shadowAm.scheduledAlarms.toList().forEach { alarm ->
-            @Suppress("DEPRECATION")
-            alarm.operation?.let(am::cancel)
+        waitUntil {
+            val alarms = shadowAm.scheduledAlarms
+            alarms.size >= minimumAlarms && alarms.any { it.getType() == AlarmManager.RTC }
         }
+        // Only the matching widget tick PendingIntent can cancel this alarm.
+        val before = shadowAm.scheduledAlarms
+        WidgetKit.cancelTickAlarm(app)
+        val removed = before - shadowAm.scheduledAlarms.toSet()
+        assertEquals(AlarmManager.RTC, removed.single().getType())
     }
 
     private fun waitUntil(

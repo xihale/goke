@@ -4,6 +4,7 @@ import android.app.AlarmManager
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.content.Context
+import android.content.Intent
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.RemoteViews
@@ -304,18 +305,25 @@ class WidgetKitHelpersTest {
         WidgetKit.syncTickAlarm(ctx, snap, Settings(), now)
 
         assertEquals(1, shadowAm.scheduledAlarms.size)
-        val scheduled = shadowAm.nextScheduledAlarm
+        val scheduled = shadowAm.peekNextScheduledAlarm()
         assertNotNull(scheduled)
-        assertEquals(AlarmManager.RTC, scheduled!!.type)
+        assertEquals(AlarmManager.RTC, scheduled!!.getType())
         val expectedBoundaryMillis =
             day
                 .atTime(10, 0)
                 .atZone(ZoneId.systemDefault())
                 .toInstant()
                 .toEpochMilli()
-        assertEquals(expectedBoundaryMillis, scheduled.triggerAtTime)
+        assertEquals(expectedBoundaryMillis, scheduled.triggerAtMs)
 
-        val shadowPi = Shadows.shadowOf(scheduled.operation)
+        val tick =
+            PendingIntent.getBroadcast(
+                ctx,
+                WidgetTickReceiver.REQUEST_CODE,
+                Intent(ctx, WidgetTickReceiver::class.java).setAction(WidgetTickReceiver.ACTION_TICK),
+                PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE,
+            )
+        val shadowPi = Shadows.shadowOf(requireNotNull(tick))
         assertEquals(WidgetTickReceiver.REQUEST_CODE, shadowPi.requestCode)
         assertEquals(PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT, shadowPi.flags)
         assertEquals(WidgetTickReceiver.ACTION_TICK, shadowPi.savedIntent.action)
@@ -324,7 +332,7 @@ class WidgetKitHelpersTest {
         // Remove all pinned instances (simulated by passing excludingProvider on a single active provider)
         WidgetKit.cancelTickAlarm(ctx)
         assertEquals(0, shadowAm.scheduledAlarms.size)
-        assertNull(shadowAm.nextScheduledAlarm)
+        assertNull(shadowAm.peekNextScheduledAlarm())
     }
 
     @Test
@@ -358,7 +366,7 @@ class WidgetKitHelpersTest {
         // Removing the last TodoWidgetProvider via onDisabled cancels the shared alarm
         TodoWidgetProvider().onDisabled(ctx)
         assertEquals(0, shadowAm.scheduledAlarms.size)
-        assertNull(shadowAm.nextScheduledAlarm)
+        assertNull(shadowAm.peekNextScheduledAlarm())
     }
 
     @Test

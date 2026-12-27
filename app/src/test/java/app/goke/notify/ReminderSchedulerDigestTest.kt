@@ -14,6 +14,7 @@ import app.goke.core.model.Snapshot
 import app.goke.core.model.Task
 import app.goke.core.subscription.SubscribedEvent
 import app.goke.data.Settings
+import app.goke.fireBroadcast
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -294,14 +295,9 @@ class ReminderSchedulerDigestTest {
             val scheduled = shadowAm.scheduledAlarms
             assertTrue(scheduled.isNotEmpty())
 
-            val digestAlarms =
-                scheduled.filter {
-                    shadowOf(it.operation).savedIntent.getBooleanExtra(ReminderReceiver.EXTRA_DIGEST, false)
-                }
-            val courseAlarms =
-                scheduled.filter {
-                    shadowOf(it.operation).savedIntent.getStringExtra(ReminderReceiver.EXTRA_COURSE_ID) == "c-window-1"
-                }
+            val delivered = scheduled.associateWith { shadowAm.fireBroadcast(it) }
+            val digestAlarms = delivered.filterValues { it.getBooleanExtra(ReminderReceiver.EXTRA_DIGEST, false) }.keys
+            val courseAlarms = delivered.filterValues { it.getStringExtra(ReminderReceiver.EXTRA_COURSE_ID) == "c-window-1" }.keys
 
             assertEquals(2, digestAlarms.size)
             for (alarm in digestAlarms) {
@@ -321,14 +317,9 @@ class ReminderSchedulerDigestTest {
             ShadowAlarmManager.setCanScheduleExactAlarms(false)
             scheduler.reschedule(snap, st, now)
 
-            val fallbackDigestAlarms =
-                shadowAm.scheduledAlarms.filter {
-                    shadowOf(it.operation).savedIntent.getBooleanExtra(ReminderReceiver.EXTRA_DIGEST, false)
-                }
-            val fallbackCourseAlarms =
-                shadowAm.scheduledAlarms.filter {
-                    shadowOf(it.operation).savedIntent.getStringExtra(ReminderReceiver.EXTRA_COURSE_ID) == "c-window-1"
-                }
+            val fallback = shadowAm.scheduledAlarms.associateWith { shadowAm.fireBroadcast(it) }
+            val fallbackDigestAlarms = fallback.filterValues { it.getBooleanExtra(ReminderReceiver.EXTRA_DIGEST, false) }.keys
+            val fallbackCourseAlarms = fallback.filterValues { it.getStringExtra(ReminderReceiver.EXTRA_COURSE_ID) == "c-window-1" }.keys
 
             assertEquals(2, fallbackDigestAlarms.size)
             for (alarm in fallbackDigestAlarms) {
@@ -395,14 +386,13 @@ class ReminderSchedulerDigestTest {
             assertTrue(shadowAm.scheduledAlarms.isNotEmpty())
             val digestAlarms =
                 shadowAm.scheduledAlarms.filter {
-                    shadowOf(it.operation).savedIntent.getBooleanExtra(ReminderReceiver.EXTRA_DIGEST, false)
+                    shadowAm.fireBroadcast(it).getBooleanExtra(ReminderReceiver.EXTRA_DIGEST, false)
                 }
             assertEquals(1, digestAlarms.size)
             assertFalse(digestAlarms.single().isAllowWhileIdle)
             assertEquals(ReminderScheduler.DIGEST_ALARM_WINDOW_MILLIS, digestAlarms.single().windowLengthMs)
 
             // Subsequent fresh scheduler seeing the matching v2 signature skips re-registration
-            shadowAm.scheduledAlarms.forEach { it.operation?.let(am::cancel) }
             assertTrue(shadowAm.scheduledAlarms.isEmpty())
             ReminderScheduler(ctx, bootCountProvider = { 7 }).reschedule(snap, st, now)
             assertTrue(shadowAm.scheduledAlarms.isEmpty())
@@ -560,7 +550,7 @@ class ReminderSchedulerDigestTest {
             scheduler.reschedule(snap, st, now, subscribedEvents = subscribed)
             val digestAlarms =
                 shadowAm.scheduledAlarms.filter {
-                    shadowOf(it.operation).savedIntent.getBooleanExtra(ReminderReceiver.EXTRA_DIGEST, false)
+                    shadowAm.fireBroadcast(it).getBooleanExtra(ReminderReceiver.EXTRA_DIGEST, false)
                 }
             assertEquals(2, digestAlarms.size)
         }

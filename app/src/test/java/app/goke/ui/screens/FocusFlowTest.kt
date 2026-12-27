@@ -6,8 +6,10 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -17,6 +19,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToKey
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.core.app.ApplicationProvider
 import app.goke.GokeApp
 import app.goke.R
@@ -921,7 +924,8 @@ class FocusFlowTest {
         for (sound in FocusAmbientSound.entries) {
             rule.onNodeWithTag("focus_sound_option_${sound.name}").assertExists()
         }
-        rule.onNodeWithTag("focus_sound_volume_slider").assertExists()
+        val volumeSlider = rule.onNodeWithTag("focus_sound_volume_slider")
+        volumeSlider.assertIsNotEnabled()
 
         // Select Soft Rain and persist to SettingsStore
         rule.onNodeWithTag("focus_sound_option_${FocusAmbientSound.SOFT_RAIN.name}").performClick()
@@ -929,8 +933,13 @@ class FocusFlowTest {
         assertEquals(FocusAmbientSound.SOFT_RAIN, app.settings.value.focusAmbientSound)
         saveShot("focus_ambient_sound_sheet")
 
-        // Toggle mute-on-break
         val ctx = ApplicationProvider.getApplicationContext<Context>()
+        volumeSlider.performSemanticsAction(SemanticsActions.SetProgress) { it(0.35f) }
+        rule.waitForIdle()
+        assertEquals(0.35f, app.settings.value.focusAmbientVolume, 0.001f)
+        rule.onNodeWithText(ctx.getString(R.string.focus_sound_volume_percent, 35)).assertExists()
+
+        // Toggle mute-on-break
         rule.onNodeWithText(ctx.getString(R.string.focus_sound_mute_on_break)).performClick()
         rule.waitForIdle()
         assertFalse(app.settings.value.focusAmbientMuteOnBreak)

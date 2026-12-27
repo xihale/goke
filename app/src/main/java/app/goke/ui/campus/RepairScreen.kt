@@ -1286,7 +1286,7 @@ private fun RepairOrderCard(
                     }
                     if (showMarkComplete) {
                         FilledTonalButton(
-                            onClick = onMarkComplete!!,
+                            onClick = onMarkComplete,
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                             colors =
                                 ButtonDefaults.filledTonalButtonColors(
@@ -2188,9 +2188,7 @@ private fun RepairProfileEditorSheet(
                         )
                     }
 
-                    RepairSheetLoadState.Idle -> {
-                        Unit
-                    }
+                    RepairSheetLoadState.Idle -> {}
                 }
             }
 
@@ -2260,9 +2258,7 @@ private fun RepairProfileEditorSheet(
                             )
                         }
 
-                        RepairSheetLoadState.Idle -> {
-                            Unit
-                        }
+                        RepairSheetLoadState.Idle -> {}
                     }
                 }
             }
@@ -2682,9 +2678,7 @@ private fun RepairQuickSubmitSheet(
                             )
                         }
 
-                        else -> {
-                            Unit
-                        }
+                        else -> {}
                     }
                 }
             }
@@ -2728,9 +2722,7 @@ private fun RepairQuickSubmitSheet(
                         )
                     }
 
-                    RepairSheetLoadState.Idle -> {
-                        Unit
-                    }
+                    RepairSheetLoadState.Idle -> {}
                 }
             } else {
                 MintSearchBar(

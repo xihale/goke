@@ -662,13 +662,13 @@ internal fun CountdownEditSheet(
                     onClick = {
                         val isExamEvent = event?.kind == EventKind.EXAM
                         val startLdt =
-                            if (isExamEvent && event != null && !event.allDay) {
+                            if (isExamEvent && !event.allDay) {
                                 targetDate.atTime(event.start.toLocalTime())
                             } else {
                                 targetDate.atStartOfDay()
                             }
                         val endLdt =
-                            if (isExamEvent && event != null && !event.allDay) {
+                            if (isExamEvent && !event.allDay) {
                                 targetDate.atTime(event.end.toLocalTime())
                             } else {
                                 targetDate.atTime(LocalTime.of(23, 59))
