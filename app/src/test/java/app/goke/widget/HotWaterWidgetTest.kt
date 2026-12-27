@@ -624,6 +624,42 @@ class HotWaterWidgetTest {
         }
     }
 
+    @Test
+    fun largeIdleWidgetAppendsNextSupplyOrEndingSoonHint() {
+        val state = boundIdleState()
+        val offRv =
+            HotWaterWidgetProvider.build(
+                ctx,
+                state,
+                optionsOf(240, 72),
+                now = java.time.LocalDateTime.of(2026, 12, 27, 15, 0),
+            )
+        val offMeta =
+            offRv
+                .apply(ctx, FrameLayout(ctx))
+                .findViewById<TextView>(R.id.hw_meta)
+                .text
+                .toString()
+        assertTrue(offMeta.contains("12.34"))
+        assertTrue(offMeta.contains("17:30 供水"))
+
+        val endingRv =
+            HotWaterWidgetProvider.build(
+                ctx,
+                state,
+                optionsOf(240, 72),
+                now = java.time.LocalDateTime.of(2026, 12, 27, 13, 50),
+            )
+        val endingMeta =
+            endingRv
+                .apply(ctx, FrameLayout(ctx))
+                .findViewById<TextView>(R.id.hw_meta)
+                .text
+                .toString()
+        assertTrue(endingMeta.contains("12.34"))
+        assertTrue(endingMeta.contains("即将停水"))
+    }
+
     private class HydratingHotWaterAdapter(
         private val hydratedState: HotWaterState,
         private val gate: CompletableDeferred<Unit>,

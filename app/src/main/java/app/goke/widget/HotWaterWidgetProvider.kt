@@ -21,10 +21,12 @@ import app.goke.R
 import app.goke.gokeApp
 import app.goke.hotwater.HotWaterErrorCode
 import app.goke.hotwater.HotWaterPhase
+import app.goke.hotwater.HotWaterSchedule
 import app.goke.hotwater.HotWaterState
 import app.goke.ui.FeedbackEvent
 import app.goke.ui.screens.errorStringRes
 import kotlinx.coroutines.launch
+import java.time.LocalDateTime
 import kotlin.math.roundToInt
 
 /** 桌面智慧热水一键开关小组件：自适应圆角矩形与圆形触感大按钮，大尺寸时展开宿舍与余额信息。 */
@@ -134,6 +136,7 @@ class HotWaterWidgetProvider : AppWidgetProvider() {
             ctx: Context,
             state: HotWaterState,
             options: Bundle? = null,
+            now: LocalDateTime = LocalDateTime.now(),
         ): RemoteViews {
             val sizes = WidgetKit.extractAppWidgetSizes(options)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && sizes.size == 1) {
@@ -142,12 +145,13 @@ class HotWaterWidgetProvider : AppWidgetProvider() {
                     state,
                     sizes[0].width.roundToInt(),
                     sizes[0].height.roundToInt(),
+                    now,
                 )
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && sizes.size > 1) {
                 return RemoteViews(
                     sizes.associateWith { sz ->
-                        buildForSize(ctx, state, sz.width.roundToInt(), sz.height.roundToInt())
+                        buildForSize(ctx, state, sz.width.roundToInt(), sz.height.roundToInt(), now)
                     },
                 )
             }
@@ -161,7 +165,7 @@ class HotWaterWidgetProvider : AppWidgetProvider() {
             val rawH = if (isLandscape) (if (minH > 0) minH else maxH) else (if (maxH > 0) maxH else minH)
             val w = if (rawW > 0) rawW else 140
             val h = if (rawH > 0) rawH else 60
-            return buildForSize(ctx, state, w, h)
+            return buildForSize(ctx, state, w, h, now)
         }
 
         private fun buildForSize(
@@ -169,6 +173,7 @@ class HotWaterWidgetProvider : AppWidgetProvider() {
             state: HotWaterState,
             w: Int,
             h: Int,
+            now: LocalDateTime,
         ): RemoteViews {
             val diameter = minOf(w, h)
             val ratio = maxOf(w, h).toFloat() / diameter.coerceAtLeast(1).toFloat()
@@ -290,11 +295,30 @@ class HotWaterWidgetProvider : AppWidgetProvider() {
                     }
 
                     state.lastCheckAt > 0L -> {
-                        ctx.getString(R.string.hotwater_can_use_amount, state.canUseAmount / 100.0)
+                        val balance = ctx.getString(R.string.hotwater_can_use_amount, state.canUseAmount / 100.0)
+                        val supply = HotWaterSchedule.statusAt(now)
+                        when {
+                            supply.isEndingSoon -> {
+                                "$balance · ${ctx.getString(R.string.hotwater_widget_supply_ending)}"
+                            }
+
+                            !supply.isSupplying -> {
+                                "$balance · ${ctx.getString(R.string.hotwater_widget_supply_next, supply.nextWindow.startLabel)}"
+                            }
+
+                            else -> {
+                                balance
+                            }
+                        }
                     }
 
                     else -> {
-                        ctx.getString(R.string.hotwater_status_idle)
+                        val supply = HotWaterSchedule.statusAt(now)
+                        when {
+                            supply.isEndingSoon -> ctx.getString(R.string.hotwater_widget_supply_ending)
+                            !supply.isSupplying -> ctx.getString(R.string.hotwater_widget_supply_next, supply.nextWindow.startLabel)
+                            else -> ctx.getString(R.string.hotwater_status_idle)
+                        }
                     }
                 }
 

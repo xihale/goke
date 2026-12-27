@@ -6,12 +6,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.core.content.edit
@@ -529,7 +532,8 @@ class HotWaterScreenTest {
             mountScreen(app) { HotWaterScreen(onBack = {}) }
             rule.waitForIdle()
 
-            rule.onNodeWithText(app.getString(R.string.hotwater_unbind)).performScrollTo().performClick()
+            rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(app.getString(R.string.hotwater_unbind)))
+            rule.onNodeWithText(app.getString(R.string.hotwater_unbind)).performClick()
             rule.waitForIdle()
             rule.onNodeWithText(app.getString(R.string.hotwater_unbind_confirm_action)).performClick()
             rule.waitForIdle()

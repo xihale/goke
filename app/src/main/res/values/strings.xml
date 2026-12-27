@@ -1758,6 +1758,15 @@
     <string name="hotwater_arrears_threshold_yuan">低于 %1$d 元</string>
     <string name="hotwater_notify_enable">洗浴结算通知</string>
     <string name="hotwater_notify_enable_desc">每次关水后通知本次消费、出水量与洗浴时长</string>
+    <string name="hotwater_supply_on_hour_min">供水中 · 剩 %1$d 小时 %2$d 分</string>
+    <string name="hotwater_supply_on_hour">供水中 · 剩 %1$d 小时</string>
+    <string name="hotwater_supply_on_min">供水中 · 剩 %1$d 分钟</string>
+    <string name="hotwater_supply_ending_soon">即将停水 · 剩 %1$d 分钟</string>
+    <string name="hotwater_supply_off_next">未供水 · %1$s 恢复</string>
+    <string name="hotwater_supply_schedule_line">今日供水 %1$s</string>
+    <string name="hotwater_supply_schedule_winter_line">冬季供水 %1$s</string>
+    <string name="hotwater_widget_supply_next">%1$s 供水</string>
+    <string name="hotwater_widget_supply_ending">即将停水</string>
     <string name="hotwater_summary_notif_title">洗浴结算完成</string>
     <string name="hotwater_summary_notif_text">本次消费 ¥%1$.2f · 出水约 %2$.1f L · 用时 %3$s</string>
     <string name="hotwater_duration_min_sec">%1$d 分 %2$d 秒</string>
@@ -1785,6 +1794,9 @@
     <string name="hotwater_unbind_confirm_title">解绑智慧热水账号？</string>
     <string name="hotwater_unbind_confirm_body">解绑后将清除本地保存的凭据与水表信息，并停止余额自动检测。</string>
     <string name="hotwater_unbind_confirm_action">解绑</string>
+    <string name="hotwater_off_hours_title">当前不在供水时间内</string>
+    <string name="hotwater_off_hours_body">下次供水时间为 %1$s（%2$s）。仍要尝试强制开水吗？</string>
+    <string name="hotwater_off_hours_force_open">强制开启</string>
     <string name="hotwater_err_not_bound">请先绑定智慧热水账号</string>
     <string name="hotwater_err_no_meter">暂无水表信息，请先刷新状态</string>
     <string name="hotwater_err_no_ble_perm">缺少蓝牙权限，请先授权</string>

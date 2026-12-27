@@ -9,6 +9,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -46,6 +47,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.R
 import app.goke.hotwater.HotWaterErrorCode
 import app.goke.hotwater.HotWaterPhase
+import app.goke.hotwater.HotWaterSchedule
+import app.goke.hotwater.HotWaterSupplyState
 import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
@@ -68,7 +71,9 @@ import app.goke.ui.components.Tag
 import app.goke.ui.components.TonalField
 import app.goke.ui.icons.History
 import app.goke.ui.theme.LocalThemeScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.time.LocalDateTime
 
 private enum class HotWaterBindMode {
     PASSWORD,
@@ -84,6 +89,15 @@ fun HotWaterScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val state by app.hotWater.state.collectAsStateWithLifecycle()
+    var now by remember { mutableStateOf(LocalDateTime.now()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(30_000L)
+            now = LocalDateTime.now()
+        }
+    }
+    val supply = remember(now) { HotWaterSchedule.statusAt(now) }
+    val scheduleText = hotWaterScheduleSummary(supply)
 
     var bindMode by remember { mutableStateOf(HotWaterBindMode.PASSWORD) }
     var phone by remember { mutableStateOf(state.config.phone) }
@@ -93,6 +107,7 @@ fun HotWaterScreen(onBack: () -> Unit) {
     var userIdInput by remember { mutableStateOf("") }
     var uuidInput by remember { mutableStateOf("") }
     var confirmUnbind by remember { mutableStateOf(false) }
+    var confirmOffHoursOpen by remember { mutableStateOf(false) }
     var hasBlePerm by remember { mutableStateOf(checkBlePermissions(ctx)) }
     var autoProbed by remember { mutableStateOf(false) }
 
@@ -332,6 +347,11 @@ fun HotWaterScreen(onBack: () -> Unit) {
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                            Text(
+                                text = scheduleText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                     }
                 }
@@ -403,10 +423,31 @@ fun HotWaterScreen(onBack: () -> Unit) {
                                     balanceYuan < 10.0 -> scheme.secondaryContainer to scheme.onSecondaryContainer
                                     else -> scheme.surfaceContainerHigh to scheme.onSurface
                                 }
-                            Tag(
-                                text = stringResource(R.string.hotwater_can_use_amount, balanceYuan),
-                                bg = balanceBg,
-                                fg = balanceFg,
+                            val (supplyBg, supplyFg) =
+                                when {
+                                    supply.isEndingSoon -> scheme.errorContainer to scheme.onErrorContainer
+                                    supply.isSupplying -> scheme.secondaryContainer to scheme.onSecondaryContainer
+                                    else -> scheme.surfaceContainerHigh to scheme.onSurfaceVariant
+                                }
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Tag(
+                                    text = stringResource(R.string.hotwater_can_use_amount, balanceYuan),
+                                    bg = balanceBg,
+                                    fg = balanceFg,
+                                )
+                                Tag(
+                                    text = hotWaterSupplyStatusLabel(supply),
+                                    bg = supplyBg,
+                                    fg = supplyFg,
+                                )
+                            }
+                            Text(
+                                text = scheduleText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = heroSubFg,
                             )
 
                             if (!hasBlePerm) {
@@ -471,9 +512,15 @@ fun HotWaterScreen(onBack: () -> Unit) {
 
                             Button(
                                 onClick = {
-                                    app.scope.launch {
-                                        if (app.hotWater.toggleValve().ok) {
-                                            actions.feedback(FeedbackEvent.SUCCESS)
+                                    val freshNow = LocalDateTime.now()
+                                    now = freshNow
+                                    if (state.phase != HotWaterPhase.VALVE_OPEN && !HotWaterSchedule.statusAt(freshNow).isSupplying) {
+                                        confirmOffHoursOpen = true
+                                    } else {
+                                        app.scope.launch {
+                                            if (app.hotWater.toggleValve().ok) {
+                                                actions.feedback(FeedbackEvent.SUCCESS)
+                                            }
                                         }
                                     }
                                 },
@@ -645,6 +692,41 @@ fun HotWaterScreen(onBack: () -> Unit) {
         }
     }
 
+    if (confirmOffHoursOpen) {
+        MintAlertDialog(
+            onDismissRequest = { confirmOffHoursOpen = false },
+            title = { Text(stringResource(R.string.hotwater_off_hours_title)) },
+            text = {
+                Text(
+                    stringResource(
+                        R.string.hotwater_off_hours_body,
+                        supply.nextWindow.startLabel,
+                        supply.nextWindow.rangeLabel,
+                    ),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmOffHoursOpen = false
+                        app.scope.launch {
+                            if (app.hotWater.toggleValve().ok) {
+                                actions.feedback(FeedbackEvent.SUCCESS)
+                            }
+                        }
+                    },
+                ) {
+                    Text(stringResource(R.string.hotwater_off_hours_force_open))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmOffHoursOpen = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+        )
+    }
+
     if (confirmUnbind) {
         MintAlertDialog(
             onDismissRequest = { confirmUnbind = false },
@@ -671,6 +753,33 @@ fun HotWaterScreen(onBack: () -> Unit) {
             },
         )
     }
+}
+
+@Composable
+private fun hotWaterSupplyStatusLabel(supply: HotWaterSupplyState): String {
+    if (!supply.isSupplying) {
+        return stringResource(R.string.hotwater_supply_off_next, supply.nextWindow.startLabel)
+    }
+    val remain = (supply.minutesUntilEnd ?: 0).coerceAtLeast(1)
+    if (supply.isEndingSoon) {
+        return stringResource(R.string.hotwater_supply_ending_soon, remain)
+    }
+    val hours = remain / 60
+    val mins = remain % 60
+    return when {
+        hours > 0 && mins > 0 -> stringResource(R.string.hotwater_supply_on_hour_min, hours, mins)
+        hours > 0 -> stringResource(R.string.hotwater_supply_on_hour, hours)
+        else -> stringResource(R.string.hotwater_supply_on_min, mins)
+    }
+}
+
+@Composable
+private fun hotWaterScheduleSummary(supply: HotWaterSupplyState): String {
+    val ranges = supply.todayWindows.joinToString(" · ") { it.rangeLabel }
+    return stringResource(
+        if (supply.isWinter) R.string.hotwater_supply_schedule_winter_line else R.string.hotwater_supply_schedule_line,
+        ranges,
+    )
 }
 
 @Composable
