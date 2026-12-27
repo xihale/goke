@@ -12,7 +12,7 @@ import xml.sax.handler
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 APP_SRC_DIR = ROOT / "app" / "src" / "main" / "java"
 UI_DIR = APP_SRC_DIR / "app" / "goke" / "ui"
-WIDGET_OVERLAY_FILE = APP_SRC_DIR / "app" / "goke" / "widget" / "WidgetOverlayActivity.kt"
+WIDGET_DIR = APP_SRC_DIR / "app" / "goke" / "widget"
 LAYOUT_DIR = ROOT / "app" / "src" / "main" / "res" / "layout"
 STRINGS_XML = ROOT / "app" / "src" / "main" / "res" / "values" / "strings.xml"
 
@@ -41,6 +41,20 @@ FADE_ASSIGN_SPATIAL_RE = re.compile(
 ALPHA_IDENTIFIER_RE = re.compile(r"(?:alpha|opacity)", re.IGNORECASE)
 LABEL_ARG_RE = re.compile(r'\blabel\s*=\s*"([^"]*)"')
 ADHOC_MOTION_SPEC_RE = re.compile(r"(?<![.\w])(?:spring|tween)\s*(?:<[^>]+>\s*)?\(")
+COMPOSE_FILE_RE = re.compile(r"@Composable\b|(?<![.\w])setContent\s*[\({]")
+
+
+def is_compose_kotlin_file(path: pathlib.Path) -> bool:
+    """判断 Kotlin 文件是否包含 Compose UI（@Composable 或 setContent）。"""
+    return bool(COMPOSE_FILE_RE.search(path.read_text(encoding="utf-8")))
+
+
+def discover_ui_kotlin_files() -> list[pathlib.Path]:
+    """收集 ui/ 下全部 Kotlin 文件以及 widget/ 下的 Compose Kotlin 文件。"""
+    kt_files = sorted(UI_DIR.rglob("*.kt")) if UI_DIR.exists() else []
+    if WIDGET_DIR.exists():
+        kt_files.extend(p for p in sorted(WIDGET_DIR.rglob("*.kt")) if is_compose_kotlin_file(p))
+    return kt_files
 
 
 def has_opt_out(lines: list[str], line_no: int, marker: str) -> bool:
@@ -227,12 +241,14 @@ def check_kotlin_file(path: pathlib.Path, violations: list[tuple[str, str, int, 
                     )
                 )
     # 8. Primitive guardrails outside canonical primitive files (FormKit.kt, Kit.kt)
-    rel_parts = path.relative_to(UI_DIR).parts
-    in_canonical_primitives = (
-        len(rel_parts) >= 2
-        and rel_parts[0] == "components"
-        and path.name in ("FormKit.kt", "Kit.kt")
-    )
+    in_canonical_primitives = False
+    if path.is_relative_to(UI_DIR):
+        rel_parts = path.relative_to(UI_DIR).parts
+        in_canonical_primitives = (
+            len(rel_parts) >= 2
+            and rel_parts[0] == "components"
+            and path.name in ("FormKit.kt", "Kit.kt")
+        )
     if not in_canonical_primitives:
         primitive_rules = (
             (
@@ -553,16 +569,12 @@ def check_motion_rules(path: pathlib.Path, violations: list[tuple[str, str, int,
 def main() -> int:
     violations: list[tuple[str, str, int, str]] = []
     app_kt_files = sorted(APP_SRC_DIR.rglob("*.kt"))
-    kt_files = sorted(UI_DIR.rglob("*.kt"))
-    motion_kt_files = list(kt_files)
-    if WIDGET_OVERLAY_FILE.exists():
-        motion_kt_files.append(WIDGET_OVERLAY_FILE)
+    kt_files = discover_ui_kotlin_files()
     xml_files = sorted(LAYOUT_DIR.glob("widget_*.xml"))
     for p in app_kt_files:
         check_no_collect_as_state(p, violations)
     for p in kt_files:
         check_kotlin_file(p, violations)
-    for p in motion_kt_files:
         check_motion_rules(p, violations)
     for p in xml_files:
         check_widget_xml(p, violations)

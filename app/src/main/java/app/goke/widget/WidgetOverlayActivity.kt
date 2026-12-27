@@ -69,8 +69,6 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -111,7 +109,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toDrawable
@@ -164,7 +161,6 @@ import app.goke.ui.components.expressiveItemShape
 import app.goke.ui.components.mintClickable
 import app.goke.ui.components.mintPressScale
 import app.goke.ui.components.parcelPlaceAnnotatedString
-import app.goke.ui.components.rememberNoFocusPopup
 import app.goke.ui.dueLabel
 import app.goke.ui.formatAllRooms
 import app.goke.ui.hm
@@ -1748,6 +1744,7 @@ private fun OverlayTaskCard(
                         .padding(vertical = 8.dp)
                         .alpha(if (done) 0.45f else 1f),
             ) {
+                // ui-lint-ok: 浮层标题无框编辑器（需 maxLines = 3 与已完成删除线）
                 BasicTextField(
                     value = title,
                     onValueChange = { title = it },
@@ -1836,24 +1833,16 @@ private fun OverlayTaskCard(
             icon = Icons.Rounded.Place,
             iconTint = if (location.isNotBlank()) scheme.onSurfaceVariant else scheme.onSurfaceVariant.copy(alpha = 0.6f),
         ) {
-            Box(modifier = Modifier.weight(1f)) {
-                BasicTextField(
-                    value = location,
-                    onValueChange = { location = it },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().semantics { contentDescription = locationHint },
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = scheme.onSurface),
-                    cursorBrush = SolidColor(scheme.primary),
-                )
-                if (location.isEmpty()) {
-                    Text(
-                        locationHint,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = scheme.onSurfaceVariant.copy(alpha = 0.7f),
-                        modifier = Modifier.clearAndSetSemantics {},
-                    )
-                }
-            }
+            TonalField(
+                label = "",
+                value = location,
+                onChange = { location = it },
+                modifier = Modifier.weight(1f).semantics { contentDescription = locationHint },
+                singleLine = true,
+                placeholder = locationHint,
+                containerColor = Color.Transparent,
+                textStyle = MaterialTheme.typography.bodyMedium,
+            )
         }
 
         val noteHint = stringResource(R.string.label_note)
@@ -1869,21 +1858,16 @@ private fun OverlayTaskCard(
                         .heightIn(max = 160.dp)
                         .verticalScroll(rememberScrollState()),
             ) {
-                BasicTextField(
+                TonalField(
+                    label = "",
                     value = note,
-                    onValueChange = { note = it },
+                    onChange = { note = it },
                     modifier = Modifier.fillMaxWidth().semantics { contentDescription = noteHint },
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = scheme.onSurfaceVariant),
-                    cursorBrush = SolidColor(scheme.primary),
+                    singleLine = false,
+                    placeholder = noteHint,
+                    containerColor = Color.Transparent,
+                    textStyle = MaterialTheme.typography.bodyMedium,
                 )
-                if (note.isEmpty()) {
-                    Text(
-                        noteHint,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = scheme.onSurfaceVariant.copy(alpha = 0.7f),
-                        modifier = Modifier.clearAndSetSemantics {},
-                    )
-                }
             }
             if (task.attachments.isNotEmpty()) {
                 val attachDesc = stringResource(R.string.attachment_count_desc, task.attachments.size)
@@ -1915,32 +1899,40 @@ private fun OverlayTaskCard(
             }
         }
 
-        var prioMenu by remember { mutableStateOf(false) }
-        val noFocusPopup = rememberNoFocusPopup()
+        var prioPanel by remember { mutableStateOf(false) }
         val prioOptions = listOf(3 to R.string.priority_3, 2 to R.string.priority_2, 1 to R.string.priority_1, 0 to R.string.priority_0)
-        Box {
-            OverlayFieldRow(
-                icon = Icons.Rounded.Flag,
-                iconTint = colors.priorityColor(priority) ?: scheme.onSurfaceVariant.copy(alpha = 0.6f),
-                onClick = { prioMenu = true },
+        OverlayFieldRow(
+            icon = Icons.Rounded.Flag,
+            iconTint = colors.priorityColor(priority) ?: scheme.onSurfaceVariant.copy(alpha = 0.6f),
+            onClick = { prioPanel = !prioPanel },
+        ) {
+            Text(
+                if (priority > 0) stringResource(prioOptions.first { it.first == priority }.second) else stringResource(R.string.label_priority),
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (priority > 0) scheme.onSurface else scheme.onSurfaceVariant.copy(alpha = 0.7f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+        }
+        AnimatedVisibility(
+            visible = prioPanel,
+            enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.fastEffects()),
+            exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
+        ) {
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(start = OverlayLeadW, bottom = 6.dp),
             ) {
-                Text(
-                    if (priority > 0) stringResource(prioOptions.first { it.first == priority }.second) else stringResource(R.string.label_priority),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = if (priority > 0) scheme.onSurface else scheme.onSurfaceVariant.copy(alpha = 0.7f),
-                    maxLines = 1,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-            DropdownMenu(prioMenu, { prioMenu = false }, offset = DpOffset(OverlayLeadW, 0.dp), properties = noFocusPopup) {
                 prioOptions.forEach { (v, label) ->
-                    DropdownMenuItem(
-                        text = { Text(stringResource(label)) },
-                        leadingIcon = { Icon(Icons.Rounded.Flag, null, tint = colors.priorityColor(v) ?: scheme.onSurfaceVariant) },
-                        trailingIcon = if (v == priority) ({ Icon(Icons.Rounded.Check, null, tint = scheme.primary, modifier = Modifier.size(18.dp)) }) else null,
+                    FlatOptionRow(
+                        label = stringResource(label),
+                        selected = priority == v,
                         onClick = {
                             priority = v
-                            prioMenu = false
+                            prioPanel = false
                         },
                     )
                 }
