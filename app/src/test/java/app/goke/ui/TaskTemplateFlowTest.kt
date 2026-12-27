@@ -3,6 +3,7 @@ package app.goke.ui
 import android.graphics.Bitmap
 import android.os.Looper
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -17,6 +18,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.test.core.app.ApplicationProvider
 import app.goke.GokeApp
 import app.goke.SmokeTestApp
@@ -201,6 +203,7 @@ class TaskTemplateFlowTest {
             val nav = rememberNav()
             val scope = rememberCoroutineScope()
             val actions = remember { Actions(app, scope, nav) }
+            val snap by app.repo.snapshot.collectAsStateWithLifecycle()
             val nowState = remember { mutableStateOf(LocalDateTime.of(2026, 11, 2, 10, 0)) }
             GokeTheme(settings = testSettings) {
                 CompositionLocalProvider(
@@ -210,9 +213,7 @@ class TaskTemplateFlowTest {
                     LocalTabVisible provides remember { mutableStateOf(true) },
                 ) {
                     QuickAddSheet(
-                        snap =
-                            app.repo.snapshot.value
-                                .live(),
+                        snap = snap.live(),
                         nowState = nowState,
                         listFilter = null,
                         defaultBucket = null,
