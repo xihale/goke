@@ -35,8 +35,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.List
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
@@ -68,7 +71,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.goke.R
 import app.goke.core.change.Edits
@@ -100,6 +105,7 @@ import app.goke.ui.components.MintSearchBar
 import app.goke.ui.components.NavClearance
 import app.goke.ui.components.expressiveItemShape
 import app.goke.ui.components.mintClickable
+import app.goke.ui.components.rememberNoFocusPopup
 import app.goke.ui.icons.Checklist
 import app.goke.ui.icons.ExpandMore
 import app.goke.ui.icons.Flag
@@ -1135,99 +1141,247 @@ private fun TodoTopBar(
 ) {
     val scheme = MaterialTheme.colorScheme
     val colors = MintTheme.colors
+    val density = LocalDensity.current
     val reduce = reduceMotion()
+    val noFocusPopup = rememberNoFocusPopup()
+    val titleText = stringResource(R.string.tab_todo)
+    val titleStyle = MaterialTheme.typography.titleLarge
+    val measurer = rememberTextMeasurer()
+    var measuredWidthPx by remember { mutableIntStateOf(0) }
+    var moreMenuOpen by remember { mutableStateOf(false) }
+    val actionSlots =
+        remember(measuredWidthPx, measurer, titleText, titleStyle, density) {
+            if (measuredWidthPx <= 0) {
+                4
+            } else {
+                with(density) {
+                    val titleWidthPx = measurer.measure(titleText, titleStyle).size.width + 8.dp.roundToPx()
+                    val availablePx = (measuredWidthPx - titleWidthPx).coerceAtLeast(0)
+                    (availablePx / 48.dp.roundToPx()).coerceAtLeast(1)
+                }
+            }
+        }
+    val showPriorityInline = actionSlots >= 4
+    val showViewModeInline = actionSlots >= 3
+    val showSearchInline = actionSlots >= 2
+    val priorityOptions =
+        listOf(
+            HoldDragOption(3, stringResource(R.string.priority_3), dotColor = colors.priorityColor(3)),
+            HoldDragOption(2, stringResource(R.string.priority_2), dotColor = colors.priorityColor(2)),
+            HoldDragOption(1, stringResource(R.string.priority_1), dotColor = colors.priorityColor(1)),
+            HoldDragOption(0, stringResource(R.string.todo_priority_all), dotColor = scheme.outline),
+        )
     Row(
         Modifier
             .fillMaxWidth()
-            .height(64.dp),
+            .heightIn(min = 64.dp)
+            .onSizeChanged { measuredWidthPx = it.width },
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (selecting) {
-            Text(stringResource(R.string.todo_selected_count, selectedCount), style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"), modifier = Modifier.weight(1f))
+            Text(
+                stringResource(R.string.todo_selected_count, selectedCount),
+                style = titleStyle.copy(fontFeatureSettings = "tnum"),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
             TextButton(onClick = onSelectAll) {
-                Text(stringResource(R.string.todo_select_all))
+                Text(stringResource(R.string.todo_select_all), maxLines = 1)
             }
-            TextButton(onClick = onExitSelect) { Text(stringResource(R.string.cancel)) }
+            TextButton(onClick = onExitSelect) {
+                Text(stringResource(R.string.cancel), maxLines = 1)
+            }
         } else {
-            Text(stringResource(R.string.tab_todo), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-            val priorityOptions =
-                listOf(
-                    HoldDragOption(3, stringResource(R.string.priority_3), dotColor = colors.priorityColor(3)),
-                    HoldDragOption(2, stringResource(R.string.priority_2), dotColor = colors.priorityColor(2)),
-                    HoldDragOption(1, stringResource(R.string.priority_1), dotColor = colors.priorityColor(1)),
-                    HoldDragOption(0, stringResource(R.string.todo_priority_all), dotColor = scheme.outline),
-                )
-            val priorityDesc = stringResource(R.string.label_priority)
-            val flagScale = remember { Animatable(1f) }
-            var priorityPopReady by remember { mutableStateOf(false) }
-            val flagPopSpec = MintTheme.expressivePop<Float>()
-            LaunchedEffect(priorityFilter) {
-                if (!priorityPopReady) {
-                    priorityPopReady = true
-                    return@LaunchedEffect
+            Text(
+                titleText,
+                style = titleStyle,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (showPriorityInline) {
+                val priorityDesc = stringResource(R.string.label_priority)
+                val flagScale = remember { Animatable(1f) }
+                var priorityPopReady by remember { mutableStateOf(false) }
+                val flagPopSpec = MintTheme.expressivePop<Float>()
+                LaunchedEffect(priorityFilter) {
+                    if (!priorityPopReady) {
+                        priorityPopReady = true
+                        return@LaunchedEffect
+                    }
+                    if (reduce) {
+                        flagScale.snapTo(1f)
+                    } else {
+                        flagScale.snapTo(0.86f)
+                        flagScale.animateTo(1f, flagPopSpec, initialVelocity = 3.0f)
+                    }
                 }
-                if (reduce) {
-                    flagScale.snapTo(1f)
-                } else {
-                    flagScale.snapTo(0.86f)
-                    flagScale.animateTo(1f, flagPopSpec, initialVelocity = 3.0f)
-                }
-            }
-            HoldDragMenu(
-                options = priorityOptions,
-                selected = priorityFilter,
-                onSelect = onPickPriorityFilter,
-                onOpenChange = onPriorityMenuOpenChange,
-            ) { expanded ->
-                val flagTint by animateColorAsState(
-                    if (expanded) scheme.primary else (colors.priorityColor(priorityFilter) ?: LocalContentColor.current),
-                    MintTheme.fastEffects(),
-                    label = "todo-flag-tint",
-                )
-                Box(
-                    Modifier
-                        .size(48.dp)
-                        .semantics { contentDescription = priorityDesc },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        Icons.Rounded.Flag,
-                        null,
-                        tint = flagTint,
-                        modifier =
-                            Modifier
-                                .graphicsLayer {
+                HoldDragMenu(
+                    options = priorityOptions,
+                    selected = priorityFilter,
+                    onSelect = onPickPriorityFilter,
+                    onOpenChange = onPriorityMenuOpenChange,
+                ) { expanded ->
+                    val flagTint by animateColorAsState(
+                        if (expanded) scheme.primary else (colors.priorityColor(priorityFilter) ?: LocalContentColor.current),
+                        MintTheme.fastEffects(),
+                        label = "todo-flag-tint",
+                    )
+                    Box(
+                        Modifier
+                            .size(48.dp)
+                            .semantics { contentDescription = priorityDesc },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Rounded.Flag,
+                            null,
+                            tint = flagTint,
+                            modifier =
+                                Modifier.graphicsLayer {
                                     val s = flagScale.value
                                     scaleX = s
                                     scaleY = s
                                 },
+                        )
+                    }
+                }
+            }
+            if (showViewModeInline) {
+                IconButton(onClick = onToggleViewMode) {
+                    Icon(
+                        imageVector = if (viewMode == TodoViewMode.LIST) Icons.Rounded.GridView else Icons.AutoMirrored.Rounded.List,
+                        contentDescription =
+                            stringResource(
+                                if (viewMode == TodoViewMode.LIST) R.string.todo_switch_to_matrix else R.string.todo_switch_to_list,
+                            ),
+                        tint = if (viewMode == TodoViewMode.MATRIX) scheme.primary else LocalContentColor.current,
                     )
                 }
             }
-            IconButton(onClick = onToggleViewMode) {
-                Icon(
-                    imageVector = if (viewMode == TodoViewMode.LIST) Icons.Rounded.GridView else Icons.AutoMirrored.Rounded.List,
-                    contentDescription =
-                        stringResource(
-                            if (viewMode == TodoViewMode.LIST) R.string.todo_switch_to_matrix else R.string.todo_switch_to_list,
-                        ),
-                    tint = if (viewMode == TodoViewMode.MATRIX) scheme.primary else LocalContentColor.current,
-                )
+            if (showSearchInline) {
+                IconButton(onClick = onToggleSearch) {
+                    Icon(
+                        if (searching) Icons.Rounded.Close else Icons.Rounded.Search,
+                        stringResource(if (searching) R.string.cancel else R.string.todo_search),
+                    )
+                }
             }
-            IconButton(onClick = onOpenTemplates) {
-                Icon(Icons.Rounded.Widgets, stringResource(R.string.template_manage_title))
-            }
-            IconButton(onClick = onOpenFocusStats) {
-                Icon(Icons.Rounded.History, stringResource(R.string.focus_stats_title))
-            }
-            IconButton(onClick = onOpenGlobalSearch) {
-                Icon(Icons.Rounded.OpenInFull, stringResource(R.string.global_search_open))
-            }
-            IconButton(onClick = onToggleSearch) {
-                Icon(if (searching) Icons.Rounded.Close else Icons.Rounded.Search, stringResource(if (searching) R.string.cancel else R.string.todo_search))
-            }
-            if (viewMode == TodoViewMode.LIST) {
-                IconButton(onClick = onEnterSelect) { Icon(Icons.Rounded.Checklist, stringResource(R.string.todo_multi_select)) }
+            Box {
+                val activeOverflowFilter = !showPriorityInline && priorityFilter != 0
+                IconButton(onClick = { moreMenuOpen = true }) {
+                    Icon(
+                        Icons.Rounded.MoreVert,
+                        stringResource(R.string.more_options),
+                        tint = if (activeOverflowFilter) (colors.priorityColor(priorityFilter) ?: LocalContentColor.current) else LocalContentColor.current,
+                    )
+                }
+                // ui-lint-ok: 顶栏溢出菜单
+                DropdownMenu(
+                    expanded = moreMenuOpen,
+                    onDismissRequest = { moreMenuOpen = false },
+                    properties = noFocusPopup,
+                ) {
+                    if (!showSearchInline) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(if (searching) R.string.cancel else R.string.todo_search)) },
+                            leadingIcon = { Icon(if (searching) Icons.Rounded.Close else Icons.Rounded.Search, null) },
+                            onClick = {
+                                moreMenuOpen = false
+                                onToggleSearch()
+                            },
+                        )
+                    }
+                    if (!showViewModeInline) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    stringResource(
+                                        if (viewMode == TodoViewMode.LIST) R.string.todo_switch_to_matrix else R.string.todo_switch_to_list,
+                                    ),
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    if (viewMode == TodoViewMode.LIST) Icons.Rounded.GridView else Icons.AutoMirrored.Rounded.List,
+                                    null,
+                                )
+                            },
+                            onClick = {
+                                moreMenuOpen = false
+                                onToggleViewMode()
+                            },
+                        )
+                    }
+                    if (viewMode == TodoViewMode.LIST) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.todo_multi_select)) },
+                            leadingIcon = { Icon(Icons.Rounded.Checklist, null) },
+                            onClick = {
+                                moreMenuOpen = false
+                                onEnterSelect()
+                            },
+                        )
+                    }
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.template_manage_title)) },
+                        leadingIcon = { Icon(Icons.Rounded.Widgets, null) },
+                        onClick = {
+                            moreMenuOpen = false
+                            onOpenTemplates()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.focus_stats_title)) },
+                        leadingIcon = { Icon(Icons.Rounded.History, null) },
+                        onClick = {
+                            moreMenuOpen = false
+                            onOpenFocusStats()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.global_search_open)) },
+                        leadingIcon = { Icon(Icons.Rounded.OpenInFull, null) },
+                        onClick = {
+                            moreMenuOpen = false
+                            onOpenGlobalSearch()
+                        },
+                    )
+                    if (!showPriorityInline) {
+                        Text(
+                            stringResource(R.string.label_priority),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = scheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 2.dp),
+                        )
+                        priorityOptions.forEach { opt ->
+                            val selected = opt.value == priorityFilter
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        opt.label,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (selected) scheme.primary else scheme.onSurface,
+                                    )
+                                },
+                                leadingIcon = {
+                                    Box(
+                                        Modifier
+                                            .size(10.dp)
+                                            .clip(CircleShape)
+                                            .background(opt.dotColor ?: scheme.outline),
+                                    )
+                                },
+                                onClick = {
+                                    moreMenuOpen = false
+                                    onPickPriorityFilter(opt.value)
+                                },
+                            )
+                        }
+                    }
+                }
             }
         }
     }
