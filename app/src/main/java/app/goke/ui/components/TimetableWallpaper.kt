@@ -277,7 +277,7 @@ private fun computeInSampleSize(
     return sample.coerceAtLeast(1)
 }
 
-private fun applyExifOrientation(
+internal fun applyExifOrientation(
     bitmap: Bitmap,
     orientation: Int,
 ): Bitmap {
