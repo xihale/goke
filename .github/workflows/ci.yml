@@ -161,7 +161,7 @@ jobs:
               scripts/test_check_adapters_ref.py)
                 ANDROID=true
                 ;;
-              *.md|docs/*|landing/*|LICENSE*)
+              *.md|docs/*|landing/*|LICENSE*|ruff.toml|.pre-commit-config.yaml|scripts/validate_altstore.py|scripts/check_landing_images.py|scripts/test_lanweb_*.py|scripts/sync_ios_version.py|scripts/generate_altstore_source.py)
                 ;;
               *)
                 ANDROID=true
@@ -193,39 +193,13 @@ jobs:
           python3 scripts/check_ui_rules.py
           python3 -m unittest discover -s scripts/mcp/goke-errors -v
 
-      - name: Set up JDK 21
-        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: 21
-
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
-        with:
-          cache-read-only: ${{ github.event_name != 'push' }}
-
-      - name: Spotless format check and :core JVM tests
-        run: ./gradlew spotlessCheck :core:test --stacktrace
-
-      - name: Upload :core test reports on failure
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: core-test-reports
-          path: core/build/reports/tests/
-          if-no-files-found: ignore
-          retention-days: 7
-
-  android-tests:
-    needs: [changes, static-checks]
+  android-ci:
+    needs: changes
     if: needs.changes.outputs.android == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
-      # fetch-depth: 0 keeps full history/tags for git describe versioning.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
 
       - name: Set up JDK 21
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -238,48 +212,31 @@ jobs:
         with:
           cache-read-only: ${{ github.event_name != 'push' }}
 
-      - name: Run Debug unit tests and Android Lint
-        run: ./gradlew :app:testDebugUnitTest :app:lintDebug --stacktrace
+      - name: Run Spotless, unit tests, Android Lint, and Debug build
+        run: |
+          GRADLE_TASKS=(
+            spotlessCheck
+            :core:test
+            :app:testDebugUnitTest
+            :app:lintDebug
+            :app:assembleDebug
+          )
+          if [ -d benchmark ]; then
+            GRADLE_TASKS+=(:benchmark:compileBenchmarkKotlin)
+          fi
+          ./gradlew "${GRADLE_TASKS[@]}" --continue --stacktrace
 
       - name: Upload test and lint reports on failure
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: android-test-reports
+          name: android-ci-reports
           path: |
+            core/build/reports/tests/
             app/build/reports/tests/
             app/build/reports/lint-results-*.html
           if-no-files-found: ignore
           retention-days: 7
-
-  android-build:
-    needs: [changes, android-tests]
-    if: needs.changes.outputs.android == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-
-      - name: Set up JDK 21
-        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: 21
-
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
-        with:
-          cache-read-only: ${{ github.event_name != 'push' }}
-
-      - name: Assemble Debug APK and compile benchmark
-        run: |
-          GRADLE_TASKS=(:app:assembleDebug)
-          if [ -d benchmark ]; then
-            GRADLE_TASKS+=(:benchmark:compileBenchmarkKotlin)
-          fi
-          ./gradlew "${GRADLE_TASKS[@]}" --stacktrace
 
       - name: Upload debug APK (manual dispatch)
         if: github.event_name == 'workflow_dispatch'
@@ -363,7 +320,7 @@ jobs:
           args: "format --check"
 
   ci-status:
-    needs: [changes, static-checks, android-tests, android-build, landing-check, lanweb-tests, python-lint]
+    needs: [changes, static-checks, android-ci, landing-check, lanweb-tests, python-lint]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -374,15 +331,14 @@ jobs:
         env:
           CHANGES_RESULT: ${{ needs.changes.result }}
           STATIC_CHECKS_RESULT: ${{ needs.static-checks.result }}
-          ANDROID_TESTS_RESULT: ${{ needs.android-tests.result }}
-          ANDROID_BUILD_RESULT: ${{ needs.android-build.result }}
+          ANDROID_CI_RESULT: ${{ needs.android-ci.result }}
           LANDING_CHECK_RESULT: ${{ needs.landing-check.result }}
           LANWEB_TESTS_RESULT: ${{ needs.lanweb-tests.result }}
           PYTHON_LINT_RESULT: ${{ needs.python-lint.result }}
         run: |
           set -euo pipefail
-          echo "changes=${CHANGES_RESULT} static-checks=${STATIC_CHECKS_RESULT} android-tests=${ANDROID_TESTS_RESULT} android-build=${ANDROID_BUILD_RESULT} landing-check=${LANDING_CHECK_RESULT} lanweb-tests=${LANWEB_TESTS_RESULT} python-lint=${PYTHON_LINT_RESULT}"
-          for result in "$CHANGES_RESULT" "$STATIC_CHECKS_RESULT" "$ANDROID_TESTS_RESULT" "$ANDROID_BUILD_RESULT" "$LANDING_CHECK_RESULT" "$LANWEB_TESTS_RESULT" "$PYTHON_LINT_RESULT"; do
+          echo "changes=${CHANGES_RESULT} static-checks=${STATIC_CHECKS_RESULT} android-ci=${ANDROID_CI_RESULT} landing-check=${LANDING_CHECK_RESULT} lanweb-tests=${LANWEB_TESTS_RESULT} python-lint=${PYTHON_LINT_RESULT}"
+          for result in "$CHANGES_RESULT" "$STATIC_CHECKS_RESULT" "$ANDROID_CI_RESULT" "$LANDING_CHECK_RESULT" "$LANWEB_TESTS_RESULT" "$PYTHON_LINT_RESULT"; do
             if [ "$result" != "success" ] && [ "$result" != "skipped" ]; then
               echo "::error::One or more required CI jobs did not succeed."
               exit 1
