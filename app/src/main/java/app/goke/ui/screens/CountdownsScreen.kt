@@ -4,8 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -24,12 +22,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -46,9 +41,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -68,16 +63,18 @@ import app.goke.core.util.Ids
 import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
+import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.DatePickerDlg
 import app.goke.ui.components.EmptyState
 import app.goke.ui.components.ExpressiveGroup
-import app.goke.ui.components.FieldText
+import app.goke.ui.components.ExpressiveGroupItem
 import app.goke.ui.components.InlineTabStrip
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SectionLabel
 import app.goke.ui.components.SwitchRow
 import app.goke.ui.components.Tag
+import app.goke.ui.components.TonalField
 import app.goke.ui.components.ValueRow
 import app.goke.ui.components.expressiveItemShape
 import app.goke.ui.components.mintClickable
@@ -146,40 +143,41 @@ fun CountdownsScreen(
         existing: Event?,
         saved: Event,
     ) {
-        scope.launch {
-            val isCreate = existing == null
-            val change = if (isCreate) Change.Add(saved) else Change.Modify(existing, saved)
-            val desc =
-                resources.getString(
-                    if (isCreate) R.string.countdowns_created_desc else R.string.countdowns_updated_desc,
-                    saved.title,
-                )
-            actions.commit(ChangeSet(id = Ids.next(), description = desc, changes = listOf(change)))
-            actions.feedback(FeedbackEvent.SUCCESS)
-            actions.toast(
-                resources.getString(
-                    if (isCreate) R.string.countdowns_created_toast else R.string.countdowns_updated_toast,
-                ),
+        val isCreate = existing == null
+        val change = if (isCreate) Change.Add(saved) else Change.Modify(existing, saved)
+        val desc =
+            resources.getString(
+                if (isCreate) R.string.countdowns_created_desc else R.string.countdowns_updated_desc,
+                saved.title,
             )
-            showEditSheet = false
-            editingEvent = null
-        }
+        val toastMessage =
+            resources.getString(
+                if (isCreate) R.string.countdowns_created_toast else R.string.countdowns_updated_toast,
+            )
+        actions.feedback(FeedbackEvent.SUCCESS)
+        actions.commit(
+            cs = ChangeSet(id = Ids.next(), description = desc, changes = listOf(change)),
+            message = toastMessage,
+            undoable = false,
+        )
+        showEditSheet = false
+        editingEvent = null
     }
 
     fun deleteCountdown(event: Event) {
-        scope.launch {
-            actions.commit(
+        actions.feedback(FeedbackEvent.DELETE)
+        actions.commit(
+            cs =
                 ChangeSet(
                     id = Ids.next(),
                     description = resources.getString(R.string.countdowns_deleted_desc, event.title),
                     changes = listOf(Change.Remove(event)),
                 ),
-            )
-            actions.feedback(FeedbackEvent.SUCCESS)
-            actions.toast(resources.getString(R.string.countdowns_deleted_toast))
-            showEditSheet = false
-            editingEvent = null
-        }
+            message = resources.getString(R.string.countdowns_deleted_toast),
+            undoable = true,
+        )
+        showEditSheet = false
+        editingEvent = null
     }
 
     val filterOptions =
@@ -209,7 +207,7 @@ fun CountdownsScreen(
         LazyColumn(
             modifier = Modifier.fillMaxSize().navigationBarsPadding(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             item(key = "filter_strip") {
                 InlineTabStrip(
@@ -222,7 +220,7 @@ fun CountdownsScreen(
 
             if (!schedule.isEmpty) {
                 item(key = "group_toggle") {
-                    ExpressiveGroup {
+                    ExpressiveGroup(modifier = Modifier.padding(top = 6.dp)) {
                         item {
                             SwitchRow(
                                 title = stringResource(R.string.countdowns_group_by_category),
@@ -246,6 +244,7 @@ fun CountdownsScreen(
                             editingEvent = null
                             showEditSheet = true
                         },
+                        modifier = Modifier.padding(top = 8.dp),
                     )
                 }
             } else {
@@ -254,13 +253,14 @@ fun CountdownsScreen(
                     item(key = "header_pinned") {
                         SectionLabel(
                             text = stringResource(R.string.countdowns_section_pinned, pinned.size),
-                            modifier = Modifier.padding(top = 6.dp),
+                            modifier = Modifier.padding(top = 12.dp),
                         )
                     }
                     itemsIndexed(pinned, key = { _, e -> "pinned:${e.id}" }) { index, entry ->
                         CountdownCard(
                             entry = entry,
-                            shape = expressiveItemShape(index, pinned.size),
+                            index = index,
+                            count = pinned.size,
                             onClick = {
                                 editingEvent = entry.event
                                 showEditSheet = true
@@ -282,13 +282,14 @@ fun CountdownsScreen(
                             item(key = "cat_header:$categoryName") {
                                 SectionLabel(
                                     text = "$categoryName · ${entries.size}",
-                                    modifier = Modifier.padding(top = 6.dp),
+                                    modifier = Modifier.padding(top = 12.dp),
                                 )
                             }
                             itemsIndexed(entries, key = { _, e -> "cat:$categoryName:${e.id}" }) { index, entry ->
                                 CountdownCard(
                                     entry = entry,
-                                    shape = expressiveItemShape(index, entries.size),
+                                    index = index,
+                                    count = entries.size,
                                     onClick = {
                                         editingEvent = entry.event
                                         showEditSheet = true
@@ -301,13 +302,14 @@ fun CountdownsScreen(
                         item(key = "header_upcoming") {
                             SectionLabel(
                                 text = stringResource(R.string.countdowns_section_upcoming, remaining.size),
-                                modifier = Modifier.padding(top = 6.dp),
+                                modifier = Modifier.padding(top = 12.dp),
                             )
                         }
                         itemsIndexed(remaining, key = { _, e -> "upcoming:${e.id}" }) { index, entry ->
                             CountdownCard(
                                 entry = entry,
-                                shape = expressiveItemShape(index, remaining.size),
+                                index = index,
+                                count = remaining.size,
                                 onClick = {
                                     editingEvent = entry.event
                                     showEditSheet = true
@@ -320,39 +322,42 @@ fun CountdownsScreen(
 
                 if (schedule.completed.isNotEmpty()) {
                     item(key = "header_completed") {
-                        Row(
-                            modifier =
-                                Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 8.dp)
-                                    .heightIn(min = 44.dp)
-                                    .clip(MaterialTheme.shapes.medium)
-                                    .mintClickable(role = Role.Button) {
-                                        completedExpanded = !completedExpanded
-                                    }.padding(horizontal = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = stringResource(R.string.countdowns_section_completed, schedule.completed.size),
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Icon(
-                                imageVector = Icons.Rounded.ExpandMore,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(20.dp).rotate(if (completedExpanded) 180f else 0f),
-                            )
+                        Box(modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
+                            Row(
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .clip(MaterialTheme.shapes.medium)
+                                        .mintClickable(role = Role.Button) {
+                                            completedExpanded = !completedExpanded
+                                        }.padding(horizontal = 4.dp)
+                                        .testTag("countdown_completed_header"),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.countdowns_section_completed, schedule.completed.size),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Icon(
+                                    imageVector = Icons.Rounded.ExpandMore,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp).rotate(if (completedExpanded) 180f else 0f),
+                                )
+                            }
                         }
                     }
                     if (completedExpanded) {
                         itemsIndexed(schedule.completed, key = { _, e -> "completed:${e.id}" }) { index, entry ->
                             CountdownCard(
                                 entry = entry,
-                                shape = expressiveItemShape(index, schedule.completed.size),
+                                index = index,
+                                count = schedule.completed.size,
                                 dimmed = true,
                                 onClick = {
                                     editingEvent = entry.event
@@ -383,7 +388,8 @@ fun CountdownsScreen(
 @Composable
 private fun CountdownCard(
     entry: CountdownEntry,
-    shape: Shape,
+    index: Int,
+    count: Int,
     dimmed: Boolean = false,
     onClick: () -> Unit,
     onTogglePin: () -> Unit,
@@ -414,15 +420,17 @@ private fun CountdownCard(
             if (entry.isExam) R.string.countdowns_kind_exam else R.string.countdowns_kind_custom,
         )
 
-    Surface(
-        shape = shape,
-        color = scheme.surfaceContainerLow,
+    val shape = expressiveItemShape(index, count)
+
+    ExpressiveGroupItem(
+        index = index,
+        count = count,
         modifier =
             Modifier
-                .fillMaxWidth()
                 .alpha(if (dimmed) 0.72f else 1f)
                 .clip(shape)
-                .mintClickable(role = Role.Button, onClick = onClick),
+                .mintClickable(role = Role.Button, onClick = onClick)
+                .testTag("countdown_card_${entry.id}"),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
@@ -501,7 +509,7 @@ private fun CountdownCard(
                 )
                 IconButton(
                     onClick = onTogglePin,
-                    modifier = Modifier.size(32.dp),
+                    modifier = Modifier.size(48.dp).testTag("countdown_pin_${entry.id}"),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Star,
@@ -518,7 +526,6 @@ private fun CountdownCard(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun CountdownEditSheet(
     event: Event?,
@@ -536,6 +543,7 @@ internal fun CountdownEditSheet(
     var note by remember(event?.id) { mutableStateOf(event?.note.orEmpty()) }
     var pinned by remember(event?.id) { mutableStateOf(event?.important ?: false) }
     var pickDate by remember { mutableStateOf(false) }
+    var confirmDelete by remember(event?.id) { mutableStateOf(false) }
 
     val trimmedTitle = title.trim()
     val canSave = trimmedTitle.isNotEmpty()
@@ -546,6 +554,7 @@ internal fun CountdownEditSheet(
             stringResource(R.string.countdowns_category_preset_life),
             stringResource(R.string.countdowns_category_preset_goal),
         )
+    val categoryPresetOptions = categoryPresets.map { it to it }
 
     MintBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -563,7 +572,7 @@ internal fun CountdownEditSheet(
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.padding(horizontal = 4.dp),
             )
-            FieldText(
+            TonalField(
                 label = stringResource(R.string.countdowns_field_title),
                 value = title,
                 onChange = { title = it },
@@ -586,36 +595,18 @@ internal fun CountdownEditSheet(
                     )
                 }
             }
-            FieldText(
+            TonalField(
                 label = stringResource(R.string.countdowns_field_category),
                 value = category,
                 onChange = { category = it },
                 placeholder = stringResource(R.string.countdowns_field_category_placeholder),
             )
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                categoryPresets.forEach { preset ->
-                    val selected = category.trim() == preset
-                    if (selected) {
-                        FilledTonalButton(
-                            onClick = { category = "" },
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                        ) {
-                            Text(preset, maxLines = 1)
-                        }
-                    } else {
-                        // ui-lint-ok: tracked in separate countdowns migration task
-                        OutlinedButton(
-                            onClick = { category = preset },
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                        ) {
-                            Text(preset, maxLines = 1)
-                        }
-                    }
-                }
-            }
+            InlineTabStrip(
+                options = categoryPresetOptions,
+                selected = category.trim(),
+                onSelect = { preset -> category = if (category.trim() == preset) "" else preset },
+                contentPadding = PaddingValues(0.dp),
+            )
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
                     text = stringResource(R.string.countdowns_field_color),
@@ -628,7 +619,7 @@ internal fun CountdownEditSheet(
                     onSelect = { colorIndex = it },
                 )
             }
-            FieldText(
+            TonalField(
                 label = stringResource(R.string.countdowns_field_note),
                 value = note,
                 onChange = { note = it },
@@ -642,7 +633,7 @@ internal fun CountdownEditSheet(
             ) {
                 if (onDelete != null) {
                     TextButton(
-                        onClick = onDelete,
+                        onClick = { confirmDelete = true },
                         modifier = Modifier.heightIn(min = 48.dp),
                     ) {
                         Text(
@@ -653,8 +644,7 @@ internal fun CountdownEditSheet(
                     }
                 }
                 Spacer(Modifier.weight(1f))
-                // ui-lint-ok: tracked in separate countdowns migration task
-                OutlinedButton(
+                TextButton(
                     onClick = onDismiss,
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) {
@@ -721,6 +711,18 @@ internal fun CountdownEditSheet(
                 targetDate = it
                 pickDate = false
             },
+        )
+    }
+
+    if (confirmDelete && onDelete != null) {
+        val displayTitle = event?.title.orEmpty().ifBlank { trimmedTitle }
+        ConfirmDialog(
+            title = stringResource(R.string.countdowns_delete_confirm_title),
+            text = stringResource(R.string.countdowns_delete_confirm_message, displayTitle),
+            confirm = stringResource(R.string.delete),
+            onConfirm = onDelete,
+            onDismiss = { confirmDelete = false },
+            danger = true,
         )
     }
 }
