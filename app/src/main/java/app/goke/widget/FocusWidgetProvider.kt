@@ -22,7 +22,6 @@ import app.goke.core.model.Snapshot
 import app.goke.data.Settings
 import app.goke.focus.FocusTimerUiState
 import app.goke.gokeApp
-import kotlinx.coroutines.launch
 import java.util.Locale
 
 /** 桌面番茄专注小组件：空闲展示今日专注统计并一键开始，计时中通过原生 Chronometer 实时倒计时/正计时并支持暂停与结束。 */
@@ -87,67 +86,6 @@ class FocusWidgetProvider : AppWidgetProvider() {
 
     override fun onDisabled(context: Context) {
         WidgetKit.onProviderDisabled(context, FocusWidgetProvider::class.java)
-    }
-
-    override fun onReceive(
-        context: Context,
-        intent: Intent,
-    ) {
-        super.onReceive(context, intent)
-        val action = intent.action ?: return
-        if (action != ACTION_START && action != ACTION_TOGGLE_PAUSE && action != ACTION_STOP) return
-
-        val app = context.gokeApp
-        val appCtx = context.applicationContext ?: context
-        val pending = goAsync()
-        try {
-            app.scope.launch(WidgetKit.asyncBroadcastDispatcher) {
-                try {
-                    if (!WidgetKit.awaitRepoReady(app)) return@launch
-                    val manager = app.focusTimer
-                    if (manager.state.value.active == null && manager.hasPersistedSession()) {
-                        manager.restore(allowStartForegroundService = false)
-                    }
-                    when (action) {
-                        ACTION_START -> {
-                            if (manager.state.value.active == null) {
-                                manager.start(
-                                    taskId = "",
-                                    taskTitle = appCtx.getString(R.string.focus_quick_session_title),
-                                    courseId = null,
-                                    courseName = null,
-                                    mode = FocusMode.POMODORO,
-                                    workMinutes = FocusTimerState.DEFAULT_WORK_MINUTES,
-                                    breakMinutes = FocusTimerState.DEFAULT_BREAK_MINUTES,
-                                )
-                            }
-                        }
-
-                        ACTION_TOGGLE_PAUSE -> {
-                            manager.togglePauseResume()
-                        }
-
-                        ACTION_STOP -> {
-                            manager.stopAndSave()
-                        }
-                    }
-                    refreshAll(appCtx)
-                } finally {
-                    try {
-                        pending?.finish()
-                    } finally {
-                        WidgetKit.onAsyncBroadcastFinishedForTest?.invoke()
-                    }
-                }
-            }
-        } catch (t: Throwable) {
-            try {
-                pending?.finish()
-            } finally {
-                WidgetKit.onAsyncBroadcastFinishedForTest?.invoke()
-            }
-            throw t
-        }
     }
 
     companion object {
@@ -358,7 +296,7 @@ class FocusWidgetProvider : AppWidgetProvider() {
             PendingIntent.getBroadcast(
                 ctx,
                 requestCode,
-                Intent(ctx, FocusWidgetProvider::class.java).setAction(action),
+                Intent(ctx, WidgetActionReceiver::class.java).setAction(action),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
     }
