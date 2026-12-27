@@ -71,6 +71,7 @@ data class SharedCourse(
     val note: String,
     val startTime: String? = null,
     val endTime: String? = null,
+    val customColor: Int? = null,
 )
 
 @Serializable
@@ -150,6 +151,7 @@ object SharedTimetable {
                         note = c.note,
                         startTime = c.startTime?.toString(),
                         endTime = c.endTime?.toString(),
+                        customColor = Course.normalizeCustomColor(c.customColor),
                     )
                 },
             exceptions = liveExceptions,
@@ -226,6 +228,7 @@ object SharedTimetable {
                     kind = kind,
                     startTime = startTime,
                     endTime = endTime,
+                    customColor = Course.normalizeCustomColor(sc.customColor),
                 )
         }
 

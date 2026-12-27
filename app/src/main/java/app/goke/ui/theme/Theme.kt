@@ -46,6 +46,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.ColorUtils
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import app.goke.R
@@ -85,6 +86,84 @@ data class MintColors(
     fun bg(i: Int) = courseBg[((i % 8) + 8) % 8]
 
     fun fg(i: Int) = courseFg[((i % 8) + 8) % 8]
+
+    fun resolveBg(
+        colorIndex: Int,
+        customColor: Int? = null,
+    ): Color = customColor?.let { resolveCustomCourseColors(it, dark).first } ?: bg(colorIndex)
+
+    fun resolveFg(
+        colorIndex: Int,
+        customColor: Int? = null,
+    ): Color = customColor?.let { resolveCustomCourseColors(it, dark).second } ?: fg(colorIndex)
+}
+
+/** 扩展课程色预设（不透明 ARGB），供自定义取色器一键选用。 */
+val ExtendedCourseColorPresets: List<Int> =
+    listOf(
+        0xFFE55353.toInt(), // 珊瑚红
+        0xFFE87A3E.toInt(), // 橘橙
+        0xFFD99B26.toInt(), // 琥珀黄
+        0xFF7CB342.toInt(), // 青柠绿
+        0xFF2E9E6B.toInt(), // 翡翠绿
+        0xFF1E9B9B.toInt(), // 苍青
+        0xFF2B8CBE.toInt(), // 天蓝
+        0xFF3B6FD8.toInt(), // 钴蓝
+        0xFF635AD9.toInt(), // 靛紫
+        0xFF9354C9.toInt(), // 紫罗兰
+        0xFFC94F92.toInt(), // 梅红
+        0xFF607385.toInt(), // 岩灰蓝
+    )
+
+/**
+ * 由自定义 ARGB 色推导深/浅模式下与植物色板视觉和谐的 (bg, fg) 对，
+ * 强制不透明 alpha=0xFF，并保证前景色相对背景色至少满足 WCAG AA 4.5:1 对比度。
+ */
+fun resolveCustomCourseColors(
+    customColor: Int,
+    dark: Boolean,
+): Pair<Color, Color> {
+    val opaque = customColor or 0xFF000000.toInt()
+    val hsl = FloatArray(3)
+    ColorUtils.colorToHSL(opaque, hsl)
+    val hue = hsl[0]
+    val sat = hsl[1]
+    val light = hsl[2]
+    val achromatic = sat < 0.08f
+
+    val bgSat = if (achromatic) sat * 0.5f else (sat * 0.55f).coerceIn(if (dark) 0.24f else 0.22f, if (dark) 0.50f else 0.52f)
+    val bgLight =
+        if (dark) {
+            (0.22f + light * 0.06f).coerceIn(0.22f, 0.28f)
+        } else {
+            (0.84f + light * 0.07f).coerceIn(0.84f, 0.91f)
+        }
+    val bgInt = ColorUtils.HSLToColor(floatArrayOf(hue, bgSat, bgLight)) or 0xFF000000.toInt()
+
+    val fgSat = if (achromatic) sat * 0.4f else (sat * 0.72f).coerceIn(if (dark) 0.32f else 0.28f, if (dark) 0.68f else 0.58f)
+    var fgLight = if (dark) 0.82f else 0.30f
+    var fgInt = ColorUtils.HSLToColor(floatArrayOf(hue, fgSat, fgLight)) or 0xFF000000.toInt()
+    while (ColorUtils.calculateContrast(fgInt, bgInt) < 4.5) {
+        if (dark) {
+            if (fgLight >= 0.97f) break
+            fgLight = (fgLight + 0.03f).coerceAtMost(0.97f)
+        } else {
+            if (fgLight <= 0.05f) break
+            fgLight = (fgLight - 0.03f).coerceAtLeast(0.05f)
+        }
+        fgInt = ColorUtils.HSLToColor(floatArrayOf(hue, fgSat, fgLight)) or 0xFF000000.toInt()
+    }
+    if (ColorUtils.calculateContrast(fgInt, bgInt) < 4.5) {
+        val fallbackLight = 0xFFF5F7FA.toInt()
+        val fallbackDark = 0xFF14181C.toInt()
+        fgInt =
+            if (ColorUtils.calculateContrast(fallbackLight, bgInt) >= ColorUtils.calculateContrast(fallbackDark, bgInt)) {
+                fallbackLight
+            } else {
+                fallbackDark
+            }
+    }
+    return Color(bgInt) to Color(fgInt)
 }
 
 private val LightCourse =

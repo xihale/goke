@@ -1441,7 +1441,7 @@ fun TodoEditScreen(
                                                 .width(4.dp)
                                                 .height(16.dp)
                                                 .clip(CircleShape)
-                                                .background(MintTheme.colors.fg(c.colorIndex)),
+                                                .background(MintTheme.colors.resolveFg(c.colorIndex, c.customColor)),
                                         )
                                         Spacer(Modifier.width(10.dp))
                                         Column(Modifier.weight(1f)) {

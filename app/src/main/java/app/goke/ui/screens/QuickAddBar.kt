@@ -731,8 +731,8 @@ internal fun QuickAddComposer(
             if (linkedCourse != null) {
                 Tag(
                     linkedCourse.name,
-                    colors.bg(linkedCourse.colorIndex),
-                    colors.fg(linkedCourse.colorIndex),
+                    colors.resolveBg(linkedCourse.colorIndex, linkedCourse.customColor),
+                    colors.resolveFg(linkedCourse.colorIndex, linkedCourse.customColor),
                     modifier = Modifier.padding(bottom = 4.dp),
                 )
             }
@@ -976,7 +976,7 @@ internal fun QuickAddComposer(
                                         .width(4.dp)
                                         .height(16.dp)
                                         .clip(CircleShape)
-                                        .background(colors.fg(c.colorIndex)),
+                                        .background(colors.resolveFg(c.colorIndex, c.customColor)),
                                 )
                                 Spacer(Modifier.width(10.dp))
                                 Text(

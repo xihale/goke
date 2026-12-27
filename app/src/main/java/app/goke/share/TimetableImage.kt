@@ -54,6 +54,7 @@ object TimetableImage {
     internal data class StackPeekRect(
         val rect: RectF,
         val colorIndex: Int,
+        val customColor: Int? = null,
     )
 
     internal data class CardPlacement(
@@ -190,6 +191,7 @@ object TimetableImage {
                                         backBottom,
                                     ),
                                 colorIndex = back.occurrence.course.colorIndex,
+                                customColor = back.occurrence.course.customColor,
                             )
                         }
                     placements +=
@@ -297,14 +299,14 @@ object TimetableImage {
 
             // 叠放模式先画背面错位卡层
             for (peek in placement.peeks) {
-                p.color = colors.bg(peek.colorIndex).toArgb()
+                p.color = colors.resolveBg(peek.colorIndex, peek.customColor).toArgb()
                 c.drawRoundRect(peek.rect, corner, corner, p)
             }
 
-            p.color = colors.bg(o.course.colorIndex).toArgb()
+            p.color = colors.resolveBg(o.course.colorIndex, o.course.customColor).toArgb()
             c.drawRoundRect(r, corner, corner, p)
 
-            val fg = colors.fg(o.course.colorIndex).toArgb()
+            val fg = colors.resolveFg(o.course.colorIndex, o.course.customColor).toArgb()
             val roomText = if (o.room.isNotBlank()) ctx.formatRooms(o.room) else ""
             val teacherText = if (st.showTeacher) o.course.teacher else ""
             val narrow = r.width() < 90f

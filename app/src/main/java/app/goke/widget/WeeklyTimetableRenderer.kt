@@ -674,7 +674,7 @@ internal object WeeklyTimetableRenderer {
             val occ = placement.occurrence
             val r = placement.rect
             val phase = WidgetKit.timePhase(occ.start, occ.end, now)
-            val (bg, fg) = WidgetKit.courseColors(ctx, occ.course.colorIndex, settings)
+            val (bg, fg) = WidgetKit.courseColors(ctx, occ.course.colorIndex, settings, customColor = occ.course.customColor)
             val baseAlpha = if (phase == WidgetKit.TimePhase.FINISHED) 0.48f else 0.92f
             val alpha = (baseAlpha * cardStyle.cardOpacity * 255f).roundToInt().coerceIn(32, 255)
             val corner = minOf(r.width() * 0.5f, 6f * pxPerDp)
@@ -718,7 +718,7 @@ internal object WeeklyTimetableRenderer {
             val occ = placement.occurrence
             val r = placement.rect
             val phase = WidgetKit.timePhase(occ.start, occ.end, now)
-            val (rawBg, rawFg) = WidgetKit.courseColors(ctx, occ.course.colorIndex, settings)
+            val (rawBg, rawFg) = WidgetKit.courseColors(ctx, occ.course.colorIndex, settings, customColor = occ.course.customColor)
             val isFinished = phase == WidgetKit.TimePhase.FINISHED
             val isOngoing = phase == WidgetKit.TimePhase.ONGOING
 

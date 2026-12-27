@@ -4009,7 +4009,7 @@ private fun CourseBlock(
 ) {
     val o = cell.occ
     val scheme = MaterialTheme.colorScheme
-    val palette = resolveCourseCardPalette(cardStyle, o.course.colorIndex, colors, scheme)
+    val palette = resolveCourseCardPalette(cardStyle, o.course.colorIndex, colors, scheme, o.course.customColor)
     val blockShape = RoundedCornerShape(cardStyle.effectiveCornerRadius(blockHeight, blockWidth))
     val rows = (o.endPeriod - o.startPeriod + 1).coerceAtLeast(1)
     val isRemoved = cell.kind == CellKind.REMOVED

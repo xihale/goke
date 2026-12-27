@@ -74,9 +74,10 @@ fun resolveCourseCardPalette(
     colorIndex: Int,
     colors: MintColors,
     scheme: ColorScheme,
+    customColor: Int? = null,
 ): ResolvedCourseCardPalette {
-    val activeBg = colors.bg(colorIndex)
-    val baseFg = colors.fg(colorIndex)
+    val activeBg = colors.resolveBg(colorIndex, customColor)
+    val baseFg = colors.resolveFg(colorIndex, customColor)
 
     val bgAlpha = style.cardOpacity.coerceIn(TimetableCardStyle.MIN_CARD_OPACITY, TimetableCardStyle.MAX_CARD_OPACITY)
     val activeFg =

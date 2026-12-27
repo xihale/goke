@@ -719,8 +719,18 @@ private fun ScheduleWidgetPreview(
                 val o = item.occ
                 val phase = WidgetKit.timePhase(o.start, o.end, now)
                 val progress = if (phase == WidgetKit.TimePhase.ONGOING) WidgetKit.timeProgress(o.start, o.end, now) else 0f
-                val bg = if (phase == WidgetKit.TimePhase.FINISHED) scheme.surfaceVariant else mintColors.bg(o.course.colorIndex)
-                val fg = if (phase == WidgetKit.TimePhase.FINISHED) scheme.onSurfaceVariant else mintColors.fg(o.course.colorIndex)
+                val bg =
+                    if (phase == WidgetKit.TimePhase.FINISHED) {
+                        scheme.surfaceVariant
+                    } else {
+                        mintColors.resolveBg(o.course.colorIndex, o.course.customColor)
+                    }
+                val fg =
+                    if (phase == WidgetKit.TimePhase.FINISHED) {
+                        scheme.onSurfaceVariant
+                    } else {
+                        mintColors.resolveFg(o.course.colorIndex, o.course.customColor)
+                    }
                 val meta =
                     listOfNotNull(
                         o.room.takeIf { it.isNotBlank() },

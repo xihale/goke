@@ -757,7 +757,7 @@ private fun CourseGroupRow(
                 .width(4.dp)
                 .height(30.dp)
                 .clip(CircleShape)
-                .background(MintTheme.colors.fg(first.colorIndex)),
+                .background(MintTheme.colors.resolveFg(first.colorIndex, first.customColor)),
         )
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f).padding(end = 8.dp)) {
