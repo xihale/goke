@@ -289,7 +289,9 @@ class TaskTemplateFlowTest {
         }
 
         rule.waitForIdle()
-        rule.onNodeWithContentDescription("任务模板").assertIsDisplayed().performClick()
+        rule.onNodeWithContentDescription("更多选项").assertIsDisplayed().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("任务模板").assertIsDisplayed().performClick()
         rule.waitForIdle()
 
         rule.onNodeWithText("高数作业清单").assertIsDisplayed()
