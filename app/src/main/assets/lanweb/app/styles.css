@@ -2184,52 +2184,36 @@ textarea:focus-visible {
   flex: 1;
 }
 
-.tt-cancelled-strip {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 8px 14px;
-  background: var(--surface-high);
-  border-bottom: 1px solid var(--outline-variant);
-  cursor: pointer;
-}
-
-.tt-cancelled-strip-info {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  color: var(--on-surface);
-  font-size: 13px;
-  font-weight: 500;
-}
-
 .course-block.is-cancelled {
   --cb-bg: var(--surface-muted);
   --cb-fg: var(--on-surface-variant);
   --cb-bar: var(--outline-variant);
   background: var(--surface-muted);
   color: var(--on-surface-variant);
-  border: 1px dashed var(--outline);
-  border-left: 1px dashed var(--outline);
+  border: 1px dashed var(--outline-variant);
+  border-left: 1px dashed var(--outline-variant);
+  opacity: 0.68;
 }
 
 .course-block.is-cancelled:hover,
 .course-block.is-cancelled:focus-visible {
   background: var(--surface-high);
-  border-color: var(--primary);
+  border-color: var(--outline);
+  opacity: 1;
 }
 
 .course-block.is-cancelled .course-block-name {
   text-decoration: line-through;
-  font-weight: 500;
+  font-weight: 400;
 }
 
-.badge--cancelled {
-  background: var(--surface-high);
+.course-block-cancelled-tag {
+  font-size: 10px;
+  line-height: 1.2;
   color: var(--on-surface-variant);
-  border: 1px solid var(--outline-variant);
+  opacity: 0.85;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .cancelled-modal {
@@ -2242,27 +2226,6 @@ textarea:focus-visible {
   overflow-y: auto;
   border: 0.5px solid var(--outline-variant);
   box-shadow: 0 18px 48px rgba(17, 19, 23, 0.22);
-}
-
-.cancelled-modal-list {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.cancelled-modal-item {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 12px 14px;
-  border-radius: var(--r-md);
-  background: var(--surface-high);
-}
-
-.cancelled-modal-meta {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
 }
 
 .cancelled-modal-actions {

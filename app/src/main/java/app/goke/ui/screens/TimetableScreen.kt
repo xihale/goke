@@ -489,7 +489,6 @@ fun TimetableScreen() {
     // 同一时段多条安排：先列出让人挑，再进各自的详情
     var slotPick by remember { mutableStateOf<SlotPick?>(null) }
     var parcelSheet by remember { mutableStateOf<Pair<LocalDate, List<Task>>?>(null) }
-    var showCancelledWeekSheet by remember { mutableStateOf(false) }
     var selectedCancelled by remember { mutableStateOf<CancelledCourseOccurrence?>(null) }
     var showImportSheet by remember { mutableStateOf(false) }
     var showShiftImport by remember { mutableStateOf(false) }
@@ -541,10 +540,6 @@ fun TimetableScreen() {
         }
 
     val viewedWeek = pager.currentPage + 1
-    val cancelledInViewedWeek =
-        remember(sem, snap.courses, snap.exceptions, viewedWeek) {
-            CourseExpander.cancelledInWeek(sem, snap.courses, snap.exceptions, viewedWeek)
-        }
     val restoreCancelled: (CancelledCourseOccurrence) -> Unit = { item ->
         val cs =
             ChangeSet(
@@ -570,7 +565,6 @@ fun TimetableScreen() {
             showWeekPicker ||
             showSwitcherSheet ||
             showSyncDiffList ||
-            showCancelledWeekSheet ||
             selectedCancelled != null
     DisposableEffect(sheetOpen) {
         if (sheetOpen) nav.composerOpen = true
@@ -1032,17 +1026,6 @@ fun TimetableScreen() {
                 }
 
                 AnimatedVisibility(
-                    visible = cancelledInViewedWeek.isNotEmpty() && previewCs == null && syncDiff == null && pickingRescheduleFor == null,
-                    enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
-                    exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
-                ) {
-                    CancelledWeekStrip(
-                        count = cancelledInViewedWeek.size,
-                        onOpenList = { showCancelledWeekSheet = true },
-                    )
-                }
-
-                AnimatedVisibility(
                     visible = !hasSemesterCourses && previewCs == null && !emptyBannerDismissed && !isViewingReference,
                     enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
                     exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
@@ -1453,22 +1436,6 @@ fun TimetableScreen() {
                     nav.push(Route.EditTimetable(semesterId = target.id))
                 },
                 onDismiss = { showSwitcherSheet = false },
-            )
-            CancelledWeekSheet(
-                visible = showCancelledWeekSheet,
-                week = viewedWeek,
-                items = cancelledInViewedWeek,
-                onRestore = { item ->
-                    restoreCancelled(item)
-                    if (cancelledInViewedWeek.size <= 1) {
-                        showCancelledWeekSheet = false
-                    }
-                },
-                onOpenCourseDetail = { item ->
-                    showCancelledWeekSheet = false
-                    nav.push(Route.CourseEdit(item.course.id, focusWeek = item.week))
-                },
-                onDismiss = { showCancelledWeekSheet = false },
             )
             CancelledGhostSheet(
                 item = selectedCancelled,
@@ -2744,18 +2711,16 @@ internal fun WeekGrid(
                             }
                         }
                     }
-                    // 本周已停课幽灵卡（虚线边框 + 已停课角标，仅渲染在无活跃课程占用的格位，调课选位模式不拦截点击）
+                    // 本周已停课幽灵卡（轻柔虚线描边 + 淡化文字，仅渲染在无活跃课程占用的格位，调课选位模式不拦截点击）
                     if (cancelledItems.isNotEmpty()) {
                         val cancelledLabel = stringResource(R.string.cancelled_badge)
                         val ghostBg =
                             scheme.surfaceContainerHighest.copy(
-                                alpha = (cardStyle.cardOpacity * 0.72f).coerceIn(0.24f, 0.78f),
+                                alpha = (cardStyle.cardOpacity * 0.42f).coerceIn(0.10f, 0.48f),
                             )
-                        val ghostDashColor = scheme.outline.copy(alpha = 0.72f)
-                        val ghostFg = scheme.onSurfaceVariant.copy(alpha = 0.86f)
-                        val badgeBg = scheme.surfaceContainerHigh
-                        val badgeFg = scheme.onSurfaceVariant
-                        val dashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(10f, 7f), 0f) }
+                        val ghostDashColor = scheme.outlineVariant.copy(alpha = 0.55f)
+                        val ghostFg = scheme.onSurfaceVariant.copy(alpha = 0.62f)
+                        val dashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f) }
                         cancelledItems.forEach { item ->
                             val course = item.course
                             if (course.dayOfWeek !in 1..dayCount) return@forEach
@@ -2783,7 +2748,7 @@ internal fun WeekGrid(
                                     .clip(ghostShape)
                                     .background(ghostBg)
                                     .drawBehind {
-                                        val strokePx = 1.dp.toPx()
+                                        val strokePx = 0.75.dp.toPx()
                                         val half = strokePx / 2f
                                         val cornerPx = radiusDp.toPx()
                                         drawRoundRect(
@@ -2796,27 +2761,20 @@ internal fun WeekGrid(
                                     }.then(clickMod)
                                     .padding(horizontal = if (isWide) 6.dp else 4.5.dp, vertical = 4.dp),
                             ) {
-                                Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Box(
-                                        Modifier
-                                            .clip(RoundedCornerShape(4.dp))
-                                            .background(badgeBg)
-                                            .padding(horizontal = 4.dp, vertical = 1.dp),
-                                    ) {
-                                        Text(
-                                            text = cancelledLabel,
-                                            color = badgeFg,
-                                            style = typography.labelSmall,
-                                            fontSize = 9.sp,
-                                            lineHeight = 11.sp,
-                                            maxLines = 1,
-                                        )
-                                    }
+                                Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                    Text(
+                                        text = cancelledLabel,
+                                        color = ghostFg.copy(alpha = 0.8f),
+                                        style = typography.labelSmall,
+                                        fontSize = 9.sp,
+                                        lineHeight = 11.sp,
+                                        maxLines = 1,
+                                    )
                                     Text(
                                         text = course.name,
                                         color = ghostFg,
                                         style = courseTitleStyle,
-                                        fontWeight = FontWeight.Medium,
+                                        fontWeight = FontWeight.Normal,
                                         maxLines = if (ep > sp) 2 else 1,
                                         overflow = TextOverflow.Ellipsis,
                                         textDecoration = TextDecoration.LineThrough,
@@ -2824,7 +2782,7 @@ internal fun WeekGrid(
                                     if (ghostRoom.isNotEmpty() && ep > sp) {
                                         Text(
                                             text = if (isWide) "@$ghostRoom" else ghostRoom,
-                                            color = ghostFg.copy(alpha = 0.8f),
+                                            color = ghostFg.copy(alpha = 0.75f),
                                             style = if (isWide) courseRoomStyleWide else courseRoomStyleNarrow,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
@@ -5131,39 +5089,6 @@ private fun WeekPickerSheet(
 }
 
 @Composable
-private fun CancelledWeekStrip(
-    count: Int,
-    onOpenList: () -> Unit,
-) {
-    val scheme = MaterialTheme.colorScheme
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(scheme.surfaceContainerHigh)
-            .mintClickable(role = Role.Button, onClick = onOpenList)
-            .padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = stringResource(R.string.cancelled_week_strip_summary, count),
-            style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
-            color = scheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-        TextButton(
-            onClick = onOpenList,
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-        ) {
-            Text(stringResource(R.string.cancelled_week_strip_action), maxLines = 1)
-        }
-    }
-}
-
-@Composable
 private fun formatCancelledSlotMeta(item: CancelledCourseOccurrence): String {
     val ctx = LocalContext.current
     val dayText = ctx.weekdayShort(item.course.dayOfWeek)
@@ -5174,89 +5099,6 @@ private fun formatCancelledSlotMeta(item: CancelledCourseOccurrence): String {
             stringResource(R.string.cancelled_slot_meta, dayText, item.startPeriod, item.endPeriod)
         }
     return if (item.room.isNotBlank()) "$base · ${ctx.formatRooms(item.room)}" else base
-}
-
-@Composable
-private fun CancelledWeekSheet(
-    visible: Boolean,
-    week: Int,
-    items: List<CancelledCourseOccurrence>,
-    onRestore: (CancelledCourseOccurrence) -> Unit,
-    onOpenCourseDetail: (CancelledCourseOccurrence) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    if (!visible || items.isEmpty()) return
-    val scheme = MaterialTheme.colorScheme
-    MintBottomSheet(onDismissRequest = onDismiss) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 20.dp)
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = stringResource(R.string.cancelled_week_sheet_title, week),
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = scheme.onSurface,
-                )
-                Text(
-                    text = stringResource(R.string.cancelled_week_sheet_subtitle),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = scheme.onSurfaceVariant,
-                )
-            }
-            items.forEach { item ->
-                MintCard(Modifier.fillMaxWidth()) {
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = item.course.name,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = scheme.onSurface,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = formatCancelledSlotMeta(item),
-                                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                                color = scheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Button(
-                                onClick = { onRestore(item) },
-                                modifier = Modifier.heightIn(min = 40.dp),
-                            ) {
-                                Text(stringResource(R.string.restore_class))
-                            }
-                            TextButton(
-                                onClick = { onOpenCourseDetail(item) },
-                                modifier = Modifier.heightIn(min = 40.dp),
-                            ) {
-                                Text(stringResource(R.string.cancelled_course_detail))
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
 }
 
 @Composable

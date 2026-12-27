@@ -206,7 +206,7 @@
     createMenuOpen: false,
     shortcutHelpOpen: false,
     commandPalette: null, // null | { query: string, category: 'all'|'courses'|'todos'|'events'|'exams', activeIndex: number }
-    cancelledModal: null, // null | { mode: 'week' } | { mode: 'ghost', courseId: string, week: number }
+    cancelledModal: null, // null | { mode: 'ghost', courseId: string, week: number }
     slotPickerModal: null, // null | { dayOfWeek: number, startPeriod: number, endPeriod: number, entries: Array }
     timetableMaxLanes: 3,
     batchPreview: null, // null | { rawText: string, items: array, options: object, offline: boolean, submitting: boolean }
@@ -4247,15 +4247,6 @@
     commandPaletteFocus.syncState();
   }
 
-  function openCancelledWeekModal() {
-    closeWeekPopover(false, { restoreFocus: false });
-    closeCreateMenu({ restoreFocus: false });
-    closeShortcutHelp({ restoreFocus: false });
-    cancelledModalFocus.captureTrigger({ itemKind: 'cancelled-week' });
-    state.cancelledModal = { mode: 'week' };
-    renderCancelledModal();
-  }
-
   function openCancelledGhostModal(item) {
     if (!item || !item.course) return;
     closeWeekPopover(false, { restoreFocus: false });
@@ -4442,99 +4433,6 @@
     }
     const sem = getActiveSemester();
     const cancelledAll = expandCancelledWeekCourses(sem, state.currentWeek);
-    if (cfg.mode === 'week') {
-      if (cancelledAll.length === 0) {
-        closeCancelledModal({ restoreFocus: true });
-        return;
-      }
-      const list = el('div', { className: 'cancelled-modal-list' });
-      for (let idx = 0; idx < cancelledAll.length; idx += 1) {
-        const item = cancelledAll[idx];
-        const c = item.course;
-        const isExam = c.kind === 'EXAM';
-        const isShift = isShiftCourse(c);
-        const titleRow = el(
-          'div',
-          { className: 'course-block-top' },
-          el('span', { className: 'label-lg', text: c.name || '未命名课程' }),
-        );
-        if (isExam) {
-          titleRow.appendChild(el('span', { className: 'badge badge--sm badge--tag badge--solid-danger', text: '考试' }));
-        } else if (isShift) {
-          titleRow.appendChild(el('span', { className: 'badge badge--sm badge--tag badge--solid-primary', text: '勤工' }));
-        }
-        list.appendChild(
-          el(
-            'div',
-            { className: 'cancelled-modal-item', dataset: { courseId: c.id } },
-            el(
-              'div',
-              { className: 'cancelled-modal-meta' },
-              titleRow,
-              el('span', { className: 'label-md text-muted tabular', text: formatCancelledSlotText(item) }),
-            ),
-            el(
-              'div',
-              { className: 'cancelled-modal-actions' },
-              el('button', {
-                type: 'button',
-                className: 'btn btn-primary btn-sm',
-                text: '恢复上课',
-                dataset: idx === 0 ? { overlayInitial: 'true' } : undefined,
-                onClick: async () => {
-                  const ok = await restoreCourseException(item.exception);
-                  if (ok && cancelledAll.length <= 1) closeCancelledModal({ restoreFocus: true });
-                },
-              }),
-              el('button', {
-                type: 'button',
-                className: 'btn btn-soft btn-sm',
-                text: '课程详情',
-                onClick: () => {
-                  closeCancelledModal({ restoreFocus: false });
-                  openCourseInspector(c, item.week);
-                  const inspectorPanel = document.getElementById('inspector');
-                  if (state.inspector && inspectorPanel && !inspectorPanel.contains(document.activeElement)) {
-                    inspectorFocus.focusInitial();
-                  }
-                },
-              }),
-            ),
-          ),
-        );
-      }
-      modal.replaceChildren(
-        el(
-          'section',
-          { className: 'cancelled-modal surface-card' },
-          el(
-            'div',
-            { className: 'section-head' },
-            el(
-              'div',
-              null,
-              el('h2', { id: 'cancelled-recovery-title', className: 'title-md', text: `第 ${state.currentWeek} 周已停课` }),
-              el('span', { className: 'label-md text-muted', text: '点击即可一键恢复原排课，恢复后仍可撤销' }),
-            ),
-            el(
-              'button',
-              {
-                type: 'button',
-                className: 'icon-btn',
-                'aria-label': '关闭停课列表',
-                onClick: () => closeCancelledModal({ restoreFocus: true }),
-              },
-              icon('close', 'ic-18'),
-            ),
-          ),
-          list,
-        ),
-      );
-      modal.classList.remove('hidden');
-      cancelledModalFocus.syncState();
-      return;
-    }
-
     const target = cancelledAll.find((it) => it.course.id === cfg.courseId && it.week === cfg.week);
     if (!target) {
       closeCancelledModal({ restoreFocus: true });
@@ -5287,33 +5185,6 @@
     }
 
     const cancelledAll = expandCancelledWeekCourses(sem, state.currentWeek);
-    if (cancelledAll.length > 0) {
-      card.appendChild(
-        el(
-          'div',
-          {
-            className: 'tt-cancelled-strip',
-            dataset: { cancelledCount: String(cancelledAll.length) },
-            onClick: () => openCancelledWeekModal(),
-          },
-          el(
-            'div',
-            { className: 'tt-cancelled-strip-info' },
-            el('span', { className: 'badge badge--sm badge--cancelled', text: '已停课' }),
-            el('span', { className: 'tabular', text: `本周已停课 ${cancelledAll.length} 节` }),
-          ),
-          el('button', {
-            type: 'button',
-            className: 'btn btn-soft btn-sm',
-            text: '查看恢复',
-            onClick: (e) => {
-              e.stopPropagation();
-              openCancelledWeekModal();
-            },
-          }),
-        ),
-      );
-    }
 
     // 1-12 Period Grid
     const grid = el('div', { className: 'tt-grid' });
@@ -5531,7 +5402,7 @@
         'div',
         { className: 'course-block-top' },
         el('span', { className: 'course-block-name', text: courseName }),
-        el('span', { className: 'badge badge--sm badge--tag badge--cancelled', text: '已停课' }),
+        el('span', { className: 'course-block-cancelled-tag', text: '已停课' }),
       );
       const metaLines = el('div', { className: 'course-block-meta' });
       if (roomText) metaLines.appendChild(el('span', { className: 'truncate', text: roomText }));
@@ -9445,8 +9316,6 @@
         const match = exact || candidates[0];
         if (match && isElementFocusable(match)) return match;
       }
-      const stripBtn = stage.querySelector('.tt-cancelled-strip button');
-      if (isElementFocusable(stripBtn)) return stripBtn;
       return null;
     },
   });

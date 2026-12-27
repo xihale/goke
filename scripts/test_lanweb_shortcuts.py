@@ -1267,7 +1267,7 @@ class LanWebUndoToastRetryTest(unittest.TestCase):
     def test_cancelled_recovery_modal_blocks_global_shortcuts_and_undo(self) -> None:
         context, page, errors = self._open_page()
         try:
-            # Cancel course-2 in week 3 so both .tt-cancelled-strip and ghost block exist,
+            # Cancel course-2 in week 3 so the ghost block exists,
             # and state.undoStack has an undoable entry.
             page.click('[data-course-id="course-2"]')
             page.wait_for_selector("#inspector:not(.hidden)")
@@ -1275,7 +1275,7 @@ class LanWebUndoToastRetryTest(unittest.TestCase):
             self._wait_for_push_count(page, 1)
             page.keyboard.press("Escape")
             page.locator("#inspector").wait_for(state="hidden")
-            page.wait_for_selector(".tt-cancelled-strip button")
+            page.wait_for_selector('.course-block.is-cancelled[data-cancelled-course-id="course-2"]')
 
             initial_week = page.locator("#topbar-left .week-label").inner_text().strip()
 
@@ -1334,8 +1334,7 @@ class LanWebUndoToastRetryTest(unittest.TestCase):
                 page.locator("#cancelled-recovery-modal").wait_for(state="hidden")
                 self.assertTrue(trigger.evaluate("el => el === document.activeElement"))
 
-            # Verify in both week mode and ghost mode
-            _assert_shortcuts_blocked(".tt-cancelled-strip button")
+            # Verify in ghost mode
             _assert_shortcuts_blocked(
                 '.course-block.is-cancelled[data-cancelled-course-id="course-2"]'
             )

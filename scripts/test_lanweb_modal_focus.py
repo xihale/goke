@@ -308,67 +308,6 @@ class LanWebModalFocusTest(unittest.TestCase):
     def _current_week_text(self, page: Page) -> str:
         return page.locator("#topbar-left .week-label").inner_text().strip()
 
-    def test_cancelled_week_modal_focus_trap_inert_and_restore(self) -> None:
-        context, page, errors = self._open_page()
-        try:
-            trigger = page.locator(".tt-cancelled-strip button")
-            trigger.focus()
-            page.keyboard.press("Enter")
-
-            page.wait_for_selector("#cancelled-recovery-modal:not(.hidden)")
-            inert = self._inert_state(page)
-            self.assertTrue(inert["appShell"])
-            self.assertTrue(inert["gateView"])
-
-            # Initial focus lands on the explicit initial focus marker
-            initial = self._focus_in_modal(page, "cancelled-recovery-modal")
-            self.assertTrue(initial["inside"])
-            self.assertTrue(initial["isInitial"])
-
-            # Shift+Tab from first control wraps to last control inside the modal
-            page.locator('#cancelled-recovery-modal button[aria-label="关闭停课列表"]').focus()
-            page.keyboard.press("Shift+Tab")
-            after_shift_tab = self._focus_in_modal(page, "cancelled-recovery-modal")
-            self.assertTrue(after_shift_tab["inside"])
-            self.assertEqual(after_shift_tab["text"], "课程详情")
-
-            # Tab from last control wraps back to first control inside the modal
-            page.keyboard.press("Tab")
-            after_wrap = self._focus_in_modal(page, "cancelled-recovery-modal")
-            self.assertTrue(after_wrap["inside"])
-            self.assertTrue(
-                page.evaluate(
-                    "() => document.activeElement?.getAttribute('aria-label') === '关闭停课列表'"
-                )
-            )
-
-            # Escape closes modal, removes inert, and restores focus to trigger
-            page.keyboard.press("Escape")
-            page.locator("#cancelled-recovery-modal").wait_for(state="hidden")
-            inert_after = self._inert_state(page)
-            self.assertFalse(inert_after["appShell"])
-            self.assertFalse(inert_after["gateView"])
-            self.assertTrue(trigger.evaluate("el => el === document.activeElement"))
-
-            # Close button also removes inert and restores focus to trigger
-            trigger.click()
-            page.wait_for_selector("#cancelled-recovery-modal:not(.hidden)")
-            page.locator('#cancelled-recovery-modal button[aria-label="关闭停课列表"]').click()
-            page.locator("#cancelled-recovery-modal").wait_for(state="hidden")
-            self.assertFalse(self._inert_state(page)["appShell"])
-            self.assertTrue(trigger.evaluate("el => el === document.activeElement"))
-
-            # Backdrop click also removes inert and restores focus to trigger
-            trigger.click()
-            page.wait_for_selector("#cancelled-recovery-modal:not(.hidden)")
-            page.mouse.click(10, 10)
-            page.locator("#cancelled-recovery-modal").wait_for(state="hidden")
-            self.assertFalse(self._inert_state(page)["appShell"])
-            self.assertTrue(trigger.evaluate("el => el === document.activeElement"))
-            self.assertEqual(errors, [])
-        finally:
-            context.close()
-
     def test_cancelled_ghost_modal_focus_and_inspector_handoff(self) -> None:
         context, page, errors = self._open_page()
         try:
@@ -444,7 +383,7 @@ class LanWebModalFocusTest(unittest.TestCase):
     def test_mobile_cancelled_modal_to_inspector_handoff_keeps_app_shell_interactive(self) -> None:
         context, page, errors = self._open_page(width=390, height=844)
         try:
-            page.locator(".tt-cancelled-strip button").click()
+            page.locator('[data-cancelled-course-id="course-1"]').click()
             page.wait_for_selector("#cancelled-recovery-modal:not(.hidden)")
             self.assertTrue(self._inert_state(page)["appShell"])
 
@@ -498,7 +437,7 @@ class LanWebModalFocusTest(unittest.TestCase):
             initial_week = self._current_week_text(page)
 
             # 1. While #cancelled-recovery-modal is open, all background shortcuts are blocked
-            page.locator(".tt-cancelled-strip button").click()
+            page.locator('[data-cancelled-course-id="course-1"]').click()
             page.wait_for_selector("#cancelled-recovery-modal:not(.hidden)")
             for key in ("Control+z", "1", "2", "3", "4", "5", "?", "n", "/", "[", "]"):
                 page.keyboard.press(key)
@@ -578,32 +517,19 @@ class LanWebModalFocusTest(unittest.TestCase):
             page.keyboard.press("Escape")
             page.locator("#shortcut-help-modal").wait_for(state="hidden")
 
-            # Open cancelled week modal and verify styles
-            page.locator(".tt-cancelled-strip button").click()
+            # Open cancelled ghost modal and verify styles
+            page.locator('[data-cancelled-course-id="course-1"]').click()
             page.wait_for_selector("#cancelled-recovery-modal:not(.hidden)")
 
             cancelled_styles = page.evaluate(
                 """() => {
                     const modal = document.querySelector('.cancelled-modal');
                     const mcs = getComputedStyle(modal);
-                    const items = Array.from(document.querySelectorAll('.cancelled-modal-item')).map((item) => {
-                        const ics = getComputedStyle(item);
-                        const titleEl = item.querySelector('.course-block-top > span');
-                        const tcs = titleEl ? getComputedStyle(titleEl) : null;
-                        return {
-                            borderTopWidth: ics.borderTopWidth,
-                            borderTopStyle: ics.borderTopStyle,
-                            titleClass: titleEl ? titleEl.className : '',
-                            titleFontSize: tcs ? tcs.fontSize : null,
-                            titleFontWeight: tcs ? tcs.fontWeight : null,
-                        };
-                    });
                     return {
                         boxShadow: mcs.boxShadow,
                         borderTopWidth: mcs.borderTopWidth,
                         borderTopStyle: mcs.borderTopStyle,
                         undefinedTitleSmCount: document.querySelectorAll('#cancelled-recovery-modal .title-sm').length,
-                        items,
                     };
                 }"""
             )
@@ -611,13 +537,6 @@ class LanWebModalFocusTest(unittest.TestCase):
             self.assertEqual(cancelled_styles["undefinedTitleSmCount"], 0)
             self.assertEqual(cancelled_styles["boxShadow"], shortcut_styles["boxShadow"])
             self.assertEqual(cancelled_styles["borderTopStyle"], shortcut_styles["borderTopStyle"])
-            self.assertEqual(len(cancelled_styles["items"]), 2)
-            for item in cancelled_styles["items"]:
-                self.assertEqual(item["titleClass"], "label-lg")
-                self.assertEqual(item["titleFontSize"], "14px")
-                self.assertEqual(item["titleFontWeight"], "500")
-                self.assertEqual(item["borderTopWidth"], "0px")
-                self.assertEqual(item["borderTopStyle"], "none")
             self.assertEqual(errors, [])
         finally:
             context.close()

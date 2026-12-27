@@ -690,7 +690,7 @@ class LanWebCancelledRecoveryModalFocusTest(unittest.TestCase):
         page.on("pageerror", lambda exc: errors.append(str(exc)))
         page.goto(self.base_url, wait_until="networkidle")
         page.wait_for_selector("#app-shell:not(.hidden)")
-        page.wait_for_selector(".tt-cancelled-strip button")
+        page.wait_for_selector(".course-block.is-cancelled")
         return context, page, errors
 
     def _modal_focus_state(self, page: Page) -> dict:
@@ -711,117 +711,11 @@ class LanWebCancelledRecoveryModalFocusTest(unittest.TestCase):
                     cancelledCourseId: active && active.dataset ? active.dataset.cancelledCourseId || null : null,
                     day: active && active.dataset ? active.dataset.day || null : null,
                     start: active && active.dataset ? active.dataset.start || null : null,
-                    isStripBtn: Boolean(active && active.closest && active.closest('.tt-cancelled-strip')),
                     shellInert: Boolean(shell && (shell.inert || shell.hasAttribute('inert'))),
                     gateInert: Boolean(gate && (gate.inert || gate.hasAttribute('inert'))),
                 };
             }"""
         )
-
-    def test_week_modal_focus_trap_rerender_handoff_and_restore(self) -> None:
-        context, page, errors = self._open_authenticated_page()
-        try:
-            # Open week modal from .tt-cancelled-strip button via keyboard
-            strip_btn = page.locator(".tt-cancelled-strip button")
-            strip_btn.focus()
-            page.keyboard.press("Enter")
-            page.wait_for_selector("#cancelled-recovery-modal:not(.hidden)")
-
-            st = self._modal_focus_state(page)
-            self.assertFalse(st["modalHidden"])
-            self.assertTrue(st["inModal"])
-            self.assertTrue(st["overlayInitial"])
-            self.assertEqual(st["activeText"], "恢复上课")
-            self.assertTrue(st["shellInert"])
-            self.assertTrue(st["gateInert"])
-
-            if os.environ.get("CAPTURE_SHOTS"):
-                page.screenshot(path="/tmp/cancelled_modal_week_focus.png")
-
-            # Tab on last focusable button wraps to first focusable control (close button),
-            # and Shift+Tab on first wraps back to last
-            modal_buttons = page.locator("#cancelled-recovery-modal button:not([disabled])")
-            btn_count = modal_buttons.count()
-            self.assertGreaterEqual(btn_count, 5)
-            modal_buttons.last.focus()
-            page.keyboard.press("Tab")
-            st = self._modal_focus_state(page)
-            self.assertTrue(st["inModal"])
-            self.assertEqual(st["activeAriaLabel"], "关闭停课列表")
-
-            page.keyboard.press("Shift+Tab")
-            st = self._modal_focus_state(page)
-            self.assertTrue(st["inModal"])
-            self.assertEqual(st["activeText"], "课程详情")
-
-            # Escape closes modal, clears inert, and restores focus to .tt-cancelled-strip button
-            page.keyboard.press("Escape")
-            page.locator("#cancelled-recovery-modal").wait_for(state="hidden")
-            st = self._modal_focus_state(page)
-            self.assertTrue(st["modalHidden"])
-            self.assertFalse(st["shellInert"])
-            self.assertFalse(st["gateInert"])
-            self.assertTrue(st["isStripBtn"])
-
-            # Close button dismisses modal and restores focus to .tt-cancelled-strip button
-            page.keyboard.press("Enter")
-            page.wait_for_selector("#cancelled-recovery-modal:not(.hidden)")
-            page.locator('#cancelled-recovery-modal button[aria-label="关闭停课列表"]').click()
-            page.locator("#cancelled-recovery-modal").wait_for(state="hidden")
-            st = self._modal_focus_state(page)
-            self.assertFalse(st["shellInert"])
-            self.assertFalse(st["gateInert"])
-            self.assertTrue(st["isStripBtn"])
-
-            # Backdrop click dismisses modal and restores focus to .tt-cancelled-strip button
-            page.keyboard.press("Enter")
-            page.wait_for_selector("#cancelled-recovery-modal:not(.hidden)")
-            page.locator("#cancelled-recovery-modal").click(position={"x": 8, "y": 8})
-            page.locator("#cancelled-recovery-modal").wait_for(state="hidden")
-            st = self._modal_focus_state(page)
-            self.assertFalse(st["shellInert"])
-            self.assertFalse(st["gateInert"])
-            self.assertTrue(st["isStripBtn"])
-
-            # Handoff to #inspector via "课程详情" closes modal without fighting #inspector for focus
-            page.keyboard.press("Enter")
-            page.wait_for_selector("#cancelled-recovery-modal:not(.hidden)")
-            page.locator('#cancelled-recovery-modal button:has-text("课程详情")').first.click()
-            page.locator("#cancelled-recovery-modal").wait_for(state="hidden")
-            page.wait_for_selector("#inspector:not(.hidden)")
-            st = self._modal_focus_state(page)
-            self.assertFalse(st["shellInert"])
-            self.assertFalse(st["gateInert"])
-            self.assertEqual(st["activeId"], "inspector-course-name")
-            page.keyboard.press("Escape")
-            page.locator("#inspector").wait_for(state="hidden")
-
-            # Restoring 1 of 2 cancelled courses re-renders modal and keeps focus inside modal
-            page.locator(".tt-cancelled-strip button").focus()
-            page.keyboard.press("Enter")
-            page.wait_for_selector("#cancelled-recovery-modal:not(.hidden)")
-            page.locator('#cancelled-recovery-modal button:has-text("恢复上课")').first.click()
-            page.wait_for_function(
-                "() => document.querySelectorAll('#cancelled-recovery-modal .cancelled-modal-item').length === 1"
-            )
-            st = self._modal_focus_state(page)
-            self.assertFalse(st["modalHidden"])
-            self.assertTrue(st["inModal"])
-            self.assertTrue(st["overlayInitial"])
-            self.assertTrue(st["shellInert"])
-            self.assertTrue(st["gateInert"])
-
-            # Restoring the final cancelled course auto-closes modal and falls back to #main-stage
-            page.locator('#cancelled-recovery-modal button:has-text("恢复上课")').first.click()
-            page.locator("#cancelled-recovery-modal").wait_for(state="hidden")
-            st = self._modal_focus_state(page)
-            self.assertTrue(st["modalHidden"])
-            self.assertFalse(st["shellInert"])
-            self.assertFalse(st["gateInert"])
-            self.assertEqual(st["activeId"], "main-stage")
-            self.assertEqual(errors, [])
-        finally:
-            context.close()
 
     def test_ghost_modal_focus_trap_restore_handoff_and_session_expiry(self) -> None:
         context, page, errors = self._open_authenticated_page()
