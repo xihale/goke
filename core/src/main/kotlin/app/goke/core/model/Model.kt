@@ -22,6 +22,30 @@ enum class EventKind { NORMAL, EXAM, COUNTDOWN, SHIFT }
 @Serializable
 enum class ExceptionType { CANCEL, RESCHEDULE }
 
+@Serializable
+enum class DayScheduleOverrideMode { MOVE, CANCEL }
+
+/**
+ * 学期级整天调课/停课规则（如法定节假日调休、整天放假）。
+ * 优先度低于单次课程例外 [CourseException]；默认跳过考试与排班，可按需显式开启。
+ */
+@Serializable
+data class DayScheduleOverride(
+    val id: String,
+    val mode: DayScheduleOverrideMode,
+    @Serializable(with = LocalDateSerializer::class) val sourceDate: LocalDate,
+    @Serializable(with = LocalDateSerializer::class) val targetDate: LocalDate? = null,
+    val label: String? = null,
+    val includeExamsAndShifts: Boolean = false,
+) {
+    /** 判断该整天规则是否作用于指定课程。 */
+    fun appliesTo(course: Course): Boolean =
+        when (course.kind) {
+            EventKind.EXAM, EventKind.SHIFT -> includeExamsAndShifts
+            else -> true
+        }
+}
+
 /** 提前提醒分钟数列表归一化：合并单值兼容字段与列表，去重并升序排列。 */
 object Reminders {
     fun normalize(
@@ -68,6 +92,8 @@ data class Semester(
     val showWeekendOverride: Boolean? = null,
     /** 关联的教务学年学期代码（如 "202601"、"202602"）；手动新建/导入/参考课表为 null。 */
     val academicTerm: String? = null,
+    /** 学期级整天调课/停课规则列表（如法定节假日调休、整天放假）。 */
+    val dayOverrides: List<DayScheduleOverride> = emptyList(),
 ) : Record {
     override fun withMeta(
         updatedAt: Long,

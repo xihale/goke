@@ -3,6 +3,8 @@ package app.goke.core.recurrence
 import app.goke.core.jxfw.JxfwSync
 import app.goke.core.model.Course
 import app.goke.core.model.CourseException
+import app.goke.core.model.DayScheduleOverride
+import app.goke.core.model.DayScheduleOverrideMode
 import app.goke.core.model.ExceptionType
 import app.goke.core.model.Semester
 import app.goke.core.time.SemesterCalendar
@@ -86,6 +88,7 @@ class CourseOccurrenceIndex(
         }
         exceptionsByKey = exMap
 
+        val dayOverridesBySource = DayScheduleOverrides.indexBySourceDate(semester.dayOverrides)
         val bySession = HashMap<Pair<String, Int>, CourseOccurrence>()
         val rawByGroup = HashMap<GroupKey, MutableList<CourseOccurrence>>(byGroup.size)
         for ((gk, groupCourses) in byGroup) {
@@ -93,7 +96,7 @@ class CourseOccurrenceIndex(
             for (c in groupCourses) {
                 for (w in c.weeks) {
                     val ex = if (exMap.isEmpty()) null else exMap[c.id to w]
-                    val occ = CourseExpander.expandOne(calendar, c, w, ex) ?: continue
+                    val occ = CourseExpander.expandOne(calendar, c, w, ex, dayOverridesBySource) ?: continue
                     bySession[c.id to w] = occ
                     raw.add(occ)
                 }
@@ -202,6 +205,20 @@ object CourseExpander {
                 }
             }
         }
+        val dayOverridesBySource = DayScheduleOverrides.indexBySourceDate(semester.dayOverrides)
+        val overrideExtraWeeks = HashSet<Int>()
+        if (dayOverridesBySource.isNotEmpty()) {
+            for (ov in dayOverridesBySource.values) {
+                if (ov.mode != DayScheduleOverrideMode.MOVE) continue
+                val targetDate = ov.targetDate ?: continue
+                if (!targetDate.isBefore(from) && !targetDate.isAfter(to)) {
+                    val sourceWeek = cal.weekOf(ov.sourceDate)
+                    if (sourceWeek < minWeek || sourceWeek > maxWeek) {
+                        overrideExtraWeeks += sourceWeek
+                    }
+                }
+            }
+        }
         val weekSpan = maxWeek - minWeek + 1
         val out = mutableListOf<CourseOccurrence>()
         for (c in courses) {
@@ -210,7 +227,7 @@ object CourseExpander {
                 for (w in minWeek..maxWeek) {
                     if (w !in c.weeks) continue
                     val ex = if (exByKey.isEmpty()) null else exByKey[c.id to w]
-                    val occ = expandOne(cal, c, w, ex) ?: continue
+                    val occ = expandOne(cal, c, w, ex, dayOverridesBySource) ?: continue
                     if (occ.date.isBefore(from) || occ.date.isAfter(to)) continue
                     out += occ
                 }
@@ -219,7 +236,17 @@ object CourseExpander {
                     for (w in extraWeeks) {
                         if (w !in c.weeks) continue
                         val ex = exByKey[c.id to w]
-                        val occ = expandOne(cal, c, w, ex) ?: continue
+                        val occ = expandOne(cal, c, w, ex, dayOverridesBySource) ?: continue
+                        if (occ.date.isBefore(from) || occ.date.isAfter(to)) continue
+                        out += occ
+                    }
+                }
+                if (overrideExtraWeeks.isNotEmpty()) {
+                    for (w in overrideExtraWeeks) {
+                        if (w !in c.weeks) continue
+                        if (extraWeeks != null && w in extraWeeks) continue
+                        val ex = if (exByKey.isEmpty()) null else exByKey[c.id to w]
+                        val occ = expandOne(cal, c, w, ex, dayOverridesBySource) ?: continue
                         if (occ.date.isBefore(from) || occ.date.isAfter(to)) continue
                         out += occ
                     }
@@ -228,8 +255,8 @@ object CourseExpander {
                 for (w in c.weeks) {
                     val inRange = w in minWeek..maxWeek
                     val ex = if (exByKey.isEmpty()) null else exByKey[c.id to w]
-                    if (!inRange && ex?.type != ExceptionType.RESCHEDULE) continue
-                    val occ = expandOne(cal, c, w, ex) ?: continue
+                    if (!inRange && ex?.type != ExceptionType.RESCHEDULE && w !in overrideExtraWeeks) continue
+                    val occ = expandOne(cal, c, w, ex, dayOverridesBySource) ?: continue
                     if (occ.date.isBefore(from) || occ.date.isAfter(to)) continue
                     out += occ
                 }
@@ -243,16 +270,45 @@ object CourseExpander {
         c: Course,
         w: Int,
         ex: CourseException?,
+        dayOverridesBySource: Map<LocalDate, DayScheduleOverride> = emptyMap(),
     ): CourseOccurrence? {
         expandOneCounter.get()?.incrementAndGet()
         if (ex?.type == ExceptionType.CANCEL) return null
-        val week = if (ex?.type == ExceptionType.RESCHEDULE) ex.newWeek ?: w else w
-        val dow = if (ex?.type == ExceptionType.RESCHEDULE) ex.newDayOfWeek ?: c.dayOfWeek else c.dayOfWeek
-        val sp = if (ex?.type == ExceptionType.RESCHEDULE) ex.newStartPeriod ?: c.startPeriod else c.startPeriod
-        val ep = if (ex?.type == ExceptionType.RESCHEDULE) ex.newEndPeriod ?: c.endPeriod else c.endPeriod
-        val date = cal.dateOf(week, dow)
+        val isSingleReschedule = ex?.type == ExceptionType.RESCHEDULE
+        val sp = if (isSingleReschedule) ex.newStartPeriod ?: c.startPeriod else c.startPeriod
+        val ep = if (isSingleReschedule) ex.newEndPeriod ?: c.endPeriod else c.endPeriod
+        val week: Int
+        val date: LocalDate
+        val rescheduled: Boolean
+        if (isSingleReschedule) {
+            week = ex.newWeek ?: w
+            val dow = ex.newDayOfWeek ?: c.dayOfWeek
+            date = cal.dateOf(week, dow)
+            rescheduled = true
+        } else {
+            val baseDate = cal.dateOf(w, c.dayOfWeek)
+            val dayOverride = if (dayOverridesBySource.isEmpty()) null else dayOverridesBySource[baseDate]
+            if (dayOverride != null && dayOverride.appliesTo(c)) {
+                when (dayOverride.mode) {
+                    DayScheduleOverrideMode.CANCEL -> {
+                        return null
+                    }
+
+                    DayScheduleOverrideMode.MOVE -> {
+                        val targetDate = dayOverride.targetDate ?: return null
+                        date = targetDate
+                        week = cal.weekOf(targetDate)
+                        rescheduled = true
+                    }
+                }
+            } else {
+                week = w
+                date = baseDate
+                rescheduled = false
+            }
+        }
         val useCustomClock =
-            ex?.type != ExceptionType.RESCHEDULE ||
+            !isSingleReschedule ||
                 (ex.newStartPeriod == null && ex.newEndPeriod == null)
         val startClock = (if (useCustomClock) c.startTime else null) ?: cal.startTime(sp)
         val endClock = (if (useCustomClock) c.endTime else null) ?: cal.endTime(ep)
@@ -266,8 +322,8 @@ object CourseExpander {
             endPeriod = ep,
             start = s,
             end = e,
-            room = (if (ex?.type == ExceptionType.RESCHEDULE) ex.newRoom else null) ?: c.room,
-            rescheduled = ex?.type == ExceptionType.RESCHEDULE,
+            room = (if (isSingleReschedule) ex.newRoom else null) ?: c.room,
+            rescheduled = rescheduled,
             originalWeek = w,
         )
     }
@@ -287,7 +343,8 @@ object CourseExpander {
         val ex =
             exceptions
                 .lastOrNull { it.deletedAt == null && it.courseId == c.id && it.week == originalWeek }
-        return expandOne(SemesterCalendar(semester), c, originalWeek, ex)
+        val dayOverridesBySource = DayScheduleOverrides.indexBySourceDate(semester.dayOverrides)
+        return expandOne(SemesterCalendar(semester), c, originalWeek, ex, dayOverridesBySource)
     }
 
     /** 将同一天同课程且时间/节次重叠的常规课次提升并归并到考试层，消除随堂考与常规课的假性时间冲突。 */
