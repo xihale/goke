@@ -2918,6 +2918,24 @@
     <string name="focus_pick_task_title">选择专注任务</string>
     <string name="focus_picker_no_tasks">暂无未完成任务</string>
     <string name="focus_picker_create_task">新建待办</string>
+    <string name="focus_sound_title">专注白噪音</string>
+    <string name="focus_sound_button_cd">选择专注白噪音</string>
+    <string name="focus_sound_off">关闭</string>
+    <string name="focus_sound_off_desc">仅安静计时，不播放环境音</string>
+    <string name="focus_sound_white_noise">白噪音</string>
+    <string name="focus_sound_white_noise_desc">均匀宽频底噪，屏蔽环境杂音</string>
+    <string name="focus_sound_pink_noise">粉红噪音</string>
+    <string name="focus_sound_pink_noise_desc">柔和均衡的暖色噪音，久听不累</string>
+    <string name="focus_sound_brown_noise">布朗噪音</string>
+    <string name="focus_sound_brown_noise_desc">低沉厚重的低频环境声，适合深度思考</string>
+    <string name="focus_sound_soft_rain">轻柔雨声</string>
+    <string name="focus_sound_soft_rain_desc">绵密细雨与轻柔雨滴声</string>
+    <string name="focus_sound_wind">微风轻拂</string>
+    <string name="focus_sound_wind_desc">舒缓起伏的自然微风声</string>
+    <string name="focus_sound_volume">音量</string>
+    <string name="focus_sound_volume_percent">%1$d%%</string>
+    <string name="focus_sound_mute_on_break">休息时静音</string>
+    <string name="focus_sound_mute_on_break_desc">番茄钟进入休息阶段时自动暂停白噪音</string>
     <string name="settings_search_kw_focus_timer">专注 番茄钟 正计时 计时器 倒计时 学习 focus pomodoro timer</string>
     <string name="settings_search_kw_focus_stats">专注统计 专注记录 专注时长 番茄统计 历史 时间线 focus stats history</string>
 </resources>

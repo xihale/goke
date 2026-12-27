@@ -10,6 +10,8 @@ import app.goke.core.todo.QuickAddConfig
 import app.goke.core.workstudy.WorkStudyBalancePlanner
 import app.goke.core.workstudy.WorkStudyCarryoverRecord
 import app.goke.core.workstudy.WorkStudyPolicy
+import app.goke.focus.FocusAmbientConfig
+import app.goke.focus.FocusAmbientSound
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -238,7 +240,21 @@ data class Settings(
     val repairDraftPrefs: RepairQuickDraftPrefs = RepairQuickDraftPrefs(),
     /** 成绩页默认使用的绩点制式（5.0 / 4.0 / WES / 百分制）。 */
     val gpaScale: GpaScale = GpaScale.GDUT_5,
+    /** 专注计时白噪音/环境音预设（默认关闭）。 */
+    val focusAmbientSound: FocusAmbientSound = FocusAmbientSound.OFF,
+    /** 专注计时环境音量（0f..1f）。 */
+    val focusAmbientVolume: Float = FocusAmbientConfig.DEFAULT_VOLUME,
+    /** 专注计时进入休息阶段时是否自动静音环境音。 */
+    val focusAmbientMuteOnBreak: Boolean = true,
 ) {
+    val focusAmbientConfig: FocusAmbientConfig
+        get() =
+            FocusAmbientConfig(
+                sound = focusAmbientSound,
+                volume = focusAmbientVolume,
+                muteOnBreak = focusAmbientMuteOnBreak,
+            ).normalized()
+
     val smsCaptureEnabled: Boolean
         get() = parcelEnabled || showSmsEnabled
 
@@ -452,6 +468,12 @@ class SettingsStore(
                     runCatching { json.decodeFromString<RepairQuickDraftPrefs>(raw) }.getOrNull()
                 } ?: d.repairDraftPrefs,
             gpaScale = runCatching { GpaScale.valueOf(sp.getString("gpaScale", d.gpaScale.name)!!) }.getOrDefault(d.gpaScale),
+            focusAmbientSound =
+                runCatching {
+                    FocusAmbientSound.valueOf(sp.getString("focusAmbientSound", d.focusAmbientSound.name)!!)
+                }.getOrDefault(d.focusAmbientSound),
+            focusAmbientVolume = sp.getFloat("focusAmbientVolume", d.focusAmbientVolume).coerceIn(0f, 1f),
+            focusAmbientMuteOnBreak = sp.getBoolean("focusAmbientMuteOnBreak", d.focusAmbientMuteOnBreak),
         )
     }
 
@@ -474,6 +496,7 @@ class SettingsStore(
                     quickRemindKeyword = raw.quickRemindKeyword.trim(),
                     quickRemindMinutesList = qRemind,
                     quickRemindPersistentMinutesList = qBangRemind,
+                    focusAmbientVolume = raw.focusAmbientVolume.coerceIn(0f, 1f),
                 )
             }
         val style = n.timetableCardStyle
@@ -571,6 +594,9 @@ class SettingsStore(
             putBoolean("liveClassEnabled", n.liveClassEnabled)
             putString("repairDraftPrefs", json.encodeToString(RepairQuickDraftPrefs.serializer(), n.repairDraftPrefs))
             putString("gpaScale", n.gpaScale.name)
+            putString("focusAmbientSound", n.focusAmbientSound.name)
+            putFloat("focusAmbientVolume", n.focusAmbientVolume.coerceIn(0f, 1f))
+            putBoolean("focusAmbientMuteOnBreak", n.focusAmbientMuteOnBreak)
         }
         _flow.value = n
     }
