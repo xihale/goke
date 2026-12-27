@@ -10,7 +10,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** 日历页：月网格左右翻页、日期点选与月/周模式切换的帧耗时。 */
+/** 日历页：月网格左右翻页与日期点选的帧耗时。 */
 @RunWith(AndroidJUnit4::class)
 class CalendarBenchmark {
     @get:Rule
@@ -58,9 +58,5 @@ class CalendarBenchmark {
             if (device.hasObject(By.text("回今天"))) {
                 tapByText("回今天")
             }
-            tapByText("周")
-            settle(250L)
-            tapByText("月")
-            settle(250L)
         }
 }
