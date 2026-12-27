@@ -148,26 +148,29 @@ val releaseProps =
         val f = rootProject.file("keystore.properties")
         if (f.exists()) FileInputStream(f).use { load(it) }
     }
-val signingEnvVars =
+val signingKeystoreFileEnv = providers.environmentVariable("SIGNING_KEYSTORE_FILE").orNull
+val signingKeystorePasswordEnv = providers.environmentVariable("SIGNING_KEYSTORE_PASSWORD").orNull
+val signingKeyAliasEnv = providers.environmentVariable("SIGNING_KEY_ALIAS").orNull
+val signingKeyPasswordEnv = providers.environmentVariable("SIGNING_KEY_PASSWORD").orNull
+val hasSigningEnv =
     listOf(
-        "SIGNING_KEYSTORE_FILE",
-        "SIGNING_KEYSTORE_PASSWORD",
-        "SIGNING_KEY_ALIAS",
-        "SIGNING_KEY_PASSWORD",
-    )
-val hasSigningEnv = signingEnvVars.all { !System.getenv(it).isNullOrBlank() }
+        signingKeystoreFileEnv,
+        signingKeystorePasswordEnv,
+        signingKeyAliasEnv,
+        signingKeyPasswordEnv,
+    ).all { !it.isNullOrBlank() }
 val releaseStoreFile: File? =
     when {
-        hasSigningEnv -> file(System.getenv("SIGNING_KEYSTORE_FILE"))
+        hasSigningEnv -> file(requireNotNull(signingKeystoreFileEnv))
         !releaseProps.getProperty("storeFile").isNullOrBlank() -> rootProject.file(releaseProps.getProperty("storeFile"))
         else -> null
     }
 val releaseStorePassword: String? =
-    if (hasSigningEnv) System.getenv("SIGNING_KEYSTORE_PASSWORD") else releaseProps.getProperty("storePassword")
+    if (hasSigningEnv) signingKeystorePasswordEnv else releaseProps.getProperty("storePassword")
 val releaseKeyAlias: String? =
-    if (hasSigningEnv) System.getenv("SIGNING_KEY_ALIAS") else releaseProps.getProperty("keyAlias")
+    if (hasSigningEnv) signingKeyAliasEnv else releaseProps.getProperty("keyAlias")
 val releaseKeyPassword: String? =
-    if (hasSigningEnv) System.getenv("SIGNING_KEY_PASSWORD") else releaseProps.getProperty("keyPassword")
+    if (hasSigningEnv) signingKeyPasswordEnv else releaseProps.getProperty("keyPassword")
 val hasReleaseSigning =
     releaseStoreFile != null &&
         releaseStoreFile.exists() &&
