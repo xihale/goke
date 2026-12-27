@@ -5,6 +5,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.foundation.Canvas
@@ -124,6 +125,7 @@ import app.goke.ui.theme.LocalOpaqueColorScheme
 import app.goke.ui.theme.LocalReduceMotion
 import app.goke.ui.theme.MintTheme
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -1049,6 +1051,84 @@ fun MintAlertDialog(
     }
 }
 
+@Composable
+private fun OverlayTransitionEffect(
+    visible: Boolean,
+    reduce: Boolean,
+    progress: Animatable<Float, AnimationVector1D>,
+    predictiveProgress: Animatable<Float, AnimationVector1D>,
+    onEnterReset: suspend () -> Unit = {},
+    onExitReset: suspend () -> Unit = {},
+    onExited: () -> Unit,
+) {
+    val currentOnEnterReset by rememberUpdatedState(onEnterReset)
+    val currentOnExitReset by rememberUpdatedState(onExitReset)
+    val currentOnExited by rememberUpdatedState(onExited)
+
+    LaunchedEffect(visible, reduce) {
+        if (visible) {
+            currentOnEnterReset()
+            predictiveProgress.snapTo(0f)
+            if (reduce) {
+                progress.snapTo(1f)
+            } else {
+                progress.animateTo(
+                    1f,
+                    MintTheme.overlayEnterSpec(reduce, visibilityThreshold = 0.001f),
+                )
+            }
+        } else {
+            if (!reduce && progress.value > 0.001f) {
+                progress.animateTo(
+                    0f,
+                    MintTheme.tuckExitSpec(reduce, visibilityThreshold = 0.002f),
+                )
+            } else {
+                progress.snapTo(0f)
+            }
+            currentOnExitReset()
+            predictiveProgress.snapTo(0f)
+            currentOnExited()
+        }
+    }
+}
+
+@Composable
+private fun OverlayPredictiveBackHandler(
+    enabled: Boolean,
+    reduce: Boolean,
+    scope: CoroutineScope,
+    predictiveProgress: Animatable<Float, AnimationVector1D>,
+    onSwipeEdgeChange: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val currentReduce by rememberUpdatedState(reduce)
+    val currentOnSwipeEdgeChange by rememberUpdatedState(onSwipeEdgeChange)
+    val currentOnDismiss by rememberUpdatedState(onDismiss)
+
+    PredictiveBackHandler(enabled = enabled) { flow ->
+        try {
+            flow.collect { event ->
+                currentOnSwipeEdgeChange(event.swipeEdge)
+                predictiveProgress.snapTo(event.progress.coerceIn(0f, 1f))
+            }
+            currentOnDismiss()
+        } catch (e: CancellationException) {
+            scope.launch {
+                if (predictiveProgress.value > 0f && !currentReduce) {
+                    predictiveProgress.animateTo(
+                        0f,
+                        MintTheme.pressSpec(currentReduce, visibilityThreshold = 0.001f),
+                    )
+                } else {
+                    predictiveProgress.snapTo(0f)
+                }
+            }
+            throw e
+        }
+    }
+}
+
 /** 同窗居中弹窗物理动效容器：弹簧缩放淡入退场 + 遮罩同步 + 预测性返回手势。 */
 @Composable
 fun MintDialogOverlay(
@@ -1076,57 +1156,28 @@ fun MintDialogOverlay(
     var swipeEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
 
     val currentOnDismiss by rememberUpdatedState(onDismissRequest)
-    val currentOnExited by rememberUpdatedState(onExited)
     val currentCanClickOutside by rememberUpdatedState(dismissOnClickOutside)
 
-    LaunchedEffect(visible, reduce) {
-        if (visible) {
-            predictiveProgress.snapTo(0f)
-            if (reduce) {
-                progress.snapTo(1f)
-            } else {
-                progress.animateTo(
-                    1f,
-                    MintTheme.overlayEnterSpec(reduce, visibilityThreshold = 0.001f),
-                )
-            }
-        } else {
-            if (!reduce && progress.value > 0.001f) {
-                progress.animateTo(
-                    0f,
-                    MintTheme.tuckExitSpec(reduce, visibilityThreshold = 0.002f),
-                )
-            } else {
-                progress.snapTo(0f)
-            }
-            predictiveProgress.snapTo(0f)
+    OverlayTransitionEffect(
+        visible = visible,
+        reduce = reduce,
+        progress = progress,
+        predictiveProgress = predictiveProgress,
+        onExited = {
             isPresented = false
-            currentOnExited()
-        }
-    }
+            onExited()
+        },
+    )
 
     if (dismissOnBackPress) {
-        PredictiveBackHandler(enabled = predictiveBackEnabled) { flow ->
-            try {
-                flow.collect { event ->
-                    swipeEdge = event.swipeEdge
-                    predictiveProgress.snapTo(event.progress.coerceIn(0f, 1f))
-                }
-                currentOnDismiss()
-            } catch (e: CancellationException) {
-                scope.launch {
-                    if (predictiveProgress.value > 0f && !reduce) {
-                        predictiveProgress.animateTo(
-                            0f,
-                            MintTheme.pressSpec(reduce, visibilityThreshold = 0.001f),
-                        )
-                    } else {
-                        predictiveProgress.snapTo(0f)
-                    }
-                }
-                throw e
-            }
-        }
+        OverlayPredictiveBackHandler(
+            enabled = predictiveBackEnabled,
+            reduce = reduce,
+            scope = scope,
+            predictiveProgress = predictiveProgress,
+            onSwipeEdgeChange = { swipeEdge = it },
+            onDismiss = { currentOnDismiss() },
+        )
     }
 
     Box(
@@ -1224,38 +1275,22 @@ fun MintSheetOverlay(
 
     val currentOnDismiss by rememberUpdatedState(onDismissRequest)
     val currentOnConfirm by rememberUpdatedState(onDismissConfirmRequest ?: onDismissRequest)
-    val currentOnExited by rememberUpdatedState(onExited)
     val currentNeedsConfirm by rememberUpdatedState(needsConfirmOnDismiss)
     val currentCanDrag by rememberUpdatedState(canDragDismiss)
     val currentReduce by rememberUpdatedState(reduce)
 
-    LaunchedEffect(visible, reduce) {
-        if (visible) {
-            dragOffsetY.snapTo(0f)
-            predictiveProgress.snapTo(0f)
-            if (reduce) {
-                progress.snapTo(1f)
-            } else {
-                progress.animateTo(
-                    1f,
-                    MintTheme.overlayEnterSpec(reduce, visibilityThreshold = 0.001f),
-                )
-            }
-        } else {
-            if (!reduce && progress.value > 0.001f) {
-                progress.animateTo(
-                    0f,
-                    MintTheme.tuckExitSpec(reduce, visibilityThreshold = 0.002f),
-                )
-            } else {
-                progress.snapTo(0f)
-            }
-            dragOffsetY.snapTo(0f)
-            predictiveProgress.snapTo(0f)
+    OverlayTransitionEffect(
+        visible = visible,
+        reduce = reduce,
+        progress = progress,
+        predictiveProgress = predictiveProgress,
+        onEnterReset = { dragOffsetY.snapTo(0f) },
+        onExitReset = { dragOffsetY.snapTo(0f) },
+        onExited = {
             isPresented = false
-            currentOnExited()
-        }
-    }
+            onExited()
+        },
+    )
 
     if (handlePredictiveBack) {
         if (needsConfirmOnDismiss) {
@@ -1263,27 +1298,14 @@ fun MintSheetOverlay(
                 currentOnConfirm()
             }
         } else {
-            PredictiveBackHandler(enabled = predictiveBackEnabled) { flow ->
-                try {
-                    flow.collect { event ->
-                        swipeEdge = event.swipeEdge
-                        predictiveProgress.snapTo(event.progress.coerceIn(0f, 1f))
-                    }
-                    currentOnDismiss()
-                } catch (e: CancellationException) {
-                    scope.launch {
-                        if (predictiveProgress.value > 0f && !reduce) {
-                            predictiveProgress.animateTo(
-                                0f,
-                                MintTheme.pressSpec(reduce, visibilityThreshold = 0.001f),
-                            )
-                        } else {
-                            predictiveProgress.snapTo(0f)
-                        }
-                    }
-                    throw e
-                }
-            }
+            OverlayPredictiveBackHandler(
+                enabled = predictiveBackEnabled,
+                reduce = reduce,
+                scope = scope,
+                predictiveProgress = predictiveProgress,
+                onSwipeEdgeChange = { swipeEdge = it },
+                onDismiss = { currentOnDismiss() },
+            )
         }
     }
 
