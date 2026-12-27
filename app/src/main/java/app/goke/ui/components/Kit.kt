@@ -652,12 +652,25 @@ fun Tag(
     bg: Color,
     fg: Color,
     modifier: Modifier = Modifier,
+    border: BorderStroke? = null,
+    tabularNums: Boolean = false,
 ) {
+    val textStyle =
+        if (tabularNums) {
+            MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum")
+        } else {
+            MaterialTheme.typography.labelMedium
+        }
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
         Text(
             text,
-            modifier = Modifier.clip(CircleShape).background(bg).padding(horizontal = 10.dp, vertical = 3.dp),
-            style = MaterialTheme.typography.labelMedium,
+            modifier =
+                Modifier
+                    .clip(CircleShape)
+                    .background(bg)
+                    .then(if (border != null) Modifier.border(border, CircleShape) else Modifier)
+                    .padding(horizontal = 10.dp, vertical = 3.dp),
+            style = textStyle,
             color = fg,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

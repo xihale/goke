@@ -108,7 +108,6 @@ import app.goke.ui.icons.Flag
 import app.goke.ui.icons.FolderOpen
 import app.goke.ui.icons.History
 import app.goke.ui.icons.LocalOffer
-import app.goke.ui.icons.OpenInFull
 import app.goke.ui.icons.Widgets
 import app.goke.ui.isClearingTodayTasks
 import app.goke.ui.liveSnapshot
@@ -1161,7 +1160,7 @@ private fun TodoTopBar(
                     )
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.global_search_open)) },
-                        leadingIcon = { Icon(Icons.Rounded.OpenInFull, null) },
+                        leadingIcon = { Icon(Icons.Rounded.Search, null) },
                         onClick = {
                             moreMenuOpen = false
                             onOpenGlobalSearch()
