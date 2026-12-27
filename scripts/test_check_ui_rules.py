@@ -274,5 +274,116 @@ class CheckUiRulesComponentPrimitivesTest(unittest.TestCase):
         self.assertEqual(violations, [])
 
 
+class CheckUiRulesWidgetScopeTest(unittest.TestCase):
+    def _check_widget_snippet(
+        self, content: str, filename: str = "WidgetOverlayActivity.kt"
+    ) -> list[tuple[str, str, int, str]]:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            ui_dir = root / "app" / "src" / "main" / "java" / "app" / "goke" / "ui"
+            widget_dir = root / "app" / "src" / "main" / "java" / "app" / "goke" / "widget"
+            widget_path = widget_dir / filename
+            widget_path.parent.mkdir(parents=True, exist_ok=True)
+            widget_path.write_text(content, encoding="utf-8")
+
+            violations: list[tuple[str, str, int, str]] = []
+            with (
+                mock.patch.object(check_ui_rules, "ROOT", root),
+                mock.patch.object(check_ui_rules, "UI_DIR", ui_dir),
+                mock.patch.object(check_ui_rules, "WIDGET_DIR", widget_dir),
+            ):
+                check_ui_rules.check_kotlin_file(widget_path, violations)
+            return violations
+
+    def test_widget_compose_file_flags_primitives_and_unellipsized_text(self) -> None:
+        violations = self._check_widget_snippet(
+            """
+            @Composable
+            fun WidgetEditor(value: String, expanded: Boolean) {
+                BasicTextField(value = value, onValueChange = {})
+                Text(
+                    text = value,
+                    maxLines = 1,
+                    modifier = Modifier.weight(1f),
+                )
+                DropdownMenu(expanded = expanded, onDismissRequest = {}) {}
+            }
+            """
+        )
+        rules = [v[0] for v in violations]
+        self.assertIn("no-screen-basic-text-field", rules)
+        self.assertIn("no-unellipsized-constrained-single-line-text", rules)
+        self.assertIn("no-raw-dropdown-menu", rules)
+
+    def test_widget_compose_file_passes_when_compliant(self) -> None:
+        violations = self._check_widget_snippet(
+            """
+            class TodoWidgetConfigActivity : ComponentActivity() {
+                override fun onCreate(savedInstanceState: Bundle?) {
+                    setContent {
+                        Text(
+                            text = "Today",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+            """,
+            filename="TodoWidgetConfigActivity.kt",
+        )
+        self.assertEqual(violations, [])
+
+    def test_discover_ui_kotlin_files_includes_widget_compose_and_skips_remote_views(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            ui_dir = root / "app" / "src" / "main" / "java" / "app" / "goke" / "ui"
+            widget_dir = root / "app" / "src" / "main" / "java" / "app" / "goke" / "widget"
+            (ui_dir / "screens").mkdir(parents=True, exist_ok=True)
+            widget_dir.mkdir(parents=True, exist_ok=True)
+
+            screen_file = ui_dir / "screens" / "HomeScreen.kt"
+            screen_file.write_text("@Composable fun HomeScreen() {}", encoding="utf-8")
+
+            overlay_file = widget_dir / "WidgetOverlayActivity.kt"
+            overlay_file.write_text("@Composable fun Overlay() {}", encoding="utf-8")
+
+            config_file = widget_dir / "TodoWidgetConfigActivity.kt"
+            config_file.write_text("fun onCreate() { setContent { } }", encoding="utf-8")
+
+            provider_file = widget_dir / "TodoWidgetProvider.kt"
+            provider_file.write_text(
+                """
+                class TodoWidgetProvider {
+                    fun logError(e: Exception) {
+                        println(e.message)
+                    }
+                }
+                """,
+                encoding="utf-8",
+            )
+
+            kit_file = widget_dir / "WidgetKit.kt"
+            kit_file.write_text(
+                """
+                object WidgetKit {
+                    fun bind(views: RemoteViews) {
+                        views.setContentDescription(1, "desc")
+                    }
+                }
+                """,
+                encoding="utf-8",
+            )
+
+            with (
+                mock.patch.object(check_ui_rules, "UI_DIR", ui_dir),
+                mock.patch.object(check_ui_rules, "WIDGET_DIR", widget_dir),
+            ):
+                discovered = check_ui_rules.discover_ui_kotlin_files()
+
+            self.assertEqual(discovered, [screen_file, config_file, overlay_file])
+
+
 if __name__ == "__main__":
     unittest.main()
