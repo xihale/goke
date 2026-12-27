@@ -17,8 +17,13 @@ import app.goke.core.sync.WebDavConfig
 import app.goke.core.sync.WebDavHttpRequest
 import app.goke.core.sync.WebDavHttpResponse
 import app.goke.core.sync.WebDavTransport
+import java.io.BufferedOutputStream
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.nio.file.Files
+import java.util.Random
+import java.util.zip.CRC32
 import java.util.zip.Deflater
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -394,6 +399,95 @@ class CourseAttachmentTest {
         assertEquals(BackupArchiveLimitException.LimitKind.TOTAL_BYTES, totalErr.limitKind)
     }
 
+    @Test
+    fun `BackupArchive streaming writeZip inspectZip and extractAttachments enforce limits and stream selectively`() {
+        val dir = Files.createTempDirectory("goke-stream-zip-test").toFile()
+        try {
+            val attA = Attachment(name = "a.pdf", mime = "application/pdf", file = "a.pdf")
+            val attB = Attachment(name = "b.pdf", mime = "application/pdf", file = "b.pdf")
+            val bundle = ExportBundle(exportedAt = 777L, snapshot = Snapshot(courses = listOf(sampleCourse(attachments = listOf(attA, attB)))))
+            val bytesA = "alpha-attachment-payload".encodeToByteArray()
+            val bytesB = "beta-attachment-payload".encodeToByteArray()
+
+            val zipFile = File(dir, "backup.zip")
+            BufferedOutputStream(zipFile.outputStream()).use { out ->
+                BackupArchive.writeZip(
+                    bundle = bundle,
+                    output = out,
+                    openAttachment = { name ->
+                        when (name) {
+                            "a.pdf" -> ByteArrayInputStream(bytesA)
+                            "b.pdf" -> ByteArrayInputStream(bytesB)
+                            else -> null
+                        }
+                    },
+                )
+            }
+
+            assertTrue(BackupArchive.containsBackupJson(zipFile))
+            val summary = BackupArchive.inspectZip(zipFile)
+            assertEquals(setOf("a.pdf", "b.pdf"), summary.attachmentNames)
+            assertEquals(
+                listOf(attA, attB),
+                summary.bundle.snapshot.courses
+                    .single()
+                    .attachments,
+            )
+
+            // Selective extraction + partial failure count
+            val extracted = linkedMapOf<String, ByteArray>()
+            val failed =
+                BackupArchive.extractAttachments(
+                    file = zipFile,
+                    targetNames = setOf("a.pdf", "b.pdf", "missing.pdf"),
+                ) { fileName, input ->
+                    val data = input.readBytes()
+                    if (fileName == "a.pdf") {
+                        extracted[fileName] = data
+                        true
+                    } else {
+                        false
+                    }
+                }
+            // b.pdf returned false + missing.pdf not found in archive => 2 failures
+            assertEquals(2, failed)
+            assertContentEquals(bytesA, extracted["a.pdf"])
+            assertFalse("b.pdf" in extracted)
+
+            // Limit checks on inspectZip
+            val attErr =
+                assertFailsWith<BackupArchiveLimitException> {
+                    BackupArchive.inspectZip(zipFile, maxAttachmentBytes = 8L)
+                }
+            assertEquals(BackupArchiveLimitException.LimitKind.ATTACHMENT_BYTES, attErr.limitKind)
+
+            val jsonErr =
+                assertFailsWith<BackupArchiveLimitException> {
+                    BackupArchive.inspectZip(zipFile, maxJsonBytes = 8)
+                }
+            assertEquals(BackupArchiveLimitException.LimitKind.JSON_BYTES, jsonErr.limitKind)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `BackupArchive 40 MiB streaming export inspect and extract succeed under -Xmx128m`() {
+        val javaBin = File(System.getProperty("java.home"), "bin/java").absolutePath
+        val classpath = System.getProperty("java.class.path")
+        val process =
+            ProcessBuilder(
+                javaBin,
+                "-Xmx128m",
+                "-cp",
+                classpath,
+                BackupArchiveBoundedHeapMain::class.java.name,
+            ).redirectErrorStream(true).start()
+        val output = process.inputStream.bufferedReader().readText()
+        val exitCode = process.waitFor()
+        assertEquals(0, exitCode, "Bounded-heap (-Xmx128m) child JVM failed:\n$output")
+    }
+
     private fun writeCompressedBackupZip(
         prefixEntries: List<Pair<String, Int>>,
         bundle: ExportBundle,
@@ -424,33 +518,151 @@ class CourseAttachmentTest {
         val bundle = ExportBundle(exportedAt = 999L, snapshot = Snapshot(courses = listOf(sampleCourse())))
         val budget = 1L * 1024L * 1024L
         val oversized = 2 * 1024 * 1024
+        val dir = Files.createTempDirectory("goke-bounded-skipped-test").toFile()
+        try {
+            for ((idx, entryName) in listOf("ignored.bin", "attachments/../evil.bin", "dir/").withIndex()) {
+                val zipBytes = writeCompressedBackupZip(listOf(entryName to oversized), bundle)
+                val zipFile = File(dir, "oversized-$idx.zip").apply { writeBytes(zipBytes) }
+                val err =
+                    assertFailsWith<BackupArchiveLimitException>("Expected TOTAL_BYTES limit for $entryName") {
+                        BackupArchive.readZip(
+                            input = ByteArrayInputStream(zipBytes),
+                            maxJsonBytes = 1024 * 1024,
+                            maxAttachmentBytes = 1024 * 1024L,
+                            maxTotalBytes = budget,
+                        )
+                    }
+                assertEquals(BackupArchiveLimitException.LimitKind.TOTAL_BYTES, err.limitKind, "Entry: $entryName")
+                val inspectErr =
+                    assertFailsWith<BackupArchiveLimitException>("Expected inspectZip TOTAL_BYTES limit for $entryName") {
+                        BackupArchive.inspectZip(
+                            file = zipFile,
+                            maxJsonBytes = 1024 * 1024,
+                            maxAttachmentBytes = 1024 * 1024L,
+                            maxTotalBytes = budget,
+                        )
+                    }
+                assertEquals(BackupArchiveLimitException.LimitKind.TOTAL_BYTES, inspectErr.limitKind, "inspectZip Entry: $entryName")
+                assertFalse(
+                    BackupArchive.containsBackupJson(zipBytes, maxTotalBytes = budget),
+                    "containsBackupJson(ByteArray) should stop and return false for oversized $entryName",
+                )
+                assertFalse(
+                    BackupArchive.containsBackupJson(zipFile, maxTotalBytes = budget),
+                    "containsBackupJson(File) should stop and return false for oversized $entryName",
+                )
+            }
 
-        for (entryName in listOf("ignored.bin", "attachments/../evil.bin", "dir/")) {
-            val zipBytes = writeCompressedBackupZip(listOf(entryName to oversized), bundle)
-            val err =
-                assertFailsWith<BackupArchiveLimitException>("Expected TOTAL_BYTES limit for $entryName") {
-                    BackupArchive.readZip(
-                        input = ByteArrayInputStream(zipBytes),
-                        maxJsonBytes = 1024 * 1024,
-                        maxAttachmentBytes = 1024 * 1024L,
-                        maxTotalBytes = budget,
-                    )
-                }
-            assertEquals(BackupArchiveLimitException.LimitKind.TOTAL_BYTES, err.limitKind, "Entry: $entryName")
-            assertFalse(
-                BackupArchive.containsBackupJson(zipBytes, maxTotalBytes = budget),
-                "containsBackupJson should stop and return false for oversized $entryName",
-            )
+            // Valid archive with small directory and skipped entries under budget still succeeds
+            val validWithSkipped =
+                writeCompressedBackupZip(
+                    prefixEntries = listOf("dir/" to 0, "ignored.bin" to 128, "attachments/../ignored.bin" to 64),
+                    bundle = bundle,
+                )
+            val validFile = File(dir, "valid-skipped.zip").apply { writeBytes(validWithSkipped) }
+            assertTrue(BackupArchive.containsBackupJson(validWithSkipped, maxTotalBytes = budget))
+            assertTrue(BackupArchive.containsBackupJson(validFile, maxTotalBytes = budget))
+            val parsed = BackupArchive.readZip(ByteArrayInputStream(validWithSkipped), maxTotalBytes = budget)
+            assertEquals(1, parsed.bundle.snapshot.courses.size)
+            val summary = BackupArchive.inspectZip(validFile, maxTotalBytes = budget)
+            assertEquals(1, summary.bundle.snapshot.courses.size)
+        } finally {
+            dir.deleteRecursively()
         }
+    }
+}
 
-        // Valid archive with small directory and skipped entries under budget still succeeds
-        val validWithSkipped =
-            writeCompressedBackupZip(
-                prefixEntries = listOf("dir/" to 0, "ignored.bin" to 128, "attachments/../ignored.bin" to 64),
-                bundle = bundle,
-            )
-        assertTrue(BackupArchive.containsBackupJson(validWithSkipped, maxTotalBytes = budget))
-        val parsed = BackupArchive.readZip(ByteArrayInputStream(validWithSkipped), maxTotalBytes = budget)
-        assertEquals(1, parsed.bundle.snapshot.courses.size)
+object BackupArchiveBoundedHeapMain {
+    @JvmStatic
+    fun main(args: Array<String>) {
+        val workDir = Files.createTempDirectory("goke-heap-128m-test").toFile()
+        try {
+            val srcDir = File(workDir, "src").apply { mkdirs() }
+            val dstDir = File(workDir, "dst").apply { mkdirs() }
+            val attachmentSize = 10 * 1024 * 1024
+            val count = 4
+            val expectedCrcs = linkedMapOf<String, Long>()
+            val attachments = mutableListOf<Attachment>()
+            val rng = Random(42L)
+            val buf = ByteArray(8192)
+
+            repeat(count) { idx ->
+                val name = "att-$idx.bin"
+                val file = File(srcDir, name)
+                val crc = CRC32()
+                BufferedOutputStream(file.outputStream()).use { out ->
+                    var remaining = attachmentSize
+                    while (remaining > 0) {
+                        val chunk = minOf(buf.size, remaining)
+                        rng.nextBytes(buf)
+                        out.write(buf, 0, chunk)
+                        crc.update(buf, 0, chunk)
+                        remaining -= chunk
+                    }
+                }
+                expectedCrcs[name] = crc.value
+                attachments += Attachment(name = name, mime = "application/octet-stream", file = name)
+            }
+
+            val course =
+                Course(
+                    id = "c-heap",
+                    semesterId = "sem-heap",
+                    name = "Large Attachments",
+                    dayOfWeek = 1,
+                    startPeriod = 1,
+                    endPeriod = 2,
+                    weeks = setOf(1),
+                    attachments = attachments,
+                )
+            val bundle = ExportBundle(exportedAt = 1_766_486_400_000L, snapshot = Snapshot(courses = listOf(course)))
+            val zipFile = File(workDir, "backup-40m.zip")
+
+            // 1. Stream export 40 MiB ZIP to disk
+            BufferedOutputStream(zipFile.outputStream()).use { out ->
+                BackupArchive.writeZip(
+                    bundle = bundle,
+                    output = out,
+                    openAttachment = { fileName -> File(srcDir, fileName).inputStream().buffered() },
+                )
+            }
+            check(zipFile.length() >= 40L * 1024L * 1024L) { "Expected >= 40 MiB archive, got ${zipFile.length()}" }
+            check(BackupArchive.containsBackupJson(zipFile)) { "containsBackupJson(File) returned false" }
+
+            // 2. Inspect ZIP in a single pass without retaining attachment bytes
+            val summary = BackupArchive.inspectZip(zipFile)
+            check(summary.attachmentNames == expectedCrcs.keys) { "Unexpected attachmentNames: ${summary.attachmentNames}" }
+
+            System.gc()
+            val runtime = Runtime.getRuntime()
+            val liveHeapBytes = runtime.totalMemory() - runtime.freeMemory()
+            check(liveHeapBytes < 32L * 1024L * 1024L) {
+                "Expected post-GC preview heap < 32 MiB, got ${liveHeapBytes / (1024 * 1024)} MiB"
+            }
+
+            // 3. Deferred streaming extraction
+            val failed =
+                BackupArchive.extractAttachments(
+                    file = zipFile,
+                    targetNames = summary.attachmentNames,
+                ) { fileName, input ->
+                    val outFile = File(dstDir, fileName)
+                    val crc = CRC32()
+                    var total = 0L
+                    BufferedOutputStream(outFile.outputStream()).use { out ->
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n <= 0) break
+                            out.write(buf, 0, n)
+                            crc.update(buf, 0, n)
+                            total += n
+                        }
+                    }
+                    total == attachmentSize.toLong() && crc.value == expectedCrcs[fileName]
+                }
+            check(failed == 0) { "Expected 0 failed attachments, got $failed" }
+        } finally {
+            workDir.deleteRecursively()
+        }
     }
 }
