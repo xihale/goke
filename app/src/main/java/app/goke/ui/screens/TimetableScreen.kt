@@ -817,27 +817,34 @@ fun TimetableScreen() {
                         ) {
                             Box(
                                 Modifier
-                                    .heightIn(min = 32.dp)
+                                    .heightIn(min = 48.dp)
                                     .clip(RoundedCornerShape(999.dp))
-                                    .let {
-                                        if (hasWallpaper && LocalLiquidGlassEnabled.current) {
-                                            it.liquidGlass(RoundedCornerShape(999.dp), LiquidGlassStyle.Tinted)
-                                        } else {
-                                            it.background(MaterialTheme.colorScheme.primaryContainer)
-                                        }
-                                    }.semantics {
+                                    .semantics {
                                         if (topBarLayout.compact) contentDescription = backToThisWeekDesc
-                                    }.mintClickable(pressedScale = 0.96f, role = Role.Button) { returnToWeek() }
-                                    .padding(horizontal = topBarLayout.pillPadding, vertical = 6.dp),
+                                    }.mintClickable(pressedScale = 0.96f, role = Role.Button) { returnToWeek() },
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Text(
-                                    if (topBarLayout.compact) shortBackLabel else backToThisWeekDesc,
-                                    style = backStyle,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                )
+                                Box(
+                                    Modifier
+                                        .heightIn(min = 32.dp)
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .let {
+                                            if (hasWallpaper && LocalLiquidGlassEnabled.current) {
+                                                it.liquidGlass(RoundedCornerShape(999.dp), LiquidGlassStyle.Tinted)
+                                            } else {
+                                                it.background(MaterialTheme.colorScheme.primaryContainer)
+                                            }
+                                        }.padding(horizontal = topBarLayout.pillPadding, vertical = 6.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        if (topBarLayout.compact) shortBackLabel else backToThisWeekDesc,
+                                        style = backStyle,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                    )
+                                }
                             }
                         }
                     }
@@ -4694,7 +4701,7 @@ private fun StepperCircleButton(
     val scheme = MaterialTheme.colorScheme
     Box(
         Modifier
-            .size(44.dp)
+            .size(48.dp)
             .then(
                 if (enabled) {
                     Modifier.mintClickable(pressedScale = 0.92f, onClick = onClick)
@@ -5149,14 +5156,14 @@ private fun CancelledGhostSheet(
             ) {
                 FilledTonalButton(
                     onClick = { onOpenCourseDetail(item) },
-                    modifier = Modifier.weight(1f).heightIn(min = 44.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                     shape = RoundedCornerShape(14.dp),
                 ) {
                     Text(stringResource(R.string.cancelled_course_detail), maxLines = 1)
                 }
                 FilledTonalButton(
                     onClick = { onAddNewAtSlot(item) },
-                    modifier = Modifier.weight(1f).heightIn(min = 44.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                     shape = RoundedCornerShape(14.dp),
                 ) {
                     Text(stringResource(R.string.cancelled_add_new_at_slot), maxLines = 1)

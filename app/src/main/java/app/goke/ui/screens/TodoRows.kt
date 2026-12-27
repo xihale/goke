@@ -527,7 +527,6 @@ fun TodoLine(
         if (code == null && !selectMode && !isDone && onStartFocus != null) {
             IconButton(
                 onClick = { onStartFocus(model.task) },
-                modifier = Modifier.size(40.dp),
             ) {
                 Icon(
                     Icons.Rounded.PlayArrow,

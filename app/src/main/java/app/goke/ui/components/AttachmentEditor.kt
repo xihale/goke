@@ -650,7 +650,7 @@ private fun ImageAttachmentGrid(
                             modifier =
                                 Modifier
                                     .align(Alignment.TopEnd)
-                                    .size(36.dp)
+                                    .size(48.dp)
                                     .clip(CircleShape)
                                     .mintClickable(
                                         pressedScale = 0.88f,

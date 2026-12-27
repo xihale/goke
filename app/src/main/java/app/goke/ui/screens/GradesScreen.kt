@@ -1379,7 +1379,7 @@ private fun GradeDetailSheet(
                                         overrideDraft = grade.score
                                         onApplyScoreOverride(null)
                                     },
-                                    modifier = Modifier.weight(1f).heightIn(min = 44.dp),
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                                 ) {
                                     Text(stringResource(R.string.grades_sim_override_restore), maxLines = 1)
                                 }

@@ -409,7 +409,7 @@ private fun dialLabel(
     Box(
         Modifier
             .absoluteOffset(x = x, y = y)
-            .size(36.dp)
+            .size(36.dp) // ui-lint-ok: 12-point circular clock dial geometry
             .clip(CircleShape)
             .then(if (selected) Modifier.background(MaterialTheme.colorScheme.primary) else Modifier)
             .mintClickable(pressedScale = 0.94f, onClick = onClick)

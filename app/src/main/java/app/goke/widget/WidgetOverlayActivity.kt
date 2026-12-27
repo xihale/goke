@@ -2350,7 +2350,7 @@ private fun QuickSnoozePanel(
                     FilledTonalButton(
                         onClick = { timeDialOpen = true },
                         interactionSource = timePickInteraction,
-                        modifier = Modifier.heightIn(min = 44.dp).mintPressScale(timePickInteraction, 0.96f),
+                        modifier = Modifier.heightIn(min = 48.dp).mintPressScale(timePickInteraction, 0.96f),
                         colors =
                             ButtonDefaults.filledTonalButtonColors(
                                 containerColor = scheme.surfaceContainerHighest,

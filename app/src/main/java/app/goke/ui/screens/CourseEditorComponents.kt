@@ -220,7 +220,7 @@ internal fun WeekdaySelector(
                 Box(
                     Modifier
                         .weight(1f)
-                        .heightIn(min = 44.dp)
+                        .heightIn(min = 48.dp)
                         .clip(CircleShape)
                         .background(if (on) scheme.primary else scheme.surfaceContainerHighest)
                         .mintClickable(pressedScale = 0.96f, role = Role.RadioButton, selected = on) {
@@ -293,7 +293,7 @@ internal fun PeriodRangeGrid(
                             Box(
                                 Modifier
                                     .weight(1f)
-                                    .heightIn(min = 44.dp)
+                                    .heightIn(min = 48.dp)
                                     .clip(RoundedCornerShape(10.dp))
                                     .background(if (inRange) scheme.primary else scheme.surfaceContainerHighest)
                                     .mintClickable(pressedScale = 0.96f, role = Role.Button, selected = inRange) {

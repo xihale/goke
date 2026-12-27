@@ -385,5 +385,97 @@ class CheckUiRulesWidgetScopeTest(unittest.TestCase):
             self.assertEqual(discovered, [screen_file, config_file, overlay_file])
 
 
+class CheckUiRulesTouchTargetTest(unittest.TestCase):
+    def _check_snippet(
+        self, content: str, filename: str = "SampleScreen.kt"
+    ) -> list[tuple[str, str, int, str]]:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            ui_dir = root / "app" / "src" / "main" / "java" / "app" / "goke" / "ui"
+            screen_path = ui_dir / "screens" / filename
+            screen_path.parent.mkdir(parents=True, exist_ok=True)
+            screen_path.write_text(content, encoding="utf-8")
+
+            violations: list[tuple[str, str, int, str]] = []
+            with (
+                mock.patch.object(check_ui_rules, "ROOT", root),
+                mock.patch.object(check_ui_rules, "UI_DIR", ui_dir),
+            ):
+                check_ui_rules.check_kotlin_file(screen_path, violations)
+            return violations
+
+    def test_flags_undersized_icon_button_and_filled_tonal_button(self) -> None:
+        violations = self._check_snippet(
+            """
+            @Composable
+            fun Demo() {
+                IconButton(onClick = {}, modifier = Modifier.size(40.dp)) {
+                    Icon(Icons.Rounded.Close, contentDescription = null)
+                }
+                FilledTonalButton(onClick = {}, modifier = Modifier.heightIn(min = 36.dp)) {
+                    Text("Drop")
+                }
+            }
+            """
+        )
+        rules = [v[0] for v in violations]
+        self.assertEqual(rules.count("no-undersized-touch-target"), 2)
+
+    def test_flags_undersized_clickable_and_pressable_containers(self) -> None:
+        violations = self._check_snippet(
+            """
+            @Composable
+            fun Demo() {
+                Box(Modifier.size(22.dp).mintClickable { }) {}
+                Row(Modifier.height(32.dp).mintClickable { }) {}
+                Surface(modifier = Modifier.heightIn(min = 40.dp).mintPressable { }) {}
+            }
+            """
+        )
+        rules = [v[0] for v in violations]
+        self.assertEqual(rules.count("no-undersized-touch-target"), 3)
+
+    def test_allows_48dp_default_icon_button_and_outer_wrapper_pattern(self) -> None:
+        violations = self._check_snippet(
+            """
+            @Composable
+            fun Demo() {
+                IconButton(onClick = {}) {
+                    Icon(Icons.Rounded.Call, contentDescription = null, modifier = Modifier.size(18.dp))
+                }
+                IconButton(onClick = {}, modifier = Modifier.size(48.dp)) {}
+                FilledTonalButton(onClick = {}, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text("Drop")
+                }
+                Box(Modifier.size(48.dp).mintClickable { }) {
+                    Box(Modifier.size(22.dp)) {}
+                }
+                Box(Modifier.minimumInteractiveComponentSize().mintClickable { }) {
+                    Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+                }
+            }
+            """
+        )
+        self.assertEqual(violations, [])
+
+    def test_supports_opt_out_and_ignores_comments(self) -> None:
+        violations = self._check_snippet(
+            """
+            @Composable
+            fun Demo() {
+                // Box(Modifier.size(22.dp).mintClickable { }) {}
+                // ui-lint-ok: test call-level exemption
+                IconButton(onClick = {}, modifier = Modifier.size(40.dp)) {}
+                Box(
+                    Modifier
+                        .size(36.dp) // ui-lint-ok: test modifier-level exemption
+                        .mintClickable { },
+                ) {}
+            }
+            """
+        )
+        self.assertEqual(violations, [])
+
+
 if __name__ == "__main__":
     unittest.main()

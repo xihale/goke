@@ -1138,7 +1138,7 @@ private fun CalendarHeaderRow(
         }
         Box(
             Modifier
-                .size(44.dp)
+                .size(48.dp)
                 .clip(CircleShape)
                 .mintClickable(role = Role.Button, pressedScale = 0.96f, onClick = onOpenSearch)
                 .semantics { contentDescription = searchActionDesc },
@@ -1153,7 +1153,7 @@ private fun CalendarHeaderRow(
         }
         Box(
             Modifier
-                .size(44.dp)
+                .size(48.dp)
                 .clip(CircleShape)
                 .mintClickable(role = Role.Button, pressedScale = 0.96f, onClick = onOpenSync)
                 .semantics { contentDescription = syncActionDesc },

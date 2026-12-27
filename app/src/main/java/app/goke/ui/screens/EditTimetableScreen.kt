@@ -898,7 +898,7 @@ fun PeriodsScreen(
                     Row(
                         Modifier
                             .weight(1f)
-                            .heightIn(min = 44.dp)
+                            .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(12.dp))
                             .background(MaterialTheme.colorScheme.surfaceContainerHighest)
                             .mintClickable(pressedScale = 0.96f, role = Role.Button) {
@@ -922,7 +922,7 @@ fun PeriodsScreen(
                     Row(
                         Modifier
                             .weight(1f)
-                            .heightIn(min = 44.dp)
+                            .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(12.dp))
                             .background(MaterialTheme.colorScheme.surfaceContainerHighest)
                             .mintClickable(pressedScale = 0.96f, role = Role.Button) {
@@ -964,7 +964,7 @@ private fun TimeTap(
 ) {
     Box(
         Modifier
-            .heightIn(min = 44.dp)
+            .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.7f))
             .mintClickable(pressedScale = 0.96f, role = Role.Button, onClick = onClick)
