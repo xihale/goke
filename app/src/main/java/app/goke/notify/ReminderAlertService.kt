@@ -24,6 +24,7 @@ import android.os.VibratorManager
 import android.view.KeyEvent
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.IntentCompat
 import app.goke.GokeApp
 import app.goke.R
 import java.time.LocalTime
@@ -347,18 +348,7 @@ class ReminderAlertService : Service() {
                             }
 
                             override fun onMediaButtonEvent(mediaButtonIntent: Intent): Boolean {
-                                val event =
-                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                        mediaButtonIntent.getParcelableExtra(Intent.EXTRA_KEY_EVENT, KeyEvent::class.java)
-                                    } else {
-                                        @Suppress("DEPRECATION")
-                                        mediaButtonIntent.getParcelableExtra(Intent.EXTRA_KEY_EVENT)
-                                    }
-                                if (event != null &&
-                                    event.action == KeyEvent.ACTION_DOWN &&
-                                    event.repeatCount == 0 &&
-                                    Notifications.isDismissKeyCode(event.keyCode)
-                                ) {
+                                if (shouldDismissOnMediaButtonEvent(mediaButtonIntent)) {
                                     dismissAlert(cancelNotification = true)
                                     return true
                                 }
@@ -629,6 +619,15 @@ class ReminderAlertService : Service() {
             if (id == 0) return false
             stop(ctx, id)
             return true
+        }
+
+        internal fun extractMediaButtonKeyEvent(mediaButtonIntent: Intent): KeyEvent? = IntentCompat.getParcelableExtra(mediaButtonIntent, Intent.EXTRA_KEY_EVENT, KeyEvent::class.java)
+
+        internal fun shouldDismissOnMediaButtonEvent(mediaButtonIntent: Intent): Boolean {
+            val event = extractMediaButtonKeyEvent(mediaButtonIntent) ?: return false
+            return event.action == KeyEvent.ACTION_DOWN &&
+                event.repeatCount == 0 &&
+                Notifications.isDismissKeyCode(event.keyCode)
         }
     }
 }
