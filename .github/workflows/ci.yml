@@ -16,7 +16,7 @@ permissions:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name != 'push' }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
 jobs:
   changes:
@@ -211,6 +211,7 @@ jobs:
         uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           cache-read-only: ${{ github.event_name != 'push' }}
+          cache-cleanup: on-success
 
       - name: Run Spotless, unit tests, Android Lint, and Debug build
         run: |
@@ -276,8 +277,7 @@ jobs:
       - name: Install Playwright
         run: |
           python3 -m venv "$RUNNER_TEMP/lanweb-venv"
-          "$RUNNER_TEMP/lanweb-venv/bin/python" -m pip install --upgrade pip
-          "$RUNNER_TEMP/lanweb-venv/bin/python" -m pip install "playwright==${PLAYWRIGHT_VERSION}"
+          "$RUNNER_TEMP/lanweb-venv/bin/python" -m pip install --disable-pip-version-check --no-input "playwright==${PLAYWRIGHT_VERSION}"
           echo "$RUNNER_TEMP/lanweb-venv/bin" >> "$GITHUB_PATH"
 
       - name: Cache Playwright browsers
