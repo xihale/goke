@@ -28,6 +28,7 @@ import app.goke.data.Settings
 import app.goke.data.TimetableCardStyle
 import app.goke.data.WallpaperScaleMode
 import app.goke.share.TimetableImage
+import app.goke.share.TimetableLaneLayout
 import app.goke.ui.formatRooms
 import app.goke.ui.theme.resolveColorScheme
 import app.goke.ui.weekdayShort
@@ -186,92 +187,31 @@ internal object WeeklyTimetableRenderer {
         insetPx: Float,
         laneGapPx: Float,
     ): List<BlockPlacement> {
-        if (occs.isEmpty() || days.isEmpty() || rows.isEmpty()) return emptyList()
-        val dayToCol = days.withIndex().associate { (idx, dow) -> dow to idx }
-
-        fun rowIndexFor(periodIndex: Int): Int {
-            val exact = rows.indexOfFirst { it.index == periodIndex }
-            if (exact >= 0) return exact
-            val firstAfter = rows.indexOfFirst { it.index >= periodIndex }
-            return if (firstAfter >= 0) firstAfter else rows.lastIndex
-        }
-
-        data class IndexedOcc(
-            val occ: CourseOccurrence,
-            val colIndex: Int,
-            val startRow: Int,
-            val endRow: Int,
-        )
-
-        val byCol =
-            occs
-                .mapNotNull { o ->
-                    val colIndex = dayToCol[o.date.dayOfWeek.value] ?: return@mapNotNull null
-                    val startRow = rowIndexFor(o.startPeriod)
-                    val endRow = rowIndexFor(o.endPeriod).coerceAtLeast(startRow)
-                    IndexedOcc(o, colIndex, startRow, endRow)
-                }.groupBy { it.colIndex }
+        val clusters = TimetableLaneLayout.computeClusters(occs, days, rows)
+        if (clusters.isEmpty()) return emptyList()
 
         val placements = mutableListOf<BlockPlacement>()
-        for ((colIndex, colItems) in byCol) {
-            val sorted =
-                colItems.sortedWith(
-                    compareBy<IndexedOcc> { it.startRow }
-                        .thenByDescending { it.endRow }
-                        .thenBy { it.occ.course.name }
-                        .thenBy { it.occ.course.id },
-                )
-            val colLeft = gridLeft + colIndex * (colW + colGap)
-            val usableW = (colW - insetPx * 2f).coerceAtLeast(4f)
-
-            var cluster = mutableListOf<IndexedOcc>()
-            var clusterMaxEnd = -1
-
-            fun flushCluster() {
-                if (cluster.isEmpty()) return
-                val laneEnds = mutableListOf<Int>()
-                val assignedLanes = IntArray(cluster.size)
-                for ((idx, item) in cluster.withIndex()) {
-                    val freeLane = laneEnds.indexOfFirst { it < item.startRow }
-                    if (freeLane >= 0) {
-                        laneEnds[freeLane] = item.endRow
-                        assignedLanes[idx] = freeLane
-                    } else {
-                        assignedLanes[idx] = laneEnds.size
-                        laneEnds += item.endRow
-                    }
-                }
-                val laneCount = laneEnds.size.coerceAtLeast(1)
-                val totalGap = laneGapPx * (laneCount - 1)
-                val laneW = ((usableW - totalGap) / laneCount).coerceAtLeast(3f)
-                for ((idx, item) in cluster.withIndex()) {
-                    val lane = assignedLanes[idx]
-                    val left = colLeft + insetPx + lane * (laneW + laneGapPx)
-                    val top = gridTop + item.startRow * rowH + insetPx
-                    val bottom = (gridTop + (item.endRow + 1) * rowH - insetPx).coerceAtLeast(top + 4f)
-                    placements +=
-                        BlockPlacement(
-                            occurrence = item.occ,
-                            colIndex = colIndex,
-                            startRow = item.startRow,
-                            endRow = item.endRow,
-                            lane = lane,
-                            laneCount = laneCount,
-                            rect = RectF(left, top, left + laneW, bottom),
-                        )
-                }
-                cluster = mutableListOf()
-                clusterMaxEnd = -1
+        val usableW = (colW - insetPx * 2f).coerceAtLeast(4f)
+        for (cluster in clusters) {
+            val colLeft = gridLeft + cluster.colIndex * (colW + colGap)
+            val laneCount = cluster.laneCount
+            val totalGap = laneGapPx * (laneCount - 1)
+            val laneW = ((usableW - totalGap) / laneCount).coerceAtLeast(3f)
+            for (item in cluster.items) {
+                val left = colLeft + insetPx + item.lane * (laneW + laneGapPx)
+                val top = gridTop + item.startRow * rowH + insetPx
+                val bottom = (gridTop + (item.endRow + 1) * rowH - insetPx).coerceAtLeast(top + 4f)
+                placements +=
+                    BlockPlacement(
+                        occurrence = item.occurrence,
+                        colIndex = item.colIndex,
+                        startRow = item.startRow,
+                        endRow = item.endRow,
+                        lane = item.lane,
+                        laneCount = laneCount,
+                        rect = RectF(left, top, left + laneW, bottom),
+                    )
             }
-
-            for (item in sorted) {
-                if (cluster.isNotEmpty() && item.startRow > clusterMaxEnd) {
-                    flushCluster()
-                }
-                cluster += item
-                clusterMaxEnd = maxOf(clusterMaxEnd, item.endRow)
-            }
-            flushCluster()
         }
         return placements
     }
