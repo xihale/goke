@@ -4338,3 +4338,297 @@ textarea:focus-visible {
   background: var(--surface-high);
 }
 
+/* ==================== Eisenhower Matrix (2x2) ==================== */
+.matrix-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  align-items: stretch;
+}
+
+.matrix-quadrant {
+  display: flex;
+  flex-direction: column;
+  min-height: 260px;
+  max-height: 440px;
+  padding: 12px;
+  border: 1px solid var(--outline-variant);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.matrix-quadrant.is-drag-over {
+  border-color: var(--primary);
+  background: var(--primary-container);
+}
+
+.matrix-quadrant-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--outline-variant);
+  flex-shrink: 0;
+}
+
+.matrix-quadrant-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.matrix-quadrant-title {
+  margin: 0;
+  font-weight: 600;
+}
+
+.matrix-quadrant-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.matrix-quadrant-count {
+  padding: 2px 8px;
+  border-radius: var(--r-pill);
+  background: var(--surface-muted);
+  color: var(--on-surface-variant);
+}
+
+.matrix-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: var(--r-pill);
+  flex-shrink: 0;
+}
+
+.matrix-dot.is-q1 {
+  background: var(--error);
+}
+
+.matrix-dot.is-q2 {
+  background: var(--primary);
+}
+
+.matrix-dot.is-q3 {
+  background: var(--modified);
+}
+
+.matrix-dot.is-q4 {
+  background: var(--outline);
+}
+
+.matrix-quadrant.is-q1 .matrix-quadrant-title {
+  color: var(--error);
+}
+
+.matrix-quadrant.is-q2 .matrix-quadrant-title {
+  color: var(--primary);
+}
+
+.matrix-quadrant.is-q3 .matrix-quadrant-title {
+  color: var(--priority-medium);
+}
+
+.matrix-quadrant.is-q4 .matrix-quadrant-title {
+  color: var(--on-surface-variant);
+}
+
+.matrix-quick-form {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: 8px;
+  flex-shrink: 0;
+}
+
+.matrix-quick-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--control-border);
+  border-radius: var(--r-sm);
+  background: var(--surface-high);
+  color: var(--on-surface);
+  font: inherit;
+  font-size: 13px;
+}
+
+.matrix-quick-input:focus {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+
+.matrix-quadrant-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 10px;
+  overflow-y: auto;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.matrix-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1 1 auto;
+  min-height: 96px;
+}
+
+.matrix-task {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  background: var(--surface-high);
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, opacity 120ms ease;
+}
+
+.matrix-task:hover {
+  background: var(--surface-muted);
+  border-color: var(--outline-variant);
+}
+
+.matrix-task.is-dragging {
+  opacity: 0.45;
+}
+
+.matrix-task-check {
+  margin-top: 2px;
+  flex-shrink: 0;
+}
+
+.matrix-task-content {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.matrix-task-title {
+  color: var(--on-surface);
+  word-break: break-word;
+}
+
+.matrix-task-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.matrix-move-wrap {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.matrix-move-btn {
+  width: 28px;
+  height: 28px;
+}
+
+.matrix-move-dots {
+  font-size: 16px;
+  line-height: 1;
+}
+
+.matrix-move-menu {
+  position: absolute;
+  right: 0;
+  top: 30px;
+  z-index: 20;
+  min-width: 136px;
+  padding: 4px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--outline-variant);
+  background: var(--surface);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.matrix-move-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--on-surface);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.matrix-move-item:hover {
+  background: var(--surface-muted);
+}
+
+.section-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+@media (max-width: 720px) {
+  .matrix-grid {
+    gap: 8px;
+  }
+
+  .matrix-quadrant {
+    min-height: 220px;
+    max-height: 320px;
+    padding: 8px;
+  }
+
+  .matrix-quadrant-head {
+    gap: 4px;
+  }
+
+  .matrix-quadrant-title-wrap {
+    gap: 5px;
+  }
+
+  .matrix-quadrant-title {
+    font-size: 12px;
+  }
+
+  .matrix-quadrant-actions {
+    gap: 2px;
+  }
+
+  .matrix-quadrant-count {
+    padding: 1px 6px;
+    font-size: 11px;
+  }
+
+  .matrix-dot {
+    width: 7px;
+    height: 7px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .matrix-quadrant,
+  .matrix-task {
+    transition: none;
+  }
+}
+

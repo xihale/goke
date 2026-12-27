@@ -3147,4 +3147,15 @@
     <string name="widgets_sample_countdown_2_meta">12/20 · 考研</string>
     <string name="widgets_sample_countdown_3">毕业答辩</string>
     <string name="widgets_sample_countdown_3_meta">05/25 · 学业</string>
+    <string name="todo_switch_to_matrix">切换到四象限视图</string>
+    <string name="todo_switch_to_list">切换到列表视图</string>
+    <string name="matrix_q1_title">重要且紧急</string>
+    <string name="matrix_q2_title">重要不紧急</string>
+    <string name="matrix_q3_title">紧急不重要</string>
+    <string name="matrix_q4_title">不重要不紧急</string>
+    <string name="matrix_empty_quadrant">暂无待办</string>
+    <string name="matrix_add_to_quadrant">添加到%1$s</string>
+    <string name="matrix_move_to_quadrant">移至象限</string>
+    <string name="matrix_move_desc">移至%1$s「%2$s」</string>
+    <string name="matrix_moved_toast">已移至%1$s</string>
 </resources>

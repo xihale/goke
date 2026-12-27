@@ -31,6 +31,8 @@ enum class UpdateInterval { STARTUP, DAILY, WEEKLY, OFF }
 
 enum class WallpaperScaleMode { CROP, FIT, STRETCH }
 
+enum class TodoViewMode { LIST, MATRIX }
+
 /** 课表网格课程块与待办时间块的外观样式配置；默认值与原生薄荷课表视觉 100% 一致。 */
 data class TimetableCardStyle(
     val cornerRadiusDp: Float = DEFAULT_CORNER_RADIUS_DP,
@@ -246,6 +248,8 @@ data class Settings(
     val focusAmbientVolume: Float = FocusAmbientConfig.DEFAULT_VOLUME,
     /** 专注计时进入休息阶段时是否自动静音环境音。 */
     val focusAmbientMuteOnBreak: Boolean = true,
+    /** 待办页视图模式：列表时间线或艾森豪威尔四象限矩阵。 */
+    val todoViewMode: TodoViewMode = TodoViewMode.LIST,
 ) {
     val focusAmbientConfig: FocusAmbientConfig
         get() =
@@ -519,6 +523,10 @@ class SettingsStore(
                 }.getOrDefault(d.focusAmbientSound),
             focusAmbientVolume = sp.getFloat("focusAmbientVolume", d.focusAmbientVolume).coerceIn(0f, 1f),
             focusAmbientMuteOnBreak = sp.getBoolean("focusAmbientMuteOnBreak", d.focusAmbientMuteOnBreak),
+            todoViewMode =
+                runCatching {
+                    TodoViewMode.valueOf(sp.getString("todoViewMode", d.todoViewMode.name)!!)
+                }.getOrDefault(d.todoViewMode),
         )
     }
 
@@ -667,6 +675,7 @@ class SettingsStore(
             putString("focusAmbientSound", n.focusAmbientSound.name)
             putFloat("focusAmbientVolume", n.focusAmbientVolume.coerceIn(0f, 1f))
             putBoolean("focusAmbientMuteOnBreak", n.focusAmbientMuteOnBreak)
+            putString("todoViewMode", n.todoViewMode.name)
         }
         _flow.value = n
     }
