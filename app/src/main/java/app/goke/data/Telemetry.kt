@@ -19,11 +19,12 @@ import kotlinx.serialization.json.put
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.Instant
+import java.time.LocalTime
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.Properties
-import java.util.TimeZone
 import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
@@ -116,12 +117,10 @@ private class PostHogHttpTelemetrySink : TelemetrySink {
     private val exceptionSteps = ArrayDeque<String>()
     private val flushScheduled = AtomicBoolean(false)
     private val isFlushing = AtomicBoolean(false)
-    private val isoFormat =
-        ThreadLocal.withInitial {
-            SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
-                timeZone = TimeZone.getTimeZone("UTC")
-            }
-        }
+    private val isoFormat: DateTimeFormatter =
+        DateTimeFormatter
+            .ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)
+            .withZone(ZoneOffset.UTC)
     private val executor: ScheduledExecutorService =
         Executors.newSingleThreadScheduledExecutor { runnable ->
             Thread(runnable, "goke-telemetry").apply { isDaemon = true }
@@ -331,7 +330,7 @@ private class PostHogHttpTelemetrySink : TelemetrySink {
                     put(key, toJsonElement(value))
                 }
             }
-        val timestamp = isoFormat.get()?.format(Date()).orEmpty()
+        val timestamp = isoFormat.format(Instant.now())
         return buildJsonObject {
             put("uuid", UUID.randomUUID().toString())
             put("event", event)
@@ -565,7 +564,7 @@ object Telemetry {
 
     private val lock = Any()
     private val breadcrumbs = ArrayDeque<String>(MAX_BREADCRUMBS)
-    private val timeFormat = ThreadLocal.withInitial { SimpleDateFormat("HH:mm:ss", Locale.US) }
+    private val timeFormat: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss", Locale.US)
 
     @Volatile
     internal var sink: TelemetrySink = PostHogHttpTelemetrySink()
@@ -716,7 +715,7 @@ object Telemetry {
         val cleanTag = tag.trim().ifEmpty { "App" }
         val cleanMsg = TelemetryFilters.sanitizeDiagnosticValue(message, MAX_BREADCRUMB_CHARS)
         if (cleanMsg.isEmpty()) return
-        val stamp = timeFormat.get()?.format(Date()).orEmpty()
+        val stamp = timeFormat.format(LocalTime.now())
         val line = "$stamp [$cleanTag] $cleanMsg"
         synchronized(lock) {
             if (breadcrumbs.size >= MAX_BREADCRUMBS) breadcrumbs.removeFirst()
