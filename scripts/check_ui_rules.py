@@ -226,9 +226,14 @@ def check_kotlin_file(path: pathlib.Path, violations: list[tuple[str, str, int, 
                         f"禁止非零 shadowElevation = {shadow_match.group(1)}.dp（仅 FloatingNavBar / MintFab 允许 3.dp 轻阴影）",
                     )
                 )
-    # 8. Primitive guardrails outside ui/components/
-    in_components = "components" in path.relative_to(UI_DIR).parts
-    if not in_components:
+    # 8. Primitive guardrails outside canonical primitive files (FormKit.kt, Kit.kt)
+    rel_parts = path.relative_to(UI_DIR).parts
+    in_canonical_primitives = (
+        len(rel_parts) >= 2
+        and rel_parts[0] == "components"
+        and path.name in ("FormKit.kt", "Kit.kt")
+    )
+    if not in_canonical_primitives:
         primitive_rules = (
             (
                 "no-raw-m3-input",
