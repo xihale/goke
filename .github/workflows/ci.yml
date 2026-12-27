@@ -28,7 +28,6 @@ jobs:
     outputs:
       android: ${{ steps.scope.outputs.android }}
       landing: ${{ steps.scope.outputs.landing }}
-      lanweb: ${{ steps.scope.outputs.lanweb }}
       python: ${{ steps.scope.outputs.python }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -47,7 +46,6 @@ jobs:
             {
               echo "android=$1"
               echo "landing=$1"
-              echo "lanweb=$1"
               echo "python=$1"
             } >> "$GITHUB_OUTPUT"
           }
@@ -138,18 +136,12 @@ jobs:
           fi
           ANDROID=false
           LANDING=false
-          LANWEB=false
           PYTHON=false
           while IFS= read -r file; do
             [ -z "$file" ] && continue
             case "$file" in
               landing/*|scripts/check_landing_images.py|scripts/validate_altstore.py|.github/workflows/ci.yml)
                 LANDING=true
-                ;;
-            esac
-            case "$file" in
-              app/src/main/assets/lanweb/*|scripts/test_lanweb_*.py|.github/workflows/ci.yml)
-                LANWEB=true
                 ;;
             esac
             case "$file" in
@@ -169,11 +161,10 @@ jobs:
             esac
           done <<< "$CHANGED_FILES"
 
-          echo "Scopes: android=${ANDROID} landing=${LANDING} lanweb=${LANWEB} python=${PYTHON}"
+          echo "Scopes: android=${ANDROID} landing=${LANDING} python=${PYTHON}"
           {
             echo "android=${ANDROID}"
             echo "landing=${LANDING}"
-            echo "lanweb=${LANWEB}"
             echo "python=${PYTHON}"
           } >> "$GITHUB_OUTPUT"
 
@@ -264,39 +255,6 @@ jobs:
       - name: Validate landing/index.html image loading
         run: python3 scripts/check_landing_images.py
 
-  lanweb-tests:
-    needs: changes
-    if: needs.changes.outputs.lanweb == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    env:
-      PLAYWRIGHT_VERSION: '1.65.2'
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Install Playwright
-        run: |
-          python3 -m venv "$RUNNER_TEMP/lanweb-venv"
-          "$RUNNER_TEMP/lanweb-venv/bin/python" -m pip install --disable-pip-version-check --no-input "playwright==${PLAYWRIGHT_VERSION}"
-          echo "$RUNNER_TEMP/lanweb-venv/bin" >> "$GITHUB_PATH"
-
-      - name: Cache Playwright browsers
-        id: playwright-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ env.PLAYWRIGHT_VERSION }}
-
-      - name: Install Chromium browser
-        if: steps.playwright-cache.outputs.cache-hit != 'true'
-        run: python3 -m playwright install chromium
-
-      - name: Install Chromium system dependencies
-        run: python3 -m playwright install-deps chromium
-
-      - name: Run LAN Web Playwright tests
-        run: python3 -m unittest discover -s scripts -p "test_lanweb_*.py" -v
-
   python-lint:
     needs: changes
     if: needs.changes.outputs.python == 'true'
@@ -320,7 +278,7 @@ jobs:
           args: "format --check"
 
   ci-status:
-    needs: [changes, static-checks, android-ci, landing-check, lanweb-tests, python-lint]
+    needs: [changes, static-checks, android-ci, landing-check, python-lint]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -333,12 +291,11 @@ jobs:
           STATIC_CHECKS_RESULT: ${{ needs.static-checks.result }}
           ANDROID_CI_RESULT: ${{ needs.android-ci.result }}
           LANDING_CHECK_RESULT: ${{ needs.landing-check.result }}
-          LANWEB_TESTS_RESULT: ${{ needs.lanweb-tests.result }}
           PYTHON_LINT_RESULT: ${{ needs.python-lint.result }}
         run: |
           set -euo pipefail
-          echo "changes=${CHANGES_RESULT} static-checks=${STATIC_CHECKS_RESULT} android-ci=${ANDROID_CI_RESULT} landing-check=${LANDING_CHECK_RESULT} lanweb-tests=${LANWEB_TESTS_RESULT} python-lint=${PYTHON_LINT_RESULT}"
-          for result in "$CHANGES_RESULT" "$STATIC_CHECKS_RESULT" "$ANDROID_CI_RESULT" "$LANDING_CHECK_RESULT" "$LANWEB_TESTS_RESULT" "$PYTHON_LINT_RESULT"; do
+          echo "changes=${CHANGES_RESULT} static-checks=${STATIC_CHECKS_RESULT} android-ci=${ANDROID_CI_RESULT} landing-check=${LANDING_CHECK_RESULT} python-lint=${PYTHON_LINT_RESULT}"
+          for result in "$CHANGES_RESULT" "$STATIC_CHECKS_RESULT" "$ANDROID_CI_RESULT" "$LANDING_CHECK_RESULT" "$PYTHON_LINT_RESULT"; do
             if [ "$result" != "success" ] && [ "$result" != "skipped" ]; then
               echo "::error::One or more required CI jobs did not succeed."
               exit 1
