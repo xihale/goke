@@ -63,7 +63,7 @@ class TodoTopBarLayoutTest {
         }
         val title = app.getString(R.string.tab_todo)
         val more = app.getString(R.string.more_options)
-        for (size in listOf(392 to 1f, 360 to 1f, 430 to 1f, 320 to 1.5f, 260 to 1f, 260 to 2f)) {
+        for (size in listOf(392 to 1f, 360 to 1f, 430 to 1f, 320 to 1.5f, 260 to 1f, 260 to 2f, 200 to 2f)) {
             rule.runOnIdle { viewport.value = size }
             rule.waitForIdle()
             val layouts = mutableListOf<TextLayoutResult>()
