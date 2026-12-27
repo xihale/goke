@@ -37,7 +37,6 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -97,11 +96,11 @@ import app.goke.ui.components.HoldDragMenu
 import app.goke.ui.components.HoldDragOption
 import app.goke.ui.components.InlineTabStrip
 import app.goke.ui.components.MintFab
+import app.goke.ui.components.MintOverflowMenu
 import app.goke.ui.components.MintSearchBar
 import app.goke.ui.components.NavClearance
 import app.goke.ui.components.expressiveItemShape
 import app.goke.ui.components.mintClickable
-import app.goke.ui.components.rememberNoFocusPopup
 import app.goke.ui.icons.Checklist
 import app.goke.ui.icons.ExpandMore
 import app.goke.ui.icons.Flag
@@ -997,7 +996,6 @@ private fun TodoTopBar(
     val colors = MintTheme.colors
     val density = LocalDensity.current
     val reduce = reduceMotion()
-    val noFocusPopup = rememberNoFocusPopup()
     val titleText = stringResource(R.string.tab_todo)
     val titleStyle = MaterialTheme.typography.titleLarge
     val measurer = rememberTextMeasurer()
@@ -1119,11 +1117,9 @@ private fun TodoTopBar(
                         tint = if (activeOverflowFilter) (colors.priorityColor(priorityFilter) ?: LocalContentColor.current) else LocalContentColor.current,
                     )
                 }
-                // ui-lint-ok: 顶栏溢出菜单
-                DropdownMenu(
+                MintOverflowMenu(
                     expanded = moreMenuOpen,
                     onDismissRequest = { moreMenuOpen = false },
-                    properties = noFocusPopup,
                 ) {
                     if (!showSearchInline) {
                         DropdownMenuItem(

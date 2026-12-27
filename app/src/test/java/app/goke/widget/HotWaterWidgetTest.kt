@@ -2,6 +2,7 @@ package app.goke.widget
 
 import android.Manifest
 import android.appwidget.AppWidgetManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.RectF
@@ -278,6 +279,7 @@ class HotWaterWidgetTest {
             assertNull(shadowApp.nextStartedActivity)
             val toggleIntent = shadowApp.broadcastIntents.firstOrNull { it.action == HotWaterWidgetProvider.ACTION_TOGGLE }
             assertNotNull("Expected transient error click to broadcast ACTION_TOGGLE", toggleIntent)
+            assertEquals(WidgetActionReceiver::class.java.name, toggleIntent?.component?.className)
             assertEquals(1, transientFake.toggleValveCalls)
         } finally {
             setHotWater(app, original)
@@ -349,9 +351,9 @@ class HotWaterWidgetTest {
             setHotWater(app, recoveryFake)
             shadowApp.clearNextStartedActivities()
 
-            HotWaterWidgetProvider().onReceive(
+            WidgetActionReceiver().onReceive(
                 ctx,
-                Intent(ctx, HotWaterWidgetProvider::class.java).setAction(HotWaterWidgetProvider.ACTION_TOGGLE),
+                Intent(ctx, WidgetActionReceiver::class.java).setAction(HotWaterWidgetProvider.ACTION_TOGGLE),
             )
             Shadows.shadowOf(Looper.getMainLooper()).idle()
 
@@ -374,9 +376,9 @@ class HotWaterWidgetTest {
             setHotWater(app, transientFake)
             shadowApp.clearNextStartedActivities()
 
-            HotWaterWidgetProvider().onReceive(
+            WidgetActionReceiver().onReceive(
                 ctx,
-                Intent(ctx, HotWaterWidgetProvider::class.java).setAction(HotWaterWidgetProvider.ACTION_TOGGLE),
+                Intent(ctx, WidgetActionReceiver::class.java).setAction(HotWaterWidgetProvider.ACTION_TOGGLE),
             )
             Shadows.shadowOf(Looper.getMainLooper()).idle()
 
@@ -575,7 +577,7 @@ class HotWaterWidgetTest {
             Shadows.shadowOf(Looper.getMainLooper()).idle()
             val toggleIntent = shadowApp.broadcastIntents.firstOrNull { it.action == HotWaterWidgetProvider.ACTION_TOGGLE }
             assertNotNull("Expected bound widget click to broadcast ACTION_TOGGLE", toggleIntent)
-            assertEquals(HotWaterWidgetProvider::class.java.name, toggleIntent?.component?.className)
+            assertEquals(WidgetActionReceiver::class.java.name, toggleIntent?.component?.className)
         } finally {
             setHotWater(app, original)
         }
@@ -618,7 +620,40 @@ class HotWaterWidgetTest {
             Shadows.shadowOf(Looper.getMainLooper()).idle()
             val toggleIntent = shadowApp.broadcastIntents.firstOrNull { it.action == HotWaterWidgetProvider.ACTION_TOGGLE }
             assertNotNull("Expected resized bound widget click to broadcast ACTION_TOGGLE", toggleIntent)
-            assertEquals(HotWaterWidgetProvider::class.java.name, toggleIntent?.component?.className)
+            assertEquals(WidgetActionReceiver::class.java.name, toggleIntent?.component?.className)
+        } finally {
+            setHotWater(app, original)
+        }
+    }
+
+    @Test
+    fun widgetActionReceiverIsNonExportedAndExportedProviderIgnoresToggleAction() {
+        val pm = ctx.packageManager
+        val actionReceiverInfo = pm.getReceiverInfo(ComponentName(ctx, WidgetActionReceiver::class.java), 0)
+        assertFalse("WidgetActionReceiver must not be exported", actionReceiverInfo.exported)
+        val providerInfo = pm.getReceiverInfo(ComponentName(ctx, HotWaterWidgetProvider::class.java), 0)
+        assertTrue("HotWaterWidgetProvider must remain exported for AppWidgetHost", providerInfo.exported)
+
+        val app = ctx.gokeApp
+        val shadowApp = Shadows.shadowOf(app)
+        shadowApp.grantPermissions(
+            Manifest.permission.BLUETOOTH_SCAN,
+            Manifest.permission.BLUETOOTH_CONNECT,
+        )
+        val original = app.hotWater
+        val fake = HydratingHotWaterAdapter(hydratedState = boundIdleState(), gate = CompletableDeferred(Unit))
+        setHotWater(app, fake)
+        try {
+            shadowApp.clearNextStartedActivities()
+            HotWaterWidgetProvider().onReceive(
+                ctx,
+                Intent(ctx, HotWaterWidgetProvider::class.java).setAction(HotWaterWidgetProvider.ACTION_TOGGLE),
+            )
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+            assertEquals(0, fake.ensureHydratedCalls)
+            assertEquals(0, fake.toggleValveCalls)
+            assertNull(shadowApp.nextStartedActivity)
         } finally {
             setHotWater(app, original)
         }

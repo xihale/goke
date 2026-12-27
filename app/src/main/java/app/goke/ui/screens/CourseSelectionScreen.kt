@@ -1,7 +1,6 @@
 package app.goke.ui.screens
 
 import android.content.Context
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -1467,8 +1466,7 @@ private fun XkTimetablePreview(preview: app.goke.core.jxfw.XkSchedulePreview) {
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
-            color = scheme.surfaceContainerLowest,
-            border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.5f)),
+            color = scheme.surfaceContainer,
         ) {
             BoxWithConstraints(
                 modifier = Modifier.fillMaxWidth().padding(8.dp),

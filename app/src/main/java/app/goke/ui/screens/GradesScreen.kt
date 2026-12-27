@@ -1,6 +1,5 @@
 package app.goke.ui.screens
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -1043,14 +1042,13 @@ private fun HypotheticalGradeRow(
             Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Surface(
                     shape = CircleShape,
-                    color = scheme.surfaceContainerLowest,
-                    border = BorderStroke(1.dp, scheme.outlineVariant),
+                    color = scheme.primaryContainer,
                 ) {
                     Text(
                         text = stringResource(R.string.grades_sim_planned_est_score, item.score),
                         style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                         fontWeight = FontWeight.Medium,
-                        color = scheme.primary,
+                        color = scheme.onPrimaryContainer,
                         maxLines = 1,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                     )

@@ -40,7 +40,6 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderState
 import androidx.compose.material3.Surface
@@ -791,7 +790,7 @@ private fun BackgroundTabContent(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    OutlinedButton(
+                    FilledTonalButton(
                         onClick = onPickWallpaper,
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                         modifier = Modifier.weight(1f),

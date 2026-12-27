@@ -27,7 +27,6 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -67,12 +66,12 @@ import app.goke.ui.components.DatePickerDlg
 import app.goke.ui.components.FieldText
 import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintBottomSheet
+import app.goke.ui.components.MintOverflowMenu
 import app.goke.ui.components.SegmentedPill
 import app.goke.ui.components.SwitchRow
 import app.goke.ui.components.Tag
 import app.goke.ui.components.ValueRow
 import app.goke.ui.components.mintClickable
-import app.goke.ui.components.rememberNoFocusPopup
 import app.goke.ui.fullDate
 import app.goke.ui.icons.SwapHoriz
 import app.goke.ui.theme.MintTheme
@@ -186,7 +185,6 @@ internal fun TimetableSwitcherSheet(
     val resources = LocalResources.current
     val actions = LocalActions.current
     val scheme = MaterialTheme.colorScheme
-    val noFocusPopup = rememberNoFocusPopup()
 
     var promoteTarget by remember { mutableStateOf<Semester?>(null) }
     var deleteTarget by remember { mutableStateOf<Semester?>(null) }
@@ -361,11 +359,9 @@ internal fun TimetableSwitcherSheet(
                                         modifier = Modifier.size(20.dp),
                                     )
                                 }
-                                // ui-lint-ok: 课表行溢出菜单
-                                DropdownMenu(
+                                MintOverflowMenu(
                                     expanded = rowMenuOpen,
                                     onDismissRequest = { rowMenuOpen = false },
-                                    properties = noFocusPopup,
                                 ) {
                                     DropdownMenuItem(
                                         text = { Text(stringResource(R.string.edit_timetable)) },

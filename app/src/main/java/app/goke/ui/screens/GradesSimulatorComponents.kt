@@ -5,7 +5,6 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -27,7 +26,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -141,7 +139,6 @@ internal fun GpaScaleSwitcher(
         Surface(
             shape = CircleShape,
             color = scheme.surfaceContainerLowest,
-            border = BorderStroke(1.dp, scheme.outlineVariant),
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -609,14 +606,14 @@ internal fun GradesSimulatorCard(
                 ) {
                     Button(
                         onClick = onAddPlannedCourse,
-                        modifier = Modifier.weight(1f).heightIn(min = 44.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                     ) {
                         Text(stringResource(R.string.grades_sim_add_planned), maxLines = 1)
                     }
-                    OutlinedButton(
+                    FilledTonalButton(
                         enabled = hasModifications || targetGpaText.isNotBlank() || plannedCreditsText.isNotBlank(),
                         onClick = onResetSimulation,
-                        modifier = Modifier.widthIn(min = 88.dp).heightIn(min = 44.dp),
+                        modifier = Modifier.widthIn(min = 88.dp).heightIn(min = 48.dp),
                     ) {
                         Text(stringResource(R.string.grades_sim_reset), maxLines = 1)
                     }

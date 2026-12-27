@@ -54,7 +54,6 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -182,6 +181,7 @@ import app.goke.ui.components.LiquidGlassStyle
 import app.goke.ui.components.LocalLiquidGlassBackdrop
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
+import app.goke.ui.components.MintOverflowMenu
 import app.goke.ui.components.NavClearance
 import app.goke.ui.components.NavListInset
 import app.goke.ui.components.NavRow
@@ -203,7 +203,6 @@ import app.goke.ui.components.outerInset
 import app.goke.ui.components.parcelCode
 import app.goke.ui.components.rememberCourseProgressFg
 import app.goke.ui.components.rememberLiquidGlassBackdrop
-import app.goke.ui.components.rememberNoFocusPopup
 import app.goke.ui.components.resolveCourseCardPalette
 import app.goke.ui.components.resolveTextStyles
 import app.goke.ui.components.verticalInset
@@ -498,7 +497,6 @@ fun TimetableScreen() {
     var showWeekPicker by remember { mutableStateOf(false) }
     var showSwitcherSheet by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
-    val noFocusPopup = rememberNoFocusPopup()
     var emptyBannerDismissed by rememberSaveable { mutableStateOf(false) }
     val hasSemesterCourses = remember(snap.courses, sem.id) { snap.courses.any { it.semesterId == sem.id && it.deletedAt == null } }
 
@@ -880,8 +878,10 @@ fun TimetableScreen() {
                             IconButton(onClick = { showMoreMenu = true }) {
                                 Icon(Icons.Rounded.MoreVert, stringResource(R.string.more_options))
                             }
-                            // ui-lint-ok: 顶栏溢出菜单
-                            DropdownMenu(showMoreMenu, { showMoreMenu = false }, properties = noFocusPopup) {
+                            MintOverflowMenu(
+                                expanded = showMoreMenu,
+                                onDismissRequest = { showMoreMenu = false },
+                            ) {
                                 if (canReturn && actionSlots < 1) {
                                     DropdownMenuItem(
                                         text = { Text(backToThisWeekDesc) },
