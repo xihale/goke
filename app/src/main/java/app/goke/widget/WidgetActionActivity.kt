@@ -46,7 +46,11 @@ class WidgetActionActivity : Activity() {
                         app.feedback.play(if (clearedToday) FeedbackEvent.CELEBRATE else FeedbackEvent.TASK_COMPLETE)
                         app.repo.commit(Edits.toggleTask(snap, task, true, System.currentTimeMillis(), nowDt, task.title))
                         SnoozePlanner.cancelSnooze(app, task.id)
-                        app.reminders.reschedule(app.repo.snapshot.value, app.settings.value)
+                        app.reminders.reschedule(
+                            app.repo.snapshot.value,
+                            app.settings.value,
+                            subscribedEvents = app.calendarSubscriptions.enabledOverlayEvents(),
+                        )
                         withContext(Dispatchers.Default) {
                             WidgetKit.refreshAllWidgets(app)
                         }

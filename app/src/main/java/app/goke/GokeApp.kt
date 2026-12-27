@@ -3,6 +3,7 @@ package app.goke
 import android.app.Application
 import android.content.ComponentName
 import android.content.Context
+import android.os.Build
 import android.service.notification.NotificationListenerService
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.edit
@@ -26,12 +27,15 @@ import app.goke.core.campus.UnavailableCampusAdapterFactory
 import app.goke.core.campus.WorkStudyAdapter
 import app.goke.core.change.ChangeSet
 import app.goke.core.change.Unify
+import app.goke.core.jxfw.JxfwGrade
 import app.goke.core.jxfw.JxfwNotice
 import app.goke.core.jxfw.JxfwSync
 import app.goke.core.model.Snapshot
+import app.goke.core.subscription.SubscribedEvent
 import app.goke.data.AutoBackup
 import app.goke.data.CURRENT_TELEMETRY_NOTICE_VERSION
 import app.goke.data.CourseColorMode
+import app.goke.data.HotWaterBillCacheStore
 import app.goke.data.MintDb
 import app.goke.data.ParcelRuleStore
 import app.goke.data.PortalReachabilityChecker
@@ -119,6 +123,8 @@ open class GokeApp : Application() {
         private set
     lateinit var hotWater: HotWaterAdapter
         private set
+    lateinit var hotWaterBillsCache: HotWaterBillCacheStore
+        private set
     lateinit var workStudy: WorkStudyAdapter
         private set
     lateinit var erke: ErkeAdapter
@@ -181,6 +187,7 @@ open class GokeApp : Application() {
         jxfw = adapterFactory.createJxfw(this, campusHost)
         tzcs = adapterFactory.createTzcs(this, campusHost)
         hotWater = adapterFactory.createHotWater(this, campusHost)
+        hotWaterBillsCache = HotWaterBillCacheStore(this)
         workStudy = adapterFactory.createWorkStudy(this, campusHost)
         erke = adapterFactory.createErke(this, campusHost)
         repair = adapterFactory.createRepair(this, campusHost)
@@ -230,6 +237,9 @@ open class GokeApp : Application() {
         updateChecker = UpdateChecker(settings)
         scope.launch {
             loadJob.join()
+            focusTimer.restore(
+                allowStartForegroundService = uiActive.value || Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM,
+            )
             workStudySync.seedBaseline(repo.snapshot.value)
             // 仅前台入口触发校园适配器全量水合、规则预热、快捷方式/通知渠道/过期更新包清理与一次性旧任务回收；
             // 后台唤醒（小组件 tick / 通知监听 / Worker）只由具体入口按需水合自身依赖
@@ -346,22 +356,55 @@ open class GokeApp : Application() {
                             dismissedAutoDeferredExamKeys = st.dismissedAutoDeferredExamKeys,
                         ) to st
                     }.distinctUntilChanged { old, new -> old.first == new.first }
+            val relevantGrades =
+                jxfw.gradesState
+                    .map { it.grades }
+                    .distinctUntilChanged()
+            val subscribedOverlayEvents =
+                calendarSubscriptions.state
+                    .map { it.enabledOverlayEvents }
+                    .distinctUntilChanged()
             var prevSnap: Snapshot? = null
             var prevSettings: Settings? = null
-            combine(repo.snapshot, relevantSettings) { s, (_, st) -> s to st }
-                .debounce(800)
-                .collect { (snap, st) ->
-                    reminders.reschedule(snap, st)
-                    LiveClassNotifier.refresh(this@GokeApp, snap, st.liveClassEnabled)
-                    launch(Dispatchers.IO) { AutoBackup.maybeRun(this@GokeApp, snap, st) }
+            var prevGrades: List<JxfwGrade>? = null
+            var prevSubscribedEvents: List<SubscribedEvent>? = null
+            combine(
+                combine(repo.snapshot, relevantSettings) { s, (_, st) -> s to st },
+                combine(relevantGrades, subscribedOverlayEvents) { grades, events -> grades to events },
+            ) { (s, st), (grades, subscribedEvents) ->
+                (s to st) to (grades to subscribedEvents)
+            }.debounce(800)
+                .collect { (snapSettings, gradesEvents) ->
+                    val (snap, st) = snapSettings
+                    val (grades, subscribedEvents) = gradesEvents
+                    val snapshotOrSettingsChanged = prevSnap == null || prevSnap != snap || prevSettings != st
+                    if (snapshotOrSettingsChanged || prevSubscribedEvents != subscribedEvents) {
+                        reminders.reschedule(snap, st, subscribedEvents = subscribedEvents)
+                    }
+                    if (snapshotOrSettingsChanged) {
+                        LiveClassNotifier.refresh(this@GokeApp, snap, st.liveClassEnabled)
+                        launch(Dispatchers.IO) { AutoBackup.maybeRun(this@GokeApp, snap, st) }
+                    }
                     val previousSnap = prevSnap
                     val previousSettings = prevSettings
+                    val previousGrades = prevGrades
                     prevSnap = snap
                     prevSettings = st
+                    prevGrades = grades
+                    prevSubscribedEvents = subscribedEvents
                     withContext(Dispatchers.Default) {
-                        val refreshPlan = WidgetKit.planRefresh(this@GokeApp, previousSnap, snap, previousSettings, st)
+                        val refreshPlan =
+                            WidgetKit.planRefresh(
+                                ctx = this@GokeApp,
+                                prevSnap = previousSnap,
+                                currSnap = snap,
+                                prevSettings = previousSettings,
+                                currSettings = st,
+                                prevGrades = previousGrades,
+                                currGrades = grades,
+                            )
                         if (!refreshPlan.isEmpty) {
-                            WidgetKit.applyRefreshPlan(this@GokeApp, refreshPlan, snap, st)
+                            WidgetKit.applyRefreshPlan(this@GokeApp, refreshPlan, snap, st, grades = grades)
                         }
                     }
                 }

@@ -6,10 +6,12 @@ import app.goke.core.model.FocusSessionStatus
 import app.goke.core.model.Snapshot
 import app.goke.core.util.IdGenerator
 import app.goke.core.util.Ids
+import kotlinx.serialization.Serializable
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 
+@Serializable
 enum class FocusPhase { WORK, BREAK }
 
 /**
