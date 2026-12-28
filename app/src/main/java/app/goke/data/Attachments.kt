@@ -9,6 +9,7 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
+import app.goke.core.change.ChangeSet
 import app.goke.core.model.Attachment
 import app.goke.core.model.AttachmentRefs
 import app.goke.core.model.MAX_ATTACHMENT_BYTES
@@ -257,6 +258,32 @@ object Attachments {
         extraKeep: Set<String> = emptySet(),
         includeDeleted: Boolean = false,
     ): Int = pruneOrphansInDir(dir(ctx), snapshot, extraKeep, includeDeleted)
+
+    /**
+     * 清理本机孤儿附件，同时保留回收站记录（[includeDeleted] = true）与待撤销变更集 [lastUndoable] 引用的文件。
+     */
+    fun pruneOrphansRetainingUndo(
+        ctx: Context,
+        snapshot: Snapshot,
+        lastUndoable: ChangeSet? = null,
+        extraKeep: Set<String> = emptySet(),
+    ): Int = pruneOrphansRetainingUndoInDir(dir(ctx), snapshot, lastUndoable, extraKeep)
+
+    internal fun pruneOrphansRetainingUndoInDir(
+        baseDir: File,
+        snapshot: Snapshot,
+        lastUndoable: ChangeSet? = null,
+        extraKeep: Set<String> = emptySet(),
+    ): Int {
+        val undoKeep = AttachmentRefs.referencedFileNames(lastUndoable)
+        val combinedKeep = if (extraKeep.isEmpty()) undoKeep else extraKeep + undoKeep
+        return pruneOrphansInDir(
+            baseDir = baseDir,
+            snapshot = snapshot,
+            extraKeep = combinedKeep,
+            includeDeleted = true,
+        )
+    }
 
     internal fun pruneOrphansInDir(
         baseDir: File,

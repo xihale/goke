@@ -35,6 +35,7 @@ class Repository(
     private val db: MintDb,
     private val ids: IdGenerator = Ids,
     private val clock: () -> Long = System::currentTimeMillis,
+    private val onAfterPurge: ((Snapshot, ChangeSet?) -> Unit)? = null,
 ) {
     private val _snapshot = MutableStateFlow(Snapshot())
     val snapshot: StateFlow<Snapshot> = _snapshot.asStateFlow()
@@ -147,6 +148,17 @@ class Repository(
             }
         }
 
+    /** 清空内存中最近一次可撤销变更集（若指定 [csId] 则仅在匹配时清空），便于撤销窗口结束后回收孤儿附件。 */
+    suspend fun clearUndoable(csId: String? = null) =
+        withContext(Dispatchers.IO) {
+            lock.withLock {
+                val current = lastUndoable ?: return@withLock
+                if (csId == null || current.id == csId) {
+                    lastUndoable = null
+                }
+            }
+        }
+
     suspend fun restoreFromTrash(records: Collection<Record>) =
         withContext(Dispatchers.IO) {
             if (records.isEmpty()) return@withContext
@@ -160,10 +172,15 @@ class Repository(
 
     suspend fun purge(records: Collection<Record>) =
         withContext(Dispatchers.IO) {
-            lock.withLock {
-                db.write(emptyList(), records.map { it.id })
-                _snapshot.value = _snapshot.value.purgeAll(records)
-            }
+            if (records.isEmpty()) return@withContext
+            val (next, undoable) =
+                lock.withLock {
+                    db.write(emptyList(), records.map { it.id })
+                    val updated = _snapshot.value.purgeAll(records)
+                    _snapshot.value = updated
+                    updated to lastUndoable
+                }
+            onAfterPurge?.invoke(next, undoable)
         }
 
     /** 应用远端合并记录（严格更新或本地缺失，同时间戳时删除胜出），不写入 oplog 撤销历史。 */

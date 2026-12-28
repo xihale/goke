@@ -1,5 +1,8 @@
 package app.goke.core.model
 
+import app.goke.core.change.Change
+import app.goke.core.change.ChangeSet
+
 /**
  * 跨 [Course] 与 [Task] 记录的附件引用计数与孤儿文件计算。
  * 删除任何本机或远端附件二进制文件前都应先通过此处校验引用计数，避免误删仍被其他课程时段或待办引用的共享文件。
@@ -35,6 +38,44 @@ object AttachmentRefs {
         snapshot: Snapshot,
         includeDeleted: Boolean = false,
     ): Set<String> = referenceCounts(snapshot, includeDeleted = includeDeleted).keys
+
+    /** 返回变更集前后记录中所有被引用的安全附件文件名集合，用于保护待撤销步骤中的附件不被提前清理。 */
+    fun referencedFileNames(changeSet: ChangeSet?): Set<String> {
+        if (changeSet == null || changeSet.isEmpty) return emptySet()
+        val out = LinkedHashSet<String>()
+
+        fun collect(record: Record) {
+            val atts =
+                when (record) {
+                    is Course -> record.attachments
+                    is Task -> record.attachments
+                    else -> emptyList()
+                }
+            for (att in atts) {
+                if (isSafeAttachmentFileName(att.file)) {
+                    out.add(att.file)
+                }
+            }
+        }
+
+        for (change in changeSet.changes) {
+            when (change) {
+                is Change.Add -> {
+                    collect(change.after)
+                }
+
+                is Change.Modify -> {
+                    collect(change.before)
+                    collect(change.after)
+                }
+
+                is Change.Remove -> {
+                    collect(change.before)
+                }
+            }
+        }
+        return out
+    }
 
     /** 计算 [storedFiles] 中已不再被任何课程或待办引用（且不在 [extraKeep] 中）的孤儿安全文件名。 */
     fun orphanFileNames(

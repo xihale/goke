@@ -429,9 +429,18 @@ fun TodoEditScreen(
             titleFocus.requestFocus()
         }
     }
+    var importedDraftAttachment by remember { mutableStateOf(false) }
     // 附件：图片和文件都在工具栏上，点了直接选
-    val pickImage = rememberImageAttachmentPicker { a -> attachments = attachments + a }
-    val pickFile = rememberFileAttachmentPicker { a -> attachments = attachments + a }
+    val pickImage =
+        rememberImageAttachmentPicker { a ->
+            importedDraftAttachment = true
+            attachments = attachments + a
+        }
+    val pickFile =
+        rememberFileAttachmentPicker { a ->
+            importedDraftAttachment = true
+            attachments = attachments + a
+        }
 
     val text = field.text
     val parsed =
@@ -871,7 +880,8 @@ fun TodoEditScreen(
 
     val hasDraftContent =
         title.isNotBlank() || draftSubs.isNotEmpty() || newSub.isNotBlank() ||
-            tags.isNotEmpty() || newTag.isNotBlank() || !pendingListName.isNullOrBlank()
+            tags.isNotEmpty() || newTag.isNotBlank() || !pendingListName.isNullOrBlank() ||
+            attachments.isNotEmpty()
     val dirty = if (existing != null) hasChanges else hasDraftContent
 
     fun currentSubtaskTitles(): List<String> =
@@ -923,7 +933,19 @@ fun TodoEditScreen(
         confirmEnabled = !committed && title.isNotEmpty() && (existing == null || hasChanges),
         committed = committed,
         onConfirm = { commit() },
-        onBack = onBack,
+        onBack = {
+            if (!committed && importedDraftAttachment) {
+                actions.pruneOrphanAttachments()
+            }
+            onBack()
+        },
+        onDiscard = {
+            if (!committed) {
+                committed = true
+                actions.pruneOrphanAttachments()
+                onBack()
+            }
+        },
         externalDiscardPrompt = confirmDiscard,
         onDismissExternalDiscardPrompt = { confirmDiscard = false },
         extraActions = {

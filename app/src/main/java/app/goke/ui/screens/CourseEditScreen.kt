@@ -75,7 +75,6 @@ import app.goke.core.time.SemesterCalendar
 import app.goke.core.time.WeekSets
 import app.goke.core.todo.TaskLogic
 import app.goke.core.util.Ids
-import app.goke.data.Attachments
 import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalNav
@@ -103,7 +102,6 @@ import app.goke.ui.theme.MintTheme
 import app.goke.ui.weekdayShort
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -278,8 +276,17 @@ fun CourseEditScreen(
             }
         }
     var attachments by remember(id) { mutableStateOf(initialAttachments) }
-    val pickImage = rememberImageAttachmentPicker { a -> attachments = attachments + a }
-    val pickFile = rememberFileAttachmentPicker { a -> attachments = attachments + a }
+    var importedDraftAttachment by remember(id) { mutableStateOf(false) }
+    val pickImage =
+        rememberImageAttachmentPicker { a ->
+            importedDraftAttachment = true
+            attachments = attachments + a
+        }
+    val pickFile =
+        rememberFileAttachmentPicker { a ->
+            importedDraftAttachment = true
+            attachments = attachments + a
+        }
     var teacher by remember(id) { mutableStateOf(initialTeacher) }
     var slots by remember(id) { mutableStateOf(initialSlots) }
     var openSlot by remember { mutableStateOf<String?>(null) }
@@ -418,12 +425,8 @@ fun CourseEditScreen(
         }
         val desc = resources.getString(if (origin == null) R.string.add_course_desc else R.string.edit_course_desc, name.trim())
         val changeSet = ChangeSet(Ids.next(), desc, Source.MANUAL, ms, changes)
-        val nextSnap = snap.apply(changeSet, ms)
         actions.feedback(FeedbackEvent.SUCCESS)
         actions.commit(changeSet, desc)
-        actions.scope.launch(Dispatchers.IO) {
-            Attachments.pruneOrphans(ctx, nextSnap)
-        }
         if (leave) onBack()
     }
 
@@ -436,13 +439,16 @@ fun CourseEditScreen(
         committed = committed,
         guardBack = !showSlotGridPicker,
         onConfirm = { persist(leave = true) },
-        onBack = onBack,
+        onBack = {
+            if (!committed && importedDraftAttachment) {
+                actions.pruneOrphanAttachments()
+            }
+            onBack()
+        },
         onDiscard = {
             if (!committed) {
                 committed = true
-                actions.scope.launch(Dispatchers.IO) {
-                    Attachments.pruneOrphans(ctx, snap)
-                }
+                actions.pruneOrphanAttachments()
                 onBack()
             }
         },
@@ -464,11 +470,7 @@ fun CourseEditScreen(
                             }
                         val ms = System.currentTimeMillis()
                         val changeSet = ChangeSet(Ids.next(), desc, Source.MANUAL, ms, changes)
-                        val nextSnap = snap.apply(changeSet, ms)
                         actions.commit(changeSet, desc)
-                        actions.scope.launch(Dispatchers.IO) {
-                            Attachments.pruneOrphans(ctx, nextSnap)
-                        }
                         onBack()
                     }
                 }
