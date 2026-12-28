@@ -1,5 +1,10 @@
 package app.goke.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -36,6 +41,7 @@ import app.goke.core.model.Snapshot
 import app.goke.core.recurrence.DayOverrideValidationError
 import app.goke.core.recurrence.DayScheduleOverrides
 import app.goke.ui.fullDate
+import app.goke.ui.theme.MintTheme
 import java.time.LocalDate
 import java.util.UUID
 
@@ -131,19 +137,23 @@ fun DayOverrideSheet(
 
             ExpressiveGroup {
                 item {
-                    ValueRow(
-                        label = stringResource(R.string.day_override_source_date),
-                        value = ctx.fullDate(sourceDate),
-                        onClick = { pickSource = true },
-                    )
-                }
-                if (mode == DayScheduleOverrideMode.MOVE) {
-                    item {
+                    Column(Modifier.fillMaxWidth()) {
                         ValueRow(
-                            label = stringResource(R.string.day_override_target_date),
-                            value = ctx.fullDate(targetDate),
-                            onClick = { pickTarget = true },
+                            label = stringResource(R.string.day_override_source_date),
+                            value = ctx.fullDate(sourceDate),
+                            onClick = { pickSource = true },
                         )
+                        AnimatedVisibility(
+                            visible = mode == DayScheduleOverrideMode.MOVE,
+                            enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                            exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
+                        ) {
+                            ValueRow(
+                                label = stringResource(R.string.day_override_target_date),
+                                value = ctx.fullDate(targetDate),
+                                onClick = { pickTarget = true },
+                            )
+                        }
                     }
                 }
             }
@@ -168,18 +178,29 @@ fun DayOverrideSheet(
             }
 
             val err = preview.validationError
+            var lastError by remember { mutableStateOf<DayOverrideValidationError?>(null) }
             if (err != null) {
-                MintErrorBanner(
-                    message =
-                        stringResource(
-                            when (err) {
-                                DayOverrideValidationError.MISSING_TARGET_DATE -> R.string.day_override_err_missing_target
-                                DayOverrideValidationError.SAME_SOURCE_AND_TARGET -> R.string.day_override_err_same_date
-                                DayOverrideValidationError.DUPLICATE_SOURCE_DATE -> R.string.day_override_err_duplicate_source
-                                DayOverrideValidationError.CIRCULAR_OVERRIDE -> R.string.day_override_err_circular
-                            },
-                        ),
-                )
+                lastError = err
+            }
+            AnimatedVisibility(
+                visible = err != null,
+                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
+            ) {
+                val shownErr = err ?: lastError
+                if (shownErr != null) {
+                    MintErrorBanner(
+                        message =
+                            stringResource(
+                                when (shownErr) {
+                                    DayOverrideValidationError.MISSING_TARGET_DATE -> R.string.day_override_err_missing_target
+                                    DayOverrideValidationError.SAME_SOURCE_AND_TARGET -> R.string.day_override_err_same_date
+                                    DayOverrideValidationError.DUPLICATE_SOURCE_DATE -> R.string.day_override_err_duplicate_source
+                                    DayOverrideValidationError.CIRCULAR_OVERRIDE -> R.string.day_override_err_circular
+                                },
+                            ),
+                    )
+                }
             }
 
             MintCard(
@@ -256,12 +277,21 @@ fun DayOverrideSheet(
                 }
             }
 
+            var lastConflicts by remember { mutableStateOf(preview.conflicts) }
             if (preview.conflicts.isNotEmpty()) {
+                lastConflicts = preview.conflicts
+            }
+            AnimatedVisibility(
+                visible = preview.conflicts.isNotEmpty(),
+                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
+            ) {
+                val shownConflicts = preview.conflicts.ifEmpty { lastConflicts }
                 ConflictCard(
-                    title = stringResource(R.string.day_override_conflict_title, preview.conflicts.size),
+                    title = stringResource(R.string.day_override_conflict_title, shownConflicts.size),
                     modifier = Modifier.testTag("day_override_conflict_card"),
                 ) {
-                    preview.conflicts.forEach { conflict ->
+                    shownConflicts.forEach { conflict ->
                         Text(
                             text =
                                 stringResource(

@@ -63,6 +63,7 @@ import app.goke.ui.components.expressiveItemShape
 import app.goke.ui.components.rememberJxfwCaptchaRecovery
 import app.goke.ui.icons.NotificationsNone
 import app.goke.ui.icons.OpenInNew
+import app.goke.ui.theme.MintTheme
 import kotlinx.coroutines.launch
 
 /** 「教务通知」：极简只读列表展示教务处公开公告与站内消息，点击标记已读并在外部浏览器打开原文。 */
@@ -283,6 +284,12 @@ internal fun JxfwNoticesContent(
                         notice = notice,
                         unread = unread,
                         shape = expressiveItemShape(idx, visibleNotices.size),
+                        modifier =
+                            Modifier.animateItem(
+                                fadeInSpec = MintTheme.effects(),
+                                placementSpec = MintTheme.spec(),
+                                fadeOutSpec = MintTheme.fastEffects(),
+                            ),
                         onClick = { onNoticeClick(notice) },
                     )
                 }
@@ -321,9 +328,11 @@ private fun NoticeRow(
     unread: Boolean,
     shape: Shape,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
     MintCard(
+        modifier = modifier,
         shape = shape,
         onClick = onClick,
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),

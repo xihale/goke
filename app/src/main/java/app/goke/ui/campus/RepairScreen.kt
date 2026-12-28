@@ -843,13 +843,19 @@ fun RepairScreen(onBack: () -> Unit) {
                                     modifier = Modifier.padding(top = 6.dp, bottom = 4.dp),
                                 )
                             }
-                            itemsIndexed(activeOrders, key = { _, it -> "act-${it.id}" }) { idx, order ->
+                            itemsIndexed(activeOrders, key = { _, it -> "order-${it.id}" }) { idx, order ->
                                 RepairOrderCard(
                                     order = order,
                                     effectivelyActive = true,
                                     isManuallyCompleted = false,
                                     isAutoCompleted = false,
                                     shape = expressiveItemShape(idx, activeOrders.size),
+                                    modifier =
+                                        Modifier.animateItem(
+                                            fadeInSpec = MintTheme.effects(),
+                                            placementSpec = MintTheme.spec(),
+                                            fadeOutSpec = MintTheme.fastEffects(),
+                                        ),
                                     onClick = { detailOrder = order },
                                     onDial = { dialPhone(ctx, order.workerPhone) },
                                     onMarkComplete = { setOrderLocallyCompleted(order.id, completed = true) },
@@ -865,7 +871,7 @@ fun RepairScreen(onBack: () -> Unit) {
                                     modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
                                 )
                             }
-                            itemsIndexed(historyOrders, key = { _, it -> "his-${it.id}" }) { idx, order ->
+                            itemsIndexed(historyOrders, key = { _, it -> "order-${it.id}" }) { idx, order ->
                                 val manualDone = order.isActive && order.id.toString() in locallyCompletedIds
                                 val autoDone = !manualDone && order.isAutoCompletedByAge()
                                 RepairOrderCard(
@@ -874,6 +880,12 @@ fun RepairScreen(onBack: () -> Unit) {
                                     isManuallyCompleted = manualDone,
                                     isAutoCompleted = autoDone,
                                     shape = expressiveItemShape(idx, historyOrders.size),
+                                    modifier =
+                                        Modifier.animateItem(
+                                            fadeInSpec = MintTheme.effects(),
+                                            placementSpec = MintTheme.spec(),
+                                            fadeOutSpec = MintTheme.fastEffects(),
+                                        ),
                                     onClick = { detailOrder = order },
                                     onDial = { dialPhone(ctx, order.workerPhone) },
                                     onMarkComplete = null,
@@ -1158,6 +1170,7 @@ private fun RepairOrderCard(
     onMarkComplete: (() -> Unit)?,
     onCancel: () -> Unit,
     onRate: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
     val highlighted = effectivelyActive && LocalThemeScope.current.campus
@@ -1171,6 +1184,7 @@ private fun RepairOrderCard(
             order.statusName
         }
     MintCard(
+        modifier = modifier,
         color = heroBg,
         shape = shape,
         onClick = onClick,
