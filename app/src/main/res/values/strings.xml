@@ -3202,6 +3202,9 @@
     <string name="countdowns_days_passed">已过 %1$d 天</string>
     <string name="countdowns_empty_title">暂无倒数日</string>
     <string name="countdowns_empty_hint">记录四六级、考研、答辩或毕业等重要日期，并在桌面添加里程碑小组件随时查看</string>
+    <string name="countdowns_exam_empty_title">暂无考试日程</string>
+    <string name="countdowns_exam_empty_hint">同步教务考试或添加考试类日程后会自动显示在这里，也可先查看全部倒数日</string>
+    <string name="countdowns_exam_empty_action">查看全部</string>
     <string name="countdowns_add_action">新建倒数日</string>
     <string name="countdowns_edit_title">编辑倒数日</string>
     <string name="countdowns_field_title">标题</string>
@@ -3244,6 +3247,10 @@
     <string name="widget_countdown_config_auto_desc">始终展示即将到来的置顶或最近一条倒数日</string>
     <string name="widget_countdown_config_pick_label">固定指定倒数日</string>
     <string name="widget_countdown_config_empty_list">暂无进行中的倒数日，保存后将自动追踪新建条目</string>
+    <string name="widget_countdown_config_stale_deleted_title">原固定倒数日已删除</string>
+    <string name="widget_countdown_config_stale_deleted_desc">已默认切换为自动追踪最近里程碑，点击保存即可更新小组件，或从下方重新选择。</string>
+    <string name="widget_countdown_config_stale_completed_title">原固定倒数日已结束</string>
+    <string name="widget_countdown_config_stale_completed_desc">已默认切换为自动追踪最近里程碑，点击保存即可更新小组件，或从下方重新选择。</string>
     <string name="widgets_sample_countdown_title">英语六级</string>
     <string name="widgets_sample_countdown_meta">倒数日 · 06/14</string>
     <string name="widgets_sample_countdown_2">考研初试</string>

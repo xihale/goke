@@ -380,11 +380,15 @@ class CountdownsScreenTest {
         }
         rule.waitForIdle()
 
-        // Completed cards are collapsed initially, then expand cleanly on header tap
+        // Completed cards are collapsed initially, then expand cleanly on header tap and omit pin star button
         assertTrue(rule.onAllNodesWithTag("countdown_card_d-1").fetchSemanticsNodes().isEmpty())
         rule.onNodeWithTag("countdown_completed_header").performClick()
         rule.waitForIdle()
         rule.onNodeWithTag("countdown_card_d-1").assertIsDisplayed()
+        assertTrue(
+            "Completed cards must omit pin star button",
+            rule.onAllNodesWithTag("countdown_pin_d-1").fetchSemanticsNodes().isEmpty(),
+        )
         saveShot("countdowns_completed_expanded")
 
         // Pinning u-1 moves it to pinned section with stable key and shows pinned badge
@@ -401,13 +405,62 @@ class CountdownsScreenTest {
         rule.waitForIdle()
         rule.onNodeWithTag("countdown_card_u-2").assertIsDisplayed()
 
-        // Switching to Exam filter swaps to EmptyState, then back to All restores list
+        // Switching to Exam filter swaps to Exam-specific EmptyState, and its action switches back to All
         rule.onAllNodesWithText(app.getString(R.string.countdowns_filter_exam))[0].performClick()
         rule.waitForIdle()
-        rule.onNodeWithText(app.getString(R.string.countdowns_empty_title)).assertIsDisplayed()
+        rule.onNodeWithText(app.getString(R.string.countdowns_exam_empty_title)).assertIsDisplayed()
+        saveShot("countdowns_exam_empty")
 
-        rule.onNodeWithText(app.getString(R.string.countdowns_filter_all)).performClick()
+        rule.onNodeWithText(app.getString(R.string.countdowns_exam_empty_action)).performClick()
         rule.waitForIdle()
+        rule.onNodeWithTag("countdown_card_u-1").assertIsDisplayed()
+    }
+
+    @Test
+    fun creatingCountdownFromTopBarUnderExamFilterResetsFilterToAllAndShowsNewItem() {
+        val up1 = makeCountdown(id = "u-1", title = "毕业答辩", daysOffset = 20, category = "学业")
+        val done1 = makeCountdown(id = "d-1", title = "期中测验", daysOffset = -5, category = "考试")
+        seedEvents(listOf(up1, done1))
+
+        rule.setContent {
+            val nav = rememberNav(initialTab = Tab.ME)
+            val scope = rememberCoroutineScope()
+            val actions = remember { Actions(app, scope, nav) }
+            GokeTheme(settings = Settings(themeSource = ThemeSource.DYNAMIC, darkMode = DarkMode.LIGHT)) {
+                CompositionLocalProvider(
+                    LocalApp provides app,
+                    LocalActions provides actions,
+                    LocalNav provides nav,
+                    LocalReduceMotion provides true,
+                ) {
+                    CountdownsScreen(onBack = {})
+                }
+            }
+        }
+        rule.waitUntil(timeoutMillis = 3_000) {
+            rule.onAllNodesWithTag("countdown_card_u-1").fetchSemanticsNodes().isNotEmpty()
+        }
+        rule.waitForIdle()
+
+        // Switch to EXAM filter (empty)
+        rule.onAllNodesWithText(app.getString(R.string.countdowns_filter_exam))[0].performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText(app.getString(R.string.countdowns_exam_empty_title)).assertIsDisplayed()
+
+        // Open create sheet via top-bar add button while under EXAM filter
+        rule.onNode(hasContentDescription(app.getString(R.string.countdowns_add_action))).performClick()
+        rule.waitForIdle()
+
+        val titleFieldLabel = app.getString(R.string.countdowns_field_title)
+        rule.onNode(hasSetTextAction() and hasContentDescription(titleFieldLabel)).performTextInput("四六级模拟")
+        rule.onNodeWithText(app.getString(R.string.save)).performScrollTo().performClick()
+
+        // Filter resets to ALL so the newly created custom countdown is immediately visible
+        rule.waitUntil(timeoutMillis = 3_000) {
+            rule.onAllNodesWithText("四六级模拟").fetchSemanticsNodes().isNotEmpty()
+        }
+        rule.waitForIdle()
+        rule.onNodeWithText("四六级模拟").assertIsDisplayed()
         rule.onNodeWithTag("countdown_card_u-1").assertIsDisplayed()
     }
 }
