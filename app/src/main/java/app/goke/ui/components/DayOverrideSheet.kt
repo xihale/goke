@@ -78,6 +78,30 @@ fun DayOverrideSheet(
     var includeExamsAndShifts by remember(semester.id) { mutableStateOf(false) }
     var pickSource by remember { mutableStateOf(false) }
     var pickTarget by remember { mutableStateOf(false) }
+    var showDiscardConfirm by remember { mutableStateOf(false) }
+    var baseline by remember(semester.id, initialDate) {
+        mutableStateOf(
+            DayOverrideFormSnapshot(
+                mode = DayScheduleOverrideMode.MOVE,
+                sourceDate = initialDate,
+                targetDate = initialDate.plusDays(3),
+                label = "",
+                includeExamsAndShifts = false,
+            ),
+        )
+    }
+    val isDirty =
+        isDayOverrideDraftDirty(
+            current =
+                DayOverrideFormSnapshot(
+                    mode = mode,
+                    sourceDate = sourceDate,
+                    targetDate = targetDate,
+                    label = label,
+                    includeExamsAndShifts = includeExamsAndShifts,
+                ),
+            baseline = baseline,
+        )
 
     val candidate =
         remember(mode, sourceDate, targetDate, label, includeExamsAndShifts) {
@@ -106,7 +130,11 @@ fun DayOverrideSheet(
             semester.dayOverrides.sortedBy { it.sourceDate }
         }
 
-    MintBottomSheet(onDismissRequest = onDismiss) {
+    MintBottomSheet(
+        onDismissRequest = onDismiss,
+        needsConfirmOnDismiss = isDirty,
+        onDismissConfirmRequest = { showDiscardConfirm = true },
+    ) {
         Column(
             modifier =
                 Modifier
@@ -348,6 +376,14 @@ fun DayOverrideSheet(
                 onClick = {
                     onApply(candidate)
                     label = ""
+                    baseline =
+                        DayOverrideFormSnapshot(
+                            mode = mode,
+                            sourceDate = sourceDate,
+                            targetDate = targetDate,
+                            label = "",
+                            includeExamsAndShifts = includeExamsAndShifts,
+                        )
                 },
                 enabled = preview.isValid,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
@@ -461,5 +497,11 @@ fun DayOverrideSheet(
         DatePickerDlg(initial = targetDate, onDismiss = { pickTarget = false }) { picked ->
             targetDate = picked
         }
+    }
+    if (showDiscardConfirm) {
+        DiscardChangesDialog(
+            onConfirm = onDismiss,
+            onDismiss = { showDiscardConfirm = false },
+        )
     }
 }

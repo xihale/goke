@@ -112,6 +112,7 @@ import app.goke.ui.OnJxfwAuthReturn
 import app.goke.ui.Route
 import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.CopyErrorButton
+import app.goke.ui.components.DiscardChangesDialog
 import app.goke.ui.components.EmptyState
 import app.goke.ui.components.ErrorMessageMapper
 import app.goke.ui.components.ExpressiveGroup
@@ -125,9 +126,12 @@ import app.goke.ui.components.MintErrorBanner
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.MintSearchBar
 import app.goke.ui.components.NavRow
+import app.goke.ui.components.RepairProfileFormSnapshot
 import app.goke.ui.components.SectionLabel
 import app.goke.ui.components.TonalField
 import app.goke.ui.components.expressiveItemShape
+import app.goke.ui.components.isRepairProfileDraftDirty
+import app.goke.ui.components.isRepairQuickSubmitDirty
 import app.goke.ui.components.mintClickable
 import app.goke.ui.theme.LocalThemeScope
 import app.goke.ui.theme.MintTheme
@@ -2036,6 +2040,21 @@ private fun RepairProfileEditorSheet(
     var address by remember(editingPreset?.id) { mutableStateOf(editingPreset?.address.orEmpty()) }
     var phone by remember(editingPreset?.id) { mutableStateOf(savedPhone) }
     var acBrand by remember(editingPreset?.id) { mutableStateOf(editingPreset?.defaultAcBrand.orEmpty()) }
+    var baseline by remember(editingPreset?.id) {
+        mutableStateOf(
+            RepairProfileFormSnapshot(
+                presetLabel = editingPreset?.label.orEmpty(),
+                schoolId = editingPreset?.schoolId.orEmpty(),
+                schoolName = editingPreset?.schoolName.orEmpty(),
+                buildingId = editingPreset?.buildingId.orEmpty(),
+                buildingName = editingPreset?.buildingName.orEmpty(),
+                address = editingPreset?.address.orEmpty(),
+                phone = savedPhone,
+                acBrand = editingPreset?.defaultAcBrand.orEmpty(),
+            ),
+        )
+    }
+    var showDiscardConfirm by remember(editingPreset?.id) { mutableStateOf(false) }
     var schoolsLoadState by remember {
         mutableStateOf<RepairSheetLoadState>(
             if (schools.isNotEmpty()) RepairSheetLoadState.Ready else RepairSheetLoadState.Idle,
@@ -2090,9 +2109,19 @@ private fun RepairProfileEditorSheet(
         val sourceOrder =
             orders.firstOrNull { it.schoolName.isNotBlank() || it.buildingName.isNotBlank() || it.address.isNotBlank() }
                 ?: return@LaunchedEffect
-        if (address.isBlank() && sourceOrder.address.isNotBlank()) address = sourceOrder.address
-        if (phone.isBlank() && sourceOrder.phone.isNotBlank()) phone = sourceOrder.phone
-        if (acBrand.isBlank()) acBrand = sniffAcBrandFromContent(sourceOrder.content)
+        if (address.isBlank() && sourceOrder.address.isNotBlank()) {
+            address = sourceOrder.address
+            baseline = baseline.copy(address = sourceOrder.address)
+        }
+        if (phone.isBlank() && sourceOrder.phone.isNotBlank()) {
+            phone = sourceOrder.phone
+            baseline = baseline.copy(phone = sourceOrder.phone)
+        }
+        if (acBrand.isBlank()) {
+            val sniffed = sniffAcBrandFromContent(sourceOrder.content)
+            acBrand = sniffed
+            baseline = baseline.copy(acBrand = sniffed)
+        }
         if (schoolId.isBlank() && sourceOrder.schoolName.isNotBlank() && schools.isNotEmpty()) {
             val matchedSchool =
                 schools.firstOrNull { it.name == sourceOrder.schoolName }
@@ -2100,10 +2129,12 @@ private fun RepairProfileEditorSheet(
             if (matchedSchool != null) {
                 schoolId = matchedSchool.id
                 schoolName = matchedSchool.name
+                baseline = baseline.copy(schoolId = matchedSchool.id, schoolName = matchedSchool.name)
             }
         }
         if (buildingName.isBlank() && sourceOrder.buildingName.isNotBlank()) {
             buildingName = sourceOrder.buildingName
+            baseline = baseline.copy(buildingName = sourceOrder.buildingName)
         }
         if (schools.isNotEmpty()) coldBackfilled = true
     }
@@ -2114,13 +2145,37 @@ private fun RepairProfileEditorSheet(
                 buildings.firstOrNull { it.name == buildingName }
                     ?: buildings.firstOrNull { it.name.contains(buildingName) || buildingName.contains(it.name) }
             if (matched != null) {
+                val previousName = buildingName
                 buildingId = matched.id
                 buildingName = matched.name
+                if (baseline.buildingId.isBlank() && baseline.buildingName == previousName) {
+                    baseline = baseline.copy(buildingId = matched.id, buildingName = matched.name)
+                }
             }
         }
     }
 
-    MintBottomSheet(onDismissRequest = onDismiss) {
+    val isDirty =
+        isRepairProfileDraftDirty(
+            current =
+                RepairProfileFormSnapshot(
+                    presetLabel = presetLabel,
+                    schoolId = schoolId,
+                    schoolName = schoolName,
+                    buildingId = buildingId,
+                    buildingName = buildingName,
+                    address = address,
+                    phone = phone,
+                    acBrand = acBrand,
+                ),
+            baseline = baseline,
+        )
+
+    MintBottomSheet(
+        onDismissRequest = onDismiss,
+        needsConfirmOnDismiss = isDirty,
+        onDismissConfirmRequest = { showDiscardConfirm = true },
+    ) {
         Column(
             modifier =
                 Modifier
@@ -2350,6 +2405,13 @@ private fun RepairProfileEditorSheet(
             Spacer(Modifier.height(8.dp))
         }
     }
+
+    if (showDiscardConfirm) {
+        DiscardChangesDialog(
+            onConfirm = onDismiss,
+            onDismiss = { showDiscardConfirm = false },
+        )
+    }
 }
 
 @Composable
@@ -2387,16 +2449,20 @@ private fun RepairQuickSubmitSheet(
     var address by remember(activePreset?.id, seed) { mutableStateOf(seed?.address ?: activePreset?.address.orEmpty()) }
     var phone by remember(activePreset?.id, seed, savedPhone) { mutableStateOf(seed?.phone?.ifBlank { savedPhone } ?: savedPhone) }
     var presetLabel by remember(activePreset?.id, seed) { mutableStateOf(if (seed != null) "" else activePreset?.label.orEmpty()) }
-    var acBrand by remember(activePreset?.id, seed) {
-        mutableStateOf(seed?.acBrand?.ifBlank { activePreset?.defaultAcBrand.orEmpty() } ?: activePreset?.defaultAcBrand.orEmpty())
-    }
+    val baselineAcBrand =
+        remember(activePreset?.id, seed) {
+            seed?.acBrand?.ifBlank { activePreset?.defaultAcBrand.orEmpty() } ?: activePreset?.defaultAcBrand.orEmpty()
+        }
+    var acBrand by remember(activePreset?.id, seed) { mutableStateOf(baselineAcBrand) }
 
     var selectedFaultId by remember { mutableStateOf("") }
+    var baselineFaultId by remember(activePreset?.id, seed) { mutableStateOf("") }
     var faultQuery by remember { mutableStateOf("") }
     var showAllFaults by remember { mutableStateOf(false) }
     var selectedCategoryName by remember { mutableStateOf("") }
     var content by remember { mutableStateOf("") }
     var onTime by remember { mutableStateOf("") }
+    var showDiscardConfirm by remember { mutableStateOf(false) }
 
     val uploadedPhotos = remember { mutableStateListOf<UploadedRepairPhoto>() }
     var deletingPhotoIndices by remember { mutableStateOf<Set<Int>>(emptySet()) }
@@ -2518,7 +2584,10 @@ private fun RepairQuickSubmitSheet(
             val matched =
                 allFaults.firstOrNull { it.name == targetFaultName }
                     ?: allFaults.firstOrNull { it.name.contains(targetFaultName) || targetFaultName.contains(it.name) }
-            if (matched != null) selectedFaultId = matched.id
+            if (matched != null) {
+                selectedFaultId = matched.id
+                baselineFaultId = matched.id
+            }
         }
     }
 
@@ -2547,7 +2616,24 @@ private fun RepairQuickSubmitSheet(
             }
         }
 
-    MintBottomSheet(onDismissRequest = onDismiss) {
+    val isDirty =
+        isRepairQuickSubmitDirty(
+            selectedFaultId = selectedFaultId,
+            baselineFaultId = baselineFaultId,
+            acBrand = acBrand,
+            baselineAcBrand = baselineAcBrand,
+            content = content,
+            onTime = onTime,
+            uploadedPhotoCount = uploadedPhotos.size,
+            uploadingPhoto = uploadingPhoto,
+            submitting = submitting,
+        )
+
+    MintBottomSheet(
+        onDismissRequest = onDismiss,
+        needsConfirmOnDismiss = isDirty,
+        onDismissConfirmRequest = { showDiscardConfirm = true },
+    ) {
         Column(
             modifier =
                 Modifier
@@ -3016,5 +3102,12 @@ private fun RepairQuickSubmitSheet(
             }
             Spacer(Modifier.height(8.dp))
         }
+    }
+
+    if (showDiscardConfirm) {
+        DiscardChangesDialog(
+            onConfirm = onDismiss,
+            onDismiss = { showDiscardConfirm = false },
+        )
     }
 }

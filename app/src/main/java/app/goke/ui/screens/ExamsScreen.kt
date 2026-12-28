@@ -81,6 +81,7 @@ import app.goke.ui.LocalNav
 import app.goke.ui.OnJxfwAuthReturn
 import app.goke.ui.Route
 import app.goke.ui.components.DatePickerDlg
+import app.goke.ui.components.DiscardChangesDialog
 import app.goke.ui.components.EmptyState
 import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.ExpressiveHeroCard
@@ -95,6 +96,7 @@ import app.goke.ui.components.Tag
 import app.goke.ui.components.TimePickerDlg
 import app.goke.ui.components.ValueRow
 import app.goke.ui.components.expressiveItemShape
+import app.goke.ui.components.isExamEventDraftDirty
 import app.goke.ui.components.mintClickable
 import app.goke.ui.components.rememberJxfwCaptchaRecovery
 import app.goke.ui.fullDate
@@ -1041,21 +1043,56 @@ internal fun ExamEventEditSheet(
 ) {
     val ctx = LocalContext.current
     val isCreate = event == null
-    var title by remember(event?.id) { mutableStateOf(event?.title.orEmpty()) }
-    var date by remember(event?.id) { mutableStateOf(event?.start?.toLocalDate() ?: defaultDate) }
-    var startTime by remember(event?.id) { mutableStateOf(event?.start?.toLocalTime() ?: LocalTime.of(9, 0)) }
-    var endTime by remember(event?.id) { mutableStateOf(event?.end?.toLocalTime() ?: LocalTime.of(11, 0)) }
-    var location by remember(event?.id) { mutableStateOf(event?.location.orEmpty()) }
-    var note by remember(event?.id) { mutableStateOf(event?.note.orEmpty()) }
+    val initialTitle = remember(event?.id) { event?.title.orEmpty() }
+    val initialDate = remember(event?.id) { event?.start?.toLocalDate() ?: defaultDate }
+    val initialStartTime = remember(event?.id) { event?.start?.toLocalTime() ?: LocalTime.of(9, 0) }
+    val initialEndTime = remember(event?.id) { event?.end?.toLocalTime() ?: LocalTime.of(11, 0) }
+    val initialLocation = remember(event?.id) { event?.location.orEmpty() }
+    val initialNote = remember(event?.id) { event?.note.orEmpty() }
+    var title by remember(event?.id) { mutableStateOf(initialTitle) }
+    var date by remember(event?.id) { mutableStateOf(initialDate) }
+    var startTime by remember(event?.id) { mutableStateOf(initialStartTime) }
+    var endTime by remember(event?.id) { mutableStateOf(initialEndTime) }
+    var location by remember(event?.id) { mutableStateOf(initialLocation) }
+    var note by remember(event?.id) { mutableStateOf(initialNote) }
     var pickDate by remember { mutableStateOf(false) }
     var pickStart by remember { mutableStateOf(false) }
     var pickEnd by remember { mutableStateOf(false) }
+    var showDiscardConfirm by remember(event?.id) { mutableStateOf(false) }
+
+    val isDirty =
+        isExamEventDraftDirty(
+            title = title,
+            date = date,
+            startTime = startTime,
+            endTime = endTime,
+            location = location,
+            note = note,
+            initialTitle = initialTitle,
+            initialDate = initialDate,
+            initialStartTime = initialStartTime,
+            initialEndTime = initialEndTime,
+            initialLocation = initialLocation,
+            initialNote = initialNote,
+        )
+
+    fun requestDismiss() {
+        if (isDirty) {
+            showDiscardConfirm = true
+        } else {
+            onDismiss()
+        }
+    }
 
     val trimmedTitle = title.trim()
     val timeInvalid = !endTime.isAfter(startTime)
     val canSave = trimmedTitle.isNotEmpty() && !timeInvalid
 
-    MintBottomSheet(onDismissRequest = onDismiss) {
+    MintBottomSheet(
+        onDismissRequest = onDismiss,
+        needsConfirmOnDismiss = isDirty,
+        onDismissConfirmRequest = { showDiscardConfirm = true },
+    ) {
         Column(
             Modifier
                 .fillMaxWidth()
@@ -1138,7 +1175,7 @@ internal fun ExamEventEditSheet(
                     }
                 }
                 TextButton(
-                    onClick = onDismiss,
+                    onClick = ::requestDismiss,
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                 ) {
                     Text(stringResource(R.string.cancel), maxLines = 1)
@@ -1208,6 +1245,12 @@ internal fun ExamEventEditSheet(
             initial = endTime,
             onDismiss = { pickEnd = false },
             onPick = { endTime = it },
+        )
+    }
+    if (showDiscardConfirm) {
+        DiscardChangesDialog(
+            onConfirm = onDismiss,
+            onDismiss = { showDiscardConfirm = false },
         )
     }
 }

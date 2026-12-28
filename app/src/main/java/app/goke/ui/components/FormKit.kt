@@ -99,6 +99,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -115,6 +116,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import app.goke.R
 import app.goke.ui.icons.Visibility
 import app.goke.ui.icons.VisibilityOff
 import app.goke.ui.theme.LocalGlobalWallpaperActive
@@ -751,6 +753,8 @@ internal class MintModalEntry(
     var modifier by mutableStateOf<Modifier>(Modifier)
     var dismissOnClickOutside by mutableStateOf(true)
     var dismissOnBackPress by mutableStateOf(true)
+    var needsConfirmOnDismiss by mutableStateOf(false)
+    var onDismissConfirmRequest by mutableStateOf<(() -> Unit)?>(null)
     var sheetContent by mutableStateOf<@Composable ColumnScope.() -> Unit>({})
     var dialogContent by mutableStateOf<@Composable () -> Unit>({})
 }
@@ -829,8 +833,10 @@ internal fun ProvideMintModalScope(
                                 onDismissRequest = { entry.visible = false },
                                 modifier = entry.modifier,
                                 scrimAlpha = 0.32f,
-                                canDragDismiss = entry.visible,
+                                canDragDismiss = isTopModal,
                                 predictiveBackEnabled = isTopModal,
+                                needsConfirmOnDismiss = entry.needsConfirmOnDismiss,
+                                onDismissConfirmRequest = entry.onDismissConfirmRequest,
                                 onExited = {
                                     scope.remove(entry.id)
                                     if (!entry.disposed && !entry.dismissNotified) {
@@ -892,6 +898,8 @@ fun MintBottomSheet(
     onDismissRequest: () -> Unit,
     modifier: Modifier = Modifier,
     maxWidth: Dp = Dp.Unspecified,
+    needsConfirmOnDismiss: Boolean = false,
+    onDismissConfirmRequest: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val modalScope = LocalMintModalScope.current
@@ -905,6 +913,8 @@ fun MintBottomSheet(
             modifier = modifier,
             scrimAlpha = 0.32f,
             canDragDismiss = true,
+            needsConfirmOnDismiss = needsConfirmOnDismiss,
+            onDismissConfirmRequest = onDismissConfirmRequest,
             dragHandle = true,
             shape = shape,
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -926,6 +936,8 @@ fun MintBottomSheet(
     SideEffect {
         entry.onDismissRequest = onDismissRequest
         entry.modifier = modifier
+        entry.needsConfirmOnDismiss = needsConfirmOnDismiss
+        entry.onDismissConfirmRequest = onDismissConfirmRequest
         entry.sheetContent = content
     }
     DisposableEffect(modalScope, entry.id) {
@@ -934,6 +946,22 @@ fun MintBottomSheet(
             modalScope.dismiss(entry.id)
         }
     }
+}
+
+/** 统一的未保存修改放弃确认弹窗（复用标准编辑页文案与危险操作样式）。 */
+@Composable
+fun DiscardChangesDialog(
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    ConfirmDialog(
+        title = stringResource(R.string.detail_editor_discard_title),
+        text = stringResource(R.string.detail_editor_discard_desc),
+        confirm = stringResource(R.string.detail_editor_discard),
+        onConfirm = onConfirm,
+        onDismiss = onDismiss,
+        danger = true,
+    )
 }
 
 /**

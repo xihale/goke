@@ -31,10 +31,13 @@ import app.goke.core.parcel.ParcelRuleEngine
 import app.goke.core.parcel.RuleTemplate
 import app.goke.core.util.Ids
 import app.goke.data.ParcelRuleStore
+import app.goke.ui.components.DiscardChangesDialog
 import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.FieldText
 import app.goke.ui.components.FlatOptionGroup
 import app.goke.ui.components.MintBottomSheet
+import app.goke.ui.components.isNoiseWordsDraftDirty
+import app.goke.ui.components.isParcelRuleDraftDirty
 import app.goke.ui.components.mintClickable
 
 /** 正在编辑的规则：originBuiltinId 非空 = 编辑的是内置种子，保存时 fork 成用户规则并停用原条目。 */
@@ -184,7 +187,15 @@ fun RuleEditSheet(
 ) {
     var rule by remember(draft) { mutableStateOf(draft.rule) }
     var sample by remember(draft) { mutableStateOf(draft.sample) }
+    var showDiscardConfirm by remember(draft) { mutableStateOf(false) }
     val err = RuleTemplate.validate(rule.template, rule.deadline)
+    val isDirty =
+        isParcelRuleDraftDirty(
+            rule = rule,
+            sample = sample,
+            initialRule = draft.rule,
+            initialSample = draft.sample,
+        )
 
     fun sampleCode(): String? {
         if (sample.isBlank() || err != null) return null
@@ -197,7 +208,11 @@ fun RuleEditSheet(
             ?.takeIf { it.isNotBlank() }
     }
 
-    MintBottomSheet(onDismissRequest = onDismiss) {
+    MintBottomSheet(
+        onDismissRequest = onDismiss,
+        needsConfirmOnDismiss = isDirty,
+        onDismissConfirmRequest = { showDiscardConfirm = true },
+    ) {
         Column(
             Modifier
                 .fillMaxWidth()
@@ -296,6 +311,13 @@ fun RuleEditSheet(
             }
         }
     }
+
+    if (showDiscardConfirm) {
+        DiscardChangesDialog(
+            onConfirm = onDismiss,
+            onDismiss = { showDiscardConfirm = false },
+        )
+    }
 }
 
 /** 噪声词编辑 sheet：逗号分隔，保存时全量替换。 */
@@ -305,8 +327,24 @@ private fun NoiseWordsSheet(
     current: List<String>,
     onDismiss: () -> Unit,
 ) {
-    var text by remember { mutableStateOf(current.joinToString("，")) }
-    MintBottomSheet(onDismissRequest = onDismiss) {
+    val initialText = remember(current) { current.joinToString("，") }
+    var text by remember(current) { mutableStateOf(initialText) }
+    var showDiscardConfirm by remember(current) { mutableStateOf(false) }
+    val isDirty = isNoiseWordsDraftDirty(text = text, initialText = initialText)
+
+    fun requestDismiss() {
+        if (isDirty) {
+            showDiscardConfirm = true
+        } else {
+            onDismiss()
+        }
+    }
+
+    MintBottomSheet(
+        onDismissRequest = onDismiss,
+        needsConfirmOnDismiss = isDirty,
+        onDismissConfirmRequest = { showDiscardConfirm = true },
+    ) {
         Column(
             Modifier
                 .fillMaxWidth()
@@ -325,12 +363,19 @@ private fun NoiseWordsSheet(
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Spacer(Modifier.weight(1f))
-                TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
+                TextButton(onClick = ::requestDismiss) { Text(stringResource(R.string.cancel)) }
                 Button(onClick = {
                     store.setRejects(text.split("，", ","))
                     onDismiss()
                 }) { Text(stringResource(R.string.parcel_rule_save)) }
             }
         }
+    }
+
+    if (showDiscardConfirm) {
+        DiscardChangesDialog(
+            onConfirm = onDismiss,
+            onDismiss = { showDiscardConfirm = false },
+        )
     }
 }
