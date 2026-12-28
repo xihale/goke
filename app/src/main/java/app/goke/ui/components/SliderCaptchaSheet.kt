@@ -1,6 +1,12 @@
 package app.goke.ui.components
 
 import android.graphics.BitmapFactory
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -8,10 +14,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -24,18 +28,23 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -48,8 +57,10 @@ import androidx.compose.ui.unit.dp
 import app.goke.R
 import app.goke.core.jxfw.JxfwSliderChallenge
 import app.goke.core.jxfw.JxfwSliderTrack
+import app.goke.ui.theme.LocalReduceMotion
 import app.goke.ui.theme.MintTheme
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -90,12 +101,38 @@ fun SliderCaptchaSheet(
     val submit = rememberUpdatedState(onSubmit)
     val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current.density
+    val reduce = LocalReduceMotion.current
+    val currentReduce by rememberUpdatedState(reduce)
+    val scope = rememberCoroutineScope()
     val hint = stringResource(R.string.jxfw_captcha_hint)
     val images by produceState<CaptchaImages?>(initialValue = null, key1 = challenge) {
         value = challenge?.let { withContext(Dispatchers.IO) { decodeCaptchaImages(it) } }
     }
     // 换图（challenge 变化）时整体重建：位移与轨迹一并归零。
     val drag = remember(challenge) { SliderCaptchaDragState() }
+    var wasVerifying by remember(drag) { mutableStateOf(false) }
+
+    LaunchedEffect(drag, verifying, error, reduce) {
+        if (verifying) {
+            wasVerifying = true
+            return@LaunchedEffect
+        }
+        val shouldReset = wasVerifying || !error.isNullOrBlank()
+        if (shouldReset) {
+            wasVerifying = false
+            if (!drag.dragging && drag.offset.value != 0f) {
+                drag.activeOffset = 0f
+                if (reduce) {
+                    drag.offset.snapTo(0f)
+                } else {
+                    drag.offset.animateTo(0f, MintTheme.gestureSettleSpec(reduce))
+                }
+            }
+        }
+    }
+
+    var lastError by remember { mutableStateOf("") }
+    if (!error.isNullOrBlank()) lastError = error
 
     MintBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -122,143 +159,188 @@ fun SliderCaptchaSheet(
                 }
             }
             Spacer(Modifier.height(10.dp))
-            val current = challenge
-            if (current == null) {
-                Box(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .height(LOADING_PLACEHOLDER_HEIGHT),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (loading) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.dp)
-                            Spacer(Modifier.height(12.dp))
-                            Text(
-                                text = stringResource(R.string.jxfw_captcha_loading),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-            } else {
-                Box(
-                    modifier =
-                        Modifier
-                            .align(Alignment.CenterHorizontally)
-                            .width(current.canvasLength.dp)
-                            .height(current.canvasHeight.dp)
-                            .clipToBounds(),
-                ) {
-                    val image = images
-                    if (image != null) {
-                        Image(
-                            bitmap = image.background,
-                            contentDescription = null,
-                            modifier = Modifier.size((current.canvasLength - 2).dp, current.canvasHeight.dp),
-                            contentScale = ContentScale.FillBounds,
-                        )
-                        Image(
-                            bitmap = image.piece,
-                            contentDescription = null,
-                            modifier =
-                                Modifier
-                                    .offset(x = drag.offset.dp, y = 0.dp)
-                                    .size(image.pieceWidth.dp, current.canvasHeight.dp),
-                            contentScale = ContentScale.FillBounds,
-                        )
-                    }
-                }
-                Spacer(Modifier.height(14.dp))
-                val maxTravel = (current.canvasLength - SLIDER_HANDLE_WIDTH).coerceAtLeast(0)
-                Box(
-                    modifier =
-                        Modifier
-                            .align(Alignment.CenterHorizontally)
-                            .width(current.canvasLength.dp)
-                            .height(SLIDER_TRACK_HEIGHT.dp)
-                            .clip(RoundedCornerShape(SLIDER_TRACK_HEIGHT.dp / 2))
-                            .background(MaterialTheme.colorScheme.surfaceContainerHighest),
-                ) {
+            val contentFadeSpec = MintTheme.fastEffects<Float>()
+            AnimatedContent(
+                targetState = challenge,
+                transitionSpec = {
+                    fadeIn(contentFadeSpec) togetherWith fadeOut(contentFadeSpec)
+                },
+                contentKey = { it != null },
+                label = "slider-captcha-content",
+            ) { current ->
+                if (current == null) {
                     Box(
                         modifier =
                             Modifier
-                                .fillMaxHeight()
-                                .width(drag.offset.coerceAtLeast(0f).dp)
-                                .background(MaterialTheme.colorScheme.primaryContainer),
-                    )
-                    Box(
-                        modifier =
-                            Modifier
-                                .offset(x = drag.offset.dp, y = 0.dp)
-                                .size(SLIDER_HANDLE_WIDTH.dp, SLIDER_TRACK_HEIGHT.dp)
-                                .clip(RoundedCornerShape(SLIDER_TRACK_HEIGHT.dp / 2))
-                                .background(MaterialTheme.colorScheme.primary)
-                                .semantics { contentDescription = hint }
-                                .pointerInput(current, verifying, density) {
-                                    if (verifying) return@pointerInput
-                                    val limit = maxTravel.toFloat()
-                                    detectDragGestures(
-                                        onDragStart = {
-                                            drag.cumulativeY = 0f
-                                            drag.recorder.begin(System.currentTimeMillis())
-                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        },
-                                        onDrag = { change, dragAmount ->
-                                            change.consume()
-                                            drag.cumulativeY += dragAmount.y / density
-                                            drag.offset =
-                                                (drag.offset + dragAmount.x / density).coerceIn(0f, limit)
-                                            drag.recorder.onMove(
-                                                drag.offset,
-                                                drag.cumulativeY,
-                                                System.currentTimeMillis(),
-                                            )
-                                        },
-                                        onDragEnd = {
-                                            val tracks =
-                                                drag.recorder.end(
-                                                    drag.offset,
-                                                    drag.cumulativeY,
-                                                    System.currentTimeMillis(),
-                                                )
-                                            val moveLength = drag.offset.roundToInt()
-                                            drag.offset = 0f
-                                            drag.cumulativeY = 0f
-                                            submit.value(current.canvasLength, moveLength, tracks)
-                                        },
-                                        onDragCancel = {
-                                            drag.offset = 0f
-                                            drag.cumulativeY = 0f
-                                        },
-                                    )
-                                },
+                                .fillMaxWidth()
+                                .height(LOADING_PLACEHOLDER_HEIGHT),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(20.dp),
+                        if (loading) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.dp)
+                                Spacer(Modifier.height(12.dp))
+                                Text(
+                                    text = stringResource(R.string.jxfw_captcha_loading),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Box(
+                            modifier =
+                                Modifier
+                                    .align(Alignment.CenterHorizontally)
+                                    .width(current.canvasLength.dp)
+                                    .height(current.canvasHeight.dp)
+                                    .clipToBounds(),
+                        ) {
+                            val image = images
+                            if (image != null) {
+                                Image(
+                                    bitmap = image.background,
+                                    contentDescription = null,
+                                    modifier = Modifier.size((current.canvasLength - 2).dp, current.canvasHeight.dp),
+                                    contentScale = ContentScale.FillBounds,
+                                )
+                                Image(
+                                    bitmap = image.piece,
+                                    contentDescription = null,
+                                    modifier =
+                                        Modifier
+                                            .graphicsLayer {
+                                                translationX =
+                                                    drag.offset.value.dp
+                                                        .toPx()
+                                            }.size(image.pieceWidth.dp, current.canvasHeight.dp),
+                                    contentScale = ContentScale.FillBounds,
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(14.dp))
+                        val maxTravel = (current.canvasLength - SLIDER_HANDLE_WIDTH).coerceAtLeast(0)
+                        val trackFillColor = MaterialTheme.colorScheme.primaryContainer
+                        Box(
+                            modifier =
+                                Modifier
+                                    .align(Alignment.CenterHorizontally)
+                                    .width(current.canvasLength.dp)
+                                    .height(SLIDER_TRACK_HEIGHT.dp)
+                                    .clip(RoundedCornerShape(SLIDER_TRACK_HEIGHT.dp / 2))
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                                    .drawBehind {
+                                        val fillWidth =
+                                            drag.offset.value
+                                                .coerceAtLeast(0f)
+                                                .dp
+                                                .toPx()
+                                                .coerceIn(0f, size.width)
+                                        if (fillWidth > 0f) {
+                                            drawRect(
+                                                color = trackFillColor,
+                                                size = Size(fillWidth, size.height),
+                                            )
+                                        }
+                                    },
+                        ) {
+                            Box(
+                                modifier =
+                                    Modifier
+                                        .graphicsLayer {
+                                            translationX =
+                                                drag.offset.value.dp
+                                                    .toPx()
+                                        }.size(SLIDER_HANDLE_WIDTH.dp, SLIDER_TRACK_HEIGHT.dp)
+                                        .clip(RoundedCornerShape(SLIDER_TRACK_HEIGHT.dp / 2))
+                                        .background(MaterialTheme.colorScheme.primary)
+                                        .semantics { contentDescription = hint }
+                                        .pointerInput(current, verifying, density) {
+                                            if (verifying) return@pointerInput
+                                            val limit = maxTravel.toFloat()
+                                            detectDragGestures(
+                                                onDragStart = {
+                                                    drag.dragging = true
+                                                    drag.activeOffset = 0f
+                                                    drag.cumulativeY = 0f
+                                                    scope.launch { drag.offset.snapTo(0f) }
+                                                    drag.recorder.begin(System.currentTimeMillis())
+                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                },
+                                                onDrag = { change, dragAmount ->
+                                                    change.consume()
+                                                    drag.cumulativeY += dragAmount.y / density
+                                                    val next = (drag.activeOffset + dragAmount.x / density).coerceIn(0f, limit)
+                                                    drag.activeOffset = next
+                                                    scope.launch { drag.offset.snapTo(next) }
+                                                    drag.recorder.onMove(
+                                                        next,
+                                                        drag.cumulativeY,
+                                                        System.currentTimeMillis(),
+                                                    )
+                                                },
+                                                onDragEnd = {
+                                                    drag.dragging = false
+                                                    val finalOffset = drag.activeOffset
+                                                    val tracks =
+                                                        drag.recorder.end(
+                                                            finalOffset,
+                                                            drag.cumulativeY,
+                                                            System.currentTimeMillis(),
+                                                        )
+                                                    val moveLength = finalOffset.roundToInt()
+                                                    drag.cumulativeY = 0f
+                                                    submit.value(current.canvasLength, moveLength, tracks)
+                                                },
+                                                onDragCancel = {
+                                                    drag.dragging = false
+                                                    drag.activeOffset = 0f
+                                                    drag.cumulativeY = 0f
+                                                    scope.launch {
+                                                        val r = currentReduce
+                                                        if (r) {
+                                                            drag.offset.snapTo(0f)
+                                                        } else {
+                                                            drag.offset.animateTo(0f, MintTheme.gestureSettleSpec(r))
+                                                        }
+                                                    }
+                                                },
+                                            )
+                                        },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = if (verifying) stringResource(R.string.jxfw_captcha_verifying) else hint,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    text = if (verifying) stringResource(R.string.jxfw_captcha_verifying) else hint,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
-            if (!error.isNullOrBlank()) {
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = error,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MintTheme.colors.removed,
-                )
+            AnimatedVisibility(
+                visible = !error.isNullOrBlank(),
+                enter = fadeIn(MintTheme.fastEffects()),
+                exit = fadeOut(MintTheme.fastEffects()),
+            ) {
+                Column {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = lastError,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MintTheme.colors.removed,
+                    )
+                }
             }
         }
     }
@@ -267,7 +349,13 @@ fun SliderCaptchaSheet(
 /** 拖动状态：challenge 变化时整体重建，位移与轨迹一并归零。 */
 private class SliderCaptchaDragState {
     /** 当前拖动位移（dp，1dp = 1 画布单位）。 */
-    var offset by mutableFloatStateOf(0f)
+    val offset = Animatable(0f)
+
+    /** 拖动过程中的同步位移游标（避免协程调度滞后影响位移累计与轨迹采样）。 */
+    var activeOffset: Float = 0f
+
+    /** 当前是否处于拖拽中。 */
+    var dragging: Boolean = false
 
     /** 累计纵向位移（画布单位），只用于轨迹上报。 */
     var cumulativeY: Float = 0f
