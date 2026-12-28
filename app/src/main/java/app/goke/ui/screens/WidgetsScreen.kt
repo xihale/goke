@@ -667,8 +667,8 @@ private fun TodayWidgetPreview(
         if (realRows.isNotEmpty()) {
             realRows.forEach { row ->
                 if (row.colorIndex >= 0) {
-                    val bg = if (row.finished) scheme.surfaceVariant else mintColors.bg(row.colorIndex)
-                    val fg = if (row.finished) scheme.onSurfaceVariant else mintColors.fg(row.colorIndex)
+                    val bg = if (row.finished) scheme.surfaceVariant else mintColors.resolveBg(row.colorIndex, row.customColor)
+                    val fg = if (row.finished) scheme.onSurfaceVariant else mintColors.resolveFg(row.colorIndex, row.customColor)
                     val progress = if (row.ongoing) row.progress else 0f
                     PreviewCourseStrip(row.time, row.endTime, row.title, row.sub, bg, fg, progress)
                 } else {
