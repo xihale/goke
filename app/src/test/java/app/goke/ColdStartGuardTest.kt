@@ -14,6 +14,7 @@ import app.goke.core.model.Snapshot
 import app.goke.core.model.Task
 import app.goke.data.McpTokenVault
 import app.goke.data.Settings
+import app.goke.data.SettingsStore
 import app.goke.hotwater.HotWaterArrearsWorker
 import app.goke.lanweb.LanWebManager
 import app.goke.mcp.LocalMcpManager
@@ -39,6 +40,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
@@ -344,6 +346,116 @@ class ColdStartGuardTest {
             readyFlow.value = true
             assertTickScheduled(am)
         }
+
+    @Test
+    fun backgroundColdStartDefersNonCoreManagersUntilAccessed() {
+        assertFalse(app.uiActive.value)
+        waitUntil { app.repo.ready.value }
+        waitElapsed(950L)
+
+        val deferredManagers =
+            listOf(
+                "portalChecker",
+                "parcelRules",
+                "secrets",
+                "reminders",
+                "advanced",
+                "mcp",
+                "lanWeb",
+                "focusTimer",
+                "focusAmbientAudio",
+                "calendarSync",
+                "calendarSubscriptions",
+                "webDavSync",
+                "jxfw",
+                "tzcs",
+                "hotWater",
+                "hotWaterBillsCache",
+                "workStudy",
+                "erke",
+                "repair",
+                "workStudySync",
+                "timetableShare",
+                "updateChecker",
+                "feedback",
+            )
+        for (name in deferredManagers) {
+            assertFalse(
+                "Cold background wakeup must not eagerly instantiate $name",
+                app.isManagerInitializedForTest(name),
+            )
+        }
+
+        // Accessing one manager initializes only that dependency on demand
+        app.updateChecker
+        assertTrue(app.isManagerInitializedForTest("updateChecker"))
+        assertFalse(app.isManagerInitializedForTest("mcp"))
+        assertFalse(app.isManagerInitializedForTest("lanWeb"))
+        assertFalse(app.isManagerInitializedForTest("jxfw"))
+    }
+
+    @Test
+    fun backgroundColdStartSkipsInitialDebouncedSideEffectsAndReactsToRealCommit(): Unit =
+        runBlocking {
+            assertFalse(app.uiActive.value)
+            waitUntil { app.repo.ready.value }
+
+            val shadowMgr = shadowOf(AppWidgetManager.getInstance(app))
+            shadowMgr.createWidget(TodayWidgetProvider::class.java, R.layout.widget_today)
+            val am = app.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+            val shadowAm = shadowOf(am)
+            am.cancelAll()
+            WidgetKit.clearPersistedSignature(app)
+
+            // Wait past the 800ms debounce window with uiActive == false
+            waitElapsed(1_050L)
+            assertFalse(
+                "Cold background start must not instantiate reminders during initial 800ms sweep",
+                app.isManagerInitializedForTest("reminders"),
+            )
+            assertTrue(
+                "Cold background start must not schedule reminder/widget alarms on initial baseline",
+                shadowAm.scheduledAlarms.isEmpty(),
+            )
+            assertFalse(
+                "Cold background start must not persist a widget refresh signature on initial baseline",
+                WidgetKit.planRefresh(app, null, app.repo.snapshot.value, null, app.settings.value).isEmpty,
+            )
+
+            // A real repository commit in background still triggers reminders and widgets
+            val task =
+                Task(
+                    id = "bg-commit-task",
+                    title = "Background mutation reminder",
+                    due = LocalDateTime.of(LocalDate.now().plusDays(1), LocalTime.of(10, 0)),
+                    remindMinutes = 15,
+                )
+            app.repo.commit(Edits.save(app.repo.snapshot.value, task, "bg-test", System.currentTimeMillis()))
+
+            // Advance MainLooper past the 800ms debounce window so the collector fires
+            waitElapsed(1_050L)
+            waitUntil(timeoutMs = 5_000L) {
+                app.isManagerInitializedForTest("reminders") && shadowAm.scheduledAlarms.isNotEmpty()
+            }
+            assertTrue(shadowAm.scheduledAlarms.isNotEmpty())
+        }
+
+    @Test
+    fun examMigrationFlagPersistsAfterColdStart() {
+        waitUntil { app.repo.ready.value && app.settings.value.examTasksMigrated }
+        assertTrue(app.settings.value.examTasksMigrated)
+        assertTrue(SettingsStore(app).value.examTasksMigrated)
+    }
+
+    private fun waitElapsed(durationMs: Long) {
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(durationMs))
+        val deadline = System.currentTimeMillis() + 100L
+        while (System.currentTimeMillis() < deadline) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(20)
+        }
+        shadowOf(Looper.getMainLooper()).idle()
+    }
 
     private fun sampleSnapshot(today: LocalDate): Snapshot {
         val sem =

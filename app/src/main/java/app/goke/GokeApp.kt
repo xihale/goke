@@ -53,6 +53,7 @@ import app.goke.data.UpdateChecker
 import app.goke.debug.DebugHooks
 import app.goke.focus.FocusAmbientAudioController
 import app.goke.focus.FocusTimerManager
+import app.goke.focus.FocusTimerStore
 import app.goke.hotwater.HotWaterArrearsWorker
 import app.goke.hotwater.HotWaterShowerRecord
 import app.goke.hotwater.HotWaterTaskCopy
@@ -79,6 +80,7 @@ import app.goke.widget.WidgetKit
 import app.goke.workstudy.WorkStudySyncManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -87,6 +89,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -94,55 +98,202 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /** 应用级容器：数据仓库、设置、密钥、提醒调度、本地 MCP 与高级修改预览控制器。open 仅为测试子类（SmokeTestApp）服务。 */
 open class GokeApp : Application() {
-    val portalChecker = PortalReachabilityChecker()
+    private class LazyManager<T : Any>(
+        private val onResolve: ((T?) -> Unit)? = null,
+        private val factory: () -> T,
+    ) {
+        private val delegate =
+            lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+                factory().also { created ->
+                    if (overrideValue == null) {
+                        onResolve?.invoke(created)
+                    }
+                }
+            }
+
+        @Volatile
+        private var overrideValue: T? = null
+
+        val isInitialized: Boolean
+            get() = overrideValue != null || delegate.isInitialized()
+
+        fun get(): T = overrideValue ?: delegate.value
+
+        fun override(value: T?) {
+            overrideValue = value
+            onResolve?.invoke(value ?: if (delegate.isInitialized()) delegate.value else null)
+        }
+    }
+
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + Telemetry.coroutineExceptionHandler)
     lateinit var repo: Repository
         private set
     lateinit var settings: SettingsStore
         private set
-    lateinit var parcelRules: ParcelRuleStore
-        private set
-    lateinit var secrets: SecretStore
-        private set
-    lateinit var reminders: ReminderScheduler
-        private set
-    lateinit var advanced: AdvancedController
-        private set
-    lateinit var mcp: LocalMcpManager
-        private set
-    lateinit var lanWeb: LanWebManager
-        private set
-    lateinit var focusTimer: FocusTimerManager
-        private set
-    lateinit var focusAmbientAudio: FocusAmbientAudioController
-        private set
-    lateinit var calendarSync: SystemCalendarSync
-        private set
-    lateinit var calendarSubscriptions: CalendarSubscriptionManager
-    lateinit var webDavSync: WebDavSyncManager
-        private set
-    lateinit var jxfw: JxfwAdapter
-        private set
-    lateinit var tzcs: TzcsAdapter
-        private set
-    lateinit var hotWater: HotWaterAdapter
-        private set
-    lateinit var hotWaterBillsCache: HotWaterBillCacheStore
-        private set
-    lateinit var workStudy: WorkStudyAdapter
-        private set
-    lateinit var erke: ErkeAdapter
-        private set
-    lateinit var repair: RepairAdapter
-        private set
-    lateinit var workStudySync: WorkStudySyncManager
-        private set
-    lateinit var timetableShare: TimetableShareManager
-        private set
-    lateinit var updateChecker: UpdateChecker
-        private set
-    lateinit var feedback: app.goke.ui.FeedbackEngine
-        private set
+
+    private val campusHostLazy = lazy(LazyThreadSafetyMode.SYNCHRONIZED) { createCampusHost() }
+    private val campusAdapterFactoryLazy = lazy(LazyThreadSafetyMode.SYNCHRONIZED) { loadCampusAdapterFactory() }
+
+    private val portalCheckerLazy = lazy(LazyThreadSafetyMode.SYNCHRONIZED) { PortalReachabilityChecker() }
+    val portalChecker: PortalReachabilityChecker get() = portalCheckerLazy.value
+
+    private val parcelRulesLazy = lazy(LazyThreadSafetyMode.SYNCHRONIZED) { ParcelRuleStore(this) }
+    val parcelRules: ParcelRuleStore get() = parcelRulesLazy.value
+
+    private val secretsLazy = lazy(LazyThreadSafetyMode.SYNCHRONIZED) { SecretStore(this) }
+    val secrets: SecretStore get() = secretsLazy.value
+
+    private val remindersLazy = lazy(LazyThreadSafetyMode.SYNCHRONIZED) { ReminderScheduler(this) }
+    val reminders: ReminderScheduler get() = remindersLazy.value
+
+    private val advancedLazy = lazy(LazyThreadSafetyMode.SYNCHRONIZED) { AdvancedController(this) }
+    val advanced: AdvancedController get() = advancedLazy.value
+
+    private val jxfwFlow = MutableStateFlow<JxfwAdapter?>(null)
+    private val jxfwLazy =
+        LazyManager(onResolve = { jxfwFlow.value = it }) {
+            campusAdapterFactoryLazy.value.createJxfw(this, campusHostLazy.value)
+        }
+    val jxfw: JxfwAdapter get() = jxfwLazy.get()
+
+    private val tzcsLazy =
+        lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+            campusAdapterFactoryLazy.value.createTzcs(this, campusHostLazy.value)
+        }
+    val tzcs: TzcsAdapter get() = tzcsLazy.value
+
+    private val hotWaterLazy =
+        LazyManager {
+            campusAdapterFactoryLazy.value.createHotWater(this, campusHostLazy.value)
+        }
+    val hotWater: HotWaterAdapter get() = hotWaterLazy.get()
+
+    private val hotWaterBillsCacheLazy = lazy(LazyThreadSafetyMode.SYNCHRONIZED) { HotWaterBillCacheStore(this) }
+    val hotWaterBillsCache: HotWaterBillCacheStore get() = hotWaterBillsCacheLazy.value
+
+    private val workStudyLazy =
+        LazyManager {
+            campusAdapterFactoryLazy.value.createWorkStudy(this, campusHostLazy.value)
+        }
+    val workStudy: WorkStudyAdapter get() = workStudyLazy.get()
+
+    private val erkeLazy =
+        lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+            campusAdapterFactoryLazy.value.createErke(this, campusHostLazy.value)
+        }
+    val erke: ErkeAdapter get() = erkeLazy.value
+
+    private val repairLazy =
+        lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+            campusAdapterFactoryLazy.value.createRepair(this, campusHostLazy.value)
+        }
+    val repair: RepairAdapter get() = repairLazy.value
+
+    private val calendarSyncLazy =
+        LazyManager {
+            SystemCalendarSync(this, repo, settings, CalendarSyncStore(this), scope)
+        }
+    val calendarSync: SystemCalendarSync get() = calendarSyncLazy.get()
+
+    private val calendarSubscriptionsFlow = MutableStateFlow<CalendarSubscriptionManager?>(null)
+    private val calendarSubscriptionsLazy =
+        LazyManager(onResolve = { calendarSubscriptionsFlow.value = it }) {
+            CalendarSubscriptionManager(this, CalendarSubscriptionStore(this), scope)
+        }
+    val calendarSubscriptions: CalendarSubscriptionManager get() = calendarSubscriptionsLazy.get()
+
+    private val webDavSyncLazy =
+        LazyManager {
+            WebDavSyncManager(this, repo, WebDavSyncStore(this), secrets, scope)
+        }
+    val webDavSync: WebDavSyncManager get() = webDavSyncLazy.get()
+
+    private val mcpLazy =
+        lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+            LocalMcpManager(
+                repo = repo,
+                store = McpStore(this, secrets),
+                scope = scope,
+                settings = { settings.value },
+                jxfw = jxfw,
+                tzcs = tzcs,
+                hotWater = hotWater,
+                workStudy = workStudy,
+                shiftCourseTitle = { getString(R.string.shift_course_name) },
+            )
+        }
+    val mcp: LocalMcpManager get() = mcpLazy.value
+
+    private val lanWebLazy =
+        lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+            LanWebManager(
+                context = this,
+                repo = repo,
+                mcp = mcp,
+                settingsProvider = { settings.value },
+                shiftCourseTitle = { getString(R.string.shift_course_name) },
+                subscribedEventsProvider = { calendarSubscriptions.enabledOverlayEvents() },
+            )
+        }
+    val lanWeb: LanWebManager get() = lanWebLazy.value
+
+    private val focusAmbientAudioLazy =
+        lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+            FocusAmbientAudioController(
+                context = this,
+                scope = scope,
+                initialConfig = settings.value.focusAmbientConfig,
+            )
+        }
+    val focusAmbientAudio: FocusAmbientAudioController get() = focusAmbientAudioLazy.value
+
+    private val focusTimerLazy =
+        lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+            FocusTimerManager(
+                context = this,
+                repo = repo,
+                scope = scope,
+                uiActive = uiActive,
+                ambientAudio = focusAmbientAudio,
+            )
+        }
+    val focusTimer: FocusTimerManager get() = focusTimerLazy.value
+
+    private val workStudySyncLazy =
+        lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+            WorkStudySyncManager(
+                workStudy = workStudy,
+                settingsProvider = { settings.value },
+                snapshotProvider = { repo.snapshot.value },
+                hasCredentials = {
+                    !getSharedPreferences("jxfw", Context.MODE_PRIVATE).getString("user", null).isNullOrBlank() &&
+                        !secrets.jxfwPassword().isNullOrBlank()
+                },
+                courseTitle = { getString(R.string.shift_course_name) },
+                scope = scope,
+            )
+        }
+    val workStudySync: WorkStudySyncManager get() = workStudySyncLazy.value
+
+    private val timetableShareLazy =
+        lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+            TimetableShareManager(
+                repo = repo,
+                store = TimetableShareStore(this, secrets),
+                jxfw = jxfw,
+                defaultServerUrlProvider = { TimetableShareManager.DEFAULT_SERVER_URL },
+            )
+        }
+    val timetableShare: TimetableShareManager get() = timetableShareLazy.value
+
+    private val updateCheckerLazy = lazy(LazyThreadSafetyMode.SYNCHRONIZED) { UpdateChecker(settings) }
+    val updateChecker: UpdateChecker get() = updateCheckerLazy.value
+
+    private val feedbackLazy =
+        lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+            app.goke.ui.FeedbackEngine(this) { settings.value }
+        }
+    val feedback: app.goke.ui.FeedbackEngine get() = feedbackLazy.value
 
     /** 外部入口（通知 / 小组件 / 快捷方式 / 分享）待处理的动作，由根组合消费后清空。 */
     val links = MutableStateFlow<DeepLink?>(null)
@@ -156,7 +307,7 @@ open class GokeApp : Application() {
 
     private val foregroundInitialized = AtomicBoolean(false)
 
-    @OptIn(FlowPreview::class)
+    @OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
     override fun onCreate() {
         super.onCreate()
         DebugHooks.init(this)
@@ -168,9 +319,8 @@ open class GokeApp : Application() {
                 },
             )
         settings = SettingsStore(this)
-        Telemetry.init(this, settings.value)
-        feedback = app.goke.ui.FeedbackEngine(this) { settings.value }
-        // 首屏仅依赖 repo 与 settings：立即在 IO 启动读库，与其余控制器构造并行
+        Telemetry.init(this, settings.value, allowFlush = uiActive.value)
+        // 首屏仅依赖 repo 与 settings：立即在 IO 启动读库，其余控制器均按需延迟构造
         val loadJob =
             scope.launch {
                 repo.load()
@@ -182,96 +332,31 @@ open class GokeApp : Application() {
                     Unify.changeSet(snap, System.currentTimeMillis())?.let { repo.commit(it) }
                     settings.update { it.copy(unifiedTasks = true) }
                 }
-                JxfwSync.migrateExamTasksToCourses(repo.snapshot.value, System.currentTimeMillis())?.let { repo.commit(it) }
-            }
-        parcelRules = ParcelRuleStore(this)
-        secrets = SecretStore(this)
-        reminders = ReminderScheduler(this)
-        advanced = AdvancedController(this)
-        calendarSync = SystemCalendarSync(this, repo, settings, CalendarSyncStore(this), scope)
-        calendarSubscriptions = CalendarSubscriptionManager(this, CalendarSubscriptionStore(this), scope)
-        webDavSync = WebDavSyncManager(this, repo, WebDavSyncStore(this), secrets, scope)
-
-        val campusHost = createCampusHost()
-        val adapterFactory = loadCampusAdapterFactory()
-        jxfw = adapterFactory.createJxfw(this, campusHost)
-        tzcs = adapterFactory.createTzcs(this, campusHost)
-        hotWater = adapterFactory.createHotWater(this, campusHost)
-        hotWaterBillsCache = HotWaterBillCacheStore(this)
-        workStudy = adapterFactory.createWorkStudy(this, campusHost)
-        erke = adapterFactory.createErke(this, campusHost)
-        repair = adapterFactory.createRepair(this, campusHost)
-        mcp =
-            LocalMcpManager(
-                repo = repo,
-                store = McpStore(this, secrets),
-                scope = scope,
-                settings = { settings.value },
-                jxfw = jxfw,
-                tzcs = tzcs,
-                hotWater = hotWater,
-                workStudy = workStudy,
-                shiftCourseTitle = { getString(R.string.shift_course_name) },
-            )
-        lanWeb =
-            LanWebManager(
-                context = this,
-                repo = repo,
-                mcp = mcp,
-                settingsProvider = { settings.value },
-                shiftCourseTitle = { getString(R.string.shift_course_name) },
-                subscribedEventsProvider = { calendarSubscriptions.enabledOverlayEvents() },
-            )
-        focusAmbientAudio =
-            FocusAmbientAudioController(
-                context = this,
-                scope = scope,
-                initialConfig = settings.value.focusAmbientConfig,
-            )
-        focusTimer =
-            FocusTimerManager(
-                context = this,
-                repo = repo,
-                scope = scope,
-                uiActive = uiActive,
-                ambientAudio = focusAmbientAudio,
-            )
-        scope.launch {
-            settings.flow
-                .map { it.focusAmbientConfig }
-                .distinctUntilChanged()
-                .collect { config ->
-                    focusAmbientAudio.updateConfig(config)
+                if (!settings.value.examTasksMigrated) {
+                    JxfwSync.migrateExamTasksToCourses(repo.snapshot.value, System.currentTimeMillis())?.let { repo.commit(it) }
+                    settings.update { it.copy(examTasksMigrated = true) }
                 }
-        }
-        workStudySync =
-            WorkStudySyncManager(
-                workStudy = workStudy,
-                settingsProvider = { settings.value },
-                snapshotProvider = { repo.snapshot.value },
-                hasCredentials = {
-                    !getSharedPreferences("jxfw", Context.MODE_PRIVATE).getString("user", null).isNullOrBlank() &&
-                        !secrets.jxfwPassword().isNullOrBlank()
-                },
-                courseTitle = { getString(R.string.shift_course_name) },
-                scope = scope,
-            )
-
-        timetableShare =
-            TimetableShareManager(
-                repo = repo,
-                store = TimetableShareStore(this, secrets),
-                jxfw = jxfw,
-                defaultServerUrlProvider = { TimetableShareManager.DEFAULT_SERVER_URL },
-            )
-
-        updateChecker = UpdateChecker(settings)
+            }
         scope.launch {
             loadJob.join()
-            focusTimer.restore(
-                allowStartForegroundService = uiActive.value || Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM,
-            )
-            workStudySync.seedBaseline(repo.snapshot.value)
+            // 仅当存在持久化进行中专注计时或首次进入前台时，才恢复专注计时器并监听白噪音配置
+            launch {
+                val hadActiveTimer = FocusTimerStore.hasActive(this@GokeApp)
+                if (!hadActiveTimer) {
+                    uiActive.first { it }
+                }
+                if (hadActiveTimer || FocusTimerStore.hasActive(this@GokeApp)) {
+                    focusTimer.restore(
+                        allowStartForegroundService = uiActive.value || Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM,
+                    )
+                }
+                settings.flow
+                    .map { it.focusAmbientConfig }
+                    .distinctUntilChanged()
+                    .collect { config ->
+                        focusAmbientAudio.updateConfig(config)
+                    }
+            }
             // 仅前台入口触发校园适配器全量水合、规则预热、快捷方式/通知渠道/过期更新包清理与一次性旧任务回收；
             // 后台唤醒（小组件 tick / 通知监听 / Worker）只由具体入口按需水合自身依赖
             launch(Dispatchers.IO) {
@@ -284,11 +369,14 @@ open class GokeApp : Application() {
                 settings.flow.first { it.telemetryNoticeVersion >= CURRENT_TELEMETRY_NOTICE_VERSION }
                 runCatching { updateChecker.maybeAutoCheck() }
             }
-            // 回到前台才做系统日历监听与教务抓取；后台拉起的进程（小组件 tick / 开机）不碰网络
+            // 回到前台才做遥测上报、系统日历监听与教务抓取；后台拉起的进程（小组件 tick / 开机）不碰网络
             launch {
                 uiActive.collect { active ->
-                    calendarSync.updateObserving(active)
+                    if (active || calendarSyncLazy.isInitialized) {
+                        calendarSync.updateObserving(active)
+                    }
                     if (active) {
+                        Telemetry.enableForegroundFlush()
                         calendarSync.requestSync(delayMs = 1200, respectResumeCooldown = true)
                         launch { calendarSubscriptions.refreshAll(dueOnly = true) }
                         webDavSync.requestDebouncedSync(delayMs = 1500, respectResumeCooldown = true)
@@ -318,8 +406,10 @@ open class GokeApp : Application() {
             launch {
                 var isInitial = true
                 repo.snapshot.collect { snap ->
-                    workStudySync.onLocalSnapshotChanged(snap)
                     if (!isInitial || uiActive.value) {
+                        if (uiActive.value || workStudySyncLazy.isInitialized()) {
+                            workStudySync.onLocalSnapshotChanged(snap)
+                        }
                         calendarSync.onLocalSnapshotChanged(snap)
                     }
                     if (!isInitial && uiActive.value) {
@@ -375,37 +465,66 @@ open class GokeApp : Application() {
                         ) to st
                     }.distinctUntilChanged { old, new -> old.first == new.first }
             val relevantGrades =
-                jxfw.gradesState
-                    .map { it.grades }
-                    .distinctUntilChanged()
+                jxfwFlow
+                    .flatMapLatest { adapter ->
+                        adapter?.gradesState?.map { it.grades } ?: flowOf(emptyList())
+                    }.distinctUntilChanged()
             val subscribedOverlayEvents =
-                calendarSubscriptions.state
-                    .map { it.enabledOverlayEvents }
-                    .distinctUntilChanged()
+                calendarSubscriptionsFlow
+                    .flatMapLatest { manager ->
+                        manager?.state?.map { it.enabledOverlayEvents } ?: flowOf(emptyList())
+                    }.distinctUntilChanged()
+            val foregroundEntered =
+                MutableStateFlow(uiActive.value).also { flag ->
+                    launch {
+                        uiActive.first { it }
+                        flag.value = true
+                    }
+                }
             var prevSnap: Snapshot? = null
             var prevSettings: Settings? = null
             var prevGrades: List<JxfwGrade>? = null
             var prevSubscribedEvents: List<SubscribedEvent>? = null
+            var skippedInitialBackgroundSweep = false
             combine(
                 combine(repo.snapshot, relevantSettings) { s, (_, st) -> s to st },
                 combine(relevantGrades, subscribedOverlayEvents) { grades, events -> grades to events },
-            ) { (s, st), (grades, subscribedEvents) ->
-                (s to st) to (grades to subscribedEvents)
+                foregroundEntered,
+            ) { (s, st), (grades, subscribedEvents), inForeground ->
+                Triple(s to st, grades to subscribedEvents, inForeground)
             }.debounce(800)
-                .collect { (snapSettings, gradesEvents) ->
+                .collect { (snapSettings, gradesEvents, inForeground) ->
                     val (snap, st) = snapSettings
                     val (grades, subscribedEvents) = gradesEvents
-                    val snapshotOrSettingsChanged = prevSnap == null || prevSnap != snap || prevSettings != st
-                    if (snapshotOrSettingsChanged || prevSubscribedEvents != subscribedEvents) {
+                    val isInitial = prevSnap == null
+                    if (isInitial && !inForeground) {
+                        prevSnap = snap
+                        prevSettings = st
+                        prevGrades = grades
+                        prevSubscribedEvents = subscribedEvents
+                        skippedInitialBackgroundSweep = true
+                        return@collect
+                    }
+                    val runForegroundSweep = skippedInitialBackgroundSweep && inForeground
+                    if (runForegroundSweep) {
+                        skippedInitialBackgroundSweep = false
+                    }
+                    val snapshotOrSettingsChanged = isInitial || runForegroundSweep || prevSnap != snap || prevSettings != st
+                    val subscribedEventsChanged = prevSubscribedEvents != subscribedEvents
+                    val gradesChanged = prevGrades != grades
+                    if (!snapshotOrSettingsChanged && !subscribedEventsChanged && !gradesChanged) {
+                        return@collect
+                    }
+                    if (snapshotOrSettingsChanged || subscribedEventsChanged) {
                         reminders.reschedule(snap, st, subscribedEvents = subscribedEvents)
                     }
                     if (snapshotOrSettingsChanged) {
                         LiveClassNotifier.refresh(this@GokeApp, snap, st.liveClassEnabled)
                         launch(Dispatchers.IO) { AutoBackup.maybeRun(this@GokeApp, snap, st) }
                     }
-                    val previousSnap = prevSnap
-                    val previousSettings = prevSettings
-                    val previousGrades = prevGrades
+                    val previousSnap = if (runForegroundSweep) null else prevSnap
+                    val previousSettings = if (runForegroundSweep) null else prevSettings
+                    val previousGrades = if (runForegroundSweep) null else prevGrades
                     prevSnap = snap
                     prevSettings = st
                     prevGrades = grades
@@ -432,6 +551,7 @@ open class GokeApp : Application() {
     /** 首次进入前台时在后台线程执行全量校园适配器水合与一次性/按版本门控的 UI 启动任务。 */
     internal fun ensureForegroundInitialized() {
         if (!foregroundInitialized.compareAndSet(false, true)) return
+        workStudySync.seedBaseline(repo.snapshot.value)
         parcelRules.preload()
         jxfw.hydrate()
         tzcs.hydrate()
@@ -694,6 +814,46 @@ open class GokeApp : Application() {
         val text = generateSequence(throwable) { it.cause }.mapNotNull { it.message }.joinToString(" ")
         return if (NO_WORK_STUDY_PROJECT_MARKERS.any { it in text }) getString(R.string.work_study_no_project_notice) else null
     }
+
+    internal fun setJxfwForTest(adapter: JxfwAdapter?) = jxfwLazy.override(adapter)
+
+    internal fun setWebDavSyncForTest(manager: WebDavSyncManager?) = webDavSyncLazy.override(manager)
+
+    internal fun setCalendarSyncForTest(manager: SystemCalendarSync?) = calendarSyncLazy.override(manager)
+
+    internal fun setCalendarSubscriptionsForTest(manager: CalendarSubscriptionManager?) = calendarSubscriptionsLazy.override(manager)
+
+    internal fun setHotWaterForTest(adapter: HotWaterAdapter?) = hotWaterLazy.override(adapter)
+
+    internal fun setWorkStudyForTest(adapter: WorkStudyAdapter?) = workStudyLazy.override(adapter)
+
+    internal fun isManagerInitializedForTest(name: String): Boolean =
+        when (name) {
+            "portalChecker" -> portalCheckerLazy.isInitialized()
+            "parcelRules" -> parcelRulesLazy.isInitialized()
+            "secrets" -> secretsLazy.isInitialized()
+            "reminders" -> remindersLazy.isInitialized()
+            "advanced" -> advancedLazy.isInitialized()
+            "mcp" -> mcpLazy.isInitialized()
+            "lanWeb" -> lanWebLazy.isInitialized()
+            "focusTimer" -> focusTimerLazy.isInitialized()
+            "focusAmbientAudio" -> focusAmbientAudioLazy.isInitialized()
+            "calendarSync" -> calendarSyncLazy.isInitialized
+            "calendarSubscriptions" -> calendarSubscriptionsLazy.isInitialized
+            "webDavSync" -> webDavSyncLazy.isInitialized
+            "jxfw" -> jxfwLazy.isInitialized
+            "tzcs" -> tzcsLazy.isInitialized()
+            "hotWater" -> hotWaterLazy.isInitialized
+            "hotWaterBillsCache" -> hotWaterBillsCacheLazy.isInitialized()
+            "workStudy" -> workStudyLazy.isInitialized
+            "erke" -> erkeLazy.isInitialized()
+            "repair" -> repairLazy.isInitialized()
+            "workStudySync" -> workStudySyncLazy.isInitialized()
+            "timetableShare" -> timetableShareLazy.isInitialized()
+            "updateChecker" -> updateCheckerLazy.isInitialized()
+            "feedback" -> feedbackLazy.isInitialized()
+            else -> error("Unknown manager: $name")
+        }
 
     companion object {
         private const val PRIVATE_ADAPTER_FACTORY = "app.goke.adapters.PrivateCampusAdapterFactory"

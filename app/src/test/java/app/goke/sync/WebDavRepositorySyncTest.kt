@@ -1101,8 +1101,6 @@ class WebDavRepositorySyncTest {
         val store = WebDavSyncStore(app)
         store.clear()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
-        val original = app.webDavSync
-        val field = GokeApp::class.java.getDeclaredField("webDavSync").apply { isAccessible = true }
         try {
             val mgr =
                 WebDavSyncManager(
@@ -1123,13 +1121,13 @@ class WebDavRepositorySyncTest {
                 allowInsecureHttp = false,
                 enabled = true,
             )
-            field.set(app, mgr)
+            app.setWebDavSyncForTest(mgr)
             return TestListenableWorkerBuilder<WebDavSyncWorker>(app)
                 .setRunAttemptCount(runAttemptCount)
                 .build()
                 .doWork()
         } finally {
-            field.set(app, original)
+            app.setWebDavSyncForTest(null)
             scope.cancel()
             db.close()
         }
@@ -1221,8 +1219,6 @@ class WebDavRepositorySyncTest {
             val store = WebDavSyncStore(app)
             store.clear()
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
-            val originalWebDavSync = app.webDavSync
-            val field = GokeApp::class.java.getDeclaredField("webDavSync").apply { isAccessible = true }
             try {
                 val mgr =
                     WebDavSyncManager(
@@ -1235,7 +1231,7 @@ class WebDavRepositorySyncTest {
                         clock = { 7000L },
                     )
                 mgr.saveConfig("https://dav.example.com", "u", "p", "/goke-sync", "att-secret", false, true)
-                field.set(app, mgr)
+                app.setWebDavSyncForTest(mgr)
 
                 // 1. First sync enqueues unmetered attachment worker and does NOT run attachment PROPFIND inline
                 assertTrue(mgr.syncNow().isSuccess)
@@ -1298,7 +1294,7 @@ class WebDavRepositorySyncTest {
                         .all { it.state == WorkInfo.State.CANCELLED },
                 )
             } finally {
-                field.set(app, originalWebDavSync)
+                app.setWebDavSyncForTest(null)
                 Attachments.delete(app, Attachment(name = "Syllabus.pdf", mime = "application/pdf", file = attFileName))
                 scope.cancel()
                 db.close()
@@ -1421,8 +1417,6 @@ class WebDavRepositorySyncTest {
         val store = WebDavSyncStore(app)
         store.clear()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
-        val original = app.webDavSync
-        val field = GokeApp::class.java.getDeclaredField("webDavSync").apply { isAccessible = true }
         try {
             val mgr =
                 WebDavSyncManager(
@@ -1435,7 +1429,7 @@ class WebDavRepositorySyncTest {
                     clock = { 5000L },
                 )
             mgr.saveConfig("https://dav.example.com", "student", "app-password", "/goke-sync", "secret", false, true)
-            field.set(app, mgr)
+            app.setWebDavSyncForTest(mgr)
             val result =
                 TestListenableWorkerBuilder<WebDavAttachmentSyncWorker>(app)
                     .setRunAttemptCount(runAttemptCount)
@@ -1445,7 +1439,7 @@ class WebDavRepositorySyncTest {
             assertNull(store.load().lastSyncedAttachmentsHash)
             return result
         } finally {
-            field.set(app, original)
+            app.setWebDavSyncForTest(null)
             scope.cancel()
             db.close()
         }

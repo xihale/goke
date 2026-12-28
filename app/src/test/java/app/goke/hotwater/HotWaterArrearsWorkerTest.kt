@@ -264,10 +264,7 @@ class HotWaterArrearsWorkerTest {
         app: GokeApp,
         adapter: HotWaterAdapter,
     ) {
-        GokeApp::class.java
-            .getDeclaredField("hotWater")
-            .apply { isAccessible = true }
-            .set(app, adapter)
+        app.setHotWaterForTest(adapter)
     }
 
     private class StubHotWaterAdapter(

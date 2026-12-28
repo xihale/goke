@@ -105,5 +105,10 @@ class FocusTimerStore internal constructor(
     companion object {
         const val DEFAULT_PREFS_NAME = "focus_timer"
         internal const val KEY_ACTIVE_SESSION = "active_session"
+
+        fun hasActive(
+            context: Context,
+            prefsName: String = DEFAULT_PREFS_NAME,
+        ): Boolean = context.getSharedPreferences(prefsName, Context.MODE_PRIVATE).contains(KEY_ACTIVE_SESSION)
     }
 }

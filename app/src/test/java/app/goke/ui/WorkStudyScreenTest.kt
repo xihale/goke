@@ -64,17 +64,13 @@ class WorkStudyScreenTest {
         workStudy: WorkStudyAdapter,
         block: () -> Unit,
     ) {
-        val jxfwField = GokeApp::class.java.getDeclaredField("jxfw").apply { isAccessible = true }
-        val wsField = GokeApp::class.java.getDeclaredField("workStudy").apply { isAccessible = true }
-        val prevJxfw = jxfwField.get(app)
-        val prevWs = wsField.get(app)
-        jxfwField.set(app, jxfw)
-        wsField.set(app, workStudy)
+        app.setJxfwForTest(jxfw)
+        app.setWorkStudyForTest(workStudy)
         try {
             block()
         } finally {
-            jxfwField.set(app, prevJxfw)
-            wsField.set(app, prevWs)
+            app.setJxfwForTest(null)
+            app.setWorkStudyForTest(null)
         }
     }
 

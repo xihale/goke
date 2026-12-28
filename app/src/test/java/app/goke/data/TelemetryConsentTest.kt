@@ -11,8 +11,10 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
 import java.net.UnknownHostException
 import java.util.Locale
+import java.util.concurrent.CopyOnWriteArrayList
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -23,6 +25,7 @@ class TelemetryConsentTest {
         override var isInitialized: Boolean = false
         var initCount: Int = 0
         var optInCount: Int = 0
+        var enableUploadsCount: Int = 0
         var optOutCount: Int = 0
         val screens = mutableListOf<String>()
         val events = mutableListOf<Pair<String, Map<String, Any>>>()
@@ -41,6 +44,10 @@ class TelemetryConsentTest {
 
         override fun optIn() {
             optInCount++
+        }
+
+        override fun enableUploads() {
+            enableUploadsCount++
         }
 
         override fun optOut() {
@@ -174,5 +181,59 @@ class TelemetryConsentTest {
         val breadcrumbs = Telemetry.recentBreadcrumbs()
         assertEquals(1, breadcrumbs.size)
         assertTrue(Regex("""^\d{2}:\d{2}:\d{2} \[Sync\] refreshed$""").matches(breadcrumbs.single()))
+    }
+
+    @Test
+    fun `init with allowFlush false defers uploads until enableForegroundFlush`() {
+        val consented = Settings(telemetryEnabled = true, telemetryNoticeVersion = CURRENT_TELEMETRY_NOTICE_VERSION)
+        assertTrue(Telemetry.init(context, consented, token = "phc_test_token", allowFlush = false))
+        assertEquals(1, fakeSink.initCount)
+        assertEquals(1, fakeSink.optInCount)
+        assertEquals(0, fakeSink.enableUploadsCount)
+
+        Telemetry.enableForegroundFlush()
+        assertEquals(1, fakeSink.enableUploadsCount)
+    }
+
+    @Test
+    fun `http sink skips disk queue and HTTPS upload on background wakeup until foreground`() {
+        val queueFile = File(context.filesDir, "posthog_queue.json")
+        queueFile.writeText(
+            """[{"uuid":"u1","event":"prior_crash","distinct_id":"d1","timestamp":"2026-01-01T00:00:00.000Z","properties":{}}]""",
+            Charsets.UTF_8,
+        )
+        val postedBodies = CopyOnWriteArrayList<String>()
+        val httpSink =
+            PostHogHttpTelemetrySink { _, body ->
+                postedBodies.add(body)
+                200
+            }
+        Telemetry.resetForTesting(httpSink)
+        try {
+            val consented = Settings(telemetryEnabled = true, telemetryNoticeVersion = CURRENT_TELEMETRY_NOTICE_VERSION)
+            assertTrue(Telemetry.init(context, consented, token = "phc_test_token", allowFlush = false))
+            Telemetry.captureException("BgWorker", IllegalStateException("background failure"))
+
+            Thread.sleep(200)
+            assertTrue("Background wakeup must not perform HTTPS /batch/ upload", postedBodies.isEmpty())
+            assertTrue("Disk queue must remain untouched before foreground flush", queueFile.exists())
+
+            Telemetry.enableForegroundFlush()
+            val deadline = System.currentTimeMillis() + 5_000L
+            while (postedBodies.isEmpty() && System.currentTimeMillis() < deadline) {
+                Thread.sleep(20)
+            }
+            assertEquals(1, postedBodies.size)
+            assertTrue(postedBodies.single().contains("prior_crash"))
+            assertTrue(postedBodies.single().contains("background failure"))
+
+            // Subsequent foreground resume must not re-upload already flushed events
+            Telemetry.enableForegroundFlush()
+            Thread.sleep(150)
+            assertEquals(1, postedBodies.size)
+        } finally {
+            queueFile.delete()
+            Telemetry.resetForTesting(fakeSink)
+        }
     }
 }
