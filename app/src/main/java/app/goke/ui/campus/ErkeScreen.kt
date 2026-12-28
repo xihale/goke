@@ -549,16 +549,14 @@ fun ErkeScreen(onBack: () -> Unit) {
     MintScreen(
         title = stringResource(R.string.erke_title),
         onBack = onBack,
-        actions = {
+        onRefresh =
             if (app.erke.isSupported && jxfwState.loggedIn) {
-                IconButton(
-                    enabled = !isBusy,
-                    onClick = { doRefresh(force = true) },
-                ) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = stringResource(R.string.erke_refresh_action))
-                }
-            }
-        },
+                { doRefresh(force = true) }
+            } else {
+                null
+            },
+        isRefreshing = isBusy,
+        refreshContentDescription = stringResource(R.string.erke_refresh_action),
     ) {
         LazyColumn(
             modifier =

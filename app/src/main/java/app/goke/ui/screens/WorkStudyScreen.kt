@@ -325,14 +325,6 @@ fun WorkStudyScreen(onBack: () -> Unit) {
         title = stringResource(R.string.work_study_title),
         onBack = onBack,
         actions = {
-            if (app.workStudy.isSupported) {
-                IconButton(
-                    enabled = !isBusy,
-                    onClick = { requestRefresh(selectedMonthStr) },
-                ) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = stringResource(R.string.work_study_refresh_action))
-                }
-            }
             Box {
                 IconButton(onClick = { actionsMenuOpen = true }) {
                     Icon(Icons.Rounded.MoreVert, contentDescription = stringResource(R.string.more_options))
@@ -362,6 +354,14 @@ fun WorkStudyScreen(onBack: () -> Unit) {
                 }
             }
         },
+        onRefresh =
+            if (app.workStudy.isSupported) {
+                { requestRefresh(selectedMonthStr) }
+            } else {
+                null
+            },
+        isRefreshing = isBusy,
+        refreshContentDescription = stringResource(R.string.work_study_refresh_action),
     ) {
         LazyColumn(
             modifier =

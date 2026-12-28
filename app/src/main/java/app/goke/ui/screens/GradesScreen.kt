@@ -445,28 +445,14 @@ internal fun GradesContent(
                     Text(stringResource(R.string.me_hub_transcript_title), maxLines = 1)
                 }
             }
-            if (loggedIn) {
-                IconButton(
-                    enabled = !isBusy,
-                    onClick = onRefresh,
-                ) {
-                    if (gradesState.busy) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Rounded.Refresh,
-                            contentDescription =
-                                stringResource(
-                                    if (gradesState.busy) R.string.grades_refreshing else R.string.grades_refresh,
-                                ),
-                        )
-                    }
-                }
-            }
         },
+        onRefresh = if (loggedIn) onRefresh else null,
+        isRefreshing = gradesState.busy,
+        refreshEnabled = !transcriptBusy,
+        refreshContentDescription =
+            stringResource(
+                if (gradesState.busy) R.string.grades_refreshing else R.string.grades_refresh,
+            ),
     ) {
         if (!loggedIn) {
             EmptyState(
