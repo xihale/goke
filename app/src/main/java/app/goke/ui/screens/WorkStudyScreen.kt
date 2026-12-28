@@ -19,7 +19,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -997,8 +999,10 @@ private fun WorkStudyBalanceSection(
                     color = MaterialTheme.colorScheme.primary,
                     modifier =
                         Modifier
+                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                             .mintClickable(role = Role.Button, onClick = onPreviewTimetable)
-                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                            .padding(horizontal = 4.dp)
+                            .wrapContentSize(Alignment.Center),
                 )
             }
         }

@@ -219,6 +219,7 @@ fun TimetableShareScreen(
                         Row(
                             Modifier
                                 .fillMaxWidth()
+                                .heightIn(min = 48.dp)
                                 .clip(RoundedCornerShape(10.dp))
                                 .mintClickable(pressedScale = 0.98f, role = Role.Button) {
                                     runCatching {

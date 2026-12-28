@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -379,10 +381,12 @@ internal fun CourseWeekPicker(
                     fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                     modifier =
                         Modifier
+                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                             .clip(CircleShape)
                             .mintClickable(pressedScale = 0.96f, role = Role.Button, selected = active) {
                                 onChange(wkSet)
-                            }.padding(horizontal = 8.dp, vertical = 6.dp),
+                            }.padding(horizontal = 8.dp)
+                            .wrapContentSize(Alignment.Center),
                 )
             }
             AnimatedVisibility(
@@ -396,10 +400,12 @@ internal fun CourseWeekPicker(
                     color = scheme.onSurfaceVariant,
                     modifier =
                         Modifier
+                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                             .clip(CircleShape)
                             .mintClickable(pressedScale = 0.96f, role = Role.Button) {
                                 onChange(emptySet())
-                            }.padding(horizontal = 8.dp, vertical = 6.dp),
+                            }.padding(horizontal = 8.dp)
+                            .wrapContentSize(Alignment.Center),
                 )
             }
         }

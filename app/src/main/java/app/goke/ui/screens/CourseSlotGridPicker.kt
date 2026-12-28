@@ -19,11 +19,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -347,10 +350,12 @@ internal fun CourseSlotGridPicker(
                             overflow = TextOverflow.Ellipsis,
                             modifier =
                                 Modifier
+                                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                                     .clip(CircleShape)
                                     .mintClickable(pressedScale = 0.96f, role = Role.RadioButton, selected = selected) {
                                         activeWeeks = wkSet
-                                    }.padding(horizontal = 8.dp, vertical = 6.dp),
+                                    }.padding(horizontal = 8.dp)
+                                    .wrapContentSize(Alignment.Center),
                         )
                     }
                     AnimatedVisibility(
@@ -366,10 +371,12 @@ internal fun CourseSlotGridPicker(
                             overflow = TextOverflow.Ellipsis,
                             modifier =
                                 Modifier
+                                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                                     .clip(CircleShape)
                                     .mintClickable(pressedScale = 0.96f, role = Role.Button) {
                                         activeWeeks = emptySet()
-                                    }.padding(horizontal = 8.dp, vertical = 6.dp),
+                                    }.padding(horizontal = 8.dp)
+                                    .wrapContentSize(Alignment.Center),
                         )
                     }
                 }
@@ -423,7 +430,7 @@ internal fun CourseSlotGridPicker(
                 if (workingSlots.isNotEmpty()) {
                     TextButton(
                         onClick = { workingSlots = emptyList() },
-                        modifier = Modifier.height(28.dp),
+                        modifier = Modifier.heightIn(min = 48.dp),
                     ) {
                         Text(
                             text = stringResource(R.string.slot_picker_clear_all),
