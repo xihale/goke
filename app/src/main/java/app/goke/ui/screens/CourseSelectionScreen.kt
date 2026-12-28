@@ -3,6 +3,7 @@ package app.goke.ui.screens
 import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -31,6 +32,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
@@ -53,6 +55,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -63,10 +67,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
@@ -78,6 +89,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.R
 import app.goke.core.jxfw.JxfwParse
@@ -116,6 +128,8 @@ import app.goke.ui.components.EmptyState
 import app.goke.ui.components.ErrorMessageMapper
 import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.ExpressiveHeroCard
+import app.goke.ui.components.HoldDragMenu
+import app.goke.ui.components.HoldDragOption
 import app.goke.ui.components.InlineTabItem
 import app.goke.ui.components.JxfwCaptchaRecoveryHost
 import app.goke.ui.components.JxfwErrorBanner
@@ -267,7 +281,7 @@ fun CourseSelectionScreen(onBack: () -> Unit) {
         },
         onAddToWishlist = { item, priority ->
             app.jxfw.addToXkWishlist(item, priority)
-            actions.toast(resources.getString(R.string.xk_wishlist_added_toast, priority, item.displayName))
+            actions.toast(resources.getString(R.string.xk_wishlist_added_toast, priority, item.parsedTitle.shortTitle))
         },
         onRemoveFromWishlist = { kcrwdm, name ->
             app.jxfw.removeFromXkWishlist(kcrwdm)
@@ -545,20 +559,24 @@ internal fun CourseSelectionContent(
                                             visibleAvailable.forEachIndexed { idx, item ->
                                                 key("avail-${item.kcrwdm}") {
                                                     val wishEntry = wishlistById[item.kcrwdm]
+                                                    val existingTiers = remember(xkState.wishlist) { XkWishlistOps.existingTiers(xkState.wishlist) }
+                                                    val nextNewTier = remember(xkState.wishlist) { XkWishlistOps.nextNewTier(xkState.wishlist) }
                                                     XkCourseCard(
                                                         item = item,
                                                         canDrop = window.canDrop,
                                                         busy = xkState.actionBusyId == item.kcrwdm,
                                                         actionsDisabled = xkState.actionBusyId != null,
                                                         wishlistPriority = wishEntry?.priority,
+                                                        existingTiers = existingTiers,
+                                                        nextNewTier = nextNewTier,
                                                         shape = expressiveItemShape(idx, visibleAvailable.size),
                                                         onClick = { selectedItem = item },
                                                         onDropClick = { confirmRequest = XkConfirmRequest(item, XkConfirmMode.DROP) },
-                                                        onWishlistToggle = {
-                                                            if (wishEntry != null) {
-                                                                onRemoveFromWishlist(item.kcrwdm, item.displayName)
+                                                        onSelectWishlistTier = { tier ->
+                                                            if (tier < 0) {
+                                                                onRemoveFromWishlist(item.kcrwdm, item.parsedTitle.shortTitle)
                                                             } else {
-                                                                onAddToWishlist(item, 1)
+                                                                onAddToWishlist(item, tier)
                                                             }
                                                         },
                                                     )
@@ -602,7 +620,7 @@ internal fun CourseSelectionContent(
                                 onStopGrab = onStopGrab,
                                 onSetPriority = onSetWishlistPriority,
                                 onMoveItem = onMoveWishlistItem,
-                                onRemoveItem = { entry -> onRemoveFromWishlist(entry.kcrwdm, entry.displayName) },
+                                onRemoveItem = { entry -> onRemoveFromWishlist(entry.kcrwdm, entry.parsedTitle.shortTitle) },
                                 onRequestClear = { showClearWishlistConfirm = true },
                                 onOpenItem = { entry ->
                                     selectedItem =
@@ -655,6 +673,8 @@ internal fun CourseSelectionContent(
     }
 
     selectedItem?.let { item ->
+        val existingTiers = remember(xkState.wishlist) { XkWishlistOps.existingTiers(xkState.wishlist) }
+        val nextNewTier = remember(xkState.wishlist) { XkWishlistOps.nextNewTier(xkState.wishlist) }
         XkCourseDetailSheet(
             item = item,
             occupiedSlots = xkState.occupiedSlots,
@@ -662,10 +682,12 @@ internal fun CourseSelectionContent(
             windowOpen = xkState.window?.isOpen ?: false,
             busy = xkState.actionBusyId == item.kcrwdm,
             wishlistPriority = wishlistById[item.kcrwdm]?.priority,
+            existingTiers = existingTiers,
+            nextNewTier = nextNewTier,
             onDismiss = { selectedItem = null },
             onLoadDetail = onLoadDetail,
             onAddToWishlist = { priority -> onAddToWishlist(item, priority) },
-            onRemoveFromWishlist = { onRemoveFromWishlist(item.kcrwdm, item.displayName) },
+            onRemoveFromWishlist = { onRemoveFromWishlist(item.kcrwdm, item.parsedTitle.shortTitle) },
             onEnrollClick = {
                 selectedItem = null
                 confirmRequest = XkConfirmRequest(item, XkConfirmMode.ENROLL)
@@ -1090,10 +1112,12 @@ private fun XkCourseCard(
     busy: Boolean,
     actionsDisabled: Boolean,
     wishlistPriority: Int? = null,
+    existingTiers: List<Int> = emptyList(),
+    nextNewTier: Int = 1,
     shape: Shape = MaterialTheme.shapes.large,
     onClick: () -> Unit,
     onDropClick: () -> Unit,
-    onWishlistToggle: (() -> Unit)? = null,
+    onSelectWishlistTier: ((Int) -> Unit)? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     val ctx = LocalContext.current
@@ -1249,28 +1273,83 @@ private fun XkCourseCard(
                                 )
                             }
                         }
-                        if (onWishlistToggle != null) {
+                        if (onSelectWishlistTier != null) {
                             val inWishlist = wishlistPriority != null
-                            Surface(
-                                shape = CircleShape,
-                                color = if (inWishlist) scheme.primaryContainer else scheme.surfaceContainerHigh,
-                                modifier =
-                                    Modifier
-                                        .clip(CircleShape)
-                                        .mintClickable(pressedScale = 0.96f, onClick = onWishlistToggle),
-                            ) {
-                                Text(
-                                    text =
-                                        if (wishlistPriority != null) {
-                                            stringResource(R.string.xk_wishlist_tier_short, wishlistPriority)
-                                        } else {
-                                            stringResource(R.string.xk_wishlist_add)
-                                        },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (inWishlist) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
-                                    fontWeight = FontWeight.Medium,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                )
+                            val tierOptions =
+                                buildList {
+                                    val tiersToShow = existingTiers.ifEmpty { listOf(1) }
+                                    tiersToShow.forEach { tier ->
+                                        add(
+                                            HoldDragOption(
+                                                value = tier,
+                                                label = ctx.getString(R.string.xk_wishlist_tier_badge, tier),
+                                                dotColor =
+                                                    if (tier == 1) {
+                                                        scheme.primary
+                                                    } else {
+                                                        scheme.secondary
+                                                    },
+                                            ),
+                                        )
+                                    }
+                                    if (existingTiers.isNotEmpty()) {
+                                        add(
+                                            HoldDragOption(
+                                                value = nextNewTier,
+                                                label = "+ ${ctx.getString(R.string.xk_wishlist_new_tier)} ($nextNewTier)",
+                                                dotColor = scheme.tertiary,
+                                            ),
+                                        )
+                                    }
+                                    if (inWishlist) {
+                                        add(
+                                            HoldDragOption(
+                                                value = -1,
+                                                label = ctx.getString(R.string.xk_wishlist_remove),
+                                                dotColor = scheme.error,
+                                            ),
+                                        )
+                                    }
+                                }
+                            HoldDragMenu(
+                                options = tierOptions,
+                                selected = wishlistPriority,
+                                onSelect = onSelectWishlistTier,
+                            ) { expanded ->
+                                val bg =
+                                    when {
+                                        expanded -> scheme.primary
+                                        inWishlist -> scheme.primaryContainer
+                                        else -> scheme.surfaceContainerHigh
+                                    }
+                                val fg =
+                                    when {
+                                        expanded -> scheme.onPrimary
+                                        inWishlist -> scheme.onPrimaryContainer
+                                        else -> scheme.onSurfaceVariant
+                                    }
+                                Box(
+                                    modifier =
+                                        Modifier
+                                            .size(48.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Box(
+                                        modifier =
+                                            Modifier
+                                                .size(30.dp)
+                                                .clip(CircleShape)
+                                                .background(bg),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = if (inWishlist) Icons.Rounded.Check else Icons.Rounded.Add,
+                                            contentDescription = stringResource(R.string.xk_wishlist_add),
+                                            tint = fg,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -1289,6 +1368,8 @@ private fun XkCourseDetailSheet(
     windowOpen: Boolean,
     busy: Boolean,
     wishlistPriority: Int? = null,
+    existingTiers: List<Int> = emptyList(),
+    nextNewTier: Int = 1,
     onDismiss: () -> Unit,
     onLoadDetail: suspend (XkCourseItem) -> Result<XkCourseDetail>,
     onAddToWishlist: (Int) -> Unit = {},
@@ -1520,7 +1601,8 @@ private fun XkCourseDetailSheet(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    listOf(1, 2, 3, 4).forEach { tier ->
+                    val tiersToShow = existingTiers.ifEmpty { listOf(1) }
+                    tiersToShow.forEach { tier ->
                         InlineTabItem(
                             label = stringResource(R.string.xk_wishlist_tier_badge, tier),
                             selected = wishlistPriority == tier,
@@ -1531,6 +1613,13 @@ private fun XkCourseDetailSheet(
                                     onAddToWishlist(tier)
                                 }
                             },
+                        )
+                    }
+                    if (existingTiers.isNotEmpty()) {
+                        InlineTabItem(
+                            label = "+ ${stringResource(R.string.xk_wishlist_new_tier)}",
+                            selected = false,
+                            onClick = { onAddToWishlist(nextNewTier) },
                         )
                     }
                     if (wishlistPriority != null) {
@@ -1591,9 +1680,69 @@ private fun XkWishlistTabContent(
     onOpenItem: (XkWishlistItem) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val haptic = LocalHapticFeedback.current
     val sorted = remember(wishlist) { XkWishlistOps.sort(wishlist) }
     val statusById = remember(grabStatus.items) { grabStatus.items.associateBy { it.kcrwdm } }
     val grouped = remember(sorted) { sorted.groupBy { it.priority }.toSortedMap() }
+    val nextNewTier = remember(sorted) { XkWishlistOps.nextNewTier(sorted) }
+
+    // 拖拽排序状态：支持跨志愿拖动、同志愿内排序与拖到底部新建志愿
+    var draggingId by remember { mutableStateOf<String?>(null) }
+    var dragOffsetY by remember { mutableFloatStateOf(0f) }
+    var dragPointerRootY by remember { mutableFloatStateOf(0f) }
+    var hoveredTier by remember { mutableStateOf<Int?>(null) }
+    var hoverNewTier by remember { mutableStateOf(false) }
+    val tierHeaderBounds = remember { mutableStateMapOf<Int, Rect>() }
+    val itemBounds = remember { mutableStateMapOf<String, Pair<Int, Rect>>() }
+    var newTierDropBounds by remember { mutableStateOf<Rect?>(null) }
+
+    fun finishDrag() {
+        val id = draggingId
+        val entry = sorted.find { it.kcrwdm == id }
+        val y = dragPointerRootY
+        if (id != null && entry != null) {
+            val newZone = newTierDropBounds
+            when {
+                newZone != null && y >= newZone.top && y <= newZone.bottom -> {
+                    onSetPriority(id, nextNewTier)
+                }
+
+                else -> {
+                    val headerHit =
+                        tierHeaderBounds.entries.firstOrNull { (_, rect) -> y >= rect.top && y <= rect.bottom }?.key
+                    val itemHit =
+                        itemBounds.entries.firstOrNull { (otherId, pair) ->
+                            otherId != id && y >= pair.second.top && y <= pair.second.bottom
+                        }
+                    when {
+                        itemHit != null && itemHit.value.first != entry.priority -> {
+                            onSetPriority(id, itemHit.value.first)
+                        }
+
+                        itemHit != null -> {
+                            val sameTier = grouped[entry.priority].orEmpty()
+                            val fromIdx = sameTier.indexOfFirst { it.kcrwdm == id }
+                            val toIdx = sameTier.indexOfFirst { it.kcrwdm == itemHit.key }
+                            if (fromIdx >= 0 && toIdx >= 0 && fromIdx != toIdx) {
+                                val step = if (toIdx > fromIdx) 1 else -1
+                                repeat(kotlin.math.abs(toIdx - fromIdx)) {
+                                    onMoveItem(id, step)
+                                }
+                            }
+                        }
+
+                        headerHit != null && headerHit != entry.priority -> {
+                            onSetPriority(id, headerHit)
+                        }
+                    }
+                }
+            }
+        }
+        draggingId = null
+        dragOffsetY = 0f
+        hoveredTier = null
+        hoverNewTier = false
+    }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -1618,26 +1767,90 @@ private fun XkWishlistTabContent(
                 modifier = Modifier.padding(top = 12.dp),
             )
         } else {
+            if (!grabStatus.isRunning && sorted.size > 1) {
+                Text(
+                    stringResource(R.string.xk_wishlist_drag_hint),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = scheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+            }
             grouped.forEach { (priority, tierItems) ->
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    SectionLabel(
-                        stringResource(R.string.xk_wishlist_tier_section, priority, tierItems.size),
-                        modifier = Modifier.padding(top = 2.dp, bottom = 2.dp),
-                    )
+                    val headerHighlighted = draggingId != null && hoveredTier == priority
+                    Box(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (headerHighlighted) scheme.primaryContainer.copy(alpha = 0.5f) else Color.Transparent)
+                                .onGloballyPositioned { coords ->
+                                    val pos = coords.positionInRoot()
+                                    tierHeaderBounds[priority] =
+                                        Rect(pos.x, pos.y, pos.x + coords.size.width, pos.y + coords.size.height)
+                                }.padding(horizontal = 4.dp, vertical = 2.dp),
+                    ) {
+                        SectionLabel(
+                            stringResource(R.string.xk_wishlist_tier_section, priority, tierItems.size),
+                        )
+                    }
                     tierItems.forEachIndexed { idx, entry ->
                         key("wish-${entry.kcrwdm}") {
+                            val isDragging = draggingId == entry.kcrwdm
                             XkWishlistItemCard(
                                 item = entry,
                                 itemStatus = statusById[entry.kcrwdm],
-                                canMoveUp = idx > 0,
-                                canMoveDown = idx < tierItems.lastIndex,
                                 controlsEnabled = !grabStatus.isRunning,
+                                isDragging = isDragging,
+                                dragOffsetY = if (isDragging) dragOffsetY else 0f,
                                 shape = expressiveItemShape(idx, tierItems.size),
+                                modifier =
+                                    Modifier
+                                        .zIndex(if (isDragging) 10f else 0f)
+                                        .onGloballyPositioned { coords ->
+                                            val pos = coords.positionInRoot()
+                                            itemBounds[entry.kcrwdm] =
+                                                priority to Rect(pos.x, pos.y, pos.x + coords.size.width, pos.y + coords.size.height)
+                                        }.let { mod ->
+                                            if (!grabStatus.isRunning) {
+                                                mod.pointerInput(entry.kcrwdm, sorted) {
+                                                    detectDragGesturesAfterLongPress(
+                                                        onDragStart = {
+                                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                            draggingId = entry.kcrwdm
+                                                            dragOffsetY = 0f
+                                                            val ownRect = itemBounds[entry.kcrwdm]?.second
+                                                            dragPointerRootY = ownRect?.center?.y ?: 0f
+                                                        },
+                                                        onDrag = { change, dragAmount ->
+                                                            change.consume()
+                                                            dragOffsetY += dragAmount.y
+                                                            dragPointerRootY += dragAmount.y
+                                                            val y = dragPointerRootY
+                                                            val newZone = newTierDropBounds
+                                                            hoverNewTier = newZone != null && y >= newZone.top && y <= newZone.bottom
+                                                            hoveredTier =
+                                                                if (hoverNewTier) {
+                                                                    null
+                                                                } else {
+                                                                    tierHeaderBounds.entries
+                                                                        .firstOrNull { (_, r) -> y >= r.top && y <= r.bottom }
+                                                                        ?.key
+                                                                        ?: itemBounds.entries
+                                                                            .firstOrNull { (_, p) -> y >= p.second.top && y <= p.second.bottom }
+                                                                            ?.value
+                                                                            ?.first
+                                                                }
+                                                        },
+                                                        onDragEnd = { finishDrag() },
+                                                        onDragCancel = { finishDrag() },
+                                                    )
+                                                }
+                                            } else {
+                                                mod
+                                            }
+                                        },
                                 onClick = { onOpenItem(entry) },
-                                onTierUp = { onSetPriority(entry.kcrwdm, (entry.priority - 1).coerceAtLeast(1)) },
-                                onTierDown = { onSetPriority(entry.kcrwdm, entry.priority + 1) },
-                                onMoveUp = { onMoveItem(entry.kcrwdm, -1) },
-                                onMoveDown = { onMoveItem(entry.kcrwdm, 1) },
                                 onRemove = { onRemoveItem(entry) },
                             )
                         }
@@ -1645,7 +1858,40 @@ private fun XkWishlistTabContent(
                 }
             }
 
-            if (!grabStatus.isRunning) {
+            if (draggingId != null) {
+                Surface(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp)
+                            .onGloballyPositioned { coords ->
+                                val pos = coords.positionInRoot()
+                                newTierDropBounds =
+                                    Rect(pos.x, pos.y, pos.x + coords.size.width, pos.y + coords.size.height)
+                            },
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (hoverNewTier) scheme.primaryContainer else scheme.surfaceContainerLow,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(vertical = 14.dp, horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            Icons.Rounded.Add,
+                            contentDescription = null,
+                            tint = if (hoverNewTier) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            stringResource(R.string.xk_wishlist_drop_new_tier),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (hoverNewTier) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            } else if (!grabStatus.isRunning) {
                 Box(
                     modifier = Modifier.fillMaxWidth(),
                     contentAlignment = Alignment.Center,
@@ -1884,26 +2130,32 @@ private fun XkGrabberControlCard(
 private fun XkWishlistItemCard(
     item: XkWishlistItem,
     itemStatus: XkGrabItemStatus?,
-    canMoveUp: Boolean,
-    canMoveDown: Boolean,
     controlsEnabled: Boolean,
+    isDragging: Boolean = false,
+    dragOffsetY: Float = 0f,
     shape: Shape = MaterialTheme.shapes.large,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
-    onTierUp: () -> Unit,
-    onTierDown: () -> Unit,
-    onMoveUp: () -> Unit,
-    onMoveDown: () -> Unit,
     onRemove: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     val ctx = LocalContext.current
     val parsed = remember(item.name, item.projectSuffix) { item.parsedTitle }
-    MintCard(shape = shape, onClick = onClick) {
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    Box(
+        modifier =
+            modifier.graphicsLayer {
+                translationY = dragOffsetY
+                val s = if (isDragging) 1.02f else 1f
+                scaleX = s
+                scaleY = s
+                shadowElevation = if (isDragging) 12f else 0f
+            },
+    ) {
+        MintCard(shape = shape, onClick = onClick) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
@@ -1933,7 +2185,7 @@ private fun XkWishlistItemCard(
                 }
                 Spacer(Modifier.width(8.dp))
                 val phaseTag =
-                    itemStatus?.let { st ->
+                    itemStatus?.takeIf { it.phase != XkGrabItemPhase.QUEUED || it.attempts > 0 }?.let { st ->
                         val (labelRes, bg, fg) =
                             when (st.phase) {
                                 XkGrabItemPhase.QUEUED -> {
@@ -1978,72 +2230,22 @@ private fun XkWishlistItemCard(
                             } else {
                                 stringResource(labelRes)
                             }
-                        Tag(text = label, bg = bg, fg = fg)
+                        Triple(label, bg, fg)
                     }
-                phaseTag ?: Tag(
-                    text = stringResource(R.string.xk_wishlist_tier_short, item.priority),
-                    bg = scheme.primaryContainer,
-                    fg = scheme.onPrimaryContainer,
-                )
-            }
-
-            if (controlsEnabled) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                if (phaseTag != null) {
+                    Tag(text = phaseTag.first, bg = phaseTag.second, fg = phaseTag.third)
+                }
+                if (controlsEnabled) {
+                    IconButton(
+                        onClick = onRemove,
+                        modifier = Modifier.size(48.dp),
                     ) {
-                        if (item.priority > 1) {
-                            InlineTabItem(
-                                label = stringResource(R.string.xk_wishlist_tier_promote_short, item.priority - 1),
-                                selected = false,
-                                onClick = onTierUp,
-                            )
-                        }
-                        InlineTabItem(
-                            label = stringResource(R.string.xk_wishlist_tier_demote_short, item.priority + 1),
-                            selected = false,
-                            onClick = onTierDown,
+                        Icon(
+                            Icons.Rounded.Close,
+                            contentDescription = stringResource(R.string.xk_wishlist_remove_cd),
+                            tint = scheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
                         )
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(
-                            onClick = onMoveUp,
-                            enabled = canMoveUp,
-                            modifier = Modifier.size(48.dp),
-                        ) {
-                            Icon(
-                                Icons.Rounded.KeyboardArrowUp,
-                                contentDescription = stringResource(R.string.xk_wishlist_move_up_cd),
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                        IconButton(
-                            onClick = onMoveDown,
-                            enabled = canMoveDown,
-                            modifier = Modifier.size(48.dp),
-                        ) {
-                            Icon(
-                                Icons.Rounded.KeyboardArrowDown,
-                                contentDescription = stringResource(R.string.xk_wishlist_move_down_cd),
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                        IconButton(
-                            onClick = onRemove,
-                            modifier = Modifier.size(48.dp),
-                        ) {
-                            Icon(
-                                Icons.Rounded.Close,
-                                contentDescription = stringResource(R.string.xk_wishlist_remove_cd),
-                                tint = scheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
                     }
                 }
             }

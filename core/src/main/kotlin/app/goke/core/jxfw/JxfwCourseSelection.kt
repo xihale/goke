@@ -805,14 +805,14 @@ enum class XkGrabAggression(
     val concurrency: Int,
     val maxFullRetries: Int,
 ) {
-    /** 稳健：间隔 600ms，单并发，满员重试 2 次后滑动。 */
-    STANDARD(intervalMs = 600L, concurrency = 1, maxFullRetries = 2),
+    /** 稳健：间隔 800ms，单并发，满员重试 2 次后滑动。 */
+    STANDARD(intervalMs = 800L, concurrency = 1, maxFullRetries = 2),
 
-    /** 均衡：间隔 250ms，双并发，满员重试 3 次后滑动。 */
-    AGGRESSIVE(intervalMs = 250L, concurrency = 2, maxFullRetries = 3),
+    /** 均衡：间隔 400ms，双并发，满员重试 3 次后滑动。 */
+    AGGRESSIVE(intervalMs = 400L, concurrency = 2, maxFullRetries = 3),
 
-    /** 冲刺：间隔 120ms，三并发，满员重试 4 次后滑动（平衡风控上限）。 */
-    EXTREME(intervalMs = 120L, concurrency = 3, maxFullRetries = 4),
+    /** 冲刺：间隔 200ms，三并发，满员重试 4 次后滑动（平衡风控上限）。 */
+    EXTREME(intervalMs = 200L, concurrency = 3, maxFullRetries = 4),
 }
 
 /** 抢课引擎运行配置（本地持久化）。 */
@@ -924,6 +924,12 @@ object XkWishlistOps {
     /** 按志愿层级升序、同级按加入/调整顺序升序排列。 */
     fun sort(items: List<XkWishlistItem>): List<XkWishlistItem> = items.sortedWith(COMPARATOR)
 
+    /** 返回当前志愿池中已存在的志愿层级（升序去重）。 */
+    fun existingTiers(list: List<XkWishlistItem>): List<Int> = list.map { it.priority.coerceAtLeast(1) }.distinct().sorted()
+
+    /** 返回新建志愿时应分配的层级编号（无志愿时为 1，否则为最大层级 + 1）。 */
+    fun nextNewTier(list: List<XkWishlistItem>): Int = (list.maxOfOrNull { it.priority.coerceAtLeast(1) } ?: 0) + 1
+
     /** 加入或更新志愿条目（按 `kcrwdm` 去重）。 */
     fun addOrUpdate(
         list: List<XkWishlistItem>,
@@ -998,6 +1004,9 @@ object XkWishlistOps {
      *
      * 规则：
      * - 仅选择仍需补齐的缺口（`remaining = targetCount - enrolledCount`）及并发上限内的候选；
+     * - 关窗探测模式（`singleProbe == true`）下每次只放行 1 条探测请求，避免无谓群发触发 WAF；
+     * - 严格遵守每门课的 `nextEligibleAtMs` 冷却时间，冷却中的课程跳过让位给下一候选，避免连续死磕第 1 门；
+     * - 同志愿内按 `lastDispatchedAtMs` 升序公平轮转，保证并发槽位真正覆盖多门候选；
      * - 已选上、时间冲突、超出学分上限或已明确跳过的课程自动滑过；
      * - 当 `skipOnFull == true` 且满员重试次数 >= `maxFullRetries` 时自动滑过到下一志愿；
      * - 正在请求中的课程不会被重复派发。
@@ -1011,14 +1020,21 @@ object XkWishlistOps {
         concurrency: Int,
         skipOnFull: Boolean,
         maxFullRetries: Int,
+        nowMs: Long = Long.MAX_VALUE,
+        nextEligibleAtMs: Map<String, Long> = emptyMap(),
+        lastDispatchedAtMs: Map<String, Long> = emptyMap(),
+        singleProbe: Boolean = false,
     ): List<XkWishlistItem> {
         val remainingGoal = targetCount - enrolledCount
         if (remainingGoal <= 0) return emptyList()
-        val slots = (concurrency - activeIds.size).coerceAtLeast(0).coerceAtMost(remainingGoal)
+        val effectiveConcurrency = if (singleProbe) 1 else concurrency.coerceAtLeast(1)
+        val slots = (effectiveConcurrency - activeIds.size).coerceAtLeast(0).coerceAtMost(remainingGoal)
         if (slots <= 0) return emptyList()
-        return sort(pool)
-            .filter { entry ->
+        val eligible =
+            sort(pool).filter { entry ->
                 if (entry.kcrwdm in activeIds) return@filter false
+                val readyAt = nextEligibleAtMs[entry.kcrwdm] ?: 0L
+                if (readyAt > nowMs) return@filter false
                 val st = statuses[entry.kcrwdm] ?: return@filter true
                 when (st.phase) {
                     XkGrabItemPhase.ENROLLED,
@@ -1035,7 +1051,14 @@ object XkWishlistOps {
                     XkGrabItemPhase.FAILED,
                     -> true
                 }
-            }.take(slots)
+            }
+        return eligible
+            .sortedWith(
+                compareBy<XkWishlistItem> { it.priority }
+                    .thenBy { lastDispatchedAtMs[it.kcrwdm] ?: 0L }
+                    .thenBy { it.addedAt }
+                    .thenBy { it.kcrwdm },
+            ).take(slots)
     }
 
     /** 判断池子中是否还存在可能继续尝试的候选课程。 */
@@ -1066,8 +1089,8 @@ object XkWishlistOps {
 
     /**
      * 计算下一次发包前的防风控退避间隔（毫秒）：
-     * - 窗口未开时至少保底 `500ms`，避免在关窗期间无效高频刷接口触发 WAF；
-     * - 连续网络/异常错误时按 `2^n` 指数退避（封顶 `3000ms`）；
+     * - 窗口未开时至少保底 `1500ms`，避免关窗期间空转狂刷触发 WAF；
+     * - 连续网络/异常错误时按 `2^n` 指数退避（封顶 `4000ms`）；
      * - 叠加可控随机抖动（默认 `±15%`），避免机械化整点脉冲。
      */
     fun nextPollDelayMs(
@@ -1078,9 +1101,9 @@ object XkWishlistOps {
     ): Long {
         val base =
             if (waitingForWindow) {
-                maxOf(aggression.intervalMs, 500L)
+                maxOf(aggression.intervalMs, 1_500L)
             } else {
-                aggression.intervalMs.coerceAtLeast(80L)
+                aggression.intervalMs.coerceAtLeast(120L)
             }
         val backoffMultiplier =
             if (consecutiveErrors > 0) {
@@ -1088,8 +1111,18 @@ object XkWishlistOps {
             } else {
                 1L
             }
-        val raw = (base * backoffMultiplier).coerceAtMost(3_000L)
+        val raw = (base * backoffMultiplier).coerceAtMost(4_000L)
         val clampedJitter = jitterFraction.coerceIn(-0.15, 0.20)
-        return (raw * (1.0 + clampedJitter)).toLong().coerceAtLeast(80L)
+        return (raw * (1.0 + clampedJitter)).toLong().coerceAtLeast(120L)
+    }
+
+    /** 计算距离最近一个可重试冷却到期所需的睡眠时间（毫秒），防止 0ms 忙等。 */
+    fun nextWakeDelayMs(
+        nowMs: Long,
+        earliestReadyAtMs: Long?,
+        fallbackMs: Long,
+    ): Long {
+        val target = earliestReadyAtMs ?: return fallbackMs.coerceAtLeast(80L)
+        return (target - nowMs).coerceIn(80L, fallbackMs.coerceAtLeast(80L))
     }
 }

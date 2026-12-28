@@ -310,9 +310,9 @@ class JxfwCourseSelectionTest {
 
     @Test
     fun grabPollDelayAppliesWindowFloorAndErrorBackoff() {
-        // Closed window enforces >= 500ms floor even in EXTREME mode (120ms)
+        // Closed window enforces >= 1500ms floor even in EXTREME mode (200ms)
         assertEquals(
-            500L,
+            1_500L,
             XkWishlistOps.nextPollDelayMs(
                 aggression = XkGrabAggression.EXTREME,
                 waitingForWindow = true,
@@ -320,9 +320,9 @@ class JxfwCourseSelectionTest {
                 jitterFraction = 0.0,
             ),
         )
-        // Open window uses preset interval
+        // Open window uses preset interval (400ms for AGGRESSIVE)
         assertEquals(
-            250L,
+            400L,
             XkWishlistOps.nextPollDelayMs(
                 aggression = XkGrabAggression.AGGRESSIVE,
                 waitingForWindow = false,
@@ -330,9 +330,9 @@ class JxfwCourseSelectionTest {
                 jitterFraction = 0.0,
             ),
         )
-        // Exponential backoff on consecutive transient errors, capped at 3000ms
+        // Exponential backoff on consecutive transient errors, capped at 4000ms
         assertEquals(
-            500L,
+            800L,
             XkWishlistOps.nextPollDelayMs(
                 aggression = XkGrabAggression.AGGRESSIVE,
                 waitingForWindow = false,
@@ -341,7 +341,7 @@ class JxfwCourseSelectionTest {
             ),
         )
         assertEquals(
-            3_000L,
+            4_000L,
             XkWishlistOps.nextPollDelayMs(
                 aggression = XkGrabAggression.STANDARD,
                 waitingForWindow = false,
@@ -349,5 +349,67 @@ class JxfwCourseSelectionTest {
                 jitterFraction = 0.0,
             ),
         )
+    }
+
+    @Test
+    fun nextCandidatesRespectsCooldownFairRotationAndSingleProbe() {
+        val pool =
+            listOf(
+                XkWishlistItem(kcrwdm = "1", name = "A", priority = 1, addedAt = 1L),
+                XkWishlistItem(kcrwdm = "2", name = "B", priority = 1, addedAt = 2L),
+                XkWishlistItem(kcrwdm = "3", name = "C", priority = 2, addedAt = 3L),
+            )
+        // Item 1 is cooling down -> item 2 is immediately selected instead of hammering item 1
+        val rotated =
+            XkWishlistOps.nextCandidates(
+                pool = pool,
+                statuses = emptyMap(),
+                targetCount = 2,
+                enrolledCount = 0,
+                activeIds = emptySet(),
+                concurrency = 2,
+                skipOnFull = true,
+                maxFullRetries = 3,
+                nowMs = 1_000L,
+                nextEligibleAtMs = mapOf("1" to 2_500L),
+            )
+        assertEquals(listOf("2", "3"), rotated.map { it.kcrwdm })
+
+        // Fair round-robin within same priority tier prefers least recently dispatched
+        val fair =
+            XkWishlistOps.nextCandidates(
+                pool = pool,
+                statuses = emptyMap(),
+                targetCount = 1,
+                enrolledCount = 0,
+                activeIds = emptySet(),
+                concurrency = 2,
+                skipOnFull = true,
+                maxFullRetries = 3,
+                nowMs = 3_000L,
+                lastDispatchedAtMs = mapOf("1" to 1_000L, "2" to 500L),
+            )
+        assertEquals(listOf("2"), fair.map { it.kcrwdm })
+
+        // Single probe mode caps concurrency to 1 when window is closed
+        val probe =
+            XkWishlistOps.nextCandidates(
+                pool = pool,
+                statuses = emptyMap(),
+                targetCount = 2,
+                enrolledCount = 0,
+                activeIds = emptySet(),
+                concurrency = 3,
+                skipOnFull = true,
+                maxFullRetries = 3,
+                nowMs = 1_000L,
+                singleProbe = true,
+            )
+        assertEquals(1, probe.size)
+
+        // Dynamic tier helpers
+        assertEquals(listOf(1, 2), XkWishlistOps.existingTiers(pool))
+        assertEquals(3, XkWishlistOps.nextNewTier(pool))
+        assertEquals(1, XkWishlistOps.nextNewTier(emptyList()))
     }
 }
