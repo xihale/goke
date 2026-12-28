@@ -8,6 +8,7 @@ import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
+import androidx.work.ListenableWorker
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
@@ -52,14 +53,7 @@ object PeriodicSync {
             .setRequiresBatteryNotLow(true)
             .build()
 
-    private val subscriptionConstraints =
-        Constraints
-            .Builder()
-            .setRequiredNetworkType(NetworkType.CONNECTED)
-            .setRequiresBatteryNotLow(true)
-            .build()
-
-    private val webDavConstraints =
+    internal val connectedBatteryConstraints =
         Constraints
             .Builder()
             .setRequiredNetworkType(NetworkType.CONNECTED)
@@ -91,40 +85,88 @@ object PeriodicSync {
         return true
     }
 
-    /** 跟随系统日历同步开关排 / 撤后台对账任务（内容触发器 + 6 小时兜底周期任务与 1 小时 flex 窗口），并通过偏好守卫跳过幂等重写。 */
-    fun followCalendar(
+    /** 通用偏好守卫周期任务排 / 撤辅助方法：跳过幂等重写，支持可选版本迁移、策略选择、附加任务取消与入队后钩子。 */
+    internal inline fun <reified W : ListenableWorker> followPeriodicWork(
         context: Context,
         enabled: Boolean,
+        workName: String,
+        guardKey: String,
+        repeatInterval: Long,
+        flexInterval: Long,
+        repeatIntervalTimeUnit: TimeUnit = TimeUnit.HOURS,
+        flexIntervalTimeUnit: TimeUnit = repeatIntervalTimeUnit,
+        constraints: Constraints = connectedBatteryConstraints,
+        backoffPolicy: BackoffPolicy = BackoffPolicy.EXPONENTIAL,
+        backoffDelay: Long = 15,
+        backoffTimeUnit: TimeUnit = TimeUnit.MINUTES,
+        policy: ExistingPeriodicWorkPolicy = ExistingPeriodicWorkPolicy.UPDATE,
+        scheduleVersionKey: String? = null,
+        scheduleVersion: Int = 0,
+        extraCancelWorkName: String? = null,
+        onEnqueued: () -> Unit = {},
     ): Boolean {
         val sp = context.getSharedPreferences(GUARD_PREFS_NAME, Context.MODE_PRIVATE)
-        val hasPersisted = sp.contains(KEY_CAL_SYNC_ENABLED)
-        val persistedEnabled = sp.getBoolean(KEY_CAL_SYNC_ENABLED, false)
-        val needsMigration = sp.getInt(KEY_CAL_SCHEDULE_VERSION, 0) < CAL_SCHEDULE_VERSION
+        val hasPersisted = sp.contains(guardKey)
+        val persistedEnabled = sp.getBoolean(guardKey, false)
+        val needsMigration =
+            scheduleVersionKey != null && sp.getInt(scheduleVersionKey, 0) < scheduleVersion
         if (hasPersisted && persistedEnabled == enabled && (!enabled || !needsMigration)) {
             return false
         }
         val wm = WorkManager.getInstance(context)
         if (enabled) {
-            val req =
-                PeriodicWorkRequestBuilder<CalendarSyncWorker>(6, TimeUnit.HOURS, 1, TimeUnit.HOURS)
-                    .setConstraints(fallbackConstraints)
-                    .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 5, TimeUnit.MINUTES)
-                    .build()
-            wm.enqueueUniquePeriodicWork(CAL_WORK_NAME, ExistingPeriodicWorkPolicy.UPDATE, req)
-            scheduleContentTrigger(context, ExistingWorkPolicy.KEEP)
-            sp.edit {
-                putBoolean(KEY_CAL_SYNC_ENABLED, true)
+            val effectivePolicy =
                 if (needsMigration) {
-                    putInt(KEY_CAL_SCHEDULE_VERSION, CAL_SCHEDULE_VERSION)
+                    ExistingPeriodicWorkPolicy.UPDATE
+                } else {
+                    policy
+                }
+            val req =
+                PeriodicWorkRequestBuilder<W>(
+                    repeatInterval,
+                    repeatIntervalTimeUnit,
+                    flexInterval,
+                    flexIntervalTimeUnit,
+                ).setConstraints(constraints)
+                    .setBackoffCriteria(backoffPolicy, backoffDelay, backoffTimeUnit)
+                    .build()
+            wm.enqueueUniquePeriodicWork(workName, effectivePolicy, req)
+            onEnqueued()
+            sp.edit {
+                putBoolean(guardKey, true)
+                if (needsMigration) {
+                    putInt(scheduleVersionKey, scheduleVersion)
                 }
             }
         } else {
-            wm.cancelUniqueWork(CAL_WORK_NAME)
-            wm.cancelUniqueWork(CAL_CONTENT_WORK_NAME)
-            sp.edit { putBoolean(KEY_CAL_SYNC_ENABLED, false) }
+            wm.cancelUniqueWork(workName)
+            if (extraCancelWorkName != null) {
+                wm.cancelUniqueWork(extraCancelWorkName)
+            }
+            sp.edit { putBoolean(guardKey, false) }
         }
         return true
     }
+
+    /** 跟随系统日历同步开关排 / 撤后台对账任务（内容触发器 + 6 小时兜底周期任务与 1 小时 flex 窗口），并通过偏好守卫跳过幂等重写。 */
+    fun followCalendar(
+        context: Context,
+        enabled: Boolean,
+    ): Boolean =
+        followPeriodicWork<CalendarSyncWorker>(
+            context = context,
+            enabled = enabled,
+            workName = CAL_WORK_NAME,
+            guardKey = KEY_CAL_SYNC_ENABLED,
+            repeatInterval = 6,
+            flexInterval = 1,
+            constraints = fallbackConstraints,
+            backoffDelay = 5,
+            scheduleVersionKey = KEY_CAL_SCHEDULE_VERSION,
+            scheduleVersion = CAL_SCHEDULE_VERSION,
+            extraCancelWorkName = CAL_CONTENT_WORK_NAME,
+            onEnqueued = { scheduleContentTrigger(context, ExistingWorkPolicy.KEEP) },
+        )
 
     internal fun scheduleContentTrigger(
         context: Context,
@@ -158,7 +200,7 @@ object PeriodicSync {
                     TimeUnit.HOURS,
                     flexHours.toLong(),
                     TimeUnit.HOURS,
-                ).setConstraints(subscriptionConstraints)
+                ).setConstraints(connectedBatteryConstraints)
                     .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES)
                     .build()
             wm.enqueueUniquePeriodicWork(SUB_WORK_NAME, ExistingPeriodicWorkPolicy.UPDATE, req)
@@ -173,41 +215,19 @@ object PeriodicSync {
     fun followWebDav(
         context: Context,
         enabled: Boolean,
-    ): Boolean {
-        val sp = context.getSharedPreferences(GUARD_PREFS_NAME, Context.MODE_PRIVATE)
-        val hasPersisted = sp.contains(KEY_WEBDAV_SYNC_ENABLED)
-        val persistedEnabled = sp.getBoolean(KEY_WEBDAV_SYNC_ENABLED, false)
-        val needsMigration = sp.getInt(KEY_WEBDAV_SCHEDULE_VERSION, 0) < WEBDAV_SCHEDULE_VERSION
-        if (hasPersisted && persistedEnabled == enabled && (!enabled || !needsMigration)) {
-            return false
-        }
-        val wm = WorkManager.getInstance(context)
-        if (enabled) {
-            val policy =
-                if (needsMigration) {
-                    ExistingPeriodicWorkPolicy.UPDATE
-                } else {
-                    ExistingPeriodicWorkPolicy.KEEP
-                }
-            val req =
-                PeriodicWorkRequestBuilder<WebDavSyncWorker>(6, TimeUnit.HOURS, 1, TimeUnit.HOURS)
-                    .setConstraints(webDavConstraints)
-                    .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES)
-                    .build()
-            wm.enqueueUniquePeriodicWork(WEBDAV_WORK_NAME, policy, req)
-            sp.edit {
-                putBoolean(KEY_WEBDAV_SYNC_ENABLED, true)
-                if (needsMigration) {
-                    putInt(KEY_WEBDAV_SCHEDULE_VERSION, WEBDAV_SCHEDULE_VERSION)
-                }
-            }
-        } else {
-            wm.cancelUniqueWork(WEBDAV_WORK_NAME)
-            wm.cancelUniqueWork(WEBDAV_ATTACHMENT_WORK_NAME)
-            sp.edit { putBoolean(KEY_WEBDAV_SYNC_ENABLED, false) }
-        }
-        return true
-    }
+    ): Boolean =
+        followPeriodicWork<WebDavSyncWorker>(
+            context = context,
+            enabled = enabled,
+            workName = WEBDAV_WORK_NAME,
+            guardKey = KEY_WEBDAV_SYNC_ENABLED,
+            repeatInterval = 6,
+            flexInterval = 1,
+            policy = ExistingPeriodicWorkPolicy.KEEP,
+            scheduleVersionKey = KEY_WEBDAV_SCHEDULE_VERSION,
+            scheduleVersion = WEBDAV_SCHEDULE_VERSION,
+            extraCancelWorkName = WEBDAV_ATTACHMENT_WORK_NAME,
+        )
 
     /** 排入一次性非计费网络 WebDAV 附件加密同步任务（仅在 Wi-Fi 等非计费网络且非低电量时运行）。 */
     fun enqueueWebDavAttachmentSync(context: Context) {
