@@ -24,6 +24,8 @@ import app.goke.core.jxfw.XkActionResult
 import app.goke.core.jxfw.XkCourseDetail
 import app.goke.core.jxfw.XkCourseItem
 import app.goke.core.jxfw.XkFailureKind
+import app.goke.core.jxfw.XkGrabConfig
+import app.goke.core.jxfw.XkGrabStatus
 import app.goke.core.repair.RepairBuilding
 import app.goke.core.repair.RepairCategoryGroup
 import app.goke.core.repair.RepairOrder
@@ -250,6 +252,31 @@ private class UnavailableJxfwAdapter(
     override suspend fun enrollCourse(item: XkCourseItem): Result<XkActionResult> = Result.success(XkActionResult.Failure(reason = host.jxfwStrings.errUnsupported, kind = XkFailureKind.OTHER))
 
     override suspend fun dropCourse(item: XkCourseItem): Result<XkActionResult> = Result.success(XkActionResult.Failure(reason = host.jxfwStrings.errUnsupported, kind = XkFailureKind.OTHER))
+
+    override fun addToXkWishlist(
+        item: XkCourseItem,
+        priority: Int,
+    ) {}
+
+    override fun removeFromXkWishlist(kcrwdm: String) {}
+
+    override fun setXkWishlistPriority(
+        kcrwdm: String,
+        priority: Int,
+    ) {}
+
+    override fun moveXkWishlistItem(
+        kcrwdm: String,
+        delta: Int,
+    ) {}
+
+    override fun clearXkWishlist() {}
+
+    override fun updateXkGrabConfig(config: XkGrabConfig) {}
+
+    override suspend fun startXkGrab(): Result<XkGrabStatus> = Result.failure(unsupported())
+
+    override fun stopXkGrab() {}
 
     override suspend fun prepareLoginCaptcha(username: String): Result<JxfwSliderChallenge?> = Result.failure(unsupported())
 

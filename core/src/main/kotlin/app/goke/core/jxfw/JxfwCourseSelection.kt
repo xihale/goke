@@ -610,3 +610,287 @@ object JxfwXkParse {
         }
     }
 }
+
+/** 预选志愿课程条目（本地持久化，支持多志愿分层与同志愿多选）。 */
+@Serializable
+data class XkWishlistItem(
+    val kcrwdm: String,
+    val name: String,
+    val projectSuffix: String = "",
+    val teacher: String = "",
+    val credit: Double? = null,
+    val category: String = "",
+    val campusHint: String = "",
+    val scheduleSummary: List<XkScheduleSummary> = emptyList(),
+    /** 志愿层级：1 = 第一志愿，2 = 第二志愿，依此类推（>= 1）。 */
+    val priority: Int = 1,
+    /** 加入或调整顺序时的排序时间戳（毫秒）。 */
+    val addedAt: Long = 0L,
+) {
+    /** 拼接项目后缀后的展示名称。 */
+    val displayName: String
+        get() = if (projectSuffix.isNotBlank()) "$name [$projectSuffix]" else name
+
+    /** 构造离线/详情预览回退用的课程条目。 */
+    fun toFallbackCourseItem(): XkCourseItem =
+        XkCourseItem(
+            kcrwdm = kcrwdm,
+            name = name,
+            projectSuffix = projectSuffix,
+            credit = credit,
+            teacher = teacher,
+            category = category,
+            campusHint = campusHint,
+            scheduleSummary = scheduleSummary,
+        )
+}
+
+/** 从课程条目创建预选志愿快照。 */
+fun XkCourseItem.toWishlistItem(
+    priority: Int = 1,
+    addedAt: Long = 0L,
+): XkWishlistItem =
+    XkWishlistItem(
+        kcrwdm = kcrwdm,
+        name = name,
+        projectSuffix = projectSuffix,
+        teacher = teacher,
+        credit = credit,
+        category = category,
+        campusHint = campusHint,
+        scheduleSummary = scheduleSummary,
+        priority = priority.coerceAtLeast(1),
+        addedAt = addedAt,
+    )
+
+/** 抢课请求激进程度预设。 */
+@Serializable
+enum class XkGrabAggression(
+    val intervalMs: Long,
+    val concurrency: Int,
+    val maxFullRetries: Int,
+) {
+    /** 标准：间隔 500ms，单并发，满员重试 2 次后滑动。 */
+    STANDARD(intervalMs = 500L, concurrency = 1, maxFullRetries = 2),
+
+    /** 激进：间隔 150ms，双并发，满员重试 3 次后滑动。 */
+    AGGRESSIVE(intervalMs = 150L, concurrency = 2, maxFullRetries = 3),
+
+    /** 极限：间隔 60ms，四并发，满员重试 5 次后滑动。 */
+    EXTREME(intervalMs = 60L, concurrency = 4, maxFullRetries = 5),
+}
+
+/** 抢课引擎运行配置（本地持久化）。 */
+@Serializable
+data class XkGrabConfig(
+    /** 目标选上课程数（例如选 2 节时设为 2，从第一志愿起按池子顺序往后滑）。 */
+    val targetCount: Int = 1,
+    /** 请求激进程度预设。 */
+    val aggression: XkGrabAggression = XkGrabAggression.AGGRESSIVE,
+    /** 未在选课窗口内时是否持续高频发送请求等待开选。 */
+    val waitForWindow: Boolean = true,
+    /** 课程满员达到重试上限后是否跳过并滑向下一志愿；false 则持续蹲守捡漏。 */
+    val skipOnFull: Boolean = true,
+) {
+    fun normalized(): XkGrabConfig = copy(targetCount = targetCount.coerceIn(1, 10))
+}
+
+/** 志愿池内单门课程的抢课状态。 */
+@Serializable
+enum class XkGrabItemPhase {
+    QUEUED,
+    RUNNING,
+    ENROLLED,
+    FULL,
+    CONFLICT,
+    CREDIT_LIMIT,
+    OUT_OF_WINDOW,
+    FAILED,
+    SKIPPED,
+}
+
+/** 志愿池内单门课程的实时抢课进度。 */
+@Serializable
+data class XkGrabItemStatus(
+    val kcrwdm: String,
+    val name: String,
+    val priority: Int,
+    val phase: XkGrabItemPhase = XkGrabItemPhase.QUEUED,
+    val attempts: Int = 0,
+    val lastMessage: String = "",
+    val updatedAt: Long = 0L,
+)
+
+/** 抢课引擎整体状态。 */
+@Serializable
+enum class XkGrabRunPhase {
+    IDLE,
+    RUNNING,
+    COMPLETED,
+    STOPPED,
+}
+
+/** 抢课任务实时状态快照。 */
+@Serializable
+data class XkGrabStatus(
+    val phase: XkGrabRunPhase = XkGrabRunPhase.IDLE,
+    val targetCount: Int = 1,
+    val enrolledCount: Int = 0,
+    val totalAttempts: Int = 0,
+    val aggression: XkGrabAggression = XkGrabAggression.AGGRESSIVE,
+    val waitingForWindow: Boolean = false,
+    val items: List<XkGrabItemStatus> = emptyList(),
+    val startedAt: Long? = null,
+    val finishedAt: Long? = null,
+) {
+    val isRunning: Boolean
+        get() = phase == XkGrabRunPhase.RUNNING
+}
+
+/** 预选志愿池排序与滑动窗口调度纯函数工具。 */
+object XkWishlistOps {
+    private val COMPARATOR = compareBy<XkWishlistItem>({ it.priority }, { it.addedAt }, { it.kcrwdm })
+
+    /** 按志愿层级升序、同级按加入/调整顺序升序排列。 */
+    fun sort(items: List<XkWishlistItem>): List<XkWishlistItem> = items.sortedWith(COMPARATOR)
+
+    /** 加入或更新志愿条目（按 `kcrwdm` 去重）。 */
+    fun addOrUpdate(
+        list: List<XkWishlistItem>,
+        item: XkCourseItem,
+        priority: Int,
+        nowMs: Long,
+    ): List<XkWishlistItem> {
+        val safePriority = priority.coerceAtLeast(1)
+        val existing = list.find { it.kcrwdm == item.kcrwdm }
+        val next =
+            if (existing != null) {
+                list.map {
+                    if (it.kcrwdm == item.kcrwdm) {
+                        item.toWishlistItem(priority = safePriority, addedAt = it.addedAt)
+                    } else {
+                        it
+                    }
+                }
+            } else {
+                list + item.toWishlistItem(priority = safePriority, addedAt = nowMs)
+            }
+        return sort(next)
+    }
+
+    /** 移出志愿条目。 */
+    fun remove(
+        list: List<XkWishlistItem>,
+        kcrwdm: String,
+    ): List<XkWishlistItem> = sort(list.filterNot { it.kcrwdm == kcrwdm })
+
+    /** 调整志愿层级。 */
+    fun setPriority(
+        list: List<XkWishlistItem>,
+        kcrwdm: String,
+        priority: Int,
+    ): List<XkWishlistItem> {
+        val safePriority = priority.coerceAtLeast(1)
+        return sort(
+            list.map {
+                if (it.kcrwdm == kcrwdm) it.copy(priority = safePriority) else it
+            },
+        )
+    }
+
+    /** 在同一志愿层级内上移（delta < 0）或下移（delta > 0）。 */
+    fun moveWithinPriority(
+        list: List<XkWishlistItem>,
+        kcrwdm: String,
+        delta: Int,
+    ): List<XkWishlistItem> {
+        if (delta == 0) return sort(list)
+        val sorted = sort(list)
+        val target = sorted.find { it.kcrwdm == kcrwdm } ?: return sorted
+        val sameTier = sorted.filter { it.priority == target.priority }.toMutableList()
+        val idx = sameTier.indexOfFirst { it.kcrwdm == kcrwdm }
+        val nextIdx = (idx + if (delta < 0) -1 else 1).coerceIn(0, sameTier.lastIndex)
+        if (idx == nextIdx) return sorted
+        val swapped = sameTier[nextIdx]
+        sameTier[nextIdx] = sameTier[idx]
+        sameTier[idx] = swapped
+        // 重新分配连续递增的排序戳，保证顺序稳定持久化
+        val reindexed =
+            sameTier.mapIndexed { i, entry ->
+                entry.copy(addedAt = (i + 1).toLong())
+            }
+        val byId = reindexed.associateBy { it.kcrwdm }
+        return sort(sorted.map { byId[it.kcrwdm] ?: it })
+    }
+
+    /**
+     * 按志愿顺序从池子中选择下一批待并发尝试的课程。
+     *
+     * 规则：
+     * - 仅选择仍需补齐的缺口（`remaining = targetCount - enrolledCount`）及并发上限内的候选；
+     * - 已选上、时间冲突、超出学分上限或已明确跳过的课程自动滑过；
+     * - 当 `skipOnFull == true` 且满员重试次数 >= `maxFullRetries` 时自动滑过到下一志愿；
+     * - 正在请求中的课程不会被重复派发。
+     */
+    fun nextCandidates(
+        pool: List<XkWishlistItem>,
+        statuses: Map<String, XkGrabItemStatus>,
+        targetCount: Int,
+        enrolledCount: Int,
+        activeIds: Set<String>,
+        concurrency: Int,
+        skipOnFull: Boolean,
+        maxFullRetries: Int,
+    ): List<XkWishlistItem> {
+        val remainingGoal = targetCount - enrolledCount
+        if (remainingGoal <= 0) return emptyList()
+        val slots = (concurrency - activeIds.size).coerceAtLeast(0).coerceAtMost(remainingGoal)
+        if (slots <= 0) return emptyList()
+        return sort(pool)
+            .filter { entry ->
+                if (entry.kcrwdm in activeIds) return@filter false
+                val st = statuses[entry.kcrwdm] ?: return@filter true
+                when (st.phase) {
+                    XkGrabItemPhase.ENROLLED,
+                    XkGrabItemPhase.CONFLICT,
+                    XkGrabItemPhase.CREDIT_LIMIT,
+                    XkGrabItemPhase.SKIPPED,
+                    -> false
+
+                    XkGrabItemPhase.FULL -> !skipOnFull || st.attempts < maxFullRetries
+
+                    XkGrabItemPhase.QUEUED,
+                    XkGrabItemPhase.RUNNING,
+                    XkGrabItemPhase.OUT_OF_WINDOW,
+                    XkGrabItemPhase.FAILED,
+                    -> true
+                }
+            }.take(slots)
+    }
+
+    /** 判断池子中是否还存在可能继续尝试的候选课程。 */
+    fun hasPendingCandidates(
+        pool: List<XkWishlistItem>,
+        statuses: Map<String, XkGrabItemStatus>,
+        skipOnFull: Boolean,
+        maxFullRetries: Int,
+    ): Boolean =
+        pool.any { entry ->
+            val st = statuses[entry.kcrwdm] ?: return@any true
+            when (st.phase) {
+                XkGrabItemPhase.ENROLLED,
+                XkGrabItemPhase.CONFLICT,
+                XkGrabItemPhase.CREDIT_LIMIT,
+                XkGrabItemPhase.SKIPPED,
+                -> false
+
+                XkGrabItemPhase.FULL -> !skipOnFull || st.attempts < maxFullRetries
+
+                XkGrabItemPhase.QUEUED,
+                XkGrabItemPhase.RUNNING,
+                XkGrabItemPhase.OUT_OF_WINDOW,
+                XkGrabItemPhase.FAILED,
+                -> true
+            }
+        }
+}

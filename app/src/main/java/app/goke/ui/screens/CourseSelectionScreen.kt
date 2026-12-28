@@ -30,6 +30,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
@@ -83,11 +88,19 @@ import app.goke.core.jxfw.XkCourseDetail
 import app.goke.core.jxfw.XkCourseItem
 import app.goke.core.jxfw.XkCreditWallet
 import app.goke.core.jxfw.XkFailureKind
+import app.goke.core.jxfw.XkGrabAggression
+import app.goke.core.jxfw.XkGrabConfig
+import app.goke.core.jxfw.XkGrabItemPhase
+import app.goke.core.jxfw.XkGrabItemStatus
+import app.goke.core.jxfw.XkGrabRunPhase
+import app.goke.core.jxfw.XkGrabStatus
 import app.goke.core.jxfw.XkOccupiedSlot
 import app.goke.core.jxfw.XkOpenPlan
 import app.goke.core.jxfw.XkScheduleSummary
 import app.goke.core.jxfw.XkSlotConflict
 import app.goke.core.jxfw.XkWindowStatus
+import app.goke.core.jxfw.XkWishlistItem
+import app.goke.core.jxfw.XkWishlistOps
 import app.goke.debug.DebugHooks
 import app.goke.jxfw.JxfwCourseSelectionState
 import app.goke.ui.FeedbackEvent
@@ -117,6 +130,8 @@ import app.goke.ui.components.expressiveItemShape
 import app.goke.ui.components.mintClickable
 import app.goke.ui.components.rememberJxfwCaptchaRecovery
 import app.goke.ui.icons.Checklist
+import app.goke.ui.icons.DeleteOutline
+import app.goke.ui.icons.Remove
 import app.goke.ui.icons.Schedule
 import app.goke.ui.icons.School
 import app.goke.ui.theme.LocalThemeScope
@@ -126,7 +141,7 @@ import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
 import java.util.Locale
 
-private enum class XkTab { AVAILABLE, ENROLLED }
+private enum class XkTab { AVAILABLE, WISHLIST, ENROLLED }
 
 private enum class XkConfirmMode { ENROLL, DROP }
 
@@ -249,6 +264,51 @@ fun CourseSelectionScreen(onBack: () -> Unit) {
             app.portalChecker.requestAutoCheckOnNextOpen()
             nav.push(Route.Reliability)
         },
+        onAddToWishlist = { item, priority ->
+            app.jxfw.addToXkWishlist(item, priority)
+            actions.toast(resources.getString(R.string.xk_wishlist_added_toast, priority, item.displayName))
+        },
+        onRemoveFromWishlist = { kcrwdm, name ->
+            app.jxfw.removeFromXkWishlist(kcrwdm)
+            actions.toast(resources.getString(R.string.xk_wishlist_removed_toast, name))
+        },
+        onSetWishlistPriority = { kcrwdm, priority ->
+            app.jxfw.setXkWishlistPriority(kcrwdm, priority)
+        },
+        onMoveWishlistItem = { kcrwdm, delta ->
+            app.jxfw.moveXkWishlistItem(kcrwdm, delta)
+        },
+        onClearWishlist = {
+            app.jxfw.clearXkWishlist()
+        },
+        onUpdateGrabConfig = { config ->
+            app.jxfw.updateXkGrabConfig(config)
+        },
+        onStartGrab = {
+            scope.launch {
+                app.jxfw
+                    .startXkGrab()
+                    .onSuccess { status ->
+                        if (status.phase == XkGrabRunPhase.COMPLETED) {
+                            actions.feedback(FeedbackEvent.SUCCESS)
+                        }
+                        if (status.enrolledCount > 0) {
+                            actions.toast(
+                                resources.getString(
+                                    R.string.xk_grab_done_toast,
+                                    status.enrolledCount,
+                                    status.targetCount,
+                                ),
+                            )
+                        }
+                    }.onFailure { err ->
+                        actions.toast(ErrorMessageMapper.mapJxfwMessage(ctx, err, R.string.xk_err_other_default))
+                    }
+            }
+        },
+        onStopGrab = {
+            app.jxfw.stopXkGrab()
+        },
     )
 
     JxfwCaptchaRecoveryHost(captchaRecovery)
@@ -269,6 +329,14 @@ internal fun CourseSelectionContent(
     onDrop: (XkCourseItem) -> Unit,
     onStartCaptcha: (() -> Unit)? = null,
     onPortalSelfCheck: (() -> Unit)? = null,
+    onAddToWishlist: (XkCourseItem, Int) -> Unit = { _, _ -> },
+    onRemoveFromWishlist: (String, String) -> Unit = { _, _ -> },
+    onSetWishlistPriority: (String, Int) -> Unit = { _, _ -> },
+    onMoveWishlistItem: (String, Int) -> Unit = { _, _ -> },
+    onClearWishlist: () -> Unit = {},
+    onUpdateGrabConfig: (XkGrabConfig) -> Unit = {},
+    onStartGrab: () -> Unit = {},
+    onStopGrab: () -> Unit = {},
 ) {
     var tab by rememberSaveable { mutableStateOf(XkTab.AVAILABLE) }
     var searchKey by rememberSaveable { mutableStateOf(xkState.searchKey.ifBlank { "kcmc" }) }
@@ -277,6 +345,12 @@ internal fun CourseSelectionContent(
     var onlyNoConflict by rememberSaveable { mutableStateOf(false) }
     var selectedItem by remember { mutableStateOf<XkCourseItem?>(null) }
     var confirmRequest by remember { mutableStateOf<XkConfirmRequest?>(null) }
+    var showClearWishlistConfirm by remember { mutableStateOf(false) }
+
+    val wishlistById =
+        remember(xkState.wishlist) {
+            xkState.wishlist.associateBy { it.kcrwdm }
+        }
 
     LaunchedEffect(xkState.searchKey, xkState.searchValue) {
         if (xkState.searchKey.isNotBlank()) {
@@ -376,42 +450,25 @@ internal fun CourseSelectionContent(
 
             if (!window.isOpen) {
                 item(key = "closed-window") {
-                    XkClosedWindowCard(window = window)
+                    Box(Modifier.padding(bottom = 8.dp)) {
+                        XkClosedWindowCard(window = window)
+                    }
                 }
                 if (window.openPlans.isNotEmpty()) {
                     item(key = "open-plans-label") {
                         SectionLabel(
                             stringResource(R.string.xk_open_plans_section),
-                            modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
+                            modifier = Modifier.padding(top = 4.dp, bottom = 4.dp),
                         )
                     }
                     itemsIndexed(window.openPlans, key = { _, it -> "${it.jxjhdm}-${it.jhfxdm}-${it.planName}" }) { idx, plan ->
                         XkOpenPlanCard(plan = plan, shape = expressiveItemShape(idx, window.openPlans.size))
                     }
-                }
-                if (xkState.enrolled.isNotEmpty()) {
-                    item(key = "closed-enrolled-label") {
-                        SectionLabel(
-                            stringResource(R.string.xk_tab_enrolled_count, xkState.enrolled.size),
-                            modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
-                        )
-                    }
-                    itemsIndexed(xkState.enrolled, key = { _, it -> "enrolled-${it.kcrwdm}" }) { idx, item ->
-                        XkCourseCard(
-                            item = item,
-                            canDrop = window.canDrop,
-                            busy = xkState.actionBusyId == item.kcrwdm,
-                            actionsDisabled = xkState.actionBusyId != null,
-                            shape = expressiveItemShape(idx, xkState.enrolled.size),
-                            onClick = { selectedItem = item },
-                            onDropClick = { confirmRequest = XkConfirmRequest(item, XkConfirmMode.DROP) },
-                        )
+                    item(key = "open-plans-spacer") {
+                        Spacer(Modifier.height(8.dp))
                     }
                 }
-                return@LazyColumn
-            }
-
-            if (window.isOpen) {
+            } else {
                 item(key = "open-summary") {
                     Box(Modifier.padding(bottom = 8.dp)) {
                         XkOpenSummaryCard(
@@ -430,10 +487,21 @@ internal fun CourseSelectionContent(
                     } else {
                         stringResource(R.string.xk_tab_available)
                     }
+                val wishlistLabel =
+                    if (xkState.wishlist.isNotEmpty()) {
+                        stringResource(R.string.xk_tab_wishlist_count, xkState.wishlist.size)
+                    } else {
+                        stringResource(R.string.xk_tab_wishlist)
+                    }
                 val enrolledLabel = stringResource(R.string.xk_tab_enrolled_count, xkState.enrolled.size)
                 Box(Modifier.padding(bottom = 8.dp)) {
                     SegmentedPill(
-                        options = listOf(XkTab.AVAILABLE to availableLabel, XkTab.ENROLLED to enrolledLabel),
+                        options =
+                            listOf(
+                                XkTab.AVAILABLE to availableLabel,
+                                XkTab.WISHLIST to wishlistLabel,
+                                XkTab.ENROLLED to enrolledLabel,
+                            ),
                         selected = tab,
                         onSelect = { tab = it },
                     )
@@ -452,6 +520,14 @@ internal fun CourseSelectionContent(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
+                                if (!window.isOpen && xkState.available.isNotEmpty()) {
+                                    Text(
+                                        text = stringResource(R.string.xk_window_closed_browsing_note),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+                                    )
+                                }
                                 Box(Modifier.padding(bottom = 8.dp)) {
                                     XkSearchAndFilterPanel(
                                         searchKey = searchKey,
@@ -489,14 +565,23 @@ internal fun CourseSelectionContent(
                                         ) {
                                             visibleAvailable.forEachIndexed { idx, item ->
                                                 key("avail-${item.kcrwdm}") {
+                                                    val wishEntry = wishlistById[item.kcrwdm]
                                                     XkCourseCard(
                                                         item = item,
                                                         canDrop = window.canDrop,
                                                         busy = xkState.actionBusyId == item.kcrwdm,
                                                         actionsDisabled = xkState.actionBusyId != null,
+                                                        wishlistPriority = wishEntry?.priority,
                                                         shape = expressiveItemShape(idx, visibleAvailable.size),
                                                         onClick = { selectedItem = item },
                                                         onDropClick = { confirmRequest = XkConfirmRequest(item, XkConfirmMode.DROP) },
+                                                        onWishlistToggle = {
+                                                            if (wishEntry != null) {
+                                                                onRemoveFromWishlist(item.kcrwdm, item.displayName)
+                                                            } else {
+                                                                onAddToWishlist(item, 1)
+                                                            }
+                                                        },
                                                     )
                                                 }
                                             }
@@ -524,6 +609,27 @@ internal fun CourseSelectionContent(
                                     }
                                 }
                             }
+                        }
+
+                        XkTab.WISHLIST -> {
+                            XkWishlistTabContent(
+                                wishlist = xkState.wishlist,
+                                grabConfig = xkState.grabConfig,
+                                grabStatus = xkState.grabStatus,
+                                onUpdateConfig = onUpdateGrabConfig,
+                                onStartGrab = onStartGrab,
+                                onStopGrab = onStopGrab,
+                                onSetPriority = onSetWishlistPriority,
+                                onMoveItem = onMoveWishlistItem,
+                                onRemoveItem = { entry -> onRemoveFromWishlist(entry.kcrwdm, entry.displayName) },
+                                onRequestClear = { showClearWishlistConfirm = true },
+                                onOpenItem = { entry ->
+                                    selectedItem =
+                                        xkState.available.find { it.kcrwdm == entry.kcrwdm }
+                                            ?: xkState.enrolled.find { it.kcrwdm == entry.kcrwdm }
+                                            ?: entry.toFallbackCourseItem()
+                                },
+                            )
                         }
 
                         XkTab.ENROLLED -> {
@@ -574,8 +680,11 @@ internal fun CourseSelectionContent(
             canDrop = xkState.window?.canDrop ?: false,
             windowOpen = xkState.window?.isOpen ?: false,
             busy = xkState.actionBusyId == item.kcrwdm,
+            wishlistPriority = wishlistById[item.kcrwdm]?.priority,
             onDismiss = { selectedItem = null },
             onLoadDetail = onLoadDetail,
+            onAddToWishlist = { priority -> onAddToWishlist(item, priority) },
+            onRemoveFromWishlist = { onRemoveFromWishlist(item.kcrwdm, item.displayName) },
             onEnrollClick = {
                 selectedItem = null
                 confirmRequest = XkConfirmRequest(item, XkConfirmMode.ENROLL)
@@ -584,6 +693,20 @@ internal fun CourseSelectionContent(
                 selectedItem = null
                 confirmRequest = XkConfirmRequest(item, XkConfirmMode.DROP)
             },
+        )
+    }
+
+    if (showClearWishlistConfirm) {
+        ConfirmDialog(
+            title = stringResource(R.string.xk_wishlist_clear_title),
+            text = stringResource(R.string.xk_wishlist_clear_body, xkState.wishlist.size),
+            confirm = stringResource(R.string.xk_wishlist_clear),
+            danger = true,
+            onConfirm = {
+                onClearWishlist()
+                showClearWishlistConfirm = false
+            },
+            onDismiss = { showClearWishlistConfirm = false },
         )
     }
 
@@ -954,9 +1077,11 @@ private fun XkCourseCard(
     canDrop: Boolean,
     busy: Boolean,
     actionsDisabled: Boolean,
+    wishlistPriority: Int? = null,
     shape: Shape = MaterialTheme.shapes.large,
     onClick: () -> Unit,
     onDropClick: () -> Unit,
+    onWishlistToggle: (() -> Unit)? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     val ctx = LocalContext.current
@@ -1074,30 +1199,61 @@ private fun XkCourseCard(
                             }
                         }
                     }
-                } else if (item.hasConflict) {
+                } else {
                     Spacer(Modifier.width(8.dp))
                     Row(
-                        modifier =
-                            Modifier
-                                .clip(CircleShape)
-                                .background(MintTheme.colors.conflictBg)
-                                .padding(horizontal = 8.dp, vertical = 3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Icon(
-                            Icons.Rounded.Warning,
-                            contentDescription = null,
-                            tint = MintTheme.colors.removed,
-                            modifier = Modifier.size(12.dp),
-                        )
-                        Text(
-                            text = stringResource(R.string.xk_conflict_badge, item.conflicts.size),
-                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                            color = MintTheme.colors.removed,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                        )
+                        if (item.hasConflict) {
+                            Row(
+                                modifier =
+                                    Modifier
+                                        .clip(CircleShape)
+                                        .background(MintTheme.colors.conflictBg)
+                                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Warning,
+                                    contentDescription = null,
+                                    tint = MintTheme.colors.removed,
+                                    modifier = Modifier.size(12.dp),
+                                )
+                                Text(
+                                    text = stringResource(R.string.xk_conflict_badge, item.conflicts.size),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                    color = MintTheme.colors.removed,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                        if (onWishlistToggle != null) {
+                            val inWishlist = wishlistPriority != null
+                            Surface(
+                                shape = CircleShape,
+                                color = if (inWishlist) scheme.primaryContainer else scheme.surfaceContainerHigh,
+                                modifier =
+                                    Modifier
+                                        .clip(CircleShape)
+                                        .mintClickable(pressedScale = 0.96f, onClick = onWishlistToggle),
+                            ) {
+                                Text(
+                                    text =
+                                        if (wishlistPriority != null) {
+                                            stringResource(R.string.xk_wishlist_tier_short, wishlistPriority)
+                                        } else {
+                                            stringResource(R.string.xk_wishlist_add)
+                                        },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (inWishlist) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1113,8 +1269,11 @@ private fun XkCourseDetailSheet(
     canDrop: Boolean,
     windowOpen: Boolean,
     busy: Boolean,
+    wishlistPriority: Int? = null,
     onDismiss: () -> Unit,
     onLoadDetail: suspend (XkCourseItem) -> Result<XkCourseDetail>,
+    onAddToWishlist: (Int) -> Unit = {},
+    onRemoveFromWishlist: () -> Unit = {},
     onEnrollClick: () -> Unit,
     onDropClick: () -> Unit,
 ) {
@@ -1313,6 +1472,35 @@ private fun XkCourseDetailSheet(
                 }
             }
 
+            if (!item.enrolled) {
+                SectionLabel(stringResource(R.string.xk_wishlist_detail_section))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    listOf(1, 2, 3, 4).forEach { tier ->
+                        InlineTabItem(
+                            label = stringResource(R.string.xk_wishlist_tier_badge, tier),
+                            selected = wishlistPriority == tier,
+                            onClick = {
+                                if (wishlistPriority == tier) {
+                                    onRemoveFromWishlist()
+                                } else {
+                                    onAddToWishlist(tier)
+                                }
+                            },
+                        )
+                    }
+                    if (wishlistPriority != null) {
+                        InlineTabItem(
+                            label = stringResource(R.string.xk_wishlist_remove),
+                            selected = false,
+                            onClick = onRemoveFromWishlist,
+                        )
+                    }
+                }
+            }
+
             if (windowOpen) {
                 Spacer(Modifier.height(4.dp))
                 if (item.enrolled) {
@@ -1339,6 +1527,462 @@ private fun XkCourseDetailSheet(
                 }
             }
             Spacer(Modifier.height(12.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun XkWishlistTabContent(
+    wishlist: List<XkWishlistItem>,
+    grabConfig: XkGrabConfig,
+    grabStatus: XkGrabStatus,
+    onUpdateConfig: (XkGrabConfig) -> Unit,
+    onStartGrab: () -> Unit,
+    onStopGrab: () -> Unit,
+    onSetPriority: (String, Int) -> Unit,
+    onMoveItem: (String, Int) -> Unit,
+    onRemoveItem: (XkWishlistItem) -> Unit,
+    onRequestClear: () -> Unit,
+    onOpenItem: (XkWishlistItem) -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val sorted = remember(wishlist) { XkWishlistOps.sort(wishlist) }
+    val statusById = remember(grabStatus.items) { grabStatus.items.associateBy { it.kcrwdm } }
+    val grouped = remember(sorted) { sorted.groupBy { it.priority }.toSortedMap() }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        XkGrabberControlCard(
+            config = grabConfig,
+            status = grabStatus,
+            hasWishlist = sorted.isNotEmpty(),
+            onUpdateConfig = onUpdateConfig,
+            onStartGrab = onStartGrab,
+            onStopGrab = onStopGrab,
+        )
+
+        if (sorted.isEmpty()) {
+            EmptyState(
+                title = stringResource(R.string.xk_wishlist_empty_title),
+                hint = stringResource(R.string.xk_wishlist_empty_hint),
+                icon = Icons.Rounded.Checklist,
+                modifier = Modifier.padding(top = 12.dp),
+            )
+        } else {
+            grouped.forEach { (priority, tierItems) ->
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    SectionLabel(
+                        stringResource(R.string.xk_wishlist_tier_section, priority, tierItems.size),
+                        modifier = Modifier.padding(top = 4.dp, bottom = 2.dp),
+                    )
+                    tierItems.forEachIndexed { idx, entry ->
+                        key("wish-${entry.kcrwdm}") {
+                            XkWishlistItemCard(
+                                item = entry,
+                                itemStatus = statusById[entry.kcrwdm],
+                                canMoveUp = idx > 0,
+                                canMoveDown = idx < tierItems.lastIndex,
+                                controlsEnabled = !grabStatus.isRunning,
+                                shape = expressiveItemShape(idx, tierItems.size),
+                                onClick = { onOpenItem(entry) },
+                                onTierUp = { onSetPriority(entry.kcrwdm, (entry.priority - 1).coerceAtLeast(1)) },
+                                onTierDown = { onSetPriority(entry.kcrwdm, entry.priority + 1) },
+                                onMoveUp = { onMoveItem(entry.kcrwdm, -1) },
+                                onMoveDown = { onMoveItem(entry.kcrwdm, 1) },
+                                onRemove = { onRemoveItem(entry) },
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (!grabStatus.isRunning) {
+                Box(
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    FilledTonalButton(
+                        onClick = onRequestClear,
+                        modifier = Modifier.heightIn(min = 48.dp),
+                        colors =
+                            ButtonDefaults.filledTonalButtonColors(
+                                containerColor = scheme.errorContainer,
+                                contentColor = scheme.error,
+                            ),
+                    ) {
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(stringResource(R.string.xk_wishlist_clear))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun XkGrabberControlCard(
+    config: XkGrabConfig,
+    status: XkGrabStatus,
+    hasWishlist: Boolean,
+    onUpdateConfig: (XkGrabConfig) -> Unit,
+    onStartGrab: () -> Unit,
+    onStopGrab: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val isRunning = status.isRunning
+    val normalized = config.normalized()
+
+    ExpressiveHeroCard(containerColor = scheme.surfaceContainerHigh) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    stringResource(R.string.xk_grab_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                val badge =
+                    when {
+                        isRunning && status.waitingForWindow -> {
+                            stringResource(R.string.xk_grab_waiting_badge) to (scheme.tertiaryContainer to scheme.onTertiaryContainer)
+                        }
+
+                        isRunning -> {
+                            stringResource(R.string.xk_grab_running_badge) to (scheme.primaryContainer to scheme.onPrimaryContainer)
+                        }
+
+                        status.phase == XkGrabRunPhase.COMPLETED -> {
+                            stringResource(R.string.xk_grab_completed_badge) to (scheme.secondaryContainer to scheme.onSecondaryContainer)
+                        }
+
+                        status.phase == XkGrabRunPhase.STOPPED && status.totalAttempts > 0 -> {
+                            stringResource(R.string.xk_grab_stopped_badge) to (scheme.surfaceContainerHighest to scheme.onSurfaceVariant)
+                        }
+
+                        else -> {
+                            null
+                        }
+                    }
+                badge?.let { (label, colors) ->
+                    Tag(text = label, bg = colors.first, fg = colors.second)
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    stringResource(R.string.xk_grab_target_label),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    IconButton(
+                        onClick = { onUpdateConfig(normalized.copy(targetCount = (normalized.targetCount - 1).coerceAtLeast(1))) },
+                        enabled = !isRunning && normalized.targetCount > 1,
+                        modifier = Modifier.size(48.dp),
+                    ) {
+                        Icon(Icons.Rounded.Remove, contentDescription = stringResource(R.string.xk_grab_target_minus_cd))
+                    }
+                    Text(
+                        stringResource(R.string.xk_grab_target_value, normalized.targetCount),
+                        style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    IconButton(
+                        onClick = { onUpdateConfig(normalized.copy(targetCount = (normalized.targetCount + 1).coerceAtMost(10))) },
+                        enabled = !isRunning && normalized.targetCount < 10,
+                        modifier = Modifier.size(48.dp),
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = stringResource(R.string.xk_grab_target_plus_cd))
+                    }
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    stringResource(R.string.xk_grab_aggression_label),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = scheme.onSurfaceVariant,
+                )
+                SegmentedPill(
+                    options =
+                        listOf(
+                            XkGrabAggression.STANDARD to stringResource(R.string.xk_grab_aggression_standard),
+                            XkGrabAggression.AGGRESSIVE to stringResource(R.string.xk_grab_aggression_aggressive),
+                            XkGrabAggression.EXTREME to stringResource(R.string.xk_grab_aggression_extreme),
+                        ),
+                    selected = normalized.aggression,
+                    onSelect = { if (!isRunning) onUpdateConfig(normalized.copy(aggression = it)) },
+                )
+                Text(
+                    stringResource(
+                        R.string.xk_grab_aggression_hint,
+                        normalized.aggression.intervalMs,
+                        normalized.aggression.concurrency,
+                        normalized.aggression.maxFullRetries,
+                    ),
+                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                    color = scheme.onSurfaceVariant,
+                )
+            }
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                InlineTabItem(
+                    label = stringResource(R.string.xk_grab_wait_window),
+                    selected = normalized.waitForWindow,
+                    role = Role.Checkbox,
+                    onClick = { if (!isRunning) onUpdateConfig(normalized.copy(waitForWindow = !normalized.waitForWindow)) },
+                )
+                InlineTabItem(
+                    label = stringResource(R.string.xk_grab_skip_full),
+                    selected = normalized.skipOnFull,
+                    role = Role.Checkbox,
+                    onClick = { if (!isRunning) onUpdateConfig(normalized.copy(skipOnFull = !normalized.skipOnFull)) },
+                )
+            }
+
+            if (isRunning || status.totalAttempts > 0) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        stringResource(
+                            R.string.xk_grab_progress,
+                            status.enrolledCount,
+                            status.targetCount,
+                            status.totalAttempts,
+                        ),
+                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                        color = scheme.onSurfaceVariant,
+                    )
+                    if (isRunning) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(4.dp).clip(CircleShape))
+                    } else if (status.targetCount > 0) {
+                        LinearProgressIndicator(
+                            progress = { (status.enrolledCount.toFloat() / status.targetCount.toFloat()).coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth().height(4.dp).clip(CircleShape),
+                        )
+                    }
+                }
+            }
+
+            if (isRunning) {
+                FilledTonalButton(
+                    onClick = onStopGrab,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    colors =
+                        ButtonDefaults.filledTonalButtonColors(
+                            containerColor = scheme.errorContainer,
+                            contentColor = scheme.error,
+                        ),
+                ) {
+                    Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(stringResource(R.string.xk_grab_stop))
+                }
+            } else {
+                Button(
+                    onClick = onStartGrab,
+                    enabled = hasWishlist,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                ) {
+                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(stringResource(R.string.xk_grab_start))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun XkWishlistItemCard(
+    item: XkWishlistItem,
+    itemStatus: XkGrabItemStatus?,
+    canMoveUp: Boolean,
+    canMoveDown: Boolean,
+    controlsEnabled: Boolean,
+    shape: Shape = MaterialTheme.shapes.large,
+    onClick: () -> Unit,
+    onTierUp: () -> Unit,
+    onTierDown: () -> Unit,
+    onMoveUp: () -> Unit,
+    onMoveDown: () -> Unit,
+    onRemove: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val ctx = LocalContext.current
+    MintCard(shape = shape, onClick = onClick) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top,
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        item.displayName,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    val metaParts =
+                        listOfNotNull(
+                            item.teacher.takeIf { it.isNotBlank() },
+                            item.credit?.let { stringResource(R.string.xk_credit_value, formatNumber(it)) },
+                            item.campusHint.takeIf { it.isNotBlank() },
+                        )
+                    if (metaParts.isNotEmpty()) {
+                        Text(
+                            metaParts.joinToString(" · "),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                Spacer(Modifier.width(8.dp))
+                val phaseTag =
+                    itemStatus?.let { st ->
+                        val (labelRes, bg, fg) =
+                            when (st.phase) {
+                                XkGrabItemPhase.QUEUED -> {
+                                    Triple(R.string.xk_grab_phase_queued, scheme.surfaceContainerHighest, scheme.onSurfaceVariant)
+                                }
+
+                                XkGrabItemPhase.RUNNING -> {
+                                    Triple(R.string.xk_grab_phase_running, scheme.primaryContainer, scheme.onPrimaryContainer)
+                                }
+
+                                XkGrabItemPhase.ENROLLED -> {
+                                    Triple(R.string.xk_grab_phase_enrolled, scheme.secondaryContainer, scheme.onSecondaryContainer)
+                                }
+
+                                XkGrabItemPhase.FULL -> {
+                                    Triple(R.string.xk_grab_phase_full, scheme.tertiaryContainer, scheme.onTertiaryContainer)
+                                }
+
+                                XkGrabItemPhase.CONFLICT -> {
+                                    Triple(R.string.xk_grab_phase_conflict, scheme.errorContainer, scheme.error)
+                                }
+
+                                XkGrabItemPhase.CREDIT_LIMIT -> {
+                                    Triple(R.string.xk_grab_phase_credit_limit, scheme.errorContainer, scheme.error)
+                                }
+
+                                XkGrabItemPhase.OUT_OF_WINDOW -> {
+                                    Triple(R.string.xk_grab_phase_out_of_window, scheme.tertiaryContainer, scheme.onTertiaryContainer)
+                                }
+
+                                XkGrabItemPhase.FAILED -> {
+                                    Triple(R.string.xk_grab_phase_failed, scheme.errorContainer, scheme.error)
+                                }
+
+                                XkGrabItemPhase.SKIPPED -> {
+                                    Triple(R.string.xk_grab_phase_skipped, scheme.surfaceContainerHighest, scheme.onSurfaceVariant)
+                                }
+                            }
+                        val label =
+                            if (st.attempts > 0) {
+                                "${stringResource(labelRes)} · ${stringResource(R.string.xk_grab_attempts, st.attempts)}"
+                            } else {
+                                stringResource(labelRes)
+                            }
+                        Tag(text = label, bg = bg, fg = fg)
+                    }
+                phaseTag ?: Tag(
+                    text = stringResource(R.string.xk_wishlist_tier_short, item.priority),
+                    bg = scheme.primaryContainer,
+                    fg = scheme.onPrimaryContainer,
+                )
+            }
+
+            if (item.scheduleSummary.isNotEmpty()) {
+                Text(
+                    formatScheduleSummary(ctx, item.scheduleSummary.first()),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            if (controlsEnabled) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (item.priority > 1) {
+                            InlineTabItem(
+                                label = stringResource(R.string.xk_wishlist_tier_short, item.priority - 1),
+                                selected = false,
+                                onClick = onTierUp,
+                            )
+                        }
+                        InlineTabItem(
+                            label = stringResource(R.string.xk_wishlist_tier_short, item.priority + 1),
+                            selected = false,
+                            onClick = onTierDown,
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = onMoveUp,
+                            enabled = canMoveUp,
+                            modifier = Modifier.size(48.dp),
+                        ) {
+                            Icon(
+                                Icons.Rounded.KeyboardArrowUp,
+                                contentDescription = stringResource(R.string.xk_wishlist_move_up_cd),
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                        IconButton(
+                            onClick = onMoveDown,
+                            enabled = canMoveDown,
+                            modifier = Modifier.size(48.dp),
+                        ) {
+                            Icon(
+                                Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = stringResource(R.string.xk_wishlist_move_down_cd),
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                        IconButton(
+                            onClick = onRemove,
+                            modifier = Modifier.size(48.dp),
+                        ) {
+                            Icon(
+                                Icons.Rounded.Close,
+                                contentDescription = stringResource(R.string.xk_wishlist_remove_cd),
+                                tint = scheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }

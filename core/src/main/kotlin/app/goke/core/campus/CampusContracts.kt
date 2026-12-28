@@ -22,6 +22,8 @@ import app.goke.core.jxfw.TzcsYearReport
 import app.goke.core.jxfw.XkActionResult
 import app.goke.core.jxfw.XkCourseDetail
 import app.goke.core.jxfw.XkCourseItem
+import app.goke.core.jxfw.XkGrabConfig
+import app.goke.core.jxfw.XkGrabStatus
 import app.goke.core.model.Snapshot
 import app.goke.core.repair.RepairBuilding
 import app.goke.core.repair.RepairCategoryGroup
@@ -254,6 +256,31 @@ interface JxfwAdapter {
     suspend fun enrollCourse(item: XkCourseItem): Result<XkActionResult>
 
     suspend fun dropCourse(item: XkCourseItem): Result<XkActionResult>
+
+    fun addToXkWishlist(
+        item: XkCourseItem,
+        priority: Int = 1,
+    )
+
+    fun removeFromXkWishlist(kcrwdm: String)
+
+    fun setXkWishlistPriority(
+        kcrwdm: String,
+        priority: Int,
+    )
+
+    fun moveXkWishlistItem(
+        kcrwdm: String,
+        delta: Int,
+    )
+
+    fun clearXkWishlist()
+
+    fun updateXkGrabConfig(config: XkGrabConfig)
+
+    suspend fun startXkGrab(): Result<XkGrabStatus>
+
+    fun stopXkGrab()
 
     /**
      * 准备登录会话并按需返回滑块拼图验证码挑战。

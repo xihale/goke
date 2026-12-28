@@ -130,4 +130,99 @@ class JxfwCourseSelectionTest {
         assertTrue(blockA.hasConflict)
         assertFalse(blockB.hasConflict)
     }
+
+    @Test
+    fun wishlistOpsSortsByPriorityAndReordersWithinTier() {
+        val c1 = XkCourseItem(kcrwdm = "101", name = "课程A")
+        val c2 = XkCourseItem(kcrwdm = "102", name = "课程B")
+        val c3 = XkCourseItem(kcrwdm = "103", name = "课程C")
+
+        var list = emptyList<XkWishlistItem>()
+        list = XkWishlistOps.addOrUpdate(list, c3, priority = 2, nowMs = 1L)
+        list = XkWishlistOps.addOrUpdate(list, c1, priority = 1, nowMs = 2L)
+        list = XkWishlistOps.addOrUpdate(list, c2, priority = 1, nowMs = 3L)
+
+        assertEquals(listOf("101", "102", "103"), list.map { it.kcrwdm })
+
+        // Move 102 up within priority 1
+        list = XkWishlistOps.moveWithinPriority(list, "102", delta = -1)
+        assertEquals(listOf("102", "101", "103"), list.map { it.kcrwdm })
+
+        // Demote 102 to priority 2 -> moves behind priority 1
+        list = XkWishlistOps.setPriority(list, "102", priority = 2)
+        assertEquals("101", list.first().kcrwdm)
+        assertEquals(2, list.first { it.kcrwdm == "102" }.priority)
+    }
+
+    @Test
+    fun wishlistSlidingWindowAdvancesThroughPoolForMultiCourseGoal() {
+        val pool =
+            listOf(
+                XkWishlistItem(kcrwdm = "1", name = "一志愿A", priority = 1, addedAt = 1L),
+                XkWishlistItem(kcrwdm = "2", name = "一志愿B", priority = 1, addedAt = 2L),
+                XkWishlistItem(kcrwdm = "3", name = "二志愿C", priority = 2, addedAt = 3L),
+                XkWishlistItem(kcrwdm = "4", name = "三志愿D", priority = 3, addedAt = 4L),
+            )
+
+        // Start with targetCount=2, concurrency=2 -> pick both 1st choices
+        val firstBatch =
+            XkWishlistOps.nextCandidates(
+                pool = pool,
+                statuses = emptyMap(),
+                targetCount = 2,
+                enrolledCount = 0,
+                activeIds = emptySet(),
+                concurrency = 2,
+                skipOnFull = true,
+                maxFullRetries = 2,
+            )
+        assertEquals(listOf("1", "2"), firstBatch.map { it.kcrwdm })
+
+        // 1 enrolled, 2 hit FULL twice -> should slide to 3 (only 1 remaining goal)
+        val statuses =
+            mapOf(
+                "1" to XkGrabItemStatus("1", "一志愿A", 1, XkGrabItemPhase.ENROLLED, attempts = 1),
+                "2" to XkGrabItemStatus("2", "一志愿B", 1, XkGrabItemPhase.FULL, attempts = 2),
+            )
+        val nextBatch =
+            XkWishlistOps.nextCandidates(
+                pool = pool,
+                statuses = statuses,
+                targetCount = 2,
+                enrolledCount = 1,
+                activeIds = emptySet(),
+                concurrency = 2,
+                skipOnFull = true,
+                maxFullRetries = 2,
+            )
+        assertEquals(listOf("3"), nextBatch.map { it.kcrwdm })
+
+        // If skipOnFull is false, 2 stays eligible for sniping
+        val snipeBatch =
+            XkWishlistOps.nextCandidates(
+                pool = pool,
+                statuses = statuses,
+                targetCount = 2,
+                enrolledCount = 1,
+                activeIds = emptySet(),
+                concurrency = 2,
+                skipOnFull = false,
+                maxFullRetries = 2,
+            )
+        assertEquals(listOf("2"), snipeBatch.map { it.kcrwdm })
+
+        // When target reached, no more candidates returned
+        val doneBatch =
+            XkWishlistOps.nextCandidates(
+                pool = pool,
+                statuses = statuses,
+                targetCount = 2,
+                enrolledCount = 2,
+                activeIds = emptySet(),
+                concurrency = 2,
+                skipOnFull = true,
+                maxFullRetries = 2,
+            )
+        assertTrue(doneBatch.isEmpty())
+    }
 }

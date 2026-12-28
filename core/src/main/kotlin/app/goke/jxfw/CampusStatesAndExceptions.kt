@@ -9,8 +9,11 @@ import app.goke.core.jxfw.TzcsParse
 import app.goke.core.jxfw.TzcsYearReport
 import app.goke.core.jxfw.XkCourseItem
 import app.goke.core.jxfw.XkCreditWallet
+import app.goke.core.jxfw.XkGrabConfig
+import app.goke.core.jxfw.XkGrabStatus
 import app.goke.core.jxfw.XkOccupiedSlot
 import app.goke.core.jxfw.XkWindowStatus
+import app.goke.core.jxfw.XkWishlistItem
 
 /** 教务系统访问错误。[kind] 供 UI 决定提示与降级路径。 */
 class JxfwException(
@@ -124,6 +127,10 @@ data class JxfwCourseSelectionState(
     val loading: Boolean = false,
     val loadingMore: Boolean = false,
     val actionBusyId: String? = null,
+    val availableLoadedOutOfWindow: Boolean = false,
+    val wishlist: List<XkWishlistItem> = emptyList(),
+    val grabConfig: XkGrabConfig = XkGrabConfig(),
+    val grabStatus: XkGrabStatus = XkGrabStatus(),
     val fetchedAt: Long? = null,
     val lastError: String? = null,
     val lastErrorKind: JxfwException.Kind? = null,
