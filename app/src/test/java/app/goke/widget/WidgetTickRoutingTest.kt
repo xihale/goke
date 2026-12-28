@@ -456,9 +456,11 @@ class WidgetTickRoutingTest {
             app.repo.replaceAll(snap)
         }
 
-        Shadows
-            .shadowOf(AppWidgetManager.getInstance(app))
-            .createWidget(TodayWidgetProvider::class.java, R.layout.widget_today)
+        awaitAsyncBroadcast {
+            Shadows
+                .shadowOf(AppWidgetManager.getInstance(app))
+                .createWidget(TodayWidgetProvider::class.java, R.layout.widget_today)
+        }
 
         val sigPrefs = app.getSharedPreferences(WidgetKit.SIG_PREFS_NAME, Context.MODE_PRIVATE)
         val sentinel = "sentinel-existing-signature"
@@ -689,7 +691,9 @@ class WidgetTickRoutingTest {
         assertFalse(WidgetKit.hasActiveWidgets(app))
 
         // Pinning a widget fires onUpdate -> invalidates cache and schedules tick alarm
-        shadowMgr.createWidget(TodayWidgetProvider::class.java, R.layout.widget_today)
+        awaitAsyncBroadcast {
+            shadowMgr.createWidget(TodayWidgetProvider::class.java, R.layout.widget_today)
+        }
         assertTrue(WidgetKit.hasActiveWidgets(app))
         assertEquals(setOf(WidgetKit.WidgetTarget.TODAY), WidgetKit.activeTimeAwareWidgets(app))
         assertNotNull(shadowAm.peekNextScheduledAlarm())
@@ -724,7 +728,10 @@ class WidgetTickRoutingTest {
 
         val mgr = AppWidgetManager.getInstance(app)
         val shadowMgr = Shadows.shadowOf(mgr)
-        val todayId = shadowMgr.createWidget(TodayWidgetProvider::class.java, R.layout.widget_today)
+        val todayId =
+            awaitAsyncBroadcast {
+                shadowMgr.createWidget(TodayWidgetProvider::class.java, R.layout.widget_today)
+            }
         val miniOpts =
             Bundle().apply {
                 putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 220)

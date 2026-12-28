@@ -243,7 +243,11 @@ class WidgetResizeAsyncTest {
 
             val mgr = AppWidgetManager.getInstance(app)
             val shadowMgr = shadowOf(mgr)
+            val initDone = CountDownLatch(1)
+            WidgetKit.onAsyncBroadcastFinishedForTest = { _ -> initDone.countDown() }
             val id = shadowMgr.createWidget(NextWidgetProvider::class.java, R.layout.widget_next)
+            assertTrue("Initial createWidget broadcasts must complete", initDone.await(5, TimeUnit.SECONDS))
+            WidgetKit.onAsyncBroadcastFinishedForTest = null
 
             var pickCalls = 0
             NextWidgetProvider.onPickSummariesForTest = { pickCalls++ }

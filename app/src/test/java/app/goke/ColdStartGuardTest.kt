@@ -246,8 +246,10 @@ class ColdStartGuardTest {
         val snap = sampleSnapshot(now.toLocalDate())
         val st = Settings()
 
-        shadowOf(AppWidgetManager.getInstance(app))
-            .createWidget(TodayWidgetProvider::class.java, R.layout.widget_today)
+        awaitAsyncBroadcast {
+            shadowOf(AppWidgetManager.getInstance(app))
+                .createWidget(TodayWidgetProvider::class.java, R.layout.widget_today)
+        }
         WidgetKit.clearPersistedSignature(app)
 
         // First cold start: no persisted signature -> full refresh plan

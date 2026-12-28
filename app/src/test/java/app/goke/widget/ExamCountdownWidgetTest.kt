@@ -42,12 +42,29 @@ import java.io.File
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "w411dp-h891dp-xxhdpi", application = SmokeTestApp::class)
 class ExamCountdownWidgetTest {
     private val ctx: Context get() = ApplicationProvider.getApplicationContext()
+
+    private fun <T> awaitAsyncBroadcast(
+        count: Int = 1,
+        action: () -> T,
+    ): T {
+        val latch = CountDownLatch(count)
+        WidgetKit.onAsyncBroadcastFinishedForTest = { _ -> latch.countDown() }
+        return try {
+            action().also {
+                assertTrue("Async widget broadcast did not finish in time", latch.await(5, TimeUnit.SECONDS))
+            }
+        } finally {
+            WidgetKit.onAsyncBroadcastFinishedForTest = null
+        }
+    }
 
     private fun renderRemoteViews(
         rv: RemoteViews,
@@ -294,7 +311,9 @@ class ExamCountdownWidgetTest {
         val appWidgetManager = AppWidgetManager.getInstance(ctx)
         val shadowAwm = shadowOf(appWidgetManager)
         val provider = ComponentName(ctx, ExamWidgetProvider::class.java)
-        shadowAwm.createWidget(ExamWidgetProvider::class.java, R.layout.widget_exam_wide)
+        awaitAsyncBroadcast {
+            shadowAwm.createWidget(ExamWidgetProvider::class.java, R.layout.widget_exam_wide)
+        }
         assertTrue(WidgetKit.WidgetTarget.EXAM in WidgetKit.activeTimeAwareWidgets(ctx))
 
         val sameDayExam =
@@ -386,8 +405,10 @@ class ExamCountdownWidgetTest {
         val sigWithGrades = WidgetKit.computeStateSignature(ctx, snap, st, now, bootCount = 1, grades = deferredGrades)
         assertFalse("State signature must change when cached grades change", sigWithoutGrades == sigWithGrades)
 
-        shadowOf(AppWidgetManager.getInstance(ctx))
-            .createWidget(ExamWidgetProvider::class.java, R.layout.widget_exam_wide)
+        awaitAsyncBroadcast {
+            shadowOf(AppWidgetManager.getInstance(ctx))
+                .createWidget(ExamWidgetProvider::class.java, R.layout.widget_exam_wide)
+        }
         WidgetKit.clearPersistedSignature(ctx)
         val initialPlan = WidgetKit.planRefresh(ctx, null, snap, null, st, now, currGrades = emptyGrades)
         assertFalse(initialPlan.isEmpty)
