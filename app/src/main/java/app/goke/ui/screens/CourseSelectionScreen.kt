@@ -1276,6 +1276,9 @@ private fun XkCourseCard(
                         if (onSelectWishlistTier != null) {
                             val res = LocalResources.current
                             val inWishlist = wishlistPriority != null
+                            val tierBadgeLabel = stringResource(R.string.xk_wishlist_tier_badge)
+                            val newTierLabel = stringResource(R.string.xk_wishlist_new_tier)
+                            val removeTierLabel = stringResource(R.string.xk_wishlist_remove)
                             val tierOptions =
                                 buildList {
                                     val tiersToShow = existingTiers.ifEmpty { listOf(1) }

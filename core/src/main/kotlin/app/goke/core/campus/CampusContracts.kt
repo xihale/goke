@@ -311,6 +311,8 @@ interface JxfwAdapter {
         comment: String = "",
     ): Result<EvalBatchResult>
 
+    fun clearEvalBatchFailures() {}
+
     suspend fun fetchClassroomBuildings(forceRefresh: Boolean = false): List<ClassroomBuilding>
 
     suspend fun fetchClassroomRooms(
