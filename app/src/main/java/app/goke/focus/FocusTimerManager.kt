@@ -4,7 +4,7 @@ import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.os.Build
+import androidx.core.app.AlarmManagerCompat
 import app.goke.R
 import app.goke.core.change.Edits
 import app.goke.core.focus.FocusPhase
@@ -45,7 +45,7 @@ class AlarmManagerFocusAlarmScheduler(
     override fun schedule(triggerAtMs: Long) {
         val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
         val pi = pendingIntent(create = true) ?: return
-        val canExact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || am.canScheduleExactAlarms()
+        val canExact = AlarmManagerCompat.canScheduleExactAlarms(am)
         runCatching {
             if (canExact) {
                 am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pi)
