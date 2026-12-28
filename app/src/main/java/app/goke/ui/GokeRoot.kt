@@ -70,6 +70,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -1318,6 +1319,16 @@ private fun UndoButton(
 
 private const val UNDO_MS = 4500
 
+private fun focusReturnDisplayMs(
+    active: FocusTimerState,
+    nowMs: Long,
+): Long =
+    if (active.mode == FocusMode.POMODORO) {
+        active.remainingMs(nowMs)
+    } else {
+        active.elapsedMs(nowMs)
+    }
+
 @Composable
 private fun FocusReturnPill(
     active: FocusTimerState,
@@ -1327,19 +1338,12 @@ private fun FocusReturnPill(
     onTogglePauseResume: () -> Unit,
 ) {
     LocalRecompositionCounter.current?.invoke("FocusReturnPill")
-    val nowMs by nowMsFlow.collectAsStateWithLifecycle()
-    val displayMs =
-        if (active.mode == FocusMode.POMODORO) {
-            active.remainingMs(nowMs)
-        } else {
-            active.elapsedMs(nowMs)
-        }
-    val timeText = formatTimerClock(displayMs)
+    val nowMsState = nowMsFlow.collectAsStateWithLifecycle()
     val isRunning = active.isRunning
     val isBreak = active.phase == FocusPhase.BREAK
     val scheme = MaterialTheme.colorScheme
     val accent = if (isBreak) scheme.tertiary else scheme.primary
-    val openDesc = stringResource(R.string.focus_return_pill_cd, taskTitle, timeText)
+    val resources = LocalResources.current
     val toggleDesc = stringResource(if (isRunning) R.string.focus_pause else R.string.focus_resume)
 
     val glassEnabled = LocalLiquidGlassEnabled.current
@@ -1353,8 +1357,10 @@ private fun FocusReturnPill(
                 .widthIn(min = 148.dp, max = 280.dp)
                 .then(if (glassEnabled) Modifier.liquidGlass(CircleShape, LiquidGlassStyle.Regular) else Modifier)
                 .mintClickable(role = Role.Button, onClick = onOpenTimer)
-                .semantics { contentDescription = openDesc }
-                .testTag("focus_return_pill"),
+                .semantics {
+                    val timeText = formatTimerClock(focusReturnDisplayMs(active, nowMsState.value))
+                    contentDescription = resources.getString(R.string.focus_return_pill_cd, taskTitle, timeText)
+                }.testTag("focus_return_pill"),
     ) {
         Row(
             modifier = Modifier.padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
@@ -1375,12 +1381,10 @@ private fun FocusReturnPill(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false),
             )
-            Text(
-                text = timeText,
-                style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
-                fontWeight = FontWeight.SemiBold,
+            FocusReturnPillClockText(
+                active = active,
+                nowMsProvider = { nowMsState.value },
                 color = accent,
-                maxLines = 1,
             )
             IconButton(
                 onClick = onTogglePauseResume,
@@ -1395,6 +1399,23 @@ private fun FocusReturnPill(
             }
         }
     }
+}
+
+@Composable
+private fun FocusReturnPillClockText(
+    active: FocusTimerState,
+    nowMsProvider: () -> Long,
+    color: Color,
+) {
+    LocalRecompositionCounter.current?.invoke("FocusReturnPillClockText")
+    val timeText = formatTimerClock(focusReturnDisplayMs(active, nowMsProvider()))
+    Text(
+        text = timeText,
+        style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+        fontWeight = FontWeight.SemiBold,
+        color = color,
+        maxLines = 1,
+    )
 }
 
 @Composable

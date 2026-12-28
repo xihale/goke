@@ -9,6 +9,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertContentDescriptionContains
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -256,17 +257,21 @@ class FocusFlowTest {
         rule.waitForIdle()
 
         rule.onNodeWithTag("focus_return_pill").assertIsDisplayed()
+        rule.onNodeWithTag("focus_return_pill").assertContentDescriptionContains("25:00", substring = true)
         rule.onNodeWithText("25:00").assertIsDisplayed()
         val rootBaseline = counts["GokeRoot"] ?: 0
         val pillBaseline = counts["FocusReturnPill"] ?: 0
+        val pillClockBaseline = counts["FocusReturnPillClockText"] ?: 0
         assertTrue("GokeRoot should have composed initially", rootBaseline > 0)
         assertTrue("FocusReturnPill should have composed initially", pillBaseline > 0)
+        assertTrue("FocusReturnPillClockText should have composed initially", pillClockBaseline > 0)
 
         val expectedClocks = listOf("24:59", "24:58", "24:57")
         expectedClocks.forEachIndexed { idx, expectedText ->
             rule.runOnIdle { setFocusTimerNowMs(startedAtMs + (idx + 1) * 1_000L) }
             rule.waitForIdle()
             rule.onNodeWithText(expectedText).assertIsDisplayed()
+            rule.onNodeWithTag("focus_return_pill").assertContentDescriptionContains(expectedText, substring = true)
         }
 
         assertEquals(
@@ -274,9 +279,14 @@ class FocusFlowTest {
             rootBaseline,
             counts["GokeRoot"] ?: 0,
         )
+        assertEquals(
+            "FocusReturnPill must not recompose across focus timer nowMs ticks",
+            pillBaseline,
+            counts["FocusReturnPill"] ?: 0,
+        )
         assertTrue(
-            "FocusReturnPill should recompose on nowMs ticks",
-            (counts["FocusReturnPill"] ?: 0) >= pillBaseline + expectedClocks.size,
+            "FocusReturnPillClockText should recompose on nowMs ticks",
+            (counts["FocusReturnPillClockText"] ?: 0) >= pillClockBaseline + expectedClocks.size,
         )
     }
 
@@ -318,9 +328,11 @@ class FocusFlowTest {
         rule.onNodeWithText("25:00").assertIsDisplayed()
         val screenBaseline = counts["FocusTimerScreen"] ?: 0
         val readoutBaseline = counts["FocusTimerClockReadout"] ?: 0
+        val ringBaseline = counts["FocusTimerProgressRing"] ?: 0
         val textBaseline = counts["FocusTimerClockText"] ?: 0
         assertTrue("FocusTimerScreen should have composed initially", screenBaseline > 0)
         assertTrue("FocusTimerClockReadout should have composed initially", readoutBaseline > 0)
+        assertTrue("FocusTimerProgressRing should have composed initially", ringBaseline > 0)
         assertTrue("FocusTimerClockText should have composed initially", textBaseline > 0)
 
         val expectedClocks = listOf("24:59", "24:58", "24:57")
@@ -339,6 +351,11 @@ class FocusFlowTest {
             "FocusTimerClockReadout container must not recompose across nowMs ticks",
             readoutBaseline,
             counts["FocusTimerClockReadout"] ?: 0,
+        )
+        assertEquals(
+            "FocusTimerProgressRing must not recompose across nowMs ticks",
+            ringBaseline,
+            counts["FocusTimerProgressRing"] ?: 0,
         )
         assertTrue(
             "FocusTimerClockText should recompose on each nowMs tick",

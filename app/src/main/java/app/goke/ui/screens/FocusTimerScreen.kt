@@ -5,7 +5,6 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -756,18 +755,14 @@ private fun FocusTimerProgressRing(
     ringColor: Color,
     nowMsProvider: () -> Long,
 ) {
-    val progress =
-        if (isSameTaskActive && active != null) {
-            active.progress(nowMsProvider())
-        } else {
-            0f
-        }
-    val animatedProgress by animateFloatAsState(
-        targetValue = progress.coerceIn(0f, 1f),
-        animationSpec = MintTheme.spec(),
-        label = "focus-progress",
-    )
+    LocalRecompositionCounter.current?.invoke("FocusTimerProgressRing")
     Canvas(Modifier.fillMaxSize().padding(10.dp)) {
+        val progress =
+            if (isSameTaskActive && active != null) {
+                active.progress(nowMsProvider()).coerceIn(0f, 1f)
+            } else {
+                0f
+            }
         val stroke = Stroke(width = 12.dp.toPx(), cap = StrokeCap.Round)
         drawArc(
             color = trackColor,
@@ -779,7 +774,7 @@ private fun FocusTimerProgressRing(
         drawArc(
             color = ringColor,
             startAngle = -90f,
-            sweepAngle = 360f * animatedProgress,
+            sweepAngle = 360f * progress,
             useCenter = false,
             style = stroke,
         )
