@@ -45,6 +45,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -90,6 +92,7 @@ import app.goke.core.todo.SmartList
 import app.goke.core.todo.TaskLogic
 import app.goke.data.Settings
 import app.goke.ui.LocalApp
+import app.goke.ui.LocalRecompositionCounter
 import app.goke.ui.components.ExpressiveHeroCard
 import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintCard
@@ -100,7 +103,9 @@ import app.goke.ui.dueLabel
 import app.goke.ui.hm
 import app.goke.ui.liveSnapshot
 import app.goke.ui.monthDayWeekday
+import app.goke.ui.peek
 import app.goke.ui.rememberNowGatedState
+import app.goke.ui.rememberTodayGated
 import app.goke.ui.settingsState
 import app.goke.ui.theme.LocalGlobalWallpaperActive
 import app.goke.ui.theme.MintTheme
@@ -279,6 +284,7 @@ internal fun openWidgetPermissionSettings(ctx: Context) {
 
 @Composable
 fun WidgetsScreen(onBack: () -> Unit) {
+    LocalRecompositionCounter.current?.invoke("WidgetsScreen")
     val ctx = LocalContext.current
     val resources = LocalResources.current
     val app = LocalApp.current
@@ -286,7 +292,7 @@ fun WidgetsScreen(onBack: () -> Unit) {
     val snap = liveSnapshot()
     val st = settingsState()
     val gradesState by app.jxfw.gradesState.collectAsStateWithLifecycle()
-    val now by rememberNowGatedState()
+    val nowState = rememberNowGatedState()
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(Unit) { app.jxfw.hydrateGrades() }
@@ -437,7 +443,7 @@ fun WidgetsScreen(onBack: () -> Unit) {
                     snap = snap,
                     st = st,
                     grades = gradesState.grades,
-                    now = now,
+                    nowState = nowState,
                     onPin = { pin(spec) },
                 )
             }
@@ -506,9 +512,10 @@ private fun WidgetItemBlock(
     snap: Snapshot,
     st: Settings,
     grades: List<JxfwGrade>,
-    now: LocalDateTime,
+    nowState: State<LocalDateTime>,
     onPin: () -> Unit,
 ) {
+    LocalRecompositionCounter.current?.invoke("WidgetItemBlock:${spec.name}")
     val scheme = MaterialTheme.colorScheme
     val typography = MaterialTheme.typography
     val globalWallpaper = LocalGlobalWallpaperActive.current
@@ -599,14 +606,14 @@ private fun WidgetItemBlock(
             contentPadding = if (spec == WidgetSpec.NEXT || spec == WidgetSpec.WEEKLY) PaddingValues(0.dp) else PaddingValues(16.dp),
         ) {
             when (spec) {
-                WidgetSpec.TODAY -> TodayWidgetPreview(snap, st, now)
-                WidgetSpec.SCHEDULE -> ScheduleWidgetPreview(snap, st, now)
-                WidgetSpec.WEEKLY -> WeeklyWidgetPreview(snap, st, now)
-                WidgetSpec.TODO -> TodoWidgetPreview(snap, now)
-                WidgetSpec.PARCEL -> ParcelWidgetPreview(snap, now)
-                WidgetSpec.NEXT -> NextWidgetPreview(snap, st, now)
-                WidgetSpec.EXAM -> ExamWidgetPreview(snap, st, grades, now)
-                WidgetSpec.COUNTDOWN -> CountdownWidgetPreview(snap, now)
+                WidgetSpec.TODAY -> TodayWidgetPreview(snap, st, nowState)
+                WidgetSpec.SCHEDULE -> ScheduleWidgetPreview(snap, st, nowState)
+                WidgetSpec.WEEKLY -> WeeklyWidgetPreview(snap, st, nowState)
+                WidgetSpec.TODO -> TodoWidgetPreview(snap, nowState)
+                WidgetSpec.PARCEL -> ParcelWidgetPreview(snap, nowState)
+                WidgetSpec.NEXT -> NextWidgetPreview(snap, st, nowState)
+                WidgetSpec.EXAM -> ExamWidgetPreview(snap, st, grades, nowState)
+                WidgetSpec.COUNTDOWN -> CountdownWidgetPreview(snap, nowState)
                 WidgetSpec.HOT_WATER -> HotWaterWidgetPreview()
                 WidgetSpec.FOCUS -> FocusWidgetPreview(snap)
             }
@@ -640,12 +647,14 @@ private fun PreviewCheckbox(borderColor: Color) {
 private fun TodayWidgetPreview(
     snap: Snapshot,
     st: Settings,
-    now: LocalDateTime,
+    nowState: State<LocalDateTime>,
 ) {
+    LocalRecompositionCounter.current?.invoke("TodayWidgetPreview")
     val ctx = LocalContext.current
     val scheme = MaterialTheme.colorScheme
     val typography = MaterialTheme.typography
     val mintColors = MintTheme.colors
+    val now = nowState.value
     val today = now.toLocalDate()
     val weekBadge = remember(ctx, snap.currentSemester, today) { WidgetKit.weekBadge(ctx, snap.currentSemester, today) }
     val realRows = remember(ctx, snap, st, now) { TodayWidgetProvider.buildRows(ctx, snap, st, now).take(3) }
@@ -704,12 +713,14 @@ private fun TodayWidgetPreview(
 private fun ScheduleWidgetPreview(
     snap: Snapshot,
     st: Settings,
-    now: LocalDateTime,
+    nowState: State<LocalDateTime>,
 ) {
+    LocalRecompositionCounter.current?.invoke("ScheduleWidgetPreview")
     val ctx = LocalContext.current
     val scheme = MaterialTheme.colorScheme
     val typography = MaterialTheme.typography
     val mintColors = MintTheme.colors
+    val now = nowState.value
     val today = now.toLocalDate()
     val weekBadge = remember(ctx, snap.currentSemester, today) { WidgetKit.weekBadge(ctx, snap.currentSemester, today) }
     val courses =
@@ -784,12 +795,14 @@ private fun ScheduleWidgetPreview(
 @Composable
 private fun TodoWidgetPreview(
     snap: Snapshot,
-    now: LocalDateTime,
+    nowState: State<LocalDateTime>,
 ) {
+    LocalRecompositionCounter.current?.invoke("TodoWidgetPreview")
     val ctx = LocalContext.current
     val resources = LocalResources.current
     val scheme = MaterialTheme.colorScheme
     val typography = MaterialTheme.typography
+    val now = nowState.value
     val today = now.toLocalDate()
     val todoRows =
         remember(snap, now) {
@@ -865,12 +878,14 @@ private fun TodoWidgetPreview(
 @Composable
 private fun ParcelWidgetPreview(
     snap: Snapshot,
-    now: LocalDateTime,
+    nowState: State<LocalDateTime>,
 ) {
+    LocalRecompositionCounter.current?.invoke("ParcelWidgetPreview")
     val ctx = LocalContext.current
     val resources = LocalResources.current
     val scheme = MaterialTheme.colorScheme
     val typography = MaterialTheme.typography
+    val now = nowState.value
     val today = now.toLocalDate()
     val parcelRows =
         remember(snap, now) {
@@ -920,11 +935,13 @@ private fun ParcelWidgetPreview(
 private fun NextWidgetPreview(
     snap: Snapshot,
     st: Settings,
-    now: LocalDateTime,
+    nowState: State<LocalDateTime>,
 ) {
+    LocalRecompositionCounter.current?.invoke("NextWidgetPreview")
     val ctx = LocalContext.current
     val scheme = MaterialTheme.colorScheme
     val typography = MaterialTheme.typography
+    val now = nowState.value
     val summary = remember(ctx, snap, st, now) { NextWidgetProvider.pickSummary(ctx, snap, st, now) }
     val useSample = summary.isEmpty
     val startTime = if (useSample) "08:30" else summary.startTime
@@ -1034,11 +1051,13 @@ private fun ExamWidgetPreview(
     snap: Snapshot,
     st: Settings,
     grades: List<JxfwGrade>,
-    now: LocalDateTime,
+    nowState: State<LocalDateTime>,
 ) {
+    LocalRecompositionCounter.current?.invoke("ExamWidgetPreview")
     val ctx = LocalContext.current
     val scheme = MaterialTheme.colorScheme
     val typography = MaterialTheme.typography
+    val now = nowState.value
     val examState =
         remember(ctx, snap, st.deferredExamKeys, st.dismissedAutoDeferredExamKeys, grades, now) {
             ExamWidgetProvider.pickState(ctx, snap, st, now, grades)
@@ -1096,13 +1115,15 @@ private fun ExamWidgetPreview(
 @Composable
 private fun CountdownWidgetPreview(
     snap: Snapshot,
-    now: LocalDateTime,
+    nowState: State<LocalDateTime>,
 ) {
+    LocalRecompositionCounter.current?.invoke("CountdownWidgetPreview")
     val ctx = LocalContext.current
     val scheme = MaterialTheme.colorScheme
+    val today by rememberTodayGated(nowState)
     val state =
-        remember(snap, now.toLocalDate()) {
-            CountdownWidgetProvider.pickState(snap, now.toLocalDate())
+        remember(snap, today) {
+            CountdownWidgetProvider.pickState(snap, today)
         }
     val next = state.nextMilestone
     if (next != null) {
@@ -1267,6 +1288,7 @@ private fun ExamPreviewCardContent(
 
 @Composable
 private fun HotWaterWidgetPreview() {
+    LocalRecompositionCounter.current?.invoke("HotWaterWidgetPreview")
     val scheme = MaterialTheme.colorScheme
     val typography = MaterialTheme.typography
     val shape = RoundedCornerShape(20.dp)
@@ -1327,6 +1349,7 @@ private fun HotWaterWidgetPreview() {
 
 @Composable
 private fun FocusWidgetPreview(snap: Snapshot) {
+    LocalRecompositionCounter.current?.invoke("FocusWidgetPreview")
     val app = LocalApp.current
     val timerState by app.focusTimer.state.collectAsStateWithLifecycle()
     val scheme = MaterialTheme.colorScheme
@@ -1681,10 +1704,18 @@ private fun PreviewParcelRow(
 private fun WeeklyWidgetPreview(
     snap: Snapshot,
     st: Settings,
-    now: LocalDateTime,
+    nowState: State<LocalDateTime>,
 ) {
+    LocalRecompositionCounter.current?.invoke("WeeklyWidgetPreview")
     val ctx = LocalContext.current
     val typography = MaterialTheme.typography
+    val bucket by
+        remember(nowState) {
+            derivedStateOf {
+                val t = nowState.value
+                t.toLocalDate().toEpochDay() * 288L + t.hour * 12L + (t.minute / 5)
+            }
+        }
     val rendered =
         remember(
             ctx,
@@ -1699,16 +1730,14 @@ private fun WeeklyWidgetPreview(
             st.themeSource,
             st.seedColor,
             st.amoledBlack,
-            now.toLocalDate(),
-            now.hour,
-            now.minute / 5,
+            bucket,
         ) {
             WeeklyTimetableRenderer.render(
                 ctx = ctx,
                 snap = snap,
                 settings = st,
                 size = WidgetKit.SizeClass(widthDp = 360, heightDp = 360),
-                now = now,
+                now = nowState.peek(),
                 weekOffset = 0,
             )
         }

@@ -2,6 +2,7 @@ package app.goke.ui.screens
 
 import android.content.Context
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.test.assertCountEquals
@@ -18,6 +19,10 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.core.content.edit
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.test.core.app.ApplicationProvider
 import app.goke.GokeApp
 import app.goke.R
@@ -39,6 +44,10 @@ import app.goke.ui.Actions
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
+import app.goke.ui.LocalNowClock
+import app.goke.ui.LocalNowOverride
+import app.goke.ui.LocalRecompositionCounter
+import app.goke.ui.LocalTabVisible
 import app.goke.ui.rememberNav
 import app.goke.ui.theme.GokeTheme
 import kotlinx.coroutines.CompletableDeferred
@@ -46,12 +55,18 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -542,6 +557,173 @@ class HotWaterScreenTest {
             assertNull(app.hotWaterBillsCache.read(all = true))
         } finally {
             app.hotWaterBillsCache.clear()
+            setHotWater(app, original)
+        }
+    }
+
+    @Test
+    fun hotWaterScreenPausesClockInCreatedAndRefreshesOnStarted() {
+        val app = ApplicationProvider.getApplicationContext<GokeApp>()
+        val original = app.hotWater
+        val boundFake =
+            FakeHotWaterAdapter(
+                initialState =
+                    HotWaterState(
+                        isBound = true,
+                        userIdMasked = "138****0000",
+                        config = HotWaterConfig(houseName = "紫荆2号楼", dormitoryNo = "408", machineSn = "HW-8899"),
+                        phase = HotWaterPhase.IDLE,
+                        canUseAmount = 1234,
+                    ),
+            )
+        setHotWater(app, boundFake)
+
+        val lifecycleOwner =
+            object : LifecycleOwner {
+                val registry = LifecycleRegistry.createUnsafe(this)
+                override val lifecycle: Lifecycle get() = registry
+            }
+        lifecycleOwner.registry.currentState = Lifecycle.State.RESUMED
+
+        val fakeClock = AtomicReference(LocalDateTime.of(LocalDate.of(2026, 11, 30), LocalTime.of(11, 59, 30)))
+        val clockReads = AtomicInteger(0)
+        val visibleState = mutableStateOf(true)
+
+        try {
+            mountScreen(app) {
+                CompositionLocalProvider(
+                    LocalLifecycleOwner provides lifecycleOwner,
+                    LocalTabVisible provides visibleState,
+                    LocalNowClock provides {
+                        clockReads.incrementAndGet()
+                        fakeClock.get()
+                    },
+                ) {
+                    HotWaterScreen(onBack = {})
+                }
+            }
+            rule.waitForIdle()
+
+            // Initially off-hours (11:59:30 -> next window 12:00)
+            rule.onNodeWithText(app.getString(R.string.hotwater_supply_off_next, "12:00")).assertIsDisplayed()
+
+            // Move to CREATED: 30s polling must stop (zero clock reads while backgrounded)
+            rule.runOnUiThread { lifecycleOwner.registry.currentState = Lifecycle.State.CREATED }
+            rule.waitForIdle()
+            val readsAtStop = clockReads.get()
+
+            fakeClock.set(LocalDateTime.of(LocalDate.of(2026, 11, 30), LocalTime.of(12, 5, 0)))
+            rule.mainClock.advanceTimeBy(90_000L)
+            rule.waitForIdle()
+
+            assertEquals("No 30s clock ticks should execute while CREATED", readsAtStop, clockReads.get())
+            rule.onNodeWithText(app.getString(R.string.hotwater_supply_off_next, "12:00")).assertIsDisplayed()
+
+            // Return to STARTED: immediately catches up and updates supply badge to 1h55m remaining
+            rule.runOnUiThread { lifecycleOwner.registry.currentState = Lifecycle.State.STARTED }
+            rule.waitForIdle()
+
+            assertTrue("Clock should be read immediately on STARTED", clockReads.get() > readsAtStop)
+            rule.onNodeWithText(app.getString(R.string.hotwater_supply_on_hour_min, 1, 55)).assertIsDisplayed()
+
+            // Background again across midnight into winter season (2026-12-01)
+            rule.runOnUiThread { lifecycleOwner.registry.currentState = Lifecycle.State.CREATED }
+            rule.waitForIdle()
+            val readsBeforeMidnight = clockReads.get()
+
+            fakeClock.set(LocalDateTime.of(LocalDate.of(2026, 12, 1), LocalTime.of(0, 0, 30)))
+            rule.mainClock.advanceTimeBy(60_000L)
+            rule.waitForIdle()
+            assertEquals("No clock reads while CREATED across midnight", readsBeforeMidnight, clockReads.get())
+
+            rule.runOnUiThread { lifecycleOwner.registry.currentState = Lifecycle.State.STARTED }
+            rule.waitForIdle()
+            assertTrue("Clock should refresh immediately on STARTED after midnight", clockReads.get() > readsBeforeMidnight)
+            rule.onNodeWithText(app.getString(R.string.hotwater_supply_off_next, "07:00")).assertIsDisplayed()
+            rule
+                .onNodeWithText(
+                    app.getString(R.string.hotwater_supply_schedule_winter_line, "07:00–08:30 · 12:00–14:00 · 17:30–24:00"),
+                ).assertIsDisplayed()
+        } finally {
+            setHotWater(app, original)
+        }
+    }
+
+    @Test
+    fun hotWaterScreenZeroRootRecompositionOnTicksAndFreshOffHoursValveTap() {
+        val app = ApplicationProvider.getApplicationContext<GokeApp>()
+        val original = app.hotWater
+        val boundFake =
+            FakeHotWaterAdapter(
+                initialState =
+                    HotWaterState(
+                        isBound = true,
+                        userIdMasked = "138****0000",
+                        config = HotWaterConfig(houseName = "紫荆2号楼", dormitoryNo = "408", machineSn = "HW-8899"),
+                        phase = HotWaterPhase.IDLE,
+                        canUseAmount = 1234,
+                    ),
+            )
+        setHotWater(app, boundFake)
+
+        val baseDate = LocalDate.of(2026, 9, 7)
+        val fakeNow = mutableStateOf(LocalDateTime.of(baseDate, LocalTime.of(10, 0, 0)))
+        val fakeClock = AtomicReference(fakeNow.value)
+        val counts = mutableMapOf<String, Int>()
+
+        try {
+            mountScreen(app) {
+                CompositionLocalProvider(
+                    LocalNowOverride provides fakeNow,
+                    LocalNowClock provides { fakeClock.get() },
+                    LocalRecompositionCounter provides { key ->
+                        counts[key] = (counts[key] ?: 0) + 1
+                    },
+                ) {
+                    HotWaterScreen(onBack = {})
+                }
+            }
+            rule.waitForIdle()
+
+            val rootBaseline = counts["HotWaterScreen"] ?: 0
+            val tagBaseline = counts["HotWaterSupplyStatusTag"] ?: 0
+            val summaryBaseline = counts["HotWaterScheduleSummaryText"] ?: 0
+            assertTrue("HotWaterScreen should compose initially", rootBaseline > 0)
+            assertTrue("HotWaterSupplyStatusTag should compose initially", tagBaseline > 0)
+            assertTrue("HotWaterScheduleSummaryText should compose initially", summaryBaseline > 0)
+
+            // Same-state off-hours 30s ticks: zero recompositions anywhere
+            repeat(3) {
+                fakeNow.value = fakeNow.value.plusSeconds(30)
+                rule.waitForIdle()
+            }
+            assertEquals("HotWaterScreen root must not recompose on off-hours ticks", rootBaseline, counts["HotWaterScreen"] ?: 0)
+            assertEquals("Supply tag must not recompose when HotWaterSupplyState is unchanged", tagBaseline, counts["HotWaterSupplyStatusTag"] ?: 0)
+            assertEquals("Schedule summary must not recompose on same-day ticks", summaryBaseline, counts["HotWaterScheduleSummaryText"] ?: 0)
+
+            // Enter active supply window and tick minutes: only SupplyStatusTag recomposes, never root or schedule summary
+            fakeNow.value = LocalDateTime.of(baseDate, LocalTime.of(12, 0, 0))
+            rule.waitForIdle()
+            fakeNow.value = LocalDateTime.of(baseDate, LocalTime.of(12, 1, 0))
+            rule.waitForIdle()
+
+            assertEquals("HotWaterScreen root must not recompose on supply-window ticks", rootBaseline, counts["HotWaterScreen"] ?: 0)
+            assertEquals("Schedule summary must not recompose on supply-window ticks", summaryBaseline, counts["HotWaterScheduleSummaryText"] ?: 0)
+            assertTrue("Supply tag must recompose when remaining minutes change", (counts["HotWaterSupplyStatusTag"] ?: 0) > tagBaseline)
+            rule.onNodeWithText(app.getString(R.string.hotwater_supply_on_hour_min, 1, 59)).assertIsDisplayed()
+
+            // Edge case: nowState still shows supplying (13:59:45), but real clock just crossed window end (14:00:05).
+            // Tapping open valve must evaluate fresh clock and show off-hours dialog with next window (17:30).
+            fakeNow.value = LocalDateTime.of(baseDate, LocalTime.of(13, 59, 45))
+            rule.waitForIdle()
+            fakeClock.set(LocalDateTime.of(baseDate, LocalTime.of(14, 0, 5)))
+
+            rule.onNodeWithText(app.getString(R.string.hotwater_valve_open_btn)).performClick()
+            rule.waitForIdle()
+
+            rule.onNodeWithText(app.getString(R.string.hotwater_off_hours_title)).assertIsDisplayed()
+            rule.onNodeWithText(app.getString(R.string.hotwater_off_hours_body, "17:30", "17:30–24:00")).assertIsDisplayed()
+        } finally {
             setHotWater(app, original)
         }
     }

@@ -30,6 +30,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,6 +39,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -53,6 +56,8 @@ import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
+import app.goke.ui.LocalNowClock
+import app.goke.ui.LocalRecompositionCounter
 import app.goke.ui.Route
 import app.goke.ui.components.CopyErrorButton
 import app.goke.ui.components.ErrorMessageMapper
@@ -70,8 +75,9 @@ import app.goke.ui.components.SwitchRow
 import app.goke.ui.components.Tag
 import app.goke.ui.components.TonalField
 import app.goke.ui.icons.History
+import app.goke.ui.rememberNowGatedState
+import app.goke.ui.rememberTodayGated
 import app.goke.ui.theme.LocalThemeScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.LocalDateTime
 
@@ -83,21 +89,16 @@ private enum class HotWaterBindMode {
 
 @Composable
 fun HotWaterScreen(onBack: () -> Unit) {
+    LocalRecompositionCounter.current?.invoke("HotWaterScreen")
     val app = LocalApp.current
     val actions = LocalActions.current
     val nav = LocalNav.current
     val ctx = LocalContext.current
+    val nowClock = LocalNowClock.current
     val scope = rememberCoroutineScope()
     val state by app.hotWater.state.collectAsStateWithLifecycle()
-    var now by remember { mutableStateOf(LocalDateTime.now()) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(30_000L)
-            now = LocalDateTime.now()
-        }
-    }
-    val supply = remember(now) { HotWaterSchedule.statusAt(now) }
-    val scheduleText = hotWaterScheduleSummary(supply)
+    val nowState = rememberNowGatedState()
+    val supplyState = remember(nowState) { derivedStateOf { HotWaterSchedule.statusAt(nowState.value) } }
 
     var bindMode by remember { mutableStateOf(HotWaterBindMode.PASSWORD) }
     var phone by remember { mutableStateOf(state.config.phone) }
@@ -107,7 +108,7 @@ fun HotWaterScreen(onBack: () -> Unit) {
     var userIdInput by remember { mutableStateOf("") }
     var uuidInput by remember { mutableStateOf("") }
     var confirmUnbind by remember { mutableStateOf(false) }
-    var confirmOffHoursOpen by remember { mutableStateOf(false) }
+    var offHoursConfirmSupply by remember { mutableStateOf<HotWaterSupplyState?>(null) }
     var hasBlePerm by remember { mutableStateOf(checkBlePermissions(ctx)) }
     var autoProbed by remember { mutableStateOf(false) }
 
@@ -347,9 +348,8 @@ fun HotWaterScreen(onBack: () -> Unit) {
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            Text(
-                                text = scheduleText,
-                                style = MaterialTheme.typography.bodySmall,
+                            HotWaterScheduleSummaryText(
+                                nowState = nowState,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
@@ -423,12 +423,6 @@ fun HotWaterScreen(onBack: () -> Unit) {
                                     balanceYuan < 10.0 -> scheme.secondaryContainer to scheme.onSecondaryContainer
                                     else -> scheme.surfaceContainerHigh to scheme.onSurface
                                 }
-                            val (supplyBg, supplyFg) =
-                                when {
-                                    supply.isEndingSoon -> scheme.errorContainer to scheme.onErrorContainer
-                                    supply.isSupplying -> scheme.secondaryContainer to scheme.onSecondaryContainer
-                                    else -> scheme.surfaceContainerHigh to scheme.onSurfaceVariant
-                                }
                             FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -438,15 +432,10 @@ fun HotWaterScreen(onBack: () -> Unit) {
                                     bg = balanceBg,
                                     fg = balanceFg,
                                 )
-                                Tag(
-                                    text = hotWaterSupplyStatusLabel(supply),
-                                    bg = supplyBg,
-                                    fg = supplyFg,
-                                )
+                                HotWaterSupplyStatusTag(supplyState = supplyState)
                             }
-                            Text(
-                                text = scheduleText,
-                                style = MaterialTheme.typography.bodySmall,
+                            HotWaterScheduleSummaryText(
+                                nowState = nowState,
                                 color = heroSubFg,
                             )
 
@@ -512,10 +501,9 @@ fun HotWaterScreen(onBack: () -> Unit) {
 
                             Button(
                                 onClick = {
-                                    val freshNow = LocalDateTime.now()
-                                    now = freshNow
-                                    if (state.phase != HotWaterPhase.VALVE_OPEN && !HotWaterSchedule.statusAt(freshNow).isSupplying) {
-                                        confirmOffHoursOpen = true
+                                    val freshSupply = HotWaterSchedule.statusAt(nowClock())
+                                    if (state.phase != HotWaterPhase.VALVE_OPEN && !freshSupply.isSupplying) {
+                                        offHoursConfirmSupply = freshSupply
                                     } else {
                                         app.scope.launch {
                                             if (app.hotWater.toggleValve().ok) {
@@ -692,23 +680,23 @@ fun HotWaterScreen(onBack: () -> Unit) {
         }
     }
 
-    if (confirmOffHoursOpen) {
+    offHoursConfirmSupply?.let { dialogSupply ->
         MintAlertDialog(
-            onDismissRequest = { confirmOffHoursOpen = false },
+            onDismissRequest = { offHoursConfirmSupply = null },
             title = { Text(stringResource(R.string.hotwater_off_hours_title)) },
             text = {
                 Text(
                     stringResource(
                         R.string.hotwater_off_hours_body,
-                        supply.nextWindow.startLabel,
-                        supply.nextWindow.rangeLabel,
+                        dialogSupply.nextWindow.startLabel,
+                        dialogSupply.nextWindow.rangeLabel,
                     ),
                 )
             },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        confirmOffHoursOpen = false
+                        offHoursConfirmSupply = null
                         app.scope.launch {
                             if (app.hotWater.toggleValve().ok) {
                                 actions.feedback(FeedbackEvent.SUCCESS)
@@ -720,7 +708,7 @@ fun HotWaterScreen(onBack: () -> Unit) {
                 }
             },
             dismissButton = {
-                TextButton(onClick = { confirmOffHoursOpen = false }) {
+                TextButton(onClick = { offHoursConfirmSupply = null }) {
                     Text(stringResource(R.string.cancel))
                 }
             },
@@ -756,6 +744,44 @@ fun HotWaterScreen(onBack: () -> Unit) {
 }
 
 @Composable
+private fun HotWaterSupplyStatusTag(supplyState: State<HotWaterSupplyState>) {
+    LocalRecompositionCounter.current?.invoke("HotWaterSupplyStatusTag")
+    val scheme = MaterialTheme.colorScheme
+    val supply = supplyState.value
+    val (supplyBg, supplyFg) =
+        when {
+            supply.isEndingSoon -> scheme.errorContainer to scheme.onErrorContainer
+            supply.isSupplying -> scheme.secondaryContainer to scheme.onSecondaryContainer
+            else -> scheme.surfaceContainerHigh to scheme.onSurfaceVariant
+        }
+    Tag(
+        text = hotWaterSupplyStatusLabel(supply),
+        bg = supplyBg,
+        fg = supplyFg,
+    )
+}
+
+@Composable
+private fun HotWaterScheduleSummaryText(
+    nowState: State<LocalDateTime>,
+    color: Color,
+) {
+    LocalRecompositionCounter.current?.invoke("HotWaterScheduleSummaryText")
+    val today by rememberTodayGated(nowState)
+    val isWinter = remember(today) { HotWaterSchedule.isWinterDate(today) }
+    val ranges = remember(today) { HotWaterSchedule.windowsForDate(today).joinToString(" · ") { it.rangeLabel } }
+    Text(
+        text =
+            stringResource(
+                if (isWinter) R.string.hotwater_supply_schedule_winter_line else R.string.hotwater_supply_schedule_line,
+                ranges,
+            ),
+        style = MaterialTheme.typography.bodySmall,
+        color = color,
+    )
+}
+
+@Composable
 private fun hotWaterSupplyStatusLabel(supply: HotWaterSupplyState): String {
     if (!supply.isSupplying) {
         return stringResource(R.string.hotwater_supply_off_next, supply.nextWindow.startLabel)
@@ -771,15 +797,6 @@ private fun hotWaterSupplyStatusLabel(supply: HotWaterSupplyState): String {
         hours > 0 -> stringResource(R.string.hotwater_supply_on_hour, hours)
         else -> stringResource(R.string.hotwater_supply_on_min, mins)
     }
-}
-
-@Composable
-private fun hotWaterScheduleSummary(supply: HotWaterSupplyState): String {
-    val ranges = supply.todayWindows.joinToString(" · ") { it.rangeLabel }
-    return stringResource(
-        if (supply.isWinter) R.string.hotwater_supply_schedule_winter_line else R.string.hotwater_supply_schedule_line,
-        ranges,
-    )
 }
 
 @Composable
