@@ -122,6 +122,7 @@ import app.goke.ui.components.EmptyState
 import app.goke.ui.components.ErrorMessageMapper
 import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.ExpressiveHeroCard
+import app.goke.ui.components.FlatOptionRow
 import app.goke.ui.components.HoldDragMenu
 import app.goke.ui.components.HoldDragOption
 import app.goke.ui.components.InlineTabItem
@@ -1556,13 +1557,13 @@ private fun XkCourseDetailSheet(
 
             if (!item.enrolled) {
                 SectionLabel(stringResource(R.string.xk_wishlist_detail_section))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                val tiersToShow = existingTiers.ifEmpty { listOf(1) }
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    val tiersToShow = existingTiers.ifEmpty { listOf(1) }
                     tiersToShow.forEach { tier ->
-                        InlineTabItem(
+                        FlatOptionRow(
                             label = stringResource(R.string.xk_wishlist_tier_badge, tier),
                             selected = wishlistPriority == tier,
                             onClick = {
@@ -1574,19 +1575,29 @@ private fun XkCourseDetailSheet(
                             },
                         )
                     }
-                    if (existingTiers.isNotEmpty()) {
-                        InlineTabItem(
-                            label = "+ ${stringResource(R.string.xk_wishlist_new_tier)}",
-                            selected = false,
-                            onClick = { onAddToWishlist(nextNewTier) },
-                        )
-                    }
-                    if (wishlistPriority != null) {
-                        InlineTabItem(
-                            label = stringResource(R.string.xk_wishlist_remove),
-                            selected = false,
-                            onClick = onRemoveFromWishlist,
-                        )
+                }
+                if (existingTiers.isNotEmpty() || wishlistPriority != null) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (existingTiers.isNotEmpty()) {
+                            FilledTonalButton(
+                                onClick = { onAddToWishlist(nextNewTier) },
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) {
+                                Text("+ ${stringResource(R.string.xk_wishlist_new_tier)}")
+                            }
+                        }
+                        if (wishlistPriority != null) {
+                            TextButton(
+                                onClick = onRemoveFromWishlist,
+                                modifier = Modifier.heightIn(min = 48.dp),
+                                colors = ButtonDefaults.textButtonColors(contentColor = scheme.error),
+                            ) {
+                                Text(stringResource(R.string.xk_wishlist_remove))
+                            }
+                        }
                     }
                 }
             }

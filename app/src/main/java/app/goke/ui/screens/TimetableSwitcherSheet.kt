@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -520,13 +521,24 @@ private fun CreateTimetableDialog(
     var weekendOverride by remember { mutableStateOf<Boolean?>(null) }
     var pickDate by remember { mutableStateOf(false) }
 
-    MintAlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.timetable_create_new_action)) },
-        text = {
+    MintBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                stringResource(R.string.timetable_create_new_action),
+                style = MaterialTheme.typography.titleLarge,
+            )
             Column(
-                Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 FieldText(
                     label = stringResource(R.string.label_semester_name),
@@ -563,36 +575,45 @@ private fun CreateTimetableDialog(
                     onSelect = { weekendOverride = it },
                 )
             }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = name.isNotBlank(),
-                onClick = {
-                    val trimmed = name.trim()
-                    val nowMs = System.currentTimeMillis()
-                    val created =
-                        Semester(
-                            id = Ids.next(),
-                            name = trimmed,
-                            week1Monday = week1.with(DayOfWeek.MONDAY),
-                            totalWeeks = totalWeeks,
-                            periods = GdutPeriods.default,
-                            isCurrent = !hasExistingPrimary && !isReference,
-                            isReference = isReference,
-                            accentColorIndex = accentColorIndex,
-                            showWeekendOverride = weekendOverride,
-                        )
-                    val desc = resources.getString(R.string.semester_create_title)
-                    actions.commit(Edits.save(snap, created, desc, nowMs), desc)
-                    onCreated(created)
-                },
-            ) { Text(stringResource(R.string.semester_create_action)) }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
-        },
-        shape = RoundedCornerShape(28.dp),
-    )
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text(stringResource(R.string.cancel))
+                }
+                Button(
+                    enabled = name.isNotBlank(),
+                    modifier = Modifier.heightIn(min = 48.dp),
+                    onClick = {
+                        val trimmed = name.trim()
+                        val nowMs = System.currentTimeMillis()
+                        val created =
+                            Semester(
+                                id = Ids.next(),
+                                name = trimmed,
+                                week1Monday = week1.with(DayOfWeek.MONDAY),
+                                totalWeeks = totalWeeks,
+                                periods = GdutPeriods.default,
+                                isCurrent = !hasExistingPrimary && !isReference,
+                                isReference = isReference,
+                                accentColorIndex = accentColorIndex,
+                                showWeekendOverride = weekendOverride,
+                            )
+                        val desc = resources.getString(R.string.semester_create_title)
+                        actions.commit(Edits.save(snap, created, desc, nowMs), desc)
+                        onCreated(created)
+                    },
+                ) {
+                    Text(stringResource(R.string.semester_create_action))
+                }
+            }
+        }
+    }
 
     if (pickDate) {
         DatePickerDlg(week1, { pickDate = false }) { week1 = it.with(DayOfWeek.MONDAY) }

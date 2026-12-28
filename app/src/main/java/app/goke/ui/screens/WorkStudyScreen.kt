@@ -34,7 +34,6 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -98,12 +97,12 @@ import app.goke.ui.components.ExpressiveHeroCard
 import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintErrorBanner
+import app.goke.ui.components.MintOverflowMenu
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SectionLabel
 import app.goke.ui.components.SwitchRow
 import app.goke.ui.components.TonalField
 import app.goke.ui.components.mintClickable
-import app.goke.ui.components.rememberNoFocusPopup
 import app.goke.ui.icons.CalendarMonth
 import app.goke.ui.icons.UploadFile
 import app.goke.ui.icons.Work
@@ -321,7 +320,6 @@ fun WorkStudyScreen(onBack: () -> Unit) {
     }
 
     var actionsMenuOpen by remember { mutableStateOf(false) }
-    val noFocusPopup = rememberNoFocusPopup()
 
     MintScreen(
         title = stringResource(R.string.work_study_title),
@@ -331,11 +329,9 @@ fun WorkStudyScreen(onBack: () -> Unit) {
                 IconButton(onClick = { actionsMenuOpen = true }) {
                     Icon(Icons.Rounded.MoreVert, contentDescription = stringResource(R.string.more_options))
                 }
-                // ui-lint-ok: 顶栏溢出菜单
-                DropdownMenu(
+                MintOverflowMenu(
                     expanded = actionsMenuOpen,
                     onDismissRequest = { actionsMenuOpen = false },
-                    properties = noFocusPopup,
                 ) {
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.work_study_import_shifts)) },

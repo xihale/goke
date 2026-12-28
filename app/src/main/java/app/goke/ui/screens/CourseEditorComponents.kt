@@ -18,8 +18,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.sizeIn
-import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -63,6 +61,7 @@ import app.goke.data.Settings
 import app.goke.ui.LocalActions
 import app.goke.ui.components.ConflictCard
 import app.goke.ui.components.ExpressiveGroup
+import app.goke.ui.components.InlineTabItem
 import app.goke.ui.components.SegmentedPill
 import app.goke.ui.components.WeekRangeTrack
 import app.goke.ui.components.mintClickable
@@ -368,25 +367,10 @@ internal fun CourseWeekPicker(
                     presetEven to stringResource(R.string.quick_slot_week_even),
                 )
             presets.forEach { (wkSet, label) ->
-                val active = selectedWeeks == wkSet
-                val presetColor by animateColorAsState(
-                    if (active) scheme.primary else scheme.onSurfaceVariant,
-                    MintTheme.fastEffects(),
-                    label = "course-edit-week-preset",
-                )
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = presetColor,
-                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                    modifier =
-                        Modifier
-                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                            .clip(CircleShape)
-                            .mintClickable(pressedScale = 0.96f, role = Role.Button, selected = active) {
-                                onChange(wkSet)
-                            }.padding(horizontal = 8.dp)
-                            .wrapContentSize(Alignment.Center),
+                InlineTabItem(
+                    label = label,
+                    selected = selectedWeeks == wkSet,
+                    onClick = { onChange(wkSet) },
                 )
             }
             AnimatedVisibility(
@@ -394,18 +378,10 @@ internal fun CourseWeekPicker(
                 enter = fadeIn(MintTheme.fastEffects()) + expandHorizontally(MintTheme.spec()),
                 exit = fadeOut(MintTheme.fastEffects()) + shrinkHorizontally(MintTheme.tuckExit()),
             ) {
-                Text(
-                    text = stringResource(R.string.course_weeks_clear),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = scheme.onSurfaceVariant,
-                    modifier =
-                        Modifier
-                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                            .clip(CircleShape)
-                            .mintClickable(pressedScale = 0.96f, role = Role.Button) {
-                                onChange(emptySet())
-                            }.padding(horizontal = 8.dp)
-                            .wrapContentSize(Alignment.Center),
+                InlineTabItem(
+                    label = stringResource(R.string.course_weeks_clear),
+                    selected = null,
+                    onClick = { onChange(emptySet()) },
                 )
             }
         }

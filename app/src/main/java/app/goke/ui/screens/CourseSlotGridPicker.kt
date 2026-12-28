@@ -19,14 +19,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -69,6 +66,7 @@ import app.goke.core.model.EventKind
 import app.goke.core.model.Semester
 import app.goke.core.time.WeekSets
 import app.goke.core.util.Ids
+import app.goke.ui.components.InlineTabItem
 import app.goke.ui.components.MintEditorScreen
 import app.goke.ui.components.WeekRangeTrack
 import app.goke.ui.components.mintClickable
@@ -335,27 +333,10 @@ internal fun CourseSlotGridPicker(
                             presetEven to stringResource(R.string.quick_slot_week_even),
                         )
                     presets.forEach { (wkSet, label) ->
-                        val selected = activeWeeks == wkSet
-                        val presetColor by animateColorAsState(
-                            if (selected) scheme.primary else scheme.onSurfaceVariant,
-                            MintTheme.fastEffects(),
-                            label = "slot-grid-week-preset",
-                        )
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = presetColor,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier =
-                                Modifier
-                                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                    .clip(CircleShape)
-                                    .mintClickable(pressedScale = 0.96f, role = Role.RadioButton, selected = selected) {
-                                        activeWeeks = wkSet
-                                    }.padding(horizontal = 8.dp)
-                                    .wrapContentSize(Alignment.Center),
+                        InlineTabItem(
+                            label = label,
+                            selected = activeWeeks == wkSet,
+                            onClick = { activeWeeks = wkSet },
                         )
                     }
                     AnimatedVisibility(
@@ -363,20 +344,10 @@ internal fun CourseSlotGridPicker(
                         enter = fadeIn(MintTheme.fastEffects()) + expandHorizontally(MintTheme.spec()),
                         exit = fadeOut(MintTheme.fastEffects()) + shrinkHorizontally(MintTheme.tuckExit()),
                     ) {
-                        Text(
-                            text = stringResource(R.string.course_weeks_clear),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = scheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier =
-                                Modifier
-                                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                    .clip(CircleShape)
-                                    .mintClickable(pressedScale = 0.96f, role = Role.Button) {
-                                        activeWeeks = emptySet()
-                                    }.padding(horizontal = 8.dp)
-                                    .wrapContentSize(Alignment.Center),
+                        InlineTabItem(
+                            label = stringResource(R.string.course_weeks_clear),
+                            selected = null,
+                            onClick = { activeWeeks = emptySet() },
                         )
                     }
                 }
@@ -430,7 +401,7 @@ internal fun CourseSlotGridPicker(
                 if (workingSlots.isNotEmpty()) {
                     TextButton(
                         onClick = { workingSlots = emptyList() },
-                        modifier = Modifier.heightIn(min = 48.dp),
+                        modifier = Modifier.height(28.dp),
                     ) {
                         Text(
                             text = stringResource(R.string.slot_picker_clear_all),
@@ -708,7 +679,6 @@ internal fun CourseSlotGridPicker(
                                             .height(h)
                                             .clip(RoundedCornerShape(8.dp))
                                             .background(activeBgColor)
-                                            // ui-lint-ok: selection ring
                                             .border(1.5.dp, borderColor, RoundedCornerShape(8.dp))
                                             .padding(horizontal = 3.dp, vertical = 2.dp),
                                 ) {
@@ -762,7 +732,6 @@ internal fun CourseSlotGridPicker(
                                             .height(h)
                                             .clip(RoundedCornerShape(8.dp))
                                             .background(scheme.primaryContainer.copy(alpha = 0.58f))
-                                            // ui-lint-ok: drag selection outline
                                             .border(2.dp, scheme.primary, RoundedCornerShape(8.dp)),
                                     contentAlignment = Alignment.Center,
                                 ) {
