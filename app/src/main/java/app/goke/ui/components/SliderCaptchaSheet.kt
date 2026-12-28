@@ -163,7 +163,7 @@ fun SliderCaptchaSheet(
             AnimatedContent(
                 targetState = challenge,
                 transitionSpec = {
-                    fadeIn(contentFadeSpec) togetherWith fadeOut(contentFadeSpec)
+                    (fadeIn(contentFadeSpec) togetherWith fadeOut(contentFadeSpec)).using(null)
                 },
                 contentKey = { it != null },
                 label = "slider-captcha-content",
