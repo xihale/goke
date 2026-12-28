@@ -3,6 +3,7 @@ package app.goke.ui.components
 import android.graphics.BitmapFactory
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -53,6 +54,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import app.goke.R
 import app.goke.core.jxfw.JxfwSliderChallenge
@@ -160,10 +162,13 @@ fun SliderCaptchaSheet(
             }
             Spacer(Modifier.height(10.dp))
             val contentFadeSpec = MintTheme.fastEffects<Float>()
+            val contentSizeSpec = MintTheme.spec<IntSize>()
             AnimatedContent(
                 targetState = challenge,
                 transitionSpec = {
-                    (fadeIn(contentFadeSpec) togetherWith fadeOut(contentFadeSpec)).using(null)
+                    (fadeIn(contentFadeSpec) togetherWith fadeOut(contentFadeSpec)).using(
+                        if (reduce) null else SizeTransform(clip = true) { _, _ -> contentSizeSpec },
+                    )
                 },
                 contentKey = { it != null },
                 label = "slider-captcha-content",

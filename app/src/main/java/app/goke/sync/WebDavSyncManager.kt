@@ -60,14 +60,34 @@ sealed interface AttachmentDownloadResult {
     ) : AttachmentDownloadResult
 }
 
+sealed interface RemoteBackupsState {
+    data object Idle : RemoteBackupsState
+
+    data object Loading : RemoteBackupsState
+
+    data class Loaded(
+        val backups: List<RemoteBackupInfo>,
+    ) : RemoteBackupsState
+
+    data class Error(
+        val message: String,
+    ) : RemoteBackupsState
+}
+
+data class BackupRestoreError(
+    val fileName: String,
+    val message: String,
+)
+
 data class WebDavSyncState(
     val prefs: WebDavPrefs = WebDavPrefs(),
     val syncing: Boolean = false,
     val testing: Boolean = false,
     val connectionVerified: Boolean = false,
     val lastError: String? = null,
-    val remoteBackups: List<RemoteBackupInfo> = emptyList(),
-    val loadingBackups: Boolean = false,
+    val backupsState: RemoteBackupsState = RemoteBackupsState.Idle,
+    val restoringBackupFileName: String? = null,
+    val lastBackupRestoreError: BackupRestoreError? = null,
     val attachmentSyncing: Boolean = false,
     val attachmentSyncSkippedNoPassphrase: Boolean = false,
     val lastAttachmentSyncSummary: AttachmentSyncSummary? = null,
@@ -101,7 +121,10 @@ class WebDavSyncManager(
     private val attachmentSyncMutex = Mutex()
     private val downloadMapMutex = Mutex()
     private val remoteBackupLock = Any()
+    private val backupsRefreshLock = Any()
+    private val backupsTargetGeneration = AtomicInteger(0)
     private val inFlightDownloads = ConcurrentHashMap<String, Deferred<AttachmentDownloadResult>>()
+    private var inFlightBackupsRefresh: Deferred<Result<List<RemoteBackupInfo>>>? = null
     private var debounceJob: Job? = null
     private var remoteBackupJob: Job? = null
 
@@ -182,6 +205,11 @@ class WebDavSyncManager(
                 current.remotePath != normalizedPath ||
                 prevPassphrase != passphrase
         if (syncTargetChanged) {
+            backupsTargetGeneration.incrementAndGet()
+            synchronized(backupsRefreshLock) {
+                inFlightBackupsRefresh?.cancel()
+                inFlightBackupsRefresh = null
+            }
             synchronized(remoteBackupLock) {
                 remoteBackupJob?.cancel()
                 remoteBackupJob = null
@@ -206,6 +234,8 @@ class WebDavSyncManager(
             it.copy(
                 prefs = updated,
                 lastError = null,
+                backupsState = if (syncTargetChanged) RemoteBackupsState.Idle else it.backupsState,
+                lastBackupRestoreError = if (syncTargetChanged) null else it.lastBackupRestoreError,
                 lastAttachmentSyncError = null,
                 attachmentSyncSkippedNoPassphrase = if (passphrase.isNotEmpty()) false else it.attachmentSyncSkippedNoPassphrase,
             )
@@ -722,21 +752,60 @@ class WebDavSyncManager(
             }
         }
 
-    suspend fun refreshRemoteBackups(): Result<List<RemoteBackupInfo>> =
-        withContext(Dispatchers.IO) {
-            val prefs = _state.value.prefs
-            if (!prefs.isConfigured) return@withContext Result.success(emptyList())
-            _state.update { it.copy(loadingBackups = true) }
-            try {
-                val list = client.listRemoteBackups(currentConfig(prefs))
-                _state.update { it.copy(remoteBackups = list, loadingBackups = false) }
-                Result.success(list)
-            } catch (e: Exception) {
-                val msg = localizedError(e)
-                _state.update { it.copy(loadingBackups = false, lastError = msg) }
-                Result.failure(IllegalStateException(msg, e))
+    suspend fun refreshRemoteBackups(): Result<List<RemoteBackupInfo>> {
+        val prefs = _state.value.prefs
+        if (!prefs.isConfigured) return Result.success(emptyList())
+        val deferred =
+            synchronized(backupsRefreshLock) {
+                inFlightBackupsRefresh?.takeIf { it.isActive }
+                    ?: run {
+                        val generation = backupsTargetGeneration.get()
+                        _state.update {
+                            if (generation == backupsTargetGeneration.get()) {
+                                it.copy(backupsState = RemoteBackupsState.Loading)
+                            } else {
+                                it
+                            }
+                        }
+                        val created =
+                            scope.async(Dispatchers.IO) {
+                                try {
+                                    val list = client.listRemoteBackups(currentConfig(prefs))
+                                    if (generation == backupsTargetGeneration.get()) {
+                                        _state.update { it.copy(backupsState = RemoteBackupsState.Loaded(list)) }
+                                    }
+                                    Result.success(list)
+                                } catch (e: CancellationException) {
+                                    if (generation == backupsTargetGeneration.get()) {
+                                        _state.update { current ->
+                                            if (current.backupsState is RemoteBackupsState.Loading) {
+                                                current.copy(backupsState = RemoteBackupsState.Idle)
+                                            } else {
+                                                current
+                                            }
+                                        }
+                                    }
+                                    throw e
+                                } catch (e: Exception) {
+                                    val msg = localizedError(e)
+                                    if (generation == backupsTargetGeneration.get()) {
+                                        _state.update { it.copy(backupsState = RemoteBackupsState.Error(msg)) }
+                                    }
+                                    Result.failure(IllegalStateException(msg, e))
+                                } finally {
+                                    synchronized(backupsRefreshLock) {
+                                        if (inFlightBackupsRefresh === coroutineContext[Job]) {
+                                            inFlightBackupsRefresh = null
+                                        }
+                                    }
+                                }
+                            }
+                        inFlightBackupsRefresh = created
+                        created
+                    }
             }
-        }
+        return deferred.await()
+    }
 
     suspend fun restoreRemoteBackup(fileName: String): Result<Unit> =
         withContext(Dispatchers.IO) {
@@ -745,7 +814,13 @@ class WebDavSyncManager(
                 if (!prefs.isConfigured) {
                     return@withLock Result.failure(IllegalStateException(context.getString(R.string.webdav_error_not_configured)))
                 }
-                _state.update { it.copy(syncing = true, lastError = null) }
+                _state.update {
+                    it.copy(
+                        syncing = true,
+                        restoringBackupFileName = fileName,
+                        lastBackupRestoreError = null,
+                    )
+                }
                 try {
                     val cfg = currentConfig(prefs)
                     val bundle = client.fetchRemoteBackup(cfg, fileName)
@@ -770,7 +845,15 @@ class WebDavSyncManager(
                         )
                     store.save(nextPrefs)
                     resetFailureBackoff()
-                    _state.update { it.copy(prefs = nextPrefs, syncing = false, lastError = null) }
+                    _state.update {
+                        it.copy(
+                            prefs = nextPrefs,
+                            syncing = false,
+                            restoringBackupFileName = null,
+                            lastError = null,
+                            lastBackupRestoreError = null,
+                        )
+                    }
                     val restoredReferenced = AttachmentRefs.referencedFileNames(bundle.snapshot, includeDeleted = false)
                     if (restoredReferenced.isNotEmpty()) {
                         scheduleBackgroundAttachmentSync(bundle.snapshot, force = true)
@@ -783,10 +866,19 @@ class WebDavSyncManager(
                         }
                     }
                     Result.success(Unit)
+                } catch (e: CancellationException) {
+                    _state.update { it.copy(syncing = false, restoringBackupFileName = null) }
+                    throw e
                 } catch (e: Exception) {
                     val msg = localizedError(e)
                     Telemetry.captureException("WebDavSync.Restore", e)
-                    _state.update { it.copy(syncing = false, lastError = msg) }
+                    _state.update {
+                        it.copy(
+                            syncing = false,
+                            restoringBackupFileName = null,
+                            lastBackupRestoreError = BackupRestoreError(fileName = fileName, message = msg),
+                        )
+                    }
                     Result.failure(IllegalStateException(msg, e))
                 }
             }
@@ -796,6 +888,11 @@ class WebDavSyncManager(
     fun disconnect() {
         debounceJob?.cancel()
         debounceJob = null
+        backupsTargetGeneration.incrementAndGet()
+        synchronized(backupsRefreshLock) {
+            inFlightBackupsRefresh?.cancel()
+            inFlightBackupsRefresh = null
+        }
         synchronized(remoteBackupLock) {
             remoteBackupJob?.cancel()
             remoteBackupJob = null
