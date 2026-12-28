@@ -16,10 +16,10 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
@@ -66,51 +66,74 @@ object NoOpFocusAmbientAudio : FocusAmbientAudio {
 }
 
 /**
- * Abstraction over Android [AudioTrack] so [FocusAmbientAudioController] can be verified
- * deterministically in JVM/Robolectric unit tests without audio hardware.
+ * Abstraction over Android [AudioTrack] in static loop mode so [FocusAmbientAudioController]
+ * can be verified deterministically in JVM/Robolectric unit tests without audio hardware.
  */
 interface AmbientAudioOutput {
-    fun play()
+    fun loadStaticBuffer(buffer: ShortArray): Boolean
 
-    fun write(
-        buffer: ShortArray,
-        offset: Int,
-        size: Int,
-    ): Int
+    fun setLoopPoints(
+        startInFrames: Int,
+        endInFrames: Int,
+        loopCount: Int,
+    ): Boolean
+
+    fun setVolume(gain: Float)
+
+    fun play()
 
     fun stopAndRelease()
 }
 
-/** Factory creating a streaming 16-bit mono PCM [AmbientAudioOutput]. */
+/** Factory creating a static 16-bit mono PCM [AmbientAudioOutput] sized for [bufferSizeInBytes]. */
 fun interface AmbientAudioOutputFactory {
-    fun create(sampleRate: Int): AmbientAudioOutput?
+    fun create(
+        sampleRate: Int,
+        bufferSizeInBytes: Int,
+    ): AmbientAudioOutput?
 }
 
 /**
- * Real Android [AudioTrack] output configured with [AudioAttributes.USAGE_MEDIA] and
- * [AudioAttributes.CONTENT_TYPE_MUSIC] in streaming mode for gapless playback.
+ * Real Android [AudioTrack] output configured with [AudioAttributes.USAGE_MEDIA],
+ * [AudioAttributes.CONTENT_TYPE_MUSIC], [AudioTrack.MODE_STATIC], and
+ * [AudioTrack.PERFORMANCE_MODE_POWER_SAVING] for zero-CPU steady-state looping.
  */
 private class AndroidAudioTrackOutput(
     private val track: AudioTrack,
 ) : AmbientAudioOutput {
+    override fun loadStaticBuffer(buffer: ShortArray): Boolean =
+        runCatching {
+            var offset = 0
+            while (offset < buffer.size) {
+                val written = track.write(buffer, offset, buffer.size - offset, AudioTrack.WRITE_BLOCKING)
+                if (written <= 0) return@runCatching false
+                offset += written
+            }
+            true
+        }.getOrDefault(false)
+
+    override fun setLoopPoints(
+        startInFrames: Int,
+        endInFrames: Int,
+        loopCount: Int,
+    ): Boolean =
+        runCatching {
+            track.setLoopPoints(startInFrames, endInFrames, loopCount) == AudioTrack.SUCCESS
+        }.getOrDefault(false)
+
+    override fun setVolume(gain: Float) {
+        val clamped = gain.coerceIn(0f, 1f)
+        runCatching { track.setVolume(clamped) }
+    }
+
     override fun play() {
         runCatching { track.play() }
     }
-
-    override fun write(
-        buffer: ShortArray,
-        offset: Int,
-        size: Int,
-    ): Int =
-        runCatching {
-            track.write(buffer, offset, size, AudioTrack.WRITE_BLOCKING)
-        }.getOrDefault(-1)
 
     override fun stopAndRelease() {
         runCatching {
             if (track.playState == AudioTrack.PLAYSTATE_PLAYING) {
                 track.pause()
-                track.flush()
             }
             track.stop()
         }
@@ -118,16 +141,12 @@ private class AndroidAudioTrackOutput(
     }
 
     companion object {
-        fun create(sampleRate: Int): AmbientAudioOutput? =
+        fun create(
+            sampleRate: Int,
+            bufferSizeInBytes: Int,
+        ): AmbientAudioOutput? =
             runCatching {
-                val minBufBytes =
-                    AudioTrack.getMinBufferSize(
-                        sampleRate,
-                        AudioFormat.CHANNEL_OUT_MONO,
-                        AudioFormat.ENCODING_PCM_16BIT,
-                    )
-                if (minBufBytes <= 0) return null
-                val targetBufBytes = maxOf(minBufBytes * 2, FocusAmbientAudioController.CHUNK_SAMPLES * 2 * 4)
+                if (bufferSizeInBytes <= 0) return null
                 val attrs =
                     AudioAttributes
                         .Builder()
@@ -146,8 +165,9 @@ private class AndroidAudioTrackOutput(
                         .Builder()
                         .setAudioAttributes(attrs)
                         .setAudioFormat(format)
-                        .setBufferSizeInBytes(targetBufBytes)
-                        .setTransferMode(AudioTrack.MODE_STREAM)
+                        .setBufferSizeInBytes(bufferSizeInBytes)
+                        .setTransferMode(AudioTrack.MODE_STATIC)
+                        .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_POWER_SAVING)
                         .build()
                 if (track.state != AudioTrack.STATE_INITIALIZED) {
                     runCatching { track.release() }
@@ -168,7 +188,9 @@ class FocusAmbientAudioController(
     initialConfig: FocusAmbientConfig = FocusAmbientConfig(),
     private val dispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val outputFactory: AmbientAudioOutputFactory = AmbientAudioOutputFactory(AndroidAudioTrackOutput::create),
-    private val synthesizerFactory: () -> AmbientNoiseSynthesizer = { AmbientNoiseSynthesizer() },
+    private val synthesizerFactory: () -> AmbientNoiseSynthesizer = {
+        AmbientNoiseSynthesizer(sampleRate = AmbientNoiseSynthesizer.LOOP_SAMPLE_RATE)
+    },
     private val fadeDurationMs: Int = AmbientNoiseSynthesizer.DEFAULT_FADE_DURATION_MS,
 ) : FocusAmbientAudio {
     private val lock = Any()
@@ -191,7 +213,12 @@ class FocusAmbientAudioController(
     private var hasAudioFocus: Boolean = false
     private var audioFocusRequest: AudioFocusRequest? = null
     private var noisyReceiverRegistered: Boolean = false
-    private var playbackJob: Job? = null
+    private var activeOutput: AmbientAudioOutput? = null
+    private var activeSound: FocusAmbientSound? = null
+    private var currentAppliedGain: Float = 0f
+    private var setupJob: Job? = null
+    private var fadeOutJob: Job? = null
+    private var playbackGeneration: Long = 0L
 
     private val _playbackState =
         MutableStateFlow(
@@ -222,7 +249,10 @@ class FocusAmbientAudioController(
         }
 
     internal val isPlaying: Boolean
-        get() = synchronized(lock) { desiredPlaying && playbackJob?.isActive == true }
+        get() = synchronized(lock) { desiredPlaying && (activeOutput != null || setupJob?.isActive == true) }
+
+    internal val hasActiveBackgroundJob: Boolean
+        get() = synchronized(lock) { setupJob?.isActive == true || fadeOutJob?.isActive == true }
 
     internal val currentDuckMultiplier: Float
         get() = duckMultiplier
@@ -301,6 +331,7 @@ class FocusAmbientAudioController(
     }
 
     override fun release() {
+        val outputToRelease: AmbientAudioOutput?
         synchronized(lock) {
             activeTimer = null
             previewActive = false
@@ -308,12 +339,20 @@ class FocusAmbientAudioController(
             pausedByTransientFocusLoss = false
             suppressedByInterruption = false
             duckMultiplier = 1f
+            playbackGeneration++
             unregisterNoisyReceiverLocked()
             abandonAudioFocusLocked()
-            playbackJob?.cancel()
-            playbackJob = null
+            setupJob?.cancel()
+            setupJob = null
+            fadeOutJob?.cancel()
+            fadeOutJob = null
+            outputToRelease = activeOutput
+            activeOutput = null
+            activeSound = null
+            currentAppliedGain = 0f
             updatePlaybackStateLocked()
         }
+        outputToRelease?.stopAndRelease()
     }
 
     /** Handles [AudioManager.OnAudioFocusChangeListener] callbacks; exposed as internal for unit tests. */
@@ -326,6 +365,8 @@ class FocusAmbientAudioController(
                     if (pausedByTransientFocusLoss) {
                         pausedByTransientFocusLoss = false
                         reconcileLocked()
+                    } else {
+                        applyEffectiveVolumeLocked()
                     }
                 }
 
@@ -344,6 +385,7 @@ class FocusAmbientAudioController(
 
                 AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
                     duckMultiplier = DUCK_VOLUME_MULTIPLIER
+                    applyEffectiveVolumeLocked()
                 }
 
                 AudioManager.AUDIOFOCUS_LOSS -> {
@@ -374,7 +416,7 @@ class FocusAmbientAudioController(
     }
 
     private fun shouldPlayEffectiveLocked(): Boolean {
-        if (config.sound == FocusAmbientSound.OFF) return false
+        if (config.sound == FocusAmbientSound.OFF || config.volume <= 0f) return false
         val normalPlay = shouldPlayAmbient(activeTimer, config)
         return (normalPlay || previewActive) && !pausedByTransientFocusLoss && !suppressedByInterruption
     }
@@ -425,7 +467,7 @@ class FocusAmbientAudioController(
             }
             desiredPlaying = true
             registerNoisyReceiverLocked()
-            ensurePlaybackLoopLocked()
+            ensureStaticPlaybackLocked()
             updatePlaybackStateLocked()
         } else {
             stopPlaybackLocked(abandonFocus = !pausedByTransientFocusLoss)
@@ -438,82 +480,201 @@ class FocusAmbientAudioController(
         if (abandonFocus) {
             abandonAudioFocusLocked()
         }
+        playbackGeneration++
+        setupJob?.cancel()
+        setupJob = null
+        val outputToStop = activeOutput
+        val startGain = currentAppliedGain
+        activeOutput = null
+        activeSound = null
+        currentAppliedGain = 0f
+        if (outputToStop != null) {
+            fadeOutAndReleaseLocked(outputToStop, startGain)
+        }
         updatePlaybackStateLocked()
-        // If playbackJob is active, it will render a smooth fade-out tail and then stopAndRelease() the AudioTrack.
     }
 
-    private fun ensurePlaybackLoopLocked() {
-        if (playbackJob?.isActive == true) return
-        playbackJob =
+    private fun ensureStaticPlaybackLocked() {
+        val targetSound = config.sound
+        if (targetSound == FocusAmbientSound.OFF) return
+
+        // Already playing the requested soundscape: update hardware volume only.
+        if (activeOutput != null && activeSound == targetSound && setupJob?.isActive != true) {
+            applyEffectiveVolumeLocked()
+            return
+        }
+
+        // Already preparing the requested soundscape: let the in-flight setup finish.
+        if (setupJob?.isActive == true && activeSound == targetSound) {
+            return
+        }
+
+        // Start a fresh static loop (or switch soundscapes by fading out the previous track).
+        val generation = ++playbackGeneration
+        setupJob?.cancel()
+        val previousOutput = activeOutput
+        val previousGain = currentAppliedGain
+        activeOutput = null
+        currentAppliedGain = 0f
+        if (previousOutput != null) {
+            fadeOutAndReleaseLocked(previousOutput, previousGain)
+        }
+        activeSound = targetSound
+        setupJob =
             scope.launch(dispatcher) {
                 val selfJob = coroutineContext[Job] ?: return@launch
-                runPlaybackLoop(selfJob)
+                startStaticPlayback(selfJob, generation, targetSound)
             }
     }
 
-    private fun runPlaybackLoop(selfJob: Job) {
-        val output = outputFactory.create(AmbientNoiseSynthesizer.SAMPLE_RATE)
+    private suspend fun startStaticPlayback(
+        selfJob: Job,
+        generation: Long,
+        sound: FocusAmbientSound,
+    ) {
+        val durations =
+            listOf(
+                AmbientNoiseSynthesizer.DEFAULT_LOOP_DURATION_SECONDS,
+                AmbientNoiseSynthesizer.FALLBACK_LOOP_DURATION_SECONDS,
+            )
+        var preparedOutput: AmbientAudioOutput? = null
+
+        for (durationSeconds in durations) {
+            if (!isGenerationCurrent(generation)) return
+            val synth = synthesizerFactory()
+            val pcmLoop =
+                synth.renderSeamlessLoop(
+                    sound = sound,
+                    durationSeconds = durationSeconds,
+                    loopSampleRate = AmbientNoiseSynthesizer.LOOP_SAMPLE_RATE,
+                )
+            if (!isGenerationCurrent(generation)) return
+
+            val candidate =
+                outputFactory.create(
+                    sampleRate = AmbientNoiseSynthesizer.LOOP_SAMPLE_RATE,
+                    bufferSizeInBytes = pcmLoop.size * Short.SIZE_BYTES,
+                ) ?: continue
+
+            val loaded = candidate.loadStaticBuffer(pcmLoop)
+            val looped = loaded && candidate.setLoopPoints(0, pcmLoop.size, LOOP_INFINITE)
+            if (!looped) {
+                candidate.stopAndRelease()
+                continue
+            }
+
+            preparedOutput = candidate
+            break
+        }
+
+        val output = preparedOutput
         if (output == null) {
             synchronized(lock) {
-                if (playbackJob === selfJob) {
+                if (playbackGeneration == generation && setupJob === selfJob) {
                     desiredPlaying = false
                     previewActive = false
+                    activeSound = null
                     unregisterNoisyReceiverLocked()
                     abandonAudioFocusLocked()
-                    playbackJob = null
+                    setupJob = null
                     updatePlaybackStateLocked()
                 }
             }
             return
         }
 
-        val synth = synthesizerFactory()
-        val buffer = ShortArray(CHUNK_SAMPLES)
-        var lastActiveSound = config.sound.takeIf { it != FocusAmbientSound.OFF } ?: FocusAmbientSound.WHITE_NOISE
-        synth.resetEnvelope(initialGain = effectiveGain())
+        val initialGain = if (fadeDurationMs <= 0) effectiveGain() else 0f
+        output.setVolume(initialGain)
+        val installed =
+            synchronized(lock) {
+                if (playbackGeneration != generation || !desiredPlaying || setupJob !== selfJob) {
+                    false
+                } else {
+                    activeOutput = output
+                    activeSound = sound
+                    currentAppliedGain = initialGain
+                    output.play()
+                    true
+                }
+            }
+        if (!installed) {
+            output.stopAndRelease()
+            return
+        }
 
         try {
-            output.play()
-            while (scope.isActive && selfJob.isActive) {
-                val playing = desiredPlaying
-                val currentSound = config.sound
-                if (currentSound != FocusAmbientSound.OFF) {
-                    lastActiveSound = currentSound
-                }
-                val renderSound = if (playing) currentSound else lastActiveSound
-                val targetEnv = if (playing && currentSound != FocusAmbientSound.OFF) 1f else 0f
-                val reachedTarget =
-                    synth.render(
-                        sound = renderSound,
-                        buffer = buffer,
-                        count = CHUNK_SAMPLES,
-                        targetEnvelope = targetEnv,
-                        targetGain = effectiveGain(),
-                        fadeDurationMs = fadeDurationMs,
-                    )
-                val written = output.write(buffer, 0, CHUNK_SAMPLES)
-                if (written < 0) {
-                    break
-                }
-                if (targetEnv == 0f && reachedTarget) {
-                    // Fade-out tail finished; exit cleanly unless playback was resumed during the last chunk.
-                    if (!desiredPlaying) {
-                        break
-                    }
+            if (fadeDurationMs > 0) {
+                val steps = (fadeDurationMs / FADE_STEP_MS).coerceAtLeast(1)
+                val stepDelayMs = (fadeDurationMs.toLong() / steps).coerceAtLeast(1L)
+                for (step in 1..steps) {
+                    delay(stepDelayMs)
+                    val shouldContinue =
+                        synchronized(lock) {
+                            if (playbackGeneration != generation || activeOutput !== output || !desiredPlaying) {
+                                false
+                            } else {
+                                val fraction = step.toFloat() / steps.toFloat()
+                                val gain = (effectiveGain() * fraction).coerceIn(0f, 1f)
+                                output.setVolume(gain)
+                                currentAppliedGain = gain
+                                true
+                            }
+                        }
+                    if (!shouldContinue) return
                 }
             }
         } finally {
-            output.stopAndRelease()
             synchronized(lock) {
-                if (playbackJob === selfJob) {
-                    playbackJob = null
-                    if (desiredPlaying && shouldPlayEffectiveLocked()) {
-                        ensurePlaybackLoopLocked()
-                    }
+                if (setupJob === selfJob) {
+                    setupJob = null
                 }
             }
         }
     }
+
+    private fun fadeOutAndReleaseLocked(
+        output: AmbientAudioOutput,
+        startGain: Float,
+    ) {
+        fadeOutJob?.cancel()
+        if (fadeDurationMs <= 0 || startGain <= 0f) {
+            output.setVolume(0f)
+            output.stopAndRelease()
+            fadeOutJob = null
+            return
+        }
+        fadeOutJob =
+            scope.launch(dispatcher) {
+                val selfJob = coroutineContext[Job]
+                try {
+                    val steps = (fadeDurationMs / FADE_STEP_MS).coerceAtLeast(1)
+                    val stepDelayMs = (fadeDurationMs.toLong() / steps).coerceAtLeast(1L)
+                    for (step in 1..steps) {
+                        delay(stepDelayMs)
+                        val remaining = 1f - (step.toFloat() / steps.toFloat())
+                        output.setVolume((startGain * remaining).coerceIn(0f, 1f))
+                    }
+                } finally {
+                    output.setVolume(0f)
+                    output.stopAndRelease()
+                    synchronized(lock) {
+                        if (fadeOutJob === selfJob) {
+                            fadeOutJob = null
+                        }
+                    }
+                }
+            }
+    }
+
+    private fun applyEffectiveVolumeLocked() {
+        val output = activeOutput ?: return
+        if (setupJob?.isActive == true) return
+        val gain = effectiveGain()
+        output.setVolume(gain)
+        currentAppliedGain = gain
+    }
+
+    private fun isGenerationCurrent(generation: Long): Boolean = synchronized(lock) { playbackGeneration == generation && desiredPlaying }
 
     private fun effectiveGain(): Float = (config.volume * duckMultiplier).coerceIn(0f, 1f)
 
@@ -568,7 +729,8 @@ class FocusAmbientAudioController(
     }
 
     companion object {
-        internal const val CHUNK_SAMPLES = 2048
         internal const val DUCK_VOLUME_MULTIPLIER = 0.25f
+        internal const val LOOP_INFINITE = -1
+        private const val FADE_STEP_MS = 15
     }
 }

@@ -5,7 +5,7 @@ import app.goke.core.focus.FocusTimerState
 
 /**
  * Procedurally synthesized ambient soundscapes available during focus sessions.
- * All non-OFF profiles are rendered in real time via [AmbientNoiseSynthesizer] with zero bundled audio assets.
+ * All non-OFF profiles are synthesized procedurally via [AmbientNoiseSynthesizer] with zero bundled audio assets.
  */
 enum class FocusAmbientSound {
     OFF,
@@ -63,6 +63,7 @@ internal fun shouldPlayAmbient(
 ): Boolean {
     if (active == null || !active.isRunning) return false
     if (config.sound == FocusAmbientSound.OFF) return false
+    if (config.volume <= 0f) return false
     if (active.phase == FocusPhase.BREAK && config.muteOnBreak) return false
     return true
 }

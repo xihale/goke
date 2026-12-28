@@ -149,4 +149,70 @@ class AmbientNoiseSynthesizerTest {
             brownRoughness < whiteRoughness * 0.25,
         )
     }
+
+    @Test
+    fun seamlessLoopForOffReturnsPureSilence() {
+        val synth = AmbientNoiseSynthesizer(random = Random(42))
+        val loop = synth.renderSeamlessLoop(FocusAmbientSound.OFF, durationSeconds = 1)
+        assertEquals(AmbientNoiseSynthesizer.LOOP_SAMPLE_RATE, loop.size)
+        assertTrue("OFF loop must produce all-zero samples", loop.all { it == 0.toShort() })
+    }
+
+    @Test
+    fun seamlessLoopProducesBoundedNonSilentSmoothlyCrossfadedPcmForAllFiveSoundscapes() {
+        val activeSounds = FocusAmbientSound.entries.filter { it != FocusAmbientSound.OFF }
+        assertEquals(5, activeSounds.size)
+
+        val expectedSamples =
+            AmbientNoiseSynthesizer.LOOP_SAMPLE_RATE * AmbientNoiseSynthesizer.DEFAULT_LOOP_DURATION_SECONDS
+        val crossfadeSamples =
+            (AmbientNoiseSynthesizer.LOOP_SAMPLE_RATE * AmbientNoiseSynthesizer.DEFAULT_CROSSFADE_MS) / 1000
+        assertTrue("Static PCM buffer must stay under 1 MB", expectedSamples * Short.SIZE_BYTES < 1_000_000)
+
+        for (sound in activeSounds) {
+            val synth = AmbientNoiseSynthesizer(random = Random(2026))
+            val loop = synth.renderSeamlessLoop(sound)
+            assertEquals("$sound loop length must match 12s at 22,050 Hz", expectedSamples, loop.size)
+
+            var sumSq = 0.0
+            var peak = 0
+            val distinct = HashSet<Short>()
+            for (sample in loop) {
+                val value = sample.toInt()
+                val mag = abs(value)
+                if (mag > peak) peak = mag
+                sumSq += value.toDouble() * value.toDouble()
+                if (distinct.size < 200) distinct += sample
+            }
+            val rms = sqrt(sumSq / loop.size)
+
+            assertTrue("$sound loop must be non-silent (rms=$rms)", rms > 80.0)
+            assertTrue("$sound loop must be bounded within 16-bit PCM (peak=$peak)", peak in 100..Short.MAX_VALUE)
+            assertTrue("$sound loop must be non-constant (distinct=${distinct.size})", distinct.size > 50)
+
+            // Verify equal-power crossfade maintains steady energy across the seam without a dip
+            var headSumSq = 0.0
+            for (i in 0 until crossfadeSamples) {
+                val v = loop[i].toDouble()
+                headSumSq += v * v
+            }
+            val headRms = sqrt(headSumSq / crossfadeSamples)
+            assertTrue(
+                "$sound cross-fade region RMS ($headRms) should stay close to overall RMS ($rms)",
+                headRms in (rms * 0.45)..(rms * 1.65),
+            )
+
+            // Verify wrap-around boundary discontinuity (last -> first) is bounded like interior steps
+            var maxInteriorStep = 0
+            for (i in crossfadeSamples until (crossfadeSamples + 4096)) {
+                val step = abs(loop[i].toInt() - loop[i - 1].toInt())
+                if (step > maxInteriorStep) maxInteriorStep = step
+            }
+            val seamStep = abs(loop.first().toInt() - loop.last().toInt())
+            assertTrue(
+                "$sound wrap-around seam step ($seamStep) should be smooth relative to interior max step ($maxInteriorStep)",
+                seamStep <= maxInteriorStep.coerceAtLeast(1) * 2,
+            )
+        }
+    }
 }
