@@ -30,7 +30,6 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 
 /** 「今日安排」小组件：统一可滚动时间线（课程 + 时间块 + 今日待办 + 待取快递），支持桌面直接打勾。 */
-@Suppress("DEPRECATION")
 class TodayWidgetProvider : AppWidgetProvider() {
     override fun onUpdate(
         context: Context,
@@ -73,6 +72,7 @@ class TodayWidgetProvider : AppWidgetProvider() {
                     build(appCtx, appWidgetId, snap, st, now = now, size = size, miniActiveRows = miniActiveRows)
                 },
             )
+            @Suppress("DEPRECATION")
             appWidgetManager.notifyAppWidgetViewDataChanged(intArrayOf(appWidgetId), R.id.today_list)
         }
     }
@@ -530,6 +530,7 @@ class TodayWidgetProvider : AppWidgetProvider() {
                 views.setViewVisibility(R.id.today_week_sep, View.GONE)
                 views.setViewVisibility(R.id.today_week, View.GONE)
             }
+            @Suppress("DEPRECATION")
             views.setRemoteAdapter(
                 R.id.today_list,
                 Intent(ctx, TodayWidgetService::class.java)

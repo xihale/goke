@@ -22,7 +22,6 @@ import app.goke.ui.taskTimeLabel
 import java.time.LocalDateTime
 
 /** 「待办清单」小组件：逾期 + 今天的未完成待办；点圆角方框直接完成，点行进编辑页，点＋新建。 */
-@Suppress("DEPRECATION")
 class TodoWidgetProvider : AppWidgetProvider() {
     override fun onUpdate(
         context: Context,
@@ -57,6 +56,7 @@ class TodoWidgetProvider : AppWidgetProvider() {
                     build(appCtx, appWidgetId, now = now, size = s, precomputedRowsByRange = rowsByRange)
                 },
             )
+            @Suppress("DEPRECATION")
             appWidgetManager.notifyAppWidgetViewDataChanged(intArrayOf(appWidgetId), R.id.widget_list)
         }
     }
@@ -384,6 +384,7 @@ class TodoWidgetProvider : AppWidgetProvider() {
             } else {
                 views.setViewVisibility(R.id.widget_count, View.GONE)
             }
+            @Suppress("DEPRECATION")
             views.setRemoteAdapter(
                 R.id.widget_list,
                 Intent(ctx, TodoWidgetService::class.java)

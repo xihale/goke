@@ -28,7 +28,6 @@ import java.time.LocalDateTime
  * 「今日课表」小组件：清爽日期 + 周次表头，可滚动列出今天未结束的课；
  * 已下课直接隐藏，正在上的课按已过时长渐进置灰，支持自由缩放到任意网格尺寸。
  */
-@Suppress("DEPRECATION")
 class ScheduleWidgetProvider : AppWidgetProvider() {
     override fun onUpdate(
         context: Context,
@@ -71,6 +70,7 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
                     build(appCtx, appWidgetId, snap, st, now = now, size = size, miniRows = miniRows)
                 },
             )
+            @Suppress("DEPRECATION")
             appWidgetManager.notifyAppWidgetViewDataChanged(intArrayOf(appWidgetId), R.id.sched_list)
         }
     }
@@ -333,6 +333,7 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
                 R.id.sched_empty,
                 if (snap == null) "" else EmptyPoetry.pick(ctx, EmptyPoetry.Kind.SCHEDULE, size.poetryTier(), today, multiline = true),
             )
+            @Suppress("DEPRECATION")
             views.setRemoteAdapter(
                 R.id.sched_list,
                 Intent(ctx, ScheduleWidgetService::class.java)

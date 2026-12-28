@@ -21,7 +21,6 @@ import app.goke.ui.dueLabel
 import java.time.LocalDateTime
 
 /** 「待取快递」专属桌面小组件：票据式大号取件码、驿站地点、截止时刻，一键勾取。 */
-@Suppress("DEPRECATION")
 class ParcelWidgetProvider : AppWidgetProvider() {
     override fun onUpdate(
         context: Context,
@@ -56,6 +55,7 @@ class ParcelWidgetProvider : AppWidgetProvider() {
                     build(appCtx, appWidgetId, now = now, size = s, precomputedRows = parcelRows)
                 },
             )
+            @Suppress("DEPRECATION")
             appWidgetManager.notifyAppWidgetViewDataChanged(intArrayOf(appWidgetId), R.id.parcel_list)
         }
     }
@@ -281,6 +281,7 @@ class ParcelWidgetProvider : AppWidgetProvider() {
             } else {
                 views.setViewVisibility(R.id.parcel_count, View.GONE)
             }
+            @Suppress("DEPRECATION")
             views.setRemoteAdapter(
                 R.id.parcel_list,
                 Intent(ctx, ParcelWidgetService::class.java)

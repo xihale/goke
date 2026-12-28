@@ -177,7 +177,6 @@ class FeedbackEngine(
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     appContext.getSystemService(VibratorManager::class.java)?.defaultVibrator
                 } else {
-                    @Suppress("DEPRECATION")
                     appContext.getSystemService(Vibrator::class.java)
                 } ?: return
             if (!vibrator.hasVibrator()) return
