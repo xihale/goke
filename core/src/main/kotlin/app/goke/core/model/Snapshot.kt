@@ -101,6 +101,18 @@ data class Snapshot(
         }
     }
 
+    fun recordsOf(type: EntityType): List<Record> =
+        when (type) {
+            EntityType.SEMESTER -> semesters
+            EntityType.LIST -> lists
+            EntityType.COURSE -> courses
+            EntityType.EXCEPTION -> exceptions
+            EntityType.EVENT -> events
+            EntityType.TASK -> tasks
+            EntityType.FOCUS_SESSION -> focusSessions
+            EntityType.TASK_TEMPLATE -> taskTemplates
+        }
+
     fun allRecords(): List<Record> {
         val out = ArrayList<Record>(semesters.size + courses.size + exceptions.size + events.size + tasks.size + lists.size + focusSessions.size + taskTemplates.size)
         out.addAll(semesters)
@@ -246,8 +258,8 @@ data class Snapshot(
     }
 }
 
-/** 实体类型名（用于变更集展示）。 */
-enum class EntityType { SEMESTER, COURSE, EXCEPTION, EVENT, TASK, LIST, FOCUS_SESSION, TASK_TEMPLATE }
+/** 实体类型名（用于变更集展示与按父子依赖顺序遍历快照集合）。 */
+enum class EntityType { SEMESTER, LIST, COURSE, EXCEPTION, EVENT, TASK, FOCUS_SESSION, TASK_TEMPLATE }
 
 val Record.entityType: EntityType
     get() =

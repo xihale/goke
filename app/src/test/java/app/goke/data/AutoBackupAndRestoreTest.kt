@@ -14,11 +14,15 @@ import app.goke.core.model.Course
 import app.goke.core.model.CourseException
 import app.goke.core.model.Event
 import app.goke.core.model.ExceptionType
+import app.goke.core.model.FocusMode
+import app.goke.core.model.FocusSession
+import app.goke.core.model.FocusSessionStatus
 import app.goke.core.model.GdutPeriods
 import app.goke.core.model.Semester
 import app.goke.core.model.Snapshot
 import app.goke.core.model.Source
 import app.goke.core.model.Task
+import app.goke.core.model.TaskTemplate
 import app.goke.share.Sharing
 import app.goke.ui.Actions
 import app.goke.ui.Nav
@@ -199,6 +203,94 @@ class AutoBackupAndRestoreTest {
             assertNotNull(repo.snapshot.value.find("local-only"))
             assertEquals("Old title", (repo.snapshot.value.find("shared-1") as Task).title)
             assertNull(repo.snapshot.value.find("from-backup"))
+        }
+
+    @Test
+    fun `merge restore preserves focus sessions and task templates when only those differ and undo restores prior state`() =
+        runBlocking {
+            val app = ApplicationProvider.getApplicationContext<SmokeTestApp>()
+            val repo = app.repo
+            repo.load()
+
+            val localTask = Task("task-base", "Base task")
+            val localSessionKeep = FocusSession("fs-local", taskId = "task-base", startedAt = 1_000L, endedAt = 2_500L, focusedMinutes = 25)
+            val localSessionShared = FocusSession("fs-shared", taskId = "task-base", startedAt = 3_000L, endedAt = 4_200L, focusedMinutes = 20)
+            val localTemplateKeep = TaskTemplate("tpl-local", name = "Local Tpl", title = "Local Title")
+            val localTemplateShared = TaskTemplate("tpl-shared", name = "Old Tpl", title = "Old Tpl Title")
+            repo.replaceAll(
+                Snapshot(
+                    tasks = listOf(localTask),
+                    focusSessions = listOf(localSessionKeep, localSessionShared),
+                    taskTemplates = listOf(localTemplateKeep, localTemplateShared),
+                ),
+            )
+
+            val incomingSessionNew =
+                FocusSession(
+                    id = "fs-new",
+                    taskId = "task-base",
+                    mode = FocusMode.STOPWATCH,
+                    startedAt = 5_000L,
+                    endedAt = 6_800L,
+                    focusedMinutes = 30,
+                    status = FocusSessionStatus.COMPLETED,
+                )
+            val incomingSessionModified = localSessionShared.copy(focusedMinutes = 45)
+            val incomingSessionDeleted = FocusSession("fs-tombstone", taskId = "task-base", startedAt = 7_000L, endedAt = 7_600L, focusedMinutes = 10, deletedAt = 1_234L)
+            val incomingTemplateNew = TaskTemplate("tpl-new", name = "Backup Tpl", title = "Backup Title", tags = listOf("exam"))
+            val incomingTemplateModified = localTemplateShared.copy(name = "Updated Tpl", title = "Updated Tpl Title")
+            val incomingTemplateDeleted = TaskTemplate("tpl-tombstone", name = "Deleted Tpl", title = "Deleted", deletedAt = 1_234L)
+
+            val incoming =
+                Snapshot(
+                    tasks = listOf(localTask),
+                    focusSessions = listOf(incomingSessionNew, incomingSessionModified, incomingSessionDeleted),
+                    taskTemplates = listOf(incomingTemplateNew, incomingTemplateModified, incomingTemplateDeleted),
+                )
+
+            val cs =
+                buildBackupMergeChangeSet(
+                    current = repo.snapshot.value,
+                    incoming = incoming,
+                    description = "Merge focus sessions and templates",
+                    now = 9_000L,
+                    id = "cs-merge-focus-tpl",
+                )
+            assertFalse(cs.isEmpty)
+            assertEquals(Source.IMPORT, cs.source)
+            assertEquals(4, cs.changes.size)
+            assertEquals(2, cs.addCount)
+            assertEquals(2, cs.modifyCount)
+
+            repo.commit(cs)
+            assertNotNull(repo.snapshot.value.find("fs-local"))
+            assertEquals(45, (repo.snapshot.value.find("fs-shared") as FocusSession).focusedMinutes)
+            assertEquals(30, (repo.snapshot.value.find("fs-new") as FocusSession).focusedMinutes)
+            assertNull(repo.snapshot.value.find("fs-tombstone"))
+
+            assertNotNull(repo.snapshot.value.find("tpl-local"))
+            assertEquals("Updated Tpl", (repo.snapshot.value.find("tpl-shared") as TaskTemplate).name)
+            assertEquals("Backup Tpl", (repo.snapshot.value.find("tpl-new") as TaskTemplate).name)
+            assertNull(repo.snapshot.value.find("tpl-tombstone"))
+
+            // Merging the same backup a second time produces an empty ChangeSet
+            val secondMerge =
+                buildBackupMergeChangeSet(
+                    current = repo.snapshot.value,
+                    incoming = incoming,
+                    description = "Merge again",
+                    now = 10_000L,
+                )
+            assertTrue(secondMerge.isEmpty)
+
+            // Undoing restores exact prior snapshot
+            assertTrue(repo.undo(cs.id))
+            assertNotNull(repo.snapshot.value.find("fs-local"))
+            assertEquals(20, (repo.snapshot.value.find("fs-shared") as FocusSession).focusedMinutes)
+            assertNull(repo.snapshot.value.find("fs-new"))
+            assertNotNull(repo.snapshot.value.find("tpl-local"))
+            assertEquals("Old Tpl", (repo.snapshot.value.find("tpl-shared") as TaskTemplate).name)
+            assertNull(repo.snapshot.value.find("tpl-new"))
         }
 
     @Test

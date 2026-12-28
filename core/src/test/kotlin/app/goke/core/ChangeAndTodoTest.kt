@@ -12,6 +12,7 @@ import app.goke.core.change.Unify
 import app.goke.core.change.apply
 import app.goke.core.change.canRedo
 import app.goke.core.change.canUndo
+import app.goke.core.change.record
 import app.goke.core.change.undo
 import app.goke.core.export.ExportBundle
 import app.goke.core.importer.ImportPlanner
@@ -19,16 +20,24 @@ import app.goke.core.jxfw.JxfwSync
 import app.goke.core.model.Attachment
 import app.goke.core.model.Course
 import app.goke.core.model.CourseException
+import app.goke.core.model.EntityType
 import app.goke.core.model.Event
 import app.goke.core.model.EventKind
 import app.goke.core.model.ExceptionType
+import app.goke.core.model.FocusMode
+import app.goke.core.model.FocusSession
+import app.goke.core.model.FocusSessionStatus
 import app.goke.core.model.Freq
+import app.goke.core.model.GdutPeriods
 import app.goke.core.model.PeriodTime
 import app.goke.core.model.Recurrence
+import app.goke.core.model.Semester
 import app.goke.core.model.Snapshot
 import app.goke.core.model.Source
 import app.goke.core.model.Task
 import app.goke.core.model.TaskList
+import app.goke.core.model.TaskTemplate
+import app.goke.core.model.entityType
 import app.goke.core.recurrence.CourseExpander
 import app.goke.core.todo.QuickAdd
 import app.goke.core.todo.QuickToken
@@ -164,6 +173,99 @@ class ChangeAndTodoTest {
         val views = ChangeViews.of(ChangeSet("x", changes = diff))
         val mod = views.single { it.op == ChangeOp.MODIFY }
         assertTrue(mod.summary.any { it.after == "1-3" })
+    }
+
+    @Test fun `diff of snapshots exhaustively covers all entity types in parent before child order`() {
+        val semKeep = Semester("sem-mod", "Old Sem", LocalDate.of(2026, 9, 1), 16, GdutPeriods.default)
+        val semDel = Semester("sem-del", "Del Sem", LocalDate.of(2026, 2, 1), 16, GdutPeriods.default)
+        val semAdd = Semester("sem-add", "Add Sem", LocalDate.of(2027, 2, 1), 16, GdutPeriods.default)
+
+        val listKeep = TaskList("list-mod", "Old List")
+        val listDel = TaskList("list-del", "Del List")
+        val listAdd = TaskList("list-add", "Add List")
+
+        val courseKeep = course("course-mod", "Old Course")
+        val courseDel = course("course-del", "Del Course")
+        val courseAdd = course("course-add", "Add Course")
+
+        val excKeep = CourseException("exc-mod", "course-mod", 1, ExceptionType.CANCEL)
+        val excDel = CourseException("exc-del", "course-mod", 2, ExceptionType.CANCEL)
+        val excAdd = CourseException("exc-add", "course-mod", 3, ExceptionType.CANCEL)
+
+        val eventKeep = Event("ev-mod", "Old Event", LocalDateTime.of(2026, 9, 2, 9, 0), LocalDateTime.of(2026, 9, 2, 10, 0))
+        val eventDel = Event("ev-del", "Del Event", LocalDateTime.of(2026, 9, 3, 9, 0), LocalDateTime.of(2026, 9, 3, 10, 0))
+        val eventAdd = Event("ev-add", "Add Event", LocalDateTime.of(2026, 9, 4, 9, 0), LocalDateTime.of(2026, 9, 4, 10, 0))
+
+        val taskKeep = Task("task-mod", "Old Task")
+        val taskDel = Task("task-del", "Del Task")
+        val taskAdd = Task("task-add", "Add Task")
+
+        val fsKeep = FocusSession("fs-mod", taskId = "task-mod", startedAt = 1_000L, endedAt = 2_500L, focusedMinutes = 25)
+        val fsDel = FocusSession("fs-del", taskId = "task-mod", startedAt = 3_000L, endedAt = 4_000L, focusedMinutes = 15)
+        val fsAdd = FocusSession("fs-add", taskId = "task-mod", mode = FocusMode.STOPWATCH, startedAt = 5_000L, endedAt = 6_200L, focusedMinutes = 20, status = FocusSessionStatus.COMPLETED)
+
+        val tplKeep = TaskTemplate("tpl-mod", name = "Old Tpl", title = "Old Tpl Title")
+        val tplDel = TaskTemplate("tpl-del", name = "Del Tpl", title = "Del Tpl Title")
+        val tplAdd = TaskTemplate("tpl-add", name = "Add Tpl", title = "Add Tpl Title", tags = listOf("lab"))
+
+        val before =
+            Snapshot(
+                semesters = listOf(semKeep, semDel),
+                lists = listOf(listKeep, listDel),
+                courses = listOf(courseKeep, courseDel),
+                exceptions = listOf(excKeep, excDel),
+                events = listOf(eventKeep, eventDel),
+                tasks = listOf(taskKeep, taskDel),
+                focusSessions = listOf(fsKeep, fsDel),
+                taskTemplates = listOf(tplKeep, tplDel),
+            )
+        val after =
+            Snapshot(
+                semesters = listOf(semKeep.copy(name = "New Sem"), semAdd),
+                lists = listOf(listKeep.copy(name = "New List"), listAdd),
+                courses = listOf(courseKeep.copy(name = "New Course"), courseAdd),
+                exceptions = listOf(excKeep.copy(type = ExceptionType.RESCHEDULE, newRoom = "B201"), excAdd),
+                events = listOf(eventKeep.copy(title = "New Event"), eventAdd),
+                tasks = listOf(taskKeep.copy(title = "New Task"), taskAdd),
+                focusSessions = listOf(fsKeep.copy(focusedMinutes = 40), fsAdd, fsDel.copy(id = "fs-tombstone", deletedAt = 9_999L)),
+                taskTemplates = listOf(tplKeep.copy(name = "New Tpl"), tplAdd, tplDel.copy(id = "tpl-tombstone", deletedAt = 9_999L)),
+            )
+
+        assertEquals(
+            listOf(
+                EntityType.SEMESTER,
+                EntityType.LIST,
+                EntityType.COURSE,
+                EntityType.EXCEPTION,
+                EntityType.EVENT,
+                EntityType.TASK,
+                EntityType.FOCUS_SESSION,
+                EntityType.TASK_TEMPLATE,
+            ),
+            EntityType.entries,
+        )
+        assertEquals(before.semesters, before.recordsOf(EntityType.SEMESTER))
+        assertEquals(before.lists, before.recordsOf(EntityType.LIST))
+        assertEquals(before.courses, before.recordsOf(EntityType.COURSE))
+        assertEquals(before.exceptions, before.recordsOf(EntityType.EXCEPTION))
+        assertEquals(before.events, before.recordsOf(EntityType.EVENT))
+        assertEquals(before.tasks, before.recordsOf(EntityType.TASK))
+        assertEquals(before.focusSessions, before.recordsOf(EntityType.FOCUS_SESSION))
+        assertEquals(before.taskTemplates, before.recordsOf(EntityType.TASK_TEMPLATE))
+
+        val diff = SnapshotDiff.diff(before, after)
+        assertEquals(EntityType.entries.size * 3, diff.size)
+
+        val typesInOrder = diff.map { it.record.entityType }.distinct()
+        assertEquals(EntityType.entries, typesInOrder)
+
+        for (type in EntityType.entries) {
+            val typeChanges = diff.filter { it.record.entityType == type }
+            assertEquals(1, typeChanges.count { it is Change.Add }, "Expected 1 Add for $type")
+            assertEquals(1, typeChanges.count { it is Change.Modify }, "Expected 1 Modify for $type")
+            assertEquals(1, typeChanges.count { it is Change.Remove }, "Expected 1 Remove for $type")
+        }
+        assertTrue(diff.none { it.record.id == "fs-tombstone" || it.record.id == "tpl-tombstone" })
     }
 
     @Test fun `change set json round trip`() {

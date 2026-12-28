@@ -470,6 +470,8 @@
     <string name="restore_preview_courses">课程</string>
     <string name="restore_preview_events">日程</string>
     <string name="restore_preview_tasks">待办</string>
+    <string name="restore_preview_focus_sessions">专注记录</string>
+    <string name="restore_preview_task_templates">任务模板</string>
     <string name="restore_preview_attachments">附件</string>
     <string name="restore_merge_action">合并导入</string>
     <string name="restore_merge_hint">保留本地已有数据，并将备份中的有效记录合并进来，可在操作历史中撤销。</string>
