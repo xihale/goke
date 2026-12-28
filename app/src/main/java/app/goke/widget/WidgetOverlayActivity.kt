@@ -13,7 +13,6 @@ import android.os.Looper
 import android.view.KeyEvent
 import android.widget.Toast
 import androidx.activity.ComponentActivity
-import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -32,7 +31,6 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -137,7 +135,6 @@ import app.goke.core.todo.QuickAddConfig
 import app.goke.core.todo.QuickTokenKind
 import app.goke.core.todo.TaskLogic
 import app.goke.core.todo.TodoWidgetRange
-import app.goke.data.DarkMode
 import app.goke.data.Settings
 import app.goke.data.Telemetry
 import app.goke.gokeApp
@@ -193,6 +190,7 @@ import app.goke.ui.screens.toTaskSchedule
 import app.goke.ui.theme.GokeTheme
 import app.goke.ui.theme.LocalReduceMotion
 import app.goke.ui.theme.MintTheme
+import app.goke.ui.theme.SyncSystemBarsEffect
 import app.goke.ui.theme.priorityColor
 import app.goke.ui.weekdayShort
 import kotlinx.coroutines.CancellationException
@@ -275,21 +273,7 @@ class WidgetOverlayActivity : ComponentActivity() {
             val settings by app.settings.flow.collectAsStateWithLifecycle()
             val ready by app.repo.ready.collectAsStateWithLifecycle()
             val snap by app.repo.snapshot.collectAsStateWithLifecycle()
-            val dark =
-                when (settings.darkMode) {
-                    DarkMode.SYSTEM -> isSystemInDarkTheme()
-                    DarkMode.LIGHT -> false
-                    DarkMode.DARK -> true
-                }
-            LaunchedEffect(dark) {
-                val style =
-                    if (dark) {
-                        SystemBarStyle.dark(AndroidColor.TRANSPARENT)
-                    } else {
-                        SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
-                    }
-                enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
-            }
+            SyncSystemBarsEffect(settings.darkMode)
             GokeTheme(settings, transparentBackground = true) {
                 WidgetOverlayRoot(
                     app = app,

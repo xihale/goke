@@ -1,13 +1,9 @@
 package app.goke.widget
 
-import android.appwidget.AppWidgetManager
-import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,7 +15,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -30,51 +25,26 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.R
 import app.goke.core.todo.TodoWidgetRange
-import app.goke.data.DarkMode
 import app.goke.gokeApp
 import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.FlatOptionRow
 import app.goke.ui.components.MintScreen
 import app.goke.ui.theme.GokeTheme
-import android.graphics.Color as AndroidColor
+import app.goke.ui.theme.SyncSystemBarsEffect
 
 /** 待办小组件配置页：按小组件实例选择显示范围（当天 / 本周 / 本月）。 */
 class TodoWidgetConfigActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val appWidgetId =
-            intent?.extras?.getInt(
-                AppWidgetManager.EXTRA_APPWIDGET_ID,
-                AppWidgetManager.INVALID_APPWIDGET_ID,
-            ) ?: AppWidgetManager.INVALID_APPWIDGET_ID
-
-        setResult(RESULT_CANCELED, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId))
-        if (appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) {
-            finish()
-            return
-        }
+        val appWidgetId = requireAppWidgetIdOrFinish() ?: return
 
         val initialRange = TodoWidgetPrefs.getRange(this, appWidgetId)
         val app = gokeApp
 
         setContent {
             val settings by app.settings.flow.collectAsStateWithLifecycle()
-            val dark =
-                when (settings.darkMode) {
-                    DarkMode.SYSTEM -> isSystemInDarkTheme()
-                    DarkMode.LIGHT -> false
-                    DarkMode.DARK -> true
-                }
-            LaunchedEffect(dark) {
-                val style =
-                    if (dark) {
-                        SystemBarStyle.dark(AndroidColor.TRANSPARENT)
-                    } else {
-                        SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
-                    }
-                enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
-            }
+            SyncSystemBarsEffect(settings.darkMode)
             GokeTheme(settings) {
                 TodoWidgetConfigScreen(
                     initialRange = initialRange,
@@ -82,11 +52,7 @@ class TodoWidgetConfigActivity : ComponentActivity() {
                     onSave = { selected ->
                         TodoWidgetPrefs.setRange(this, appWidgetId, selected)
                         TodoWidgetProvider.refreshWidget(this, appWidgetId)
-                        setResult(
-                            RESULT_OK,
-                            Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId),
-                        )
-                        finish()
+                        finishWithWidgetResult(appWidgetId)
                     },
                 )
             }
