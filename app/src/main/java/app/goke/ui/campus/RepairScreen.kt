@@ -244,6 +244,44 @@ internal fun resolveRepairResourceFetchResult(
         }
     }
 
+internal suspend fun <T> loadRepairSheetResource(
+    hasCachedData: Boolean,
+    sessionAuthenticated: Boolean = false,
+    isSessionAuthenticated: () -> Boolean,
+    hasPendingConsent: Boolean,
+    onStateChange: (RepairSheetLoadState) -> Unit,
+    onSessionChanged: () -> Unit,
+    fetch: suspend () -> Result<T>,
+    mapError: (Throwable) -> String,
+    onSuccessValue: (T) -> Unit = {},
+) {
+    val preload =
+        resolveRepairResourcePreloadState(
+            hasCachedData = hasCachedData,
+            sessionAuthenticated = sessionAuthenticated || isSessionAuthenticated(),
+            hasPendingConsent = hasPendingConsent,
+        )
+    onStateChange(preload)
+    if (preload != RepairSheetLoadState.Loading) return
+    fetch()
+        .onSuccess { loaded ->
+            onSuccessValue(loaded)
+            onSessionChanged()
+            onStateChange(RepairSheetLoadState.Ready)
+        }.onFailure { err ->
+            onSessionChanged()
+            val mapped = mapError(err)
+            onStateChange(
+                resolveRepairResourceFetchResult(
+                    succeeded = false,
+                    sessionAuthenticated = isSessionAuthenticated(),
+                    mappedErrorMessage = mapped,
+                    suggestsRelogin = ErrorMessageMapper.suggestsRelogin(mapped),
+                ),
+            )
+        }
+}
+
 internal fun sniffAcBrandFromContent(content: String): String {
     val trimmed = content.trim()
     return RepairConstants.AC_BRANDS.firstOrNull { brand ->
@@ -260,15 +298,15 @@ internal fun maskPhoneNumber(phone: String): String {
     }
 }
 
-internal fun upsertRepairPrefsOnSubmit(
+private fun upsertRepairLocationPreset(
     current: RepairQuickDraftPrefs,
     schoolId: String,
     schoolName: String,
     buildingId: String,
     buildingName: String,
     address: String,
-    faultId: String,
     acBrand: String,
+    preserveExistingAcBrand: Boolean,
     presetLabel: String = "",
     editingPresetId: String? = null,
     nowMs: Long = System.currentTimeMillis(),
@@ -285,7 +323,13 @@ internal fun upsertRepairPrefsOnSubmit(
                     it.buildingId == buildingId &&
                     it.address.equals(cleanAddress, ignoreCase = true)
             }
-    val effectiveBrand = acBrand.trim().ifBlank { existing?.defaultAcBrand.orEmpty() }
+    val trimmedBrand = acBrand.trim()
+    val effectiveBrand =
+        if (preserveExistingAcBrand) {
+            trimmedBrand.ifBlank { existing?.defaultAcBrand.orEmpty() }
+        } else {
+            trimmedBrand
+        }
     val nextPreset =
         RepairLocationPreset(
             id = existing?.id ?: Ids.next(),
@@ -302,15 +346,44 @@ internal fun upsertRepairPrefsOnSubmit(
         (listOf(nextPreset) + current.presets.filterNot { it.id == nextPreset.id })
             .sortedByDescending { it.lastUsedAt }
             .take(MAX_SAVED_PRESETS)
+    return current.copy(
+        presets = mergedPresets,
+        activePresetId = nextPreset.id,
+    )
+}
+
+internal fun upsertRepairPrefsOnSubmit(
+    current: RepairQuickDraftPrefs,
+    schoolId: String,
+    schoolName: String,
+    buildingId: String,
+    buildingName: String,
+    address: String,
+    faultId: String,
+    acBrand: String,
+    presetLabel: String = "",
+    editingPresetId: String? = null,
+    nowMs: Long = System.currentTimeMillis(),
+): RepairQuickDraftPrefs {
+    val updated =
+        upsertRepairLocationPreset(
+            current = current,
+            schoolId = schoolId,
+            schoolName = schoolName,
+            buildingId = buildingId,
+            buildingName = buildingName,
+            address = address,
+            acBrand = acBrand,
+            preserveExistingAcBrand = true,
+            presetLabel = presetLabel,
+            editingPresetId = editingPresetId,
+            nowMs = nowMs,
+        )
     val mergedFaults =
         (listOf(faultId) + current.recentFaultIds.filterNot { it == faultId })
             .filter { it.isNotBlank() }
             .take(MAX_RECENT_FAULTS)
-    return current.copy(
-        presets = mergedPresets,
-        activePresetId = nextPreset.id,
-        recentFaultIds = mergedFaults,
-    )
+    return updated.copy(recentFaultIds = mergedFaults)
 }
 
 internal fun upsertRepairProfile(
@@ -324,40 +397,20 @@ internal fun upsertRepairProfile(
     presetLabel: String = "",
     editingPresetId: String? = null,
     nowMs: Long = System.currentTimeMillis(),
-): RepairQuickDraftPrefs {
-    val cleanAddress = address.trim()
-    val cleanLabel =
-        presetLabel.trim().ifBlank {
-            listOf(buildingName.trim(), cleanAddress).filter { it.isNotBlank() }.joinToString(" · ")
-        }
-    val existing =
-        current.presets.firstOrNull { it.id == editingPresetId }
-            ?: current.presets.firstOrNull {
-                it.schoolId == schoolId &&
-                    it.buildingId == buildingId &&
-                    it.address.equals(cleanAddress, ignoreCase = true)
-            }
-    val nextPreset =
-        RepairLocationPreset(
-            id = existing?.id ?: Ids.next(),
-            label = cleanLabel,
-            schoolId = schoolId,
-            schoolName = schoolName,
-            buildingId = buildingId,
-            buildingName = buildingName,
-            address = cleanAddress,
-            defaultAcBrand = defaultAcBrand.trim(),
-            lastUsedAt = nowMs,
-        )
-    val mergedPresets =
-        (listOf(nextPreset) + current.presets.filterNot { it.id == nextPreset.id })
-            .sortedByDescending { it.lastUsedAt }
-            .take(MAX_SAVED_PRESETS)
-    return current.copy(
-        presets = mergedPresets,
-        activePresetId = nextPreset.id,
+): RepairQuickDraftPrefs =
+    upsertRepairLocationPreset(
+        current = current,
+        schoolId = schoolId,
+        schoolName = schoolName,
+        buildingId = buildingId,
+        buildingName = buildingName,
+        address = address,
+        acBrand = defaultAcBrand,
+        preserveExistingAcBrand = false,
+        presetLabel = presetLabel,
+        editingPresetId = editingPresetId,
+        nowMs = nowMs,
     )
-}
 
 internal fun filterRepairBuildings(
     buildings: List<RepairBuilding>,
@@ -1407,35 +1460,17 @@ private fun RepairOrderDetailSheet(
     var reloadNonce by remember(order.id) { mutableIntStateOf(0) }
 
     LaunchedEffect(order.id, sessionAuthenticated, reloadNonce) {
-        if (detail != null) {
-            detailLoadState = RepairSheetLoadState.Ready
-            return@LaunchedEffect
-        }
-        val preload =
-            resolveRepairResourcePreloadState(
-                hasCachedData = false,
-                sessionAuthenticated = sessionAuthenticated || app.repair.isSessionAuthenticated,
-                hasPendingConsent = hasPendingCleartextConsent,
-            )
-        detailLoadState = preload
-        if (preload != RepairSheetLoadState.Loading) return@LaunchedEffect
-        app.repair
-            .fetchOrderDetail(order.id)
-            .onSuccess { loaded ->
-                detail = loaded
-                onSessionChanged()
-                detailLoadState = RepairSheetLoadState.Ready
-            }.onFailure { err ->
-                onSessionChanged()
-                val mapped = ErrorMessageMapper.mapMessage(ctx, err, R.string.repair_detail_load_failed)
-                detailLoadState =
-                    resolveRepairResourceFetchResult(
-                        succeeded = false,
-                        sessionAuthenticated = app.repair.isSessionAuthenticated,
-                        mappedErrorMessage = mapped,
-                        suggestsRelogin = ErrorMessageMapper.suggestsRelogin(mapped),
-                    )
-            }
+        loadRepairSheetResource(
+            hasCachedData = detail != null,
+            sessionAuthenticated = sessionAuthenticated,
+            isSessionAuthenticated = { app.repair.isSessionAuthenticated },
+            hasPendingConsent = hasPendingCleartextConsent,
+            onStateChange = { detailLoadState = it },
+            onSessionChanged = onSessionChanged,
+            fetch = { app.repair.fetchOrderDetail(order.id) },
+            mapError = { ErrorMessageMapper.mapMessage(ctx, it, R.string.repair_detail_load_failed) },
+            onSuccessValue = { detail = it },
+        )
     }
 
     val badgeText =
@@ -2018,30 +2053,16 @@ private fun RepairProfileEditorSheet(
     val filteredBuildings = remember(buildings, buildingQuery) { filterRepairBuildings(buildings, buildingQuery) }
 
     LaunchedEffect(schoolsReloadNonce) {
-        val preload =
-            resolveRepairResourcePreloadState(
-                hasCachedData = schools.isNotEmpty(),
-                sessionAuthenticated = sessionAuthenticated || app.repair.isSessionAuthenticated,
-                hasPendingConsent = hasPendingCleartextConsent,
-            )
-        schoolsLoadState = preload
-        if (preload != RepairSheetLoadState.Loading) return@LaunchedEffect
-        app.repair
-            .fetchSchools(forceRefresh = schoolsReloadNonce > 0)
-            .onSuccess {
-                onSessionChanged()
-                schoolsLoadState = RepairSheetLoadState.Ready
-            }.onFailure { err ->
-                onSessionChanged()
-                val mapped = ErrorMessageMapper.mapMessage(ctx, err, R.string.repair_schools_load_failed)
-                schoolsLoadState =
-                    resolveRepairResourceFetchResult(
-                        succeeded = false,
-                        sessionAuthenticated = app.repair.isSessionAuthenticated,
-                        mappedErrorMessage = mapped,
-                        suggestsRelogin = ErrorMessageMapper.suggestsRelogin(mapped),
-                    )
-            }
+        loadRepairSheetResource(
+            hasCachedData = schools.isNotEmpty(),
+            sessionAuthenticated = sessionAuthenticated,
+            isSessionAuthenticated = { app.repair.isSessionAuthenticated },
+            hasPendingConsent = hasPendingCleartextConsent,
+            onStateChange = { schoolsLoadState = it },
+            onSessionChanged = onSessionChanged,
+            fetch = { app.repair.fetchSchools(forceRefresh = schoolsReloadNonce > 0) },
+            mapError = { ErrorMessageMapper.mapMessage(ctx, it, R.string.repair_schools_load_failed) },
+        )
     }
 
     LaunchedEffect(schoolId, schoolsLoadState, buildingsReloadNonce) {
@@ -2051,30 +2072,16 @@ private fun RepairProfileEditorSheet(
         }
         if (schoolsLoadState == RepairSheetLoadState.Loading) return@LaunchedEffect
         val cachedBuildings = buildingsBySchool[schoolId].orEmpty()
-        val preload =
-            resolveRepairResourcePreloadState(
-                hasCachedData = cachedBuildings.isNotEmpty(),
-                sessionAuthenticated = sessionAuthenticated || app.repair.isSessionAuthenticated,
-                hasPendingConsent = hasPendingCleartextConsent,
-            )
-        buildingsLoadState = preload
-        if (preload != RepairSheetLoadState.Loading) return@LaunchedEffect
-        app.repair
-            .fetchBuildings(schoolId, forceRefresh = buildingsReloadNonce > 0)
-            .onSuccess {
-                onSessionChanged()
-                buildingsLoadState = RepairSheetLoadState.Ready
-            }.onFailure { err ->
-                onSessionChanged()
-                val mapped = ErrorMessageMapper.mapMessage(ctx, err, R.string.repair_buildings_load_failed)
-                buildingsLoadState =
-                    resolveRepairResourceFetchResult(
-                        succeeded = false,
-                        sessionAuthenticated = app.repair.isSessionAuthenticated,
-                        mappedErrorMessage = mapped,
-                        suggestsRelogin = ErrorMessageMapper.suggestsRelogin(mapped),
-                    )
-            }
+        loadRepairSheetResource(
+            hasCachedData = cachedBuildings.isNotEmpty(),
+            sessionAuthenticated = sessionAuthenticated,
+            isSessionAuthenticated = { app.repair.isSessionAuthenticated },
+            hasPendingConsent = hasPendingCleartextConsent,
+            onStateChange = { buildingsLoadState = it },
+            onSessionChanged = onSessionChanged,
+            fetch = { app.repair.fetchBuildings(schoolId, forceRefresh = buildingsReloadNonce > 0) },
+            mapError = { ErrorMessageMapper.mapMessage(ctx, it, R.string.repair_buildings_load_failed) },
+        )
     }
 
     // 冷启动无档案时从最新历史报修单自动回填
@@ -2434,57 +2441,27 @@ private fun RepairQuickSubmitSheet(
     }
 
     LaunchedEffect(metaReloadNonce) {
-        val schoolsPreload =
-            resolveRepairResourcePreloadState(
-                hasCachedData = schools.isNotEmpty(),
-                sessionAuthenticated = sessionAuthenticated || app.repair.isSessionAuthenticated,
-                hasPendingConsent = hasPendingCleartextConsent,
-            )
-        schoolsLoadState = schoolsPreload
-        if (schoolsPreload == RepairSheetLoadState.Loading) {
-            app.repair
-                .fetchSchools(forceRefresh = metaReloadNonce > 0)
-                .onSuccess {
-                    onSessionChanged()
-                    schoolsLoadState = RepairSheetLoadState.Ready
-                }.onFailure { err ->
-                    onSessionChanged()
-                    val mapped = ErrorMessageMapper.mapMessage(ctx, err, R.string.repair_schools_load_failed)
-                    schoolsLoadState =
-                        resolveRepairResourceFetchResult(
-                            succeeded = false,
-                            sessionAuthenticated = app.repair.isSessionAuthenticated,
-                            mappedErrorMessage = mapped,
-                            suggestsRelogin = ErrorMessageMapper.suggestsRelogin(mapped),
-                        )
-                }
-        }
+        loadRepairSheetResource(
+            hasCachedData = schools.isNotEmpty(),
+            sessionAuthenticated = sessionAuthenticated,
+            isSessionAuthenticated = { app.repair.isSessionAuthenticated },
+            hasPendingConsent = hasPendingCleartextConsent,
+            onStateChange = { schoolsLoadState = it },
+            onSessionChanged = onSessionChanged,
+            fetch = { app.repair.fetchSchools(forceRefresh = metaReloadNonce > 0) },
+            mapError = { ErrorMessageMapper.mapMessage(ctx, it, R.string.repair_schools_load_failed) },
+        )
 
-        val faultsPreload =
-            resolveRepairResourcePreloadState(
-                hasCachedData = faultCategories.isNotEmpty(),
-                sessionAuthenticated = sessionAuthenticated || app.repair.isSessionAuthenticated,
-                hasPendingConsent = hasPendingCleartextConsent,
-            )
-        faultsLoadState = faultsPreload
-        if (faultsPreload == RepairSheetLoadState.Loading) {
-            app.repair
-                .fetchFaultTypes(forceRefresh = metaReloadNonce > 0)
-                .onSuccess {
-                    onSessionChanged()
-                    faultsLoadState = RepairSheetLoadState.Ready
-                }.onFailure { err ->
-                    onSessionChanged()
-                    val mapped = ErrorMessageMapper.mapMessage(ctx, err, R.string.repair_faults_load_failed)
-                    faultsLoadState =
-                        resolveRepairResourceFetchResult(
-                            succeeded = false,
-                            sessionAuthenticated = app.repair.isSessionAuthenticated,
-                            mappedErrorMessage = mapped,
-                            suggestsRelogin = ErrorMessageMapper.suggestsRelogin(mapped),
-                        )
-                }
-        }
+        loadRepairSheetResource(
+            hasCachedData = faultCategories.isNotEmpty(),
+            sessionAuthenticated = sessionAuthenticated,
+            isSessionAuthenticated = { app.repair.isSessionAuthenticated },
+            hasPendingConsent = hasPendingCleartextConsent,
+            onStateChange = { faultsLoadState = it },
+            onSessionChanged = onSessionChanged,
+            fetch = { app.repair.fetchFaultTypes(forceRefresh = metaReloadNonce > 0) },
+            mapError = { ErrorMessageMapper.mapMessage(ctx, it, R.string.repair_faults_load_failed) },
+        )
     }
 
     LaunchedEffect(schoolId, schoolsLoadState, faultsLoadState, buildingsReloadNonce) {
@@ -2496,30 +2473,16 @@ private fun RepairQuickSubmitSheet(
             return@LaunchedEffect
         }
         val cachedBuildings = buildingsBySchool[schoolId].orEmpty()
-        val preload =
-            resolveRepairResourcePreloadState(
-                hasCachedData = cachedBuildings.isNotEmpty(),
-                sessionAuthenticated = sessionAuthenticated || app.repair.isSessionAuthenticated,
-                hasPendingConsent = hasPendingCleartextConsent,
-            )
-        buildingsLoadState = preload
-        if (preload != RepairSheetLoadState.Loading) return@LaunchedEffect
-        app.repair
-            .fetchBuildings(schoolId, forceRefresh = buildingsReloadNonce > 0)
-            .onSuccess {
-                onSessionChanged()
-                buildingsLoadState = RepairSheetLoadState.Ready
-            }.onFailure { err ->
-                onSessionChanged()
-                val mapped = ErrorMessageMapper.mapMessage(ctx, err, R.string.repair_buildings_load_failed)
-                buildingsLoadState =
-                    resolveRepairResourceFetchResult(
-                        succeeded = false,
-                        sessionAuthenticated = app.repair.isSessionAuthenticated,
-                        mappedErrorMessage = mapped,
-                        suggestsRelogin = ErrorMessageMapper.suggestsRelogin(mapped),
-                    )
-            }
+        loadRepairSheetResource(
+            hasCachedData = cachedBuildings.isNotEmpty(),
+            sessionAuthenticated = sessionAuthenticated,
+            isSessionAuthenticated = { app.repair.isSessionAuthenticated },
+            hasPendingConsent = hasPendingCleartextConsent,
+            onStateChange = { buildingsLoadState = it },
+            onSessionChanged = onSessionChanged,
+            fetch = { app.repair.fetchBuildings(schoolId, forceRefresh = buildingsReloadNonce > 0) },
+            mapError = { ErrorMessageMapper.mapMessage(ctx, it, R.string.repair_buildings_load_failed) },
+        )
     }
 
     // 再次报修时自动反查 schoolId / buildingId

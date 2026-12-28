@@ -12,6 +12,7 @@ import app.goke.core.repair.RepairLocationPreset
 import app.goke.core.repair.RepairOrder
 import app.goke.core.repair.RepairQuickDraftPrefs
 import app.goke.core.repair.RepairSchool
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -184,6 +185,25 @@ class ErkeAndRepairHelpersTest {
         assertEquals(1, saved.presets.size)
         assertEquals("宿舍", saved.presets.first().label)
         assertEquals(saved.presets.first().id, saved.activePresetId)
+
+        // 匹配同一地点时保留原 preset ID，并在品牌留空时清除 defaultAcBrand
+        val existingId = saved.presets.first().id
+        val clearedBrand =
+            upsertRepairProfile(
+                current = saved,
+                schoolId = "p002",
+                schoolName = "大学城校区生活区",
+                buildingId = "b2004",
+                buildingName = "东四栋",
+                address = " 302室 ",
+                defaultAcBrand = "   ",
+                presetLabel = "宿舍",
+                nowMs = 2_000L,
+            )
+        assertEquals(1, clearedBrand.presets.size)
+        assertEquals(existingId, clearedBrand.presets.first().id)
+        assertEquals(existingId, clearedBrand.activePresetId)
+        assertEquals("", clearedBrand.presets.first().defaultAcBrand)
 
         val buildings =
             listOf(
@@ -385,6 +405,128 @@ class ErkeAndRepairHelpersTest {
             ),
         )
     }
+
+    @Test
+    fun loadRepairSheetResourceHandlesCacheGateSuccessErrorsAndRelogin() =
+        runBlocking {
+            // Cached hit skips fetch and session sync
+            val cachedStates = mutableListOf<RepairSheetLoadState>()
+            var cachedFetchCalls = 0
+            var cachedSessionCalls = 0
+            loadRepairSheetResource(
+                hasCachedData = true,
+                isSessionAuthenticated = { false },
+                hasPendingConsent = false,
+                onStateChange = { cachedStates += it },
+                onSessionChanged = { cachedSessionCalls++ },
+                fetch = {
+                    cachedFetchCalls++
+                    Result.success("ignored")
+                },
+                mapError = { "unexpected" },
+            )
+            assertEquals(listOf(RepairSheetLoadState.Ready), cachedStates)
+            assertEquals(0, cachedFetchCalls)
+            assertEquals(0, cachedSessionCalls)
+
+            // Unauthenticated gate skips fetch and enters AuthRequired
+            val gatedStates = mutableListOf<RepairSheetLoadState>()
+            var gatedFetchCalls = 0
+            loadRepairSheetResource(
+                hasCachedData = false,
+                isSessionAuthenticated = { false },
+                hasPendingConsent = false,
+                onStateChange = { gatedStates += it },
+                onSessionChanged = { error("onSessionChanged should not run when gated") },
+                fetch = {
+                    gatedFetchCalls++
+                    Result.success("ignored")
+                },
+                mapError = { "unexpected" },
+            )
+            assertEquals(listOf(RepairSheetLoadState.AuthRequired()), gatedStates)
+            assertEquals(0, gatedFetchCalls)
+
+            // Fetch success invokes onSuccessValue before onSessionChanged and finishes Ready
+            val successStates = mutableListOf<RepairSheetLoadState>()
+            val successEvents = mutableListOf<String>()
+            loadRepairSheetResource(
+                hasCachedData = false,
+                isSessionAuthenticated = { true },
+                hasPendingConsent = false,
+                onStateChange = {
+                    successStates += it
+                    successEvents += "state:$it"
+                },
+                onSessionChanged = { successEvents += "session" },
+                fetch = { Result.success("detail-42") },
+                mapError = { "unexpected" },
+                onSuccessValue = { successEvents += "value:$it" },
+            )
+            assertEquals(
+                listOf(RepairSheetLoadState.Loading, RepairSheetLoadState.Ready),
+                successStates,
+            )
+            assertEquals(
+                listOf("state:Loading", "value:detail-42", "session", "state:Ready"),
+                successEvents,
+            )
+
+            // Fetch failure with non-relogin error while authenticated maps to Error
+            val errorStates = mutableListOf<RepairSheetLoadState>()
+            var errorSessionCalls = 0
+            loadRepairSheetResource<Unit>(
+                hasCachedData = false,
+                isSessionAuthenticated = { true },
+                hasPendingConsent = false,
+                onStateChange = { errorStates += it },
+                onSessionChanged = { errorSessionCalls++ },
+                fetch = { Result.failure(IllegalStateException("network boom")) },
+                mapError = { "网络连接异常" },
+            )
+            assertEquals(
+                listOf(RepairSheetLoadState.Loading, RepairSheetLoadState.Error("网络连接异常")),
+                errorStates,
+            )
+            assertEquals(1, errorSessionCalls)
+
+            // Fetch failure suggesting relogin transitions to AuthRequired even if session flag is true
+            val reloginStates = mutableListOf<RepairSheetLoadState>()
+            loadRepairSheetResource<Unit>(
+                hasCachedData = false,
+                isSessionAuthenticated = { true },
+                hasPendingConsent = false,
+                onStateChange = { reloginStates += it },
+                onSessionChanged = {},
+                fetch = { Result.failure(IllegalStateException("401")) },
+                mapError = { "登录已过期" },
+            )
+            assertEquals(
+                listOf(RepairSheetLoadState.Loading, RepairSheetLoadState.AuthRequired("登录已过期")),
+                reloginStates,
+            )
+
+            // Session expiry during fetch re-reads live isSessionAuthenticated and enters AuthRequired
+            var liveAuth = true
+            val expiredStates = mutableListOf<RepairSheetLoadState>()
+            loadRepairSheetResource<Unit>(
+                hasCachedData = false,
+                sessionAuthenticated = true,
+                isSessionAuthenticated = { liveAuth },
+                hasPendingConsent = false,
+                onStateChange = { expiredStates += it },
+                onSessionChanged = {},
+                fetch = {
+                    liveAuth = false
+                    Result.failure(IllegalStateException("session dropped"))
+                },
+                mapError = { "加载失败" },
+            )
+            assertEquals(
+                listOf(RepairSheetLoadState.Loading, RepairSheetLoadState.AuthRequired("加载失败")),
+                expiredStates,
+            )
+        }
 
     @Test
     fun erkeApplyButtonStateHandlesAllStatuses() {
