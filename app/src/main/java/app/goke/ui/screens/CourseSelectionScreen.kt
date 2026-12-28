@@ -1274,6 +1274,7 @@ private fun XkCourseCard(
                             }
                         }
                         if (onSelectWishlistTier != null) {
+                            val res = LocalResources.current
                             val inWishlist = wishlistPriority != null
                             val tierOptions =
                                 buildList {
@@ -1282,7 +1283,7 @@ private fun XkCourseCard(
                                         add(
                                             HoldDragOption(
                                                 value = tier,
-                                                label = ctx.getString(R.string.xk_wishlist_tier_badge, tier),
+                                                label = res.getString(R.string.xk_wishlist_tier_badge, tier),
                                                 dotColor =
                                                     if (tier == 1) {
                                                         scheme.primary
@@ -1296,7 +1297,7 @@ private fun XkCourseCard(
                                         add(
                                             HoldDragOption(
                                                 value = nextNewTier,
-                                                label = "+ ${ctx.getString(R.string.xk_wishlist_new_tier)} ($nextNewTier)",
+                                                label = "+ ${res.getString(R.string.xk_wishlist_new_tier)} ($nextNewTier)",
                                                 dotColor = scheme.tertiary,
                                             ),
                                         )
@@ -1305,7 +1306,7 @@ private fun XkCourseCard(
                                         add(
                                             HoldDragOption(
                                                 value = -1,
-                                                label = ctx.getString(R.string.xk_wishlist_remove),
+                                                label = res.getString(R.string.xk_wishlist_remove),
                                                 dotColor = scheme.error,
                                             ),
                                         )

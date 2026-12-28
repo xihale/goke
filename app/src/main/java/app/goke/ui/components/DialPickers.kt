@@ -402,7 +402,7 @@ private fun DialFace(
         AnimatedContent(
             targetState = mode,
             transitionSpec = {
-                fadeIn(modeFadeSpec) togetherWith fadeOut(modeFadeSpec)
+                (fadeIn(modeFadeSpec) togetherWith fadeOut(modeFadeSpec)).using(null)
             },
             label = "dial-face-mode",
         ) { activeMode ->
