@@ -35,18 +35,25 @@ class HotWaterWidgetProvider : AppWidgetProvider() {
         if (appWidgetIds.isEmpty()) return
         val ids = appWidgetIds.copyOf()
         val app = context.gokeApp
+        val appCtx = context.applicationContext ?: context
         val pending = goAsync()
         app.scope.launch {
             try {
                 app.hotWater.ensureHydrated()
                 val state = app.hotWater.state.value
+                val now = LocalDateTime.now()
                 for (id in ids) {
-                    manager.updateAppWidget(id, build(context, state, manager.getAppWidgetOptions(id)))
+                    manager.updateAppWidget(id, build(appCtx, state, manager.getAppWidgetOptions(id), now))
                 }
+                WidgetKit.syncTickAlarm(appCtx, now = now)
             } finally {
                 pending?.finish()
             }
         }
+    }
+
+    override fun onDisabled(context: Context) {
+        WidgetKit.onProviderDisabled(context, HotWaterWidgetProvider::class.java)
     }
 
     override fun onAppWidgetOptionsChanged(
@@ -73,13 +80,26 @@ class HotWaterWidgetProvider : AppWidgetProvider() {
         private const val RC_OPEN_SCREEN = 3101
         private const val RC_TOGGLE = 3102
 
-        fun refreshAll(ctx: Context) {
+        internal fun hasWidgets(ctx: Context): Boolean =
+            AppWidgetManager
+                .getInstance(ctx)
+                .getAppWidgetIds(ComponentName(ctx, HotWaterWidgetProvider::class.java))
+                .isNotEmpty()
+
+        fun refreshAll(
+            ctx: Context,
+            rescheduleTick: Boolean = true,
+            now: LocalDateTime = LocalDateTime.now(),
+        ) {
             val mgr = AppWidgetManager.getInstance(ctx)
             val ids = mgr.getAppWidgetIds(ComponentName(ctx, HotWaterWidgetProvider::class.java))
             if (ids.isEmpty()) return
             val state = ctx.gokeApp.hotWater.state.value
             for (id in ids) {
-                mgr.updateAppWidget(id, build(ctx, state, mgr.getAppWidgetOptions(id)))
+                mgr.updateAppWidget(id, build(ctx, state, mgr.getAppWidgetOptions(id), now))
+            }
+            if (rescheduleTick) {
+                WidgetKit.syncTickAlarm(ctx, now = now)
             }
         }
 

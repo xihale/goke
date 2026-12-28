@@ -5,11 +5,15 @@ import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.os.Looper
 import android.util.SizeF
+import android.widget.TextView
 import androidx.core.content.edit
 import androidx.test.core.app.ApplicationProvider
+import app.goke.GokeApp
 import app.goke.R
 import app.goke.SmokeTestApp
+import app.goke.core.campus.HotWaterAdapter
 import app.goke.core.model.Course
 import app.goke.core.model.Event
 import app.goke.core.model.EventKind
@@ -19,12 +23,23 @@ import app.goke.core.model.Snapshot
 import app.goke.core.model.Task
 import app.goke.data.Settings
 import app.goke.fireBroadcast
+import app.goke.hotwater.HotWaterApiResult
+import app.goke.hotwater.HotWaterConfig
+import app.goke.hotwater.HotWaterOpResult
+import app.goke.hotwater.HotWaterOrderPage
+import app.goke.hotwater.HotWaterPhase
+import app.goke.hotwater.HotWaterShowerRecord
+import app.goke.hotwater.HotWaterState
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -238,7 +253,7 @@ class WidgetTickRoutingTest {
         val rolloverTick = WidgetKit.syncTickAlarm(app, snap, Settings(), now = day.atTime(19, 0))
         assertEquals(day.plusDays(1).atTime(0, 1), rolloverTick)
         val rolloverIntent = scheduledTickIntent()
-        assertEquals(WidgetKit.WidgetTarget.entries.toSet(), scheduledTargets(rolloverIntent))
+        assertEquals(WidgetKit.activeTimeAwareWidgets(app), scheduledTargets(rolloverIntent))
         assertTrue(rolloverIntent.getBooleanExtra(WidgetTickReceiver.EXTRA_IS_ROLLOVER, false))
         assertEquals(
             day.plusDays(1).toEpochDay(),
@@ -468,5 +483,165 @@ class WidgetTickRoutingTest {
         WidgetKit.applyRefreshPlan(app, dataChangePlan, snap, st, now = LocalDateTime.now())
         assertEquals(1, computeCalls)
         assertNotEquals(sentinel, sigPrefs.getString(WidgetKit.KEY_STATE_SIGNATURE, null))
+    }
+
+    @Test
+    fun syncTickAlarmSchedulesStandaloneHotWaterBoundariesWithoutSnapshotAndCancelsOnDisable() {
+        val mgr = AppWidgetManager.getInstance(app)
+        val shadowMgr = Shadows.shadowOf(mgr)
+        shadowMgr.createWidget(HotWaterWidgetProvider::class.java, R.layout.widget_hotwater)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(setOf(WidgetKit.WidgetTarget.HOT_WATER), WidgetKit.activeTimeAwareWidgets(app))
+
+        val am = app.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val shadowAm = Shadows.shadowOf(am)
+        val winterDay = LocalDate.of(2026, 12, 27)
+
+        // 1. Before morning window start with snap == null -> schedules 07:00
+        val startTick = WidgetKit.syncTickAlarm(app, snap = null, st = Settings(), now = winterDay.atTime(6, 30))
+        assertEquals(winterDay.atTime(7, 0), startTick)
+        val startIntent = scheduledTickIntent()
+        assertEquals(setOf(WidgetKit.WidgetTarget.HOT_WATER), scheduledTargets(startIntent))
+        assertFalse(startIntent.getBooleanExtra(WidgetTickReceiver.EXTRA_IS_ROLLOVER, true))
+
+        // 2. Inside morning window -> schedules ending-soon boundary 08:10
+        val endingTick = WidgetKit.syncTickAlarm(app, snap = null, st = Settings(), now = winterDay.atTime(7, 15))
+        assertEquals(winterDay.atTime(8, 10), endingTick)
+        assertEquals(setOf(WidgetKit.WidgetTarget.HOT_WATER), scheduledTargets(scheduledTickIntent()))
+
+        // 3. Inside ending-soon window -> schedules window end 08:30
+        val endTick = WidgetKit.syncTickAlarm(app, snap = null, st = Settings(), now = winterDay.atTime(8, 15))
+        assertEquals(winterDay.atTime(8, 30), endTick)
+        assertEquals(setOf(WidgetKit.WidgetTarget.HOT_WATER), scheduledTargets(scheduledTickIntent()))
+
+        // 4. Late evening -> schedules midnight 00:00 end of evening window as rollover
+        val midnightTick = WidgetKit.syncTickAlarm(app, snap = null, st = Settings(), now = winterDay.atTime(23, 45))
+        assertEquals(winterDay.plusDays(1).atTime(0, 0), midnightTick)
+        val midnightIntent = scheduledTickIntent()
+        assertEquals(setOf(WidgetKit.WidgetTarget.HOT_WATER), scheduledTargets(midnightIntent))
+        assertTrue(midnightIntent.getBooleanExtra(WidgetTickReceiver.EXTRA_IS_ROLLOVER, false))
+
+        // 5. Disabling the last HotWater widget cancels the shared tick alarm
+        HotWaterWidgetProvider().onDisabled(app)
+        assertNull(shadowAm.peekNextScheduledAlarm())
+    }
+
+    @Test
+    fun widgetTickReceiverHydratesHotWaterBeforeRebuildingOnColdStart() {
+        val mgr = AppWidgetManager.getInstance(app)
+        val shadowMgr = Shadows.shadowOf(mgr)
+        val widgetId = shadowMgr.createWidget(HotWaterWidgetProvider::class.java, R.layout.widget_hotwater)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        mgr.updateAppWidgetOptions(
+            widgetId,
+            Bundle().apply {
+                putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 240)
+                putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 72)
+            },
+        )
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        val original = app.hotWater
+        val gate = CompletableDeferred<Unit>()
+        val boundState =
+            HotWaterState(
+                isBound = true,
+                config = HotWaterConfig(houseName = "紫荆2号楼", dormitoryNo = "408"),
+                phase = HotWaterPhase.IDLE,
+                canUseAmount = 1234,
+                lastCheckAt = 1_700_000_000_000L,
+            )
+        val fake = TickHydratingHotWaterAdapter(hydratedState = boundState, gate = gate)
+        GokeApp::class.java
+            .getDeclaredField("hotWater")
+            .apply { isAccessible = true }
+            .set(app, fake)
+
+        try {
+            val initialView = shadowMgr.getViewFor(widgetId)
+            val tickIntent =
+                Intent(WidgetTickReceiver.ACTION_TICK)
+                    .putExtra(WidgetTickReceiver.EXTRA_TARGETS, arrayOf(WidgetKit.WidgetTarget.HOT_WATER.name))
+                    .putExtra(WidgetTickReceiver.EXTRA_IS_ROLLOVER, false)
+                    .putExtra(WidgetTickReceiver.EXTRA_SCHEDULED_EPOCH_DAY, LocalDate.now().toEpochDay())
+
+            WidgetTickReceiver().onReceive(app, tickIntent)
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+            assertEquals(1, fake.ensureHydratedCalls)
+            assertEquals("Must not flash unbound widget before hydration finishes", initialView, shadowMgr.getViewFor(widgetId))
+
+            gate.complete(Unit)
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+            val updated = shadowMgr.getViewFor(widgetId)
+            assertEquals(
+                app.getString(R.string.widget_hotwater_btn_open),
+                updated.findViewById<TextView>(R.id.hw_action_label).text.toString(),
+            )
+            assertEquals("紫荆2号楼 408", updated.findViewById<TextView>(R.id.hw_room).text.toString())
+        } finally {
+            GokeApp::class.java
+                .getDeclaredField("hotWater")
+                .apply { isAccessible = true }
+                .set(app, original)
+        }
+    }
+
+    private class TickHydratingHotWaterAdapter(
+        private val hydratedState: HotWaterState,
+        private val gate: CompletableDeferred<Unit>,
+    ) : HotWaterAdapter {
+        private val _state = MutableStateFlow(HotWaterState())
+        override val isSupported: Boolean = true
+        override val state: StateFlow<HotWaterState> = _state
+        var ensureHydratedCalls: Int = 0
+            private set
+
+        override fun hydrate() = Unit
+
+        override suspend fun ensureHydrated() {
+            ensureHydratedCalls++
+            gate.await()
+            _state.value = hydratedState
+        }
+
+        override suspend fun sendSmsCode(phone: String): HotWaterOpResult = HotWaterOpResult(ok = false, phase = _state.value.phase)
+
+        override suspend fun loginWithPassword(
+            phone: String,
+            password: String,
+        ): HotWaterOpResult = HotWaterOpResult(ok = false, phase = _state.value.phase)
+
+        override suspend fun loginWithSms(
+            phone: String,
+            code: String,
+        ): HotWaterOpResult = HotWaterOpResult(ok = false, phase = _state.value.phase)
+
+        override suspend fun bindWithUserId(
+            userId: String,
+            uuid: String,
+        ): HotWaterOpResult = HotWaterOpResult(ok = false, phase = _state.value.phase)
+
+        override fun unbind() = Unit
+
+        override fun updateArrearsConfig(
+            enabled: Boolean,
+            thresholdYuan: Int,
+        ) = Unit
+
+        override fun updateShowerNotifyEnabled(enabled: Boolean) = Unit
+
+        override fun cachedShowerRecords(): List<HotWaterShowerRecord> = emptyList()
+
+        override suspend fun refreshStatusAndCheckArrears(probeBle: Boolean): HotWaterOpResult = HotWaterOpResult(ok = false, phase = _state.value.phase)
+
+        override suspend fun fetchOrders(
+            all: Boolean,
+            pageIndex: Int,
+        ): HotWaterApiResult<HotWaterOrderPage> = HotWaterApiResult.Ok(HotWaterOrderPage(emptyList()))
+
+        override suspend fun toggleValve(): HotWaterOpResult = HotWaterOpResult(ok = false, phase = _state.value.phase)
     }
 }

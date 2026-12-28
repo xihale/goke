@@ -16,6 +16,7 @@ import app.goke.core.focus.FocusTimerState
 import app.goke.core.model.FocusMode
 import app.goke.gokeApp
 import app.goke.hotwater.HotWaterPhase
+import app.goke.hotwater.HotWaterSchedule
 import app.goke.ui.FeedbackEvent
 import kotlinx.coroutines.launch
 import java.time.LocalDateTime
@@ -63,6 +64,15 @@ class WidgetActionReceiver : BroadcastReceiver() {
                         Intent(Intent.ACTION_VIEW, DeepLinks.hotWaterUri(), context, MainActivity::class.java)
                             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
                     context.startActivity(launch)
+                    return@launch
+                }
+                val now = hotWaterNowProvider()
+                if (state.phase != HotWaterPhase.VALVE_OPEN && !HotWaterSchedule.statusAt(now).isSupplying) {
+                    val overlay =
+                        WidgetOverlayActivity
+                            .hotWaterOffHoursIntent(context)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                    context.startActivity(overlay)
                     return@launch
                 }
                 if (app.hotWater.toggleValve().ok) {
@@ -173,6 +183,8 @@ class WidgetActionReceiver : BroadcastReceiver() {
     }
 
     companion object {
+        internal var hotWaterNowProvider: () -> LocalDateTime = { LocalDateTime.now() }
+
         private fun hasBlePermission(ctx: Context): Boolean {
             val perms =
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {

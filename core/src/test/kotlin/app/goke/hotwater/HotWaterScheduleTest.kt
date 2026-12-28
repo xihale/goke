@@ -67,4 +67,36 @@ class HotWaterScheduleTest {
         assertEquals(HotWaterSlotKind.NOON, lastWinterEvening.nextWindow.kind)
         assertEquals(LocalDateTime.of(2027, 3, 2, 12, 0), lastWinterEvening.nextWindowStart)
     }
+
+    @Test
+    fun transitionTimesForDateCoversWindowStartEndingSoonAndWindowEnd() {
+        val winterDate = LocalDate.of(2026, 12, 27)
+        assertEquals(
+            listOf(
+                LocalDateTime.of(2026, 12, 27, 7, 0),
+                LocalDateTime.of(2026, 12, 27, 8, 10),
+                LocalDateTime.of(2026, 12, 27, 8, 30),
+                LocalDateTime.of(2026, 12, 27, 12, 0),
+                LocalDateTime.of(2026, 12, 27, 13, 40),
+                LocalDateTime.of(2026, 12, 27, 14, 0),
+                LocalDateTime.of(2026, 12, 27, 17, 30),
+                LocalDateTime.of(2026, 12, 27, 23, 40),
+                LocalDateTime.of(2026, 12, 28, 0, 0),
+            ),
+            HotWaterSchedule.transitionTimesForDate(winterDate),
+        )
+
+        val nonWinterDate = LocalDate.of(2026, 6, 15)
+        assertEquals(
+            listOf(
+                LocalDateTime.of(2026, 6, 15, 12, 0),
+                LocalDateTime.of(2026, 6, 15, 13, 40),
+                LocalDateTime.of(2026, 6, 15, 14, 0),
+                LocalDateTime.of(2026, 6, 15, 17, 30),
+                LocalDateTime.of(2026, 6, 15, 23, 40),
+                LocalDateTime.of(2026, 6, 16, 0, 0),
+            ),
+            HotWaterSchedule.transitionTimesForDate(nonWinterDate),
+        )
+    }
 }

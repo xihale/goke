@@ -13,6 +13,10 @@ import android.view.View
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.TextView
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import app.goke.DeepLinks
 import app.goke.GokeApp
@@ -20,6 +24,7 @@ import app.goke.MainActivity
 import app.goke.R
 import app.goke.SmokeTestApp
 import app.goke.core.campus.HotWaterAdapter
+import app.goke.core.model.Snapshot
 import app.goke.gokeApp
 import app.goke.hotwater.HotWaterApiResult
 import app.goke.hotwater.HotWaterConfig
@@ -30,26 +35,39 @@ import app.goke.hotwater.HotWaterPhase
 import app.goke.hotwater.HotWaterShowerRecord
 import app.goke.hotwater.HotWaterState
 import app.goke.ui.screens.errorStringRes
+import app.goke.ui.theme.GokeTheme
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import java.time.LocalDateTime
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = SmokeTestApp::class)
 class HotWaterWidgetTest {
+    @get:Rule
+    val composeRule = createComposeRule()
+
     private val ctx: Context get() = ApplicationProvider.getApplicationContext()
+
+    @After
+    fun tearDown() {
+        WidgetActionReceiver.hotWaterNowProvider = { LocalDateTime.now() }
+        WidgetOverlayActivity.hotWaterNowProvider = { LocalDateTime.now() }
+    }
 
     private fun optionsOf(
         w: Int,
@@ -269,6 +287,7 @@ class HotWaterWidgetTest {
         val original = app.hotWater
         val transientFake = HydratingHotWaterAdapter(hydratedState = transientState, gate = CompletableDeferred(Unit))
         setHotWater(app, transientFake)
+        WidgetActionReceiver.hotWaterNowProvider = { LocalDateTime.of(2026, 12, 27, 13, 0) }
         try {
             val (transientRoot, _) = inflate(transientState, 70, 70)
             shadowApp.clearBroadcastIntents()
@@ -337,6 +356,7 @@ class HotWaterWidgetTest {
         )
 
         val original = app.hotWater
+        WidgetActionReceiver.hotWaterNowProvider = { LocalDateTime.of(2026, 12, 27, 13, 0) }
         try {
             val recoveryGate = CompletableDeferred(Unit)
             val recoveryFake =
@@ -695,9 +715,158 @@ class HotWaterWidgetTest {
         assertTrue(endingMeta.contains("即将停水"))
     }
 
+    @Test
+    fun offHoursClosedTapLaunchesOverlayWhileInHoursAndValveOpenToggleDirectly() {
+        val app = ctx.gokeApp
+        val shadowApp = Shadows.shadowOf(app)
+        shadowApp.grantPermissions(
+            Manifest.permission.BLUETOOTH_SCAN,
+            Manifest.permission.BLUETOOTH_CONNECT,
+        )
+
+        val original = app.hotWater
+        try {
+            // 1. Off-hours + bound closed -> launches WidgetOverlayActivity in hotwater_off_hours mode, 0 toggleValve calls
+            val offHoursFake = HydratingHotWaterAdapter(hydratedState = boundIdleState(), gate = CompletableDeferred(Unit))
+            setHotWater(app, offHoursFake)
+            WidgetActionReceiver.hotWaterNowProvider = { LocalDateTime.of(2026, 12, 27, 15, 0) }
+            shadowApp.clearNextStartedActivities()
+
+            WidgetActionReceiver().onReceive(
+                ctx,
+                Intent(ctx, WidgetActionReceiver::class.java).setAction(HotWaterWidgetProvider.ACTION_TOGGLE),
+            )
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+            val overlayLaunch = shadowApp.nextStartedActivity
+            assertNotNull("Expected off-hours closed tap to launch WidgetOverlayActivity", overlayLaunch)
+            assertEquals(WidgetOverlayActivity::class.java.name, overlayLaunch?.component?.className)
+            assertEquals(
+                OverlayTarget.HotWaterOffHoursConfirm,
+                WidgetOverlayActivity.parseTarget(overlayLaunch),
+            )
+            assertEquals(0, offHoursFake.toggleValveCalls)
+
+            // 2. In-hours + bound closed -> calls toggleValve() directly without launching overlay
+            val inHoursFake = HydratingHotWaterAdapter(hydratedState = boundIdleState(), gate = CompletableDeferred(Unit))
+            setHotWater(app, inHoursFake)
+            WidgetActionReceiver.hotWaterNowProvider = { LocalDateTime.of(2026, 12, 27, 13, 0) }
+            shadowApp.clearNextStartedActivities()
+
+            WidgetActionReceiver().onReceive(
+                ctx,
+                Intent(ctx, WidgetActionReceiver::class.java).setAction(HotWaterWidgetProvider.ACTION_TOGGLE),
+            )
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+            assertNull(shadowApp.nextStartedActivity)
+            assertEquals(1, inHoursFake.toggleValveCalls)
+
+            // 3. Off-hours + VALVE_OPEN -> closes immediately without launching overlay
+            val openState = boundIdleState().copy(phase = HotWaterPhase.VALVE_OPEN)
+            val openFake = HydratingHotWaterAdapter(hydratedState = openState, gate = CompletableDeferred(Unit))
+            setHotWater(app, openFake)
+            WidgetActionReceiver.hotWaterNowProvider = { LocalDateTime.of(2026, 12, 27, 15, 0) }
+            shadowApp.clearNextStartedActivities()
+
+            WidgetActionReceiver().onReceive(
+                ctx,
+                Intent(ctx, WidgetActionReceiver::class.java).setAction(HotWaterWidgetProvider.ACTION_TOGGLE),
+            )
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+            assertNull(shadowApp.nextStartedActivity)
+            assertEquals(1, openFake.toggleValveCalls)
+        } finally {
+            setHotWater(app, original)
+        }
+    }
+
+    @Test
+    fun offHoursOverlayConfirmCallsToggleValveAndDismisses() {
+        val app = ctx.gokeApp
+        val original = app.hotWater
+        val fake =
+            HydratingHotWaterAdapter(
+                hydratedState = boundIdleState(),
+                gate = CompletableDeferred(Unit),
+                toggleResult = HotWaterOpResult(ok = true, phase = HotWaterPhase.VALVE_OPEN),
+            )
+        setHotWater(app, fake)
+        WidgetOverlayActivity.hotWaterNowProvider = { LocalDateTime.of(2026, 12, 27, 15, 0) }
+        var dismissed = false
+        try {
+            composeRule.setContent {
+                GokeTheme(app.settings.value, transparentBackground = true) {
+                    WidgetOverlayRoot(
+                        app = app,
+                        ready = false,
+                        snap = Snapshot(),
+                        target = OverlayTarget.HotWaterOffHoursConfirm,
+                        onChangeTarget = {},
+                        onOpenInApp = {},
+                        onDismiss = { dismissed = true },
+                    )
+                }
+            }
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithText(ctx.getString(R.string.hotwater_off_hours_title)).assertIsDisplayed()
+            composeRule
+                .onNodeWithText(
+                    ctx.getString(R.string.hotwater_off_hours_body, "17:30", "17:30–24:00"),
+                ).assertIsDisplayed()
+
+            composeRule.onNodeWithText(ctx.getString(R.string.hotwater_off_hours_force_open)).performClick()
+            composeRule.waitForIdle()
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+            assertEquals(1, fake.toggleValveCalls)
+            assertTrue("Expected overlay to dismiss after confirming", dismissed)
+        } finally {
+            setHotWater(app, original)
+        }
+    }
+
+    @Test
+    fun offHoursOverlayCancelDismissesWithoutCallingToggleValve() {
+        val app = ctx.gokeApp
+        val original = app.hotWater
+        val fake = HydratingHotWaterAdapter(hydratedState = boundIdleState(), gate = CompletableDeferred(Unit))
+        setHotWater(app, fake)
+        WidgetOverlayActivity.hotWaterNowProvider = { LocalDateTime.of(2026, 12, 27, 15, 0) }
+        var dismissed = false
+        try {
+            composeRule.setContent {
+                GokeTheme(app.settings.value, transparentBackground = true) {
+                    WidgetOverlayRoot(
+                        app = app,
+                        ready = false,
+                        snap = Snapshot(),
+                        target = OverlayTarget.HotWaterOffHoursConfirm,
+                        onChangeTarget = {},
+                        onOpenInApp = {},
+                        onDismiss = { dismissed = true },
+                    )
+                }
+            }
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithText(ctx.getString(R.string.cancel)).performClick()
+            composeRule.waitForIdle()
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+            assertEquals(0, fake.toggleValveCalls)
+            assertTrue("Expected overlay to dismiss after canceling", dismissed)
+        } finally {
+            setHotWater(app, original)
+        }
+    }
+
     private class HydratingHotWaterAdapter(
         private val hydratedState: HotWaterState,
         private val gate: CompletableDeferred<Unit>,
+        private val toggleResult: HotWaterOpResult? = null,
     ) : HotWaterAdapter {
         private val _state = MutableStateFlow(HotWaterState())
         override val isSupported: Boolean = true
@@ -752,7 +921,7 @@ class HotWaterWidgetTest {
 
         override suspend fun toggleValve(): HotWaterOpResult {
             toggleValveCalls++
-            return HotWaterOpResult(ok = false, phase = _state.value.phase)
+            return toggleResult ?: HotWaterOpResult(ok = false, phase = _state.value.phase)
         }
     }
 }

@@ -42,6 +42,7 @@ import app.goke.core.time.SemesterCalendar
 import app.goke.data.CourseColorMode
 import app.goke.data.Settings
 import app.goke.gokeApp
+import app.goke.hotwater.HotWaterSchedule
 import app.goke.notify.ReminderScheduler
 import app.goke.ui.EmptyPoetry
 import app.goke.ui.theme.mintColors
@@ -292,6 +293,7 @@ internal object WidgetKit {
         EXAM,
         COUNTDOWN,
         FOCUS,
+        HOT_WATER,
     }
 
     data class WidgetRefreshPlan(
@@ -618,7 +620,7 @@ internal object WidgetKit {
         }
     }
 
-    /** 查询当前仍有实例的时间敏感型桌面小组件（不含纯事件驱动的 HotWater）。 */
+    /** 查询当前仍有实例的时间敏感型桌面小组件。 */
     fun activeTimeAwareWidgets(
         ctx: Context,
         excludingProvider: Class<*>? = null,
@@ -636,6 +638,7 @@ internal object WidgetKit {
             if (hasIds(ExamWidgetProvider::class.java)) add(WidgetTarget.EXAM)
             if (hasIds(CountdownWidgetProvider::class.java)) add(WidgetTarget.COUNTDOWN)
             if (hasIds(FocusWidgetProvider::class.java)) add(WidgetTarget.FOCUS)
+            if (hasIds(HotWaterWidgetProvider::class.java)) add(WidgetTarget.HOT_WATER)
         }
     }
 
@@ -678,7 +681,8 @@ internal object WidgetKit {
             cancelTickAlarm(ctx)
             return null
         }
-        if (snap == null) {
+        val hotWaterTargets = if (WidgetTarget.HOT_WATER in active) setOf(WidgetTarget.HOT_WATER) else emptySet()
+        if (snap == null && hotWaterTargets.isEmpty()) {
             return null
         }
         val courseTargets =
@@ -697,7 +701,7 @@ internal object WidgetKit {
             boundaryTargets.getOrPut(time) { mutableSetOf() }.addAll(targets)
         }
 
-        if (courseTargets.isNotEmpty()) {
+        if (snap != null && courseTargets.isNotEmpty()) {
             for (item in Agenda.forDay(snap, now.toLocalDate(), st.defaultBlockMinutes)) {
                 when (item) {
                     is CourseItem -> {
@@ -723,7 +727,7 @@ internal object WidgetKit {
                 }
             }
         }
-        if (examTargets.isNotEmpty()) {
+        if (snap != null && examTargets.isNotEmpty()) {
             val exams =
                 ExamSchedule
                     .build(
@@ -736,6 +740,11 @@ internal object WidgetKit {
             for (exam in exams) {
                 recordBoundary(exam.start, examTargets)
                 recordBoundary(exam.end, examTargets)
+            }
+        }
+        if (hotWaterTargets.isNotEmpty()) {
+            for (boundary in HotWaterSchedule.transitionTimesForDate(now.toLocalDate())) {
+                recordBoundary(boundary, hotWaterTargets)
             }
         }
 
@@ -751,8 +760,8 @@ internal object WidgetKit {
         val tickTargets: Set<WidgetTarget>
         if (earliestBoundary != null && earliestBoundary.isBefore(midnightRollover)) {
             next = earliestBoundary
-            isRollover = false
-            tickTargets = boundaryTargets.getValue(earliestBoundary)
+            isRollover = earliestBoundary.toLocalDate().isAfter(now.toLocalDate())
+            tickTargets = if (isRollover) active else boundaryTargets.getValue(earliestBoundary)
         } else {
             next = midnightRollover
             isRollover = true
@@ -1022,6 +1031,9 @@ internal object WidgetKit {
         }
         if (WidgetTarget.FOCUS in plan.targets) {
             FocusWidgetProvider.refreshAll(ctx, snap, st, rescheduleTick = false)
+        }
+        if (WidgetTarget.HOT_WATER in plan.targets) {
+            HotWaterWidgetProvider.refreshAll(ctx, rescheduleTick = false, now = now)
         }
         if (plan.rescheduleTick) {
             syncTickAlarm(ctx, snap, st, now, grades = grades)
