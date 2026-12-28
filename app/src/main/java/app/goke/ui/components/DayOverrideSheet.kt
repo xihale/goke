@@ -14,9 +14,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -59,6 +63,7 @@ fun DayOverrideSheet(
     onApply: (DayScheduleOverride) -> Unit,
     onRevert: (DayScheduleOverride) -> Unit,
     onDismiss: () -> Unit,
+    weekendsHidden: Boolean = false,
 ) {
     if (!visible) return
 
@@ -303,6 +308,37 @@ fun DayOverrideSheet(
                             color = scheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+
+            val showWeekendAutoExpandNotice =
+                weekendsHidden && mode == DayScheduleOverrideMode.MOVE && targetDate.dayOfWeek.value >= 6
+            AnimatedVisibility(
+                visible = showWeekendAutoExpandNotice,
+                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
+            ) {
+                MintCard(
+                    modifier = Modifier.fillMaxWidth().testTag("day_override_weekend_notice"),
+                    color = scheme.secondaryContainer,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Info,
+                            contentDescription = null,
+                            tint = scheme.onSecondaryContainer,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.day_override_weekend_auto_expand_notice),
+                            style = typography.bodySmall,
+                            color = scheme.onSecondaryContainer,
                         )
                     }
                 }

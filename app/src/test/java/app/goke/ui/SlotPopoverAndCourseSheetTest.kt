@@ -18,16 +18,25 @@ import app.goke.R
 import app.goke.SmokeTestApp
 import app.goke.core.agenda.CellKind
 import app.goke.core.agenda.TimetableCell
+import app.goke.core.change.Edits
 import app.goke.core.model.Course
+import app.goke.core.model.CourseException
+import app.goke.core.model.DayScheduleOverride
+import app.goke.core.model.DayScheduleOverrideMode
+import app.goke.core.model.ExceptionType
 import app.goke.core.model.PeriodTime
 import app.goke.core.model.Semester
 import app.goke.core.model.Snapshot
+import app.goke.core.recurrence.CourseExpander
 import app.goke.core.recurrence.CourseOccurrence
 import app.goke.core.time.SemesterCalendar
 import app.goke.data.DarkMode
 import app.goke.data.Settings
 import app.goke.ui.components.CourseSheet
 import app.goke.ui.theme.GokeTheme
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -165,5 +174,180 @@ class SlotPopoverAndCourseSheetTest {
         rule.onNodeWithText(app.getString(R.string.start_period)).assertIsDisplayed()
         rule.onNodeWithText(app.getString(R.string.course_end_period)).assertIsDisplayed()
         saveShot("shared_course_sheet_reschedule")
+    }
+
+    @Test
+    fun dayOverrideMovedCourseShowsHintAndRevertsSemesterOverrideWithUndo() {
+        val app = ApplicationProvider.getApplicationContext<GokeApp>()
+        val wedWeek5 = cal.dateOf(5, 3)
+        val satWeek5 = cal.dateOf(5, 6)
+        val ov =
+            DayScheduleOverride(
+                id = "ov-national-day",
+                mode = DayScheduleOverrideMode.MOVE,
+                sourceDate = wedWeek5,
+                targetDate = satWeek5,
+                label = "国庆调休",
+            )
+        val semWithOv = sem.copy(dayOverrides = listOf(ov))
+        runBlocking {
+            app.repo.ready.first { it }
+            val cur = app.repo.snapshot.value
+            app.repo.commit(Edits.save(cur, semWithOv, "seed sem", System.currentTimeMillis()))
+            val afterSem = app.repo.snapshot.value
+            app.repo.commit(Edits.save(afterSem, secondCourse, "seed course", System.currentTimeMillis()))
+        }
+        val seededSnap = app.repo.snapshot.value
+        val occ =
+            CourseExpander
+                .occurrences(semWithOv, seededSnap.courses, seededSnap.exceptions, satWeek5, satWeek5)
+                .single { it.course.id == secondCourse.id }
+        assertEquals(ov.id, occ.dayOverrideId)
+
+        var jumpedWeek: Int? = null
+        var dismissed = false
+        lateinit var capturedActions: Actions
+        val lightSettings = Settings(darkMode = DarkMode.LIGHT)
+
+        rule.setContent {
+            val nav = remember { Nav() }
+            val scope = rememberCoroutineScope()
+            val actions = remember(app, scope, nav) { Actions(app, scope, nav) }
+            capturedActions = actions
+            GokeTheme(settings = lightSettings) {
+                CompositionLocalProvider(
+                    LocalApp provides app,
+                    LocalNav provides nav,
+                    LocalActions provides actions,
+                    LocalTabVisible provides remember { mutableStateOf(true) },
+                ) {
+                    CourseSheet(
+                        cell = TimetableCell(occ, CellKind.NORMAL),
+                        sem = semWithOv,
+                        snap = seededSnap,
+                        cal = cal,
+                        nowState = remember { mutableStateOf(LocalDateTime.of(satWeek5, LocalTime.of(8, 0))) },
+                        today = satWeek5,
+                        onJumpToWeek = { jumpedWeek = it },
+                        onDismiss = { dismissed = true },
+                    )
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        val expectedHint =
+            app.getString(R.string.course_day_override_from_hint_labeled, app.fullDate(wedWeek5), "国庆调休")
+        rule.onNodeWithText(expectedHint).assertIsDisplayed()
+        val revertBtn = rule.onNodeWithText(app.getString(R.string.course_day_override_revert))
+        revertBtn.assertIsDisplayed()
+        saveShot("course_sheet_day_override")
+
+        revertBtn.performClick()
+        rule.waitUntil(5_000L) {
+            app.repo.snapshot.value.semesters
+                .firstOrNull { it.id == semWithOv.id }
+                ?.dayOverrides
+                ?.none { it.id == ov.id } == true
+        }
+
+        assertEquals(5, jumpedWeek)
+        assertTrue(dismissed)
+        assertEquals(app.getString(R.string.day_override_reverted_toast), capturedActions.undo?.text)
+
+        // Verify the committed ChangeSet is undoable and restores the override.
+        runBlocking { app.repo.undo() }
+        val restoredSem =
+            app.repo.snapshot.value.semesters
+                .first { it.id == semWithOv.id }
+        assertTrue(restoredSem.dayOverrides.any { it.id == ov.id })
+    }
+
+    @Test
+    fun perCourseExceptionRescheduleRestoresOnlyExceptionAndKeepsDayOverrides() {
+        val app = ApplicationProvider.getApplicationContext<GokeApp>()
+        val wedWeek5 = cal.dateOf(5, 3)
+        val satWeek5 = cal.dateOf(5, 6)
+        val unrelatedOv =
+            DayScheduleOverride(
+                id = "ov-other",
+                mode = DayScheduleOverrideMode.MOVE,
+                sourceDate = wedWeek5,
+                targetDate = satWeek5,
+                label = "国庆调休",
+            )
+        val semWithOv = sem.copy(dayOverrides = listOf(unrelatedOv))
+        val ex =
+            CourseException(
+                id = "ex-single",
+                courseId = sampleCourse.id,
+                week = 2,
+                type = ExceptionType.RESCHEDULE,
+                newWeek = 2,
+                newDayOfWeek = 4,
+                newStartPeriod = 5,
+                newEndPeriod = 6,
+            )
+        runBlocking {
+            app.repo.ready.first { it }
+            val cur = app.repo.snapshot.value
+            app.repo.commit(Edits.save(cur, semWithOv, "seed sem", System.currentTimeMillis()))
+            val s1 = app.repo.snapshot.value
+            app.repo.commit(Edits.save(s1, sampleCourse, "seed course", System.currentTimeMillis()))
+            val s2 = app.repo.snapshot.value
+            app.repo.commit(Edits.save(s2, ex, "seed ex", System.currentTimeMillis()))
+        }
+        val seededSnap = app.repo.snapshot.value
+        val thuWeek2 = cal.dateOf(2, 4)
+        val occ =
+            CourseExpander
+                .occurrences(semWithOv, seededSnap.courses, seededSnap.exceptions, thuWeek2, thuWeek2)
+                .single { it.course.id == sampleCourse.id }
+        assertTrue(occ.rescheduled)
+        assertEquals(null, occ.dayOverrideId)
+
+        var jumpedWeek: Int? = null
+        val lightSettings = Settings(darkMode = DarkMode.LIGHT)
+
+        rule.setContent {
+            val nav = remember { Nav() }
+            val scope = rememberCoroutineScope()
+            val actions = remember(app, scope, nav) { Actions(app, scope, nav) }
+            GokeTheme(settings = lightSettings) {
+                CompositionLocalProvider(
+                    LocalApp provides app,
+                    LocalNav provides nav,
+                    LocalActions provides actions,
+                    LocalTabVisible provides remember { mutableStateOf(true) },
+                ) {
+                    CourseSheet(
+                        cell = TimetableCell(occ, CellKind.NORMAL),
+                        sem = semWithOv,
+                        snap = seededSnap,
+                        cal = cal,
+                        nowState = remember { mutableStateOf(LocalDateTime.of(thuWeek2, LocalTime.of(8, 0))) },
+                        today = thuWeek2,
+                        onJumpToWeek = { jumpedWeek = it },
+                        onDismiss = {},
+                    )
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        val restoreBtn = rule.onNodeWithText(app.getString(R.string.restore_class))
+        restoreBtn.assertIsDisplayed()
+        restoreBtn.performClick()
+
+        rule.waitUntil(5_000L) {
+            app.repo.snapshot.value.exceptions
+                .none { it.id == ex.id && it.deletedAt == null }
+        }
+
+        assertEquals(2, jumpedWeek)
+        val currentSem =
+            app.repo.snapshot.value.semesters
+                .first { it.id == semWithOv.id }
+        assertEquals(listOf(unrelatedOv), currentSem.dayOverrides)
     }
 }

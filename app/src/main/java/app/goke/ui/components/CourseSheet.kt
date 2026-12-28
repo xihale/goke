@@ -85,6 +85,7 @@ import app.goke.ui.LocalNav
 import app.goke.ui.LocalTabVisible
 import app.goke.ui.Route
 import app.goke.ui.dueLabel
+import app.goke.ui.fullDate
 import app.goke.ui.hm
 import app.goke.ui.icons.GridView
 import app.goke.ui.icons.Link
@@ -506,13 +507,31 @@ fun CourseSheet(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(start = 14.dp, bottom = if (o.rescheduled) 2.dp else 8.dp),
                                 )
+                                val dayOverride =
+                                    remember(o.dayOverrideId, sem.dayOverrides) {
+                                        o.dayOverrideId?.let { id -> sem.dayOverrides.firstOrNull { it.id == id } }
+                                    }
                                 if (o.rescheduled) {
-                                    val origDow = stringResource(R.string.weekday_prefix, ctx.weekdayShort(liveCourse.dayOfWeek))
                                     val origHint =
-                                        if (liveCourse.startPeriod == liveCourse.endPeriod) {
-                                            stringResource(R.string.reschedule_from_hint_single, o.originalWeek, origDow, liveCourse.startPeriod)
+                                        if (o.dayOverrideId != null) {
+                                            if (dayOverride != null) {
+                                                val sourceText = ctx.fullDate(dayOverride.sourceDate)
+                                                val label = dayOverride.label?.trim().orEmpty()
+                                                if (label.isNotEmpty()) {
+                                                    stringResource(R.string.course_day_override_from_hint_labeled, sourceText, label)
+                                                } else {
+                                                    stringResource(R.string.course_day_override_from_hint, sourceText)
+                                                }
+                                            } else {
+                                                stringResource(R.string.course_day_override_from_hint_fallback)
+                                            }
                                         } else {
-                                            stringResource(R.string.reschedule_from_hint, o.originalWeek, origDow, liveCourse.startPeriod, liveCourse.endPeriod)
+                                            val origDow = stringResource(R.string.weekday_prefix, ctx.weekdayShort(liveCourse.dayOfWeek))
+                                            if (liveCourse.startPeriod == liveCourse.endPeriod) {
+                                                stringResource(R.string.reschedule_from_hint_single, o.originalWeek, origDow, liveCourse.startPeriod)
+                                            } else {
+                                                stringResource(R.string.reschedule_from_hint, o.originalWeek, origDow, liveCourse.startPeriod, liveCourse.endPeriod)
+                                            }
                                         }
                                     Text(
                                         origHint,
@@ -714,32 +733,55 @@ fun CourseSheet(
                                         ) { Text(stringResource(R.string.reschedule)) }
                                     }
                                     if (o.rescheduled) {
-                                        TextButton(
-                                            enabled = canAct,
-                                            onClick = {
-                                                if (!visible || submitted) return@TextButton
-                                                submitted = true
-                                                val origW = o.originalWeek
-                                                val changes =
-                                                    snap.exceptions
-                                                        .filter { it.deletedAt == null && it.courseId == liveCourse.id && it.week == origW }
-                                                        .map { Change.Remove(it) }
-                                                if (changes.isNotEmpty()) {
+                                        if (o.dayOverrideId != null) {
+                                            TextButton(
+                                                enabled = canAct && dayOverride != null,
+                                                onClick = {
+                                                    if (!visible || submitted) return@TextButton
+                                                    val ov = dayOverride ?: return@TextButton
+                                                    submitted = true
+                                                    val updated = sem.copy(dayOverrides = sem.dayOverrides.filterNot { it.id == ov.id })
+                                                    val desc =
+                                                        resources.getString(
+                                                            R.string.day_override_commit_revert_desc,
+                                                            ov.sourceDate.toString(),
+                                                        )
                                                     actions.commit(
-                                                        ChangeSet(
-                                                            Ids.next(),
-                                                            resources.getString(R.string.restore_class_desc, liveCourse.name),
-                                                            Source.MANUAL,
-                                                            System.currentTimeMillis(),
-                                                            changes,
-                                                        ),
-                                                        resources.getString(R.string.restore_class_toast),
+                                                        Edits.save(snap, updated, desc, System.currentTimeMillis()),
+                                                        resources.getString(R.string.day_override_reverted_toast),
                                                     )
-                                                    onJumpToWeek?.invoke(origW)
-                                                }
-                                                onDismiss()
-                                            },
-                                        ) { Text(stringResource(R.string.restore_class)) }
+                                                    onJumpToWeek?.invoke(o.originalWeek)
+                                                    onDismiss()
+                                                },
+                                            ) { Text(stringResource(R.string.course_day_override_revert)) }
+                                        } else {
+                                            TextButton(
+                                                enabled = canAct,
+                                                onClick = {
+                                                    if (!visible || submitted) return@TextButton
+                                                    submitted = true
+                                                    val origW = o.originalWeek
+                                                    val changes =
+                                                        snap.exceptions
+                                                            .filter { it.deletedAt == null && it.courseId == liveCourse.id && it.week == origW }
+                                                            .map { Change.Remove(it) }
+                                                    if (changes.isNotEmpty()) {
+                                                        actions.commit(
+                                                            ChangeSet(
+                                                                Ids.next(),
+                                                                resources.getString(R.string.restore_class_desc, liveCourse.name),
+                                                                Source.MANUAL,
+                                                                System.currentTimeMillis(),
+                                                                changes,
+                                                            ),
+                                                            resources.getString(R.string.restore_class_toast),
+                                                        )
+                                                        onJumpToWeek?.invoke(origW)
+                                                    }
+                                                    onDismiss()
+                                                },
+                                            ) { Text(stringResource(R.string.restore_class)) }
+                                        }
                                     }
                                 }
                             }

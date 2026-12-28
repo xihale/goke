@@ -3156,6 +3156,15 @@
     <string name="day_override_commit_revert_desc">恢复整天调课：%1$s</string>
     <string name="day_override_applied_toast">已应用节假日调课规则</string>
     <string name="day_override_reverted_toast">已恢复原日程安排</string>
+    <string name="day_override_weekend_auto_expand_notice">当前课表已隐藏周末，应用后补课当周将自动展开显示周末列</string>
+    <string name="day_override_header_moved_out_badge">调</string>
+    <string name="day_override_header_cancel_badge">休</string>
+    <string name="day_override_header_makeup_badge">补</string>
+    <string name="day_override_header_cd">节假日调课：%1$s</string>
+    <string name="course_day_override_from_hint">由 %1$s 节假日调课移至此处</string>
+    <string name="course_day_override_from_hint_labeled">由 %1$s 节假日调课移至此处（%2$s）</string>
+    <string name="course_day_override_from_hint_fallback">由节假日整天调课移至此处</string>
+    <string name="course_day_override_revert">恢复整天调课</string>
 
     <!-- [countdowns] -->
     <string name="countdowns_title">倒数日</string>

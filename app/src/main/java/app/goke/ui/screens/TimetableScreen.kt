@@ -104,6 +104,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -143,6 +144,7 @@ import app.goke.core.change.Edits
 import app.goke.core.change.apply
 import app.goke.core.jxfw.JxfwSync
 import app.goke.core.model.Course
+import app.goke.core.model.DayScheduleOverride
 import app.goke.core.model.DayScheduleOverrideMode
 import app.goke.core.model.PeriodTime
 import app.goke.core.model.Semester
@@ -494,6 +496,7 @@ fun TimetableScreen() {
     var showExportSheet by remember { mutableStateOf(false) }
     var showQuickSettingsSheet by remember { mutableStateOf(false) }
     var showDayOverrideSheet by remember { mutableStateOf(false) }
+    var dayOverrideInitialDate by remember { mutableStateOf<LocalDate?>(null) }
     var showWeekPicker by remember { mutableStateOf(false) }
     var showSwitcherSheet by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
@@ -864,7 +867,12 @@ fun TimetableScreen() {
                         IconButton(onClick = { nav.push(Route.CourseEdit(null, semesterId = sem.id)) }) { Icon(Icons.Rounded.Add, stringResource(R.string.new_course)) }
                         IconButton(onClick = { showImportSheet = true }) { Icon(Icons.Rounded.IosImport, stringResource(R.string.timetable_import_sheet_title)) }
                         IconButton(onClick = { showExportSheet = true }) { Icon(Icons.Rounded.IosShare, stringResource(R.string.timetable_export_sheet_title)) }
-                        IconButton(onClick = { showDayOverrideSheet = true }) { Icon(Icons.Rounded.DateRange, stringResource(R.string.day_override_menu_title)) }
+                        IconButton(
+                            onClick = {
+                                dayOverrideInitialDate = null
+                                showDayOverrideSheet = true
+                            },
+                        ) { Icon(Icons.Rounded.DateRange, stringResource(R.string.day_override_menu_title)) }
                         IconButton(onClick = { showQuickSettingsSheet = true }) { Icon(Icons.Rounded.Tune, stringResource(R.string.timetable_quick_settings)) }
                     } else {
                         if (actionSlots >= 2) {
@@ -937,6 +945,7 @@ fun TimetableScreen() {
                                     leadingIcon = { Icon(Icons.Rounded.DateRange, null) },
                                     onClick = {
                                         showMoreMenu = false
+                                        dayOverrideInitialDate = null
                                         showDayOverrideSheet = true
                                     },
                                 )
@@ -1173,7 +1182,11 @@ fun TimetableScreen() {
                                 }
                             }
                         }
-                    val effectiveShowWeekend = sem.showWeekendOverride ?: settings.showWeekend
+                    val baseShowWeekend = sem.showWeekendOverride ?: settings.showWeekend
+                    val effectiveShowWeekend =
+                        remember(baseShowWeekend, cells) {
+                            resolveEffectiveShowWeekend(baseShowWeekend, cells)
+                        }
                     Box(Modifier.clipToBounds()) {
                         WeekGrid(
                             sem,
@@ -1236,6 +1249,10 @@ fun TimetableScreen() {
                             },
                             onParcelClick = { d, list ->
                                 parcelSheet = d to list
+                            },
+                            onDayOverrideClick = { date ->
+                                dayOverrideInitialDate = date
+                                showDayOverrideSheet = true
                             },
                             onMoveTask = { task, s, m ->
                                 val end = s.plusMinutes(m.toLong())
@@ -1393,11 +1410,15 @@ fun TimetableScreen() {
                 },
                 onDismiss = { showQuickSettingsSheet = false },
             )
+            val baseShowWeekendSetting = sem.showWeekendOverride ?: settings.showWeekend
             DayOverrideSheet(
                 visible = showDayOverrideSheet,
                 semester = sem,
                 snapshot = snap,
-                initialDate = cal.dateOf((pager.currentPage + 1).coerceIn(1, sem.totalWeeks), today.dayOfWeek.value),
+                initialDate =
+                    dayOverrideInitialDate
+                        ?: cal.dateOf((pager.currentPage + 1).coerceIn(1, sem.totalWeeks), today.dayOfWeek.value),
+                weekendsHidden = !baseShowWeekendSetting,
                 onApply = { override ->
                     val updated = sem.copy(dayOverrides = sem.dayOverrides + override)
                     val targetDate = override.targetDate
@@ -1431,7 +1452,10 @@ fun TimetableScreen() {
                         resources.getString(R.string.day_override_reverted_toast),
                     )
                 },
-                onDismiss = { showDayOverrideSheet = false },
+                onDismiss = {
+                    showDayOverrideSheet = false
+                    dayOverrideInitialDate = null
+                },
             )
             WeekPickerSheet(
                 visible = showWeekPicker,
@@ -2038,6 +2062,15 @@ private fun PreviewBanner(
     }
 }
 
+internal fun resolveEffectiveShowWeekend(
+    baseShowWeekend: Boolean,
+    cells: List<TimetableCell>,
+): Boolean =
+    baseShowWeekend ||
+        cells.any { cell ->
+            cell.occ.dayOverrideId != null && cell.occ.date.dayOfWeek.value >= 6
+        }
+
 @Composable
 internal fun WeekGrid(
     sem: Semester,
@@ -2072,6 +2105,7 @@ internal fun WeekGrid(
     onSlotClick: (List<SlotEntry>) -> Unit = {},
     onAfterHoursClick: (List<SlotEntry>) -> Unit = onSlotClick,
     onParcelClick: (LocalDate, List<Task>) -> Unit = { _, _ -> },
+    onDayOverrideClick: (LocalDate) -> Unit = {},
     onMoveTask: (Task, LocalDateTime, Int) -> Unit = { _, _, _ -> },
     onMoveCourse: (CourseOccurrence, Int, Int, Int) -> Unit = { _, _, _, _ -> },
     onBoxSelect: (days: IntRange, startPeriod: Int, endPeriod: Int) -> Unit = { _, _, _ -> },
@@ -2158,6 +2192,30 @@ internal fun WeekGrid(
                 .distinctBy { it.task.id to it.start.toLocalDate() }
                 .groupBy({ it.start.toLocalDate() }, { it.task })
         }
+    val sourceOverridesByDate =
+        remember(sem.dayOverrides) {
+            buildMap<LocalDate, DayScheduleOverride> {
+                sem.dayOverrides.forEach { ov -> put(ov.sourceDate, ov) }
+            }
+        }
+    val targetOverridesByDate =
+        remember(sem.dayOverrides) {
+            buildMap<LocalDate, DayScheduleOverride> {
+                sem.dayOverrides.forEach { ov ->
+                    if (ov.mode == DayScheduleOverrideMode.MOVE) {
+                        ov.targetDate?.let { put(it, ov) }
+                    }
+                }
+            }
+        }
+    val hasWeekHeaderBadge =
+        remember(parcelsByDay, sourceOverridesByDate, targetOverridesByDate, week, dayCount, cal) {
+            parcelsByDay.isNotEmpty() ||
+                (1..dayCount).any { d ->
+                    val date = cal.dateOf(week, d)
+                    date in sourceOverridesByDate || date in targetOverridesByDate
+                }
+        }
     // 冲突摆放：同一列里重叠的课程 / 待办按簇处理。
     // 并排分道是日历的主流做法，但 7 天网格一列只有 40 来 dp——分两道后每道连一个字都放不下，
     // 标题被挤成竖排碎片（旧版就是这样）。所以只有每道 ≥ MinLaneW 才并排（平板 / 横屏），
@@ -2237,27 +2295,74 @@ internal fun WeekGrid(
             }
         }
     Column(modifier.fillMaxSize()) {
-        // 星期头：今天垫一块 primaryContainer 并换强调色文字；有待取快递的日期在列顶渲染紧凑胶囊。
+        // 星期头：今天垫一块 primaryContainer 并换强调色文字；有待取快递或节假日调课的日期在列顶渲染紧凑胶囊。
         Row(Modifier.fillMaxWidth().heightIn(min = HeaderH).padding(start = timeColW)) {
             for (d in 1..dayCount) {
                 val date = cal.dateOf(week, d)
                 val isToday = date == today
                 val dayTextColor = if (isToday) onPrimaryContainer else variantColor
                 val dayParcels = parcelsByDay[date].orEmpty()
+                val sourceOv = sourceOverridesByDate[date]
+                val targetOv = targetOverridesByDate[date]
+                val hasDayOverride = sourceOv != null || targetOv != null
+                val overrideBadgeText =
+                    when {
+                        sourceOv != null && targetOv != null -> {
+                            stringResource(R.string.day_override_header_moved_out_badge)
+                        }
+
+                        sourceOv != null -> {
+                            stringResource(
+                                if (sourceOv.mode == DayScheduleOverrideMode.CANCEL) {
+                                    R.string.day_override_header_cancel_badge
+                                } else {
+                                    R.string.day_override_header_moved_out_badge
+                                },
+                            )
+                        }
+
+                        targetOv != null -> {
+                            stringResource(R.string.day_override_header_makeup_badge)
+                        }
+
+                        else -> {
+                            null
+                        }
+                    }
                 val parcelDesc =
                     if (dayParcels.isNotEmpty()) {
                         "${stringResource(R.string.parcel_pickup_section)} ${dayParcels.size}"
                     } else {
                         null
                     }
-                val clickMod =
-                    if (interactive && dayParcels.isNotEmpty()) {
-                        Modifier
-                            .mintClickable(pressedScale = 0.96f, role = Role.Button) { onParcelClick(date, dayParcels) }
-                            .semantics { parcelDesc?.let { contentDescription = it } }
-                    } else {
-                        Modifier
+                val overrideDesc =
+                    overrideBadgeText?.let { badge ->
+                        stringResource(R.string.day_override_header_cd, badge)
                     }
+                val headerClickMod =
+                    when {
+                        !interactive -> {
+                            Modifier
+                        }
+
+                        hasDayOverride && dayParcels.isEmpty() -> {
+                            Modifier
+                                .testTag("week_header_override_$date")
+                                .mintClickable(pressedScale = 0.96f, role = Role.Button) { onDayOverrideClick(date) }
+                                .semantics { overrideDesc?.let { contentDescription = it } }
+                        }
+
+                        !hasDayOverride && dayParcels.isNotEmpty() -> {
+                            Modifier
+                                .mintClickable(pressedScale = 0.96f, role = Role.Button) { onParcelClick(date, dayParcels) }
+                                .semantics { parcelDesc?.let { contentDescription = it } }
+                        }
+
+                        else -> {
+                            Modifier
+                        }
+                    }
+                val splitClick = interactive && hasDayOverride && dayParcels.isNotEmpty()
                 Column(
                     Modifier
                         .weight(1f)
@@ -2265,32 +2370,102 @@ internal fun WeekGrid(
                         .padding(2.dp)
                         .clip(HeaderDayShape)
                         .background(if (isToday) primaryContainer else Color.Transparent)
-                        .then(clickMod)
-                        .padding(vertical = if (parcelsByDay.isNotEmpty()) 3.dp else 0.dp),
+                        .then(headerClickMod)
+                        .padding(vertical = if (hasWeekHeaderBadge) 3.dp else 0.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {
-                    Text(weekdayShorts[d - 1], style = labelStyle, color = dayTextColor)
-                    Text("${date.monthValue}/${date.dayOfMonth}", style = headerDateStyle, color = dayTextColor)
-                    if (dayParcels.isNotEmpty()) {
-                        val pillBg = if (isToday) scheme.surface.copy(alpha = 0.9f) else primaryContainer
-                        val pillFg = if (isToday) scheme.primary else onPrimaryContainer
-                        Row(
+                    val dateClickMod =
+                        if (splitClick) {
                             Modifier
-                                .padding(top = 2.dp)
-                                .clip(CircleShape)
-                                .background(pillBg)
-                                .padding(horizontal = 5.dp, vertical = 1.dp),
+                                .testTag("week_header_override_$date")
+                                .mintClickable(pressedScale = 0.96f, role = Role.Button) { onDayOverrideClick(date) }
+                                .semantics { overrideDesc?.let { contentDescription = it } }
+                        } else {
+                            Modifier
+                        }
+                    Column(
+                        modifier = dateClickMod,
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(weekdayShorts[d - 1], style = labelStyle, color = dayTextColor)
+                        Text("${date.monthValue}/${date.dayOfMonth}", style = headerDateStyle, color = dayTextColor)
+                    }
+                    if (overrideBadgeText != null || dayParcels.isNotEmpty()) {
+                        Row(
+                            Modifier.padding(top = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
-                            Icon(Icons.Rounded.Inventory2, null, tint = pillFg, modifier = Modifier.size(10.dp))
-                            Text(
-                                "${dayParcels.size}",
-                                style = labelSmall.copy(fontSize = 10.sp, lineHeight = 12.sp, fontWeight = FontWeight.SemiBold),
-                                color = pillFg,
-                                maxLines = 1,
-                            )
+                            if (overrideBadgeText != null) {
+                                val badgeBg =
+                                    when {
+                                        isToday -> scheme.surface.copy(alpha = 0.9f)
+                                        sourceOv?.mode == DayScheduleOverrideMode.CANCEL && targetOv == null -> scheme.surfaceContainerHighest
+                                        else -> scheme.tertiaryContainer
+                                    }
+                                val badgeFg =
+                                    when {
+                                        isToday -> scheme.primary
+                                        sourceOv?.mode == DayScheduleOverrideMode.CANCEL && targetOv == null -> scheme.onSurfaceVariant
+                                        else -> scheme.onTertiaryContainer
+                                    }
+                                val overridePillClickMod =
+                                    if (splitClick) {
+                                        Modifier
+                                            .mintClickable(pressedScale = 0.96f, role = Role.Button) { onDayOverrideClick(date) }
+                                            .semantics { overrideDesc?.let { contentDescription = it } }
+                                    } else {
+                                        Modifier
+                                    }
+                                Box(
+                                    Modifier
+                                        .clip(CircleShape)
+                                        .background(badgeBg)
+                                        .then(overridePillClickMod)
+                                        .padding(horizontal = 5.dp, vertical = 1.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        overrideBadgeText,
+                                        style = labelSmall.copy(fontSize = 10.sp, lineHeight = 12.sp, fontWeight = FontWeight.SemiBold),
+                                        color = badgeFg,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                    )
+                                }
+                            }
+                            if (dayParcels.isNotEmpty()) {
+                                val pillBg = if (isToday) scheme.surface.copy(alpha = 0.9f) else primaryContainer
+                                val pillFg = if (isToday) scheme.primary else onPrimaryContainer
+                                val parcelPillClickMod =
+                                    if (splitClick) {
+                                        Modifier
+                                            .testTag("week_header_parcel_$date")
+                                            .mintClickable(pressedScale = 0.96f, role = Role.Button) {
+                                                onParcelClick(date, dayParcels)
+                                            }.semantics { parcelDesc?.let { contentDescription = it } }
+                                    } else {
+                                        Modifier
+                                    }
+                                Row(
+                                    Modifier
+                                        .clip(CircleShape)
+                                        .background(pillBg)
+                                        .then(parcelPillClickMod)
+                                        .padding(horizontal = 5.dp, vertical = 1.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Icon(Icons.Rounded.Inventory2, null, tint = pillFg, modifier = Modifier.size(10.dp))
+                                    Text(
+                                        "${dayParcels.size}",
+                                        style = labelSmall.copy(fontSize = 10.sp, lineHeight = 12.sp, fontWeight = FontWeight.SemiBold),
+                                        color = pillFg,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
                         }
                     }
                 }

@@ -24,6 +24,7 @@ data class CourseOccurrence(
     val room: String,
     val rescheduled: Boolean,
     val originalWeek: Int = week,
+    val dayOverrideId: String? = null,
 )
 
 /** 某一周被单周停课（`ExceptionType.CANCEL`）的课程出现，专供课表恢复条与幽灵卡使用，绝不进入活跃课表展开结果。 */
@@ -280,11 +281,13 @@ object CourseExpander {
         val week: Int
         val date: LocalDate
         val rescheduled: Boolean
+        val dayOverrideId: String?
         if (isSingleReschedule) {
             week = ex.newWeek ?: w
             val dow = ex.newDayOfWeek ?: c.dayOfWeek
             date = cal.dateOf(week, dow)
             rescheduled = true
+            dayOverrideId = null
         } else {
             val baseDate = cal.dateOf(w, c.dayOfWeek)
             val dayOverride = if (dayOverridesBySource.isEmpty()) null else dayOverridesBySource[baseDate]
@@ -299,12 +302,14 @@ object CourseExpander {
                         date = targetDate
                         week = cal.weekOf(targetDate)
                         rescheduled = true
+                        dayOverrideId = dayOverride.id
                     }
                 }
             } else {
                 week = w
                 date = baseDate
                 rescheduled = false
+                dayOverrideId = null
             }
         }
         val useCustomClock =
@@ -325,6 +330,7 @@ object CourseExpander {
             room = (if (isSingleReschedule) ex.newRoom else null) ?: c.room,
             rescheduled = rescheduled,
             originalWeek = w,
+            dayOverrideId = dayOverrideId,
         )
     }
 
