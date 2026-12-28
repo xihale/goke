@@ -1,6 +1,7 @@
 package app.goke.focus
 
 import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.tanh
 import kotlin.random.Random
@@ -91,21 +92,81 @@ class AmbientNoiseSynthesizer(
         for (i in 0 until clampedCount) {
             currentEnvelope = approach(currentEnvelope, clampedTargetEnv, envStep)
             currentGain = approach(currentGain, clampedTargetGain, gainStep)
-            val raw = nextSample(sound)
+            val raw = nextSample(sound, sampleRate)
             val scaled = (raw * currentEnvelope * currentGain).coerceIn(-1f, 1f)
             buffer[i] = (scaled * Short.MAX_VALUE).toInt().toShort()
         }
         return currentEnvelope == clampedTargetEnv
     }
 
-    private fun nextSample(sound: FocusAmbientSound): Float =
+    /**
+     * Pre-renders a seamless, loopable 16-bit mono PCM buffer for [sound] at [loopSampleRate] Hz.
+     *
+     * Uses an equal-power (cosine/sine) overlap-add cross-fade blending an extra tail into the head
+     * so that the loop wrap-around boundary (`last -> first`) is sample-continuous and maintains
+     * constant RMS power without audible clicks or volume dips.
+     */
+    fun renderSeamlessLoop(
+        sound: FocusAmbientSound,
+        durationSeconds: Int = DEFAULT_LOOP_DURATION_SECONDS,
+        crossfadeMs: Int = DEFAULT_CROSSFADE_MS,
+        loopSampleRate: Int = LOOP_SAMPLE_RATE,
+    ): ShortArray {
+        val safeRate = loopSampleRate.coerceAtLeast(8_000)
+        val safeDuration = durationSeconds.coerceAtLeast(1)
+        val loopSamples = safeRate * safeDuration
+        val output = ShortArray(loopSamples)
+        if (sound == FocusAmbientSound.OFF) {
+            return output
+        }
+
+        val requestedCrossfade = ((safeRate.toLong() * crossfadeMs.coerceAtLeast(1)) / 1000L).toInt()
+        val crossfadeSamples = requestedCrossfade.coerceIn(1, (loopSamples / 4).coerceAtLeast(1))
+
+        // Warm up IIR filter state so the loop starts in steady state.
+        val warmupSamples = (safeRate / 2).coerceAtLeast(1)
+        for (i in 0 until warmupSamples) {
+            nextSample(sound, safeRate)
+        }
+
+        // Capture head samples for equal-power cross-fading with the post-loop tail.
+        val head = FloatArray(crossfadeSamples)
+        for (i in 0 until crossfadeSamples) {
+            head[i] = nextSample(sound, safeRate)
+        }
+
+        // Render interior samples directly into the output PCM buffer.
+        for (i in crossfadeSamples until loopSamples) {
+            val raw = nextSample(sound, safeRate).coerceIn(-1f, 1f)
+            output[i] = (raw * Short.MAX_VALUE).toInt().toShort()
+        }
+
+        // Blend the continuous post-loop tail into the head using equal-power gains:
+        // at i = 0, cos(0) = 1, sin(0) = 0 -> output[0] == tail[0], directly following output[loopSamples - 1].
+        val halfPi = PI / 2.0
+        for (i in 0 until crossfadeSamples) {
+            val tailSample = nextSample(sound, safeRate)
+            val angle = (i.toDouble() / crossfadeSamples.toDouble()) * halfPi
+            val blended =
+                (tailSample * cos(angle).toFloat() + head[i] * sin(angle).toFloat())
+                    .coerceIn(-1f, 1f)
+            output[i] = (blended * Short.MAX_VALUE).toInt().toShort()
+        }
+
+        return output
+    }
+
+    private fun nextSample(
+        sound: FocusAmbientSound,
+        activeSampleRate: Int,
+    ): Float =
         when (sound) {
             FocusAmbientSound.OFF -> 0f
             FocusAmbientSound.WHITE_NOISE -> nextWhiteSample()
             FocusAmbientSound.PINK_NOISE -> nextPinkSample()
             FocusAmbientSound.BROWN_NOISE -> nextBrownSample()
-            FocusAmbientSound.SOFT_RAIN -> nextSoftRainSample()
-            FocusAmbientSound.WIND -> nextWindSample()
+            FocusAmbientSound.SOFT_RAIN -> nextSoftRainSample(activeSampleRate)
+            FocusAmbientSound.WIND -> nextWindSample(activeSampleRate)
         }
 
     private fun nextWhiteUnit(): Float = random.nextFloat() * 2f - 1f
@@ -135,7 +196,7 @@ class AmbientNoiseSynthesizer(
     }
 
     /** Layered rain bed (band-shaped pink noise) + sparse soft droplet pings + slow organic swell. */
-    private fun nextSoftRainSample(): Float {
+    private fun nextSoftRainSample(activeSampleRate: Int): Float {
         val white = nextWhiteUnit()
         val pink = nextPinkSample()
         // High-pass shimmer mixed with warm pink rain bed
@@ -149,7 +210,7 @@ class AmbientNoiseSynthesizer(
             dropEnv = 0.08f + random.nextFloat() * 0.14f
             dropPhase = 0f
             val freqHz = 900f + random.nextFloat() * 1_600f
-            dropFreqRad = (2.0 * PI * freqHz / sampleRate).toFloat()
+            dropFreqRad = (2.0 * PI * freqHz / activeSampleRate).toFloat()
         }
         val droplet =
             if (dropEnv >= 0.0005f) {
@@ -161,7 +222,7 @@ class AmbientNoiseSynthesizer(
                 0f
             }
 
-        rainSwellPhase += (2.0 * PI * 0.055) / sampleRate
+        rainSwellPhase += (2.0 * PI * 0.055) / activeSampleRate
         if (rainSwellPhase > TWO_PI) rainSwellPhase -= TWO_PI
         val swell = 0.86f + 0.14f * sin(rainSwellPhase).toFloat()
 
@@ -170,10 +231,10 @@ class AmbientNoiseSynthesizer(
     }
 
     /** Dual-LFO modulated resonant low-pass noise producing gentle, non-repetitive wind gusts. */
-    private fun nextWindSample(): Float {
+    private fun nextWindSample(activeSampleRate: Int): Float {
         val white = nextWhiteUnit()
-        windLfo1 += (2.0 * PI * 0.067) / sampleRate
-        windLfo2 += (2.0 * PI * 0.113) / sampleRate
+        windLfo1 += (2.0 * PI * 0.067) / activeSampleRate
+        windLfo2 += (2.0 * PI * 0.113) / activeSampleRate
         if (windLfo1 > TWO_PI) windLfo1 -= TWO_PI
         if (windLfo2 > TWO_PI) windLfo2 -= TWO_PI
 
@@ -200,6 +261,10 @@ class AmbientNoiseSynthesizer(
 
     companion object {
         const val SAMPLE_RATE = 44_100
+        const val LOOP_SAMPLE_RATE = 22_050
+        const val DEFAULT_LOOP_DURATION_SECONDS = 12
+        const val FALLBACK_LOOP_DURATION_SECONDS = 8
+        const val DEFAULT_CROSSFADE_MS = 500
         const val DEFAULT_FADE_DURATION_MS = 250
         private const val GAIN_SLEW_MS = 50L
         private const val DROPLET_TRIGGER_PROBABILITY = 0.00045f
