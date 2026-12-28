@@ -30,7 +30,7 @@ class WeeklyTimetableWidgetProvider : AppWidgetProvider() {
         appWidgetIds: IntArray,
     ) {
         val ids = appWidgetIds.copyOf()
-        WidgetKit.runAfterRepoReady(this, context) { appCtx, snap, st ->
+        WidgetKit.runAsyncAfterRepoReady(this, context) { appCtx, snap, st ->
             updateWidgets(appCtx, manager, ids, snap, st)
         }
     }

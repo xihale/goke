@@ -51,15 +51,16 @@ class WidgetResponsiveDedupAndHoistTest {
             putParcelableArrayList(AppWidgetManager.OPTION_APPWIDGET_SIZES, ArrayList(sizes.toList()))
         }
 
-    private fun awaitAsyncBroadcast(
+    private fun <T> awaitAsyncBroadcast(
         count: Int = 1,
-        action: () -> Unit,
-    ) {
+        action: () -> T,
+    ): T {
         val latch = CountDownLatch(count)
         WidgetKit.onAsyncBroadcastFinishedForTest = { _ -> latch.countDown() }
-        try {
-            action()
-            assertTrue("Async widget broadcast did not finish in time", latch.await(5, TimeUnit.SECONDS))
+        return try {
+            action().also {
+                assertTrue("Async widget broadcast did not finish in time", latch.await(5, TimeUnit.SECONDS))
+            }
         } finally {
             WidgetKit.onAsyncBroadcastFinishedForTest = null
         }
@@ -230,8 +231,11 @@ class WidgetResponsiveDedupAndHoistTest {
         val mgr = AppWidgetManager.getInstance(app)
         val shadowMgr = Shadows.shadowOf(mgr)
 
-        val id1 = shadowMgr.createWidget(NextWidgetProvider::class.java, R.layout.widget_next)
-        val id2 = shadowMgr.createWidget(NextWidgetProvider::class.java, R.layout.widget_next)
+        val (id1, id2) =
+            awaitAsyncBroadcast(count = 2) {
+                shadowMgr.createWidget(NextWidgetProvider::class.java, R.layout.widget_next) to
+                    shadowMgr.createWidget(NextWidgetProvider::class.java, R.layout.widget_next)
+            }
         val fourSizes =
             optionsWithSizes(
                 SizeF(72f, 160f), // vertical strip (MICRO)
@@ -248,7 +252,9 @@ class WidgetResponsiveDedupAndHoistTest {
         NextWidgetProvider.onPickSummariesForTest = { calls++ }
         try {
             val provider = NextWidgetProvider()
-            provider.onUpdate(app, mgr, intArrayOf(id1, id2))
+            awaitAsyncBroadcast {
+                provider.onUpdate(app, mgr, intArrayOf(id1, id2))
+            }
             assertEquals("onUpdate should compute summaries once across 2 widgets x 4 sizes", 1, calls)
 
             calls = 0
@@ -361,8 +367,11 @@ class WidgetResponsiveDedupAndHoistTest {
             )
 
         // TodayWidgetProvider
-        val todayId1 = shadowMgr.createWidget(TodayWidgetProvider::class.java, R.layout.widget_today)
-        val todayId2 = shadowMgr.createWidget(TodayWidgetProvider::class.java, R.layout.widget_today)
+        val (todayId1, todayId2) =
+            awaitAsyncBroadcast(count = 2) {
+                shadowMgr.createWidget(TodayWidgetProvider::class.java, R.layout.widget_today) to
+                    shadowMgr.createWidget(TodayWidgetProvider::class.java, R.layout.widget_today)
+            }
         var todayCalls = 0
         TodayWidgetProvider.onBuildRowsForTest = { todayCalls++ }
         try {
@@ -373,7 +382,9 @@ class WidgetResponsiveDedupAndHoistTest {
                 mgr.updateAppWidgetOptions(todayId1, nonMiniOptions)
                 mgr.updateAppWidgetOptions(todayId2, nonMiniOptions)
             }
-            provider.onUpdate(app, mgr, intArrayOf(todayId1, todayId2))
+            awaitAsyncBroadcast {
+                provider.onUpdate(app, mgr, intArrayOf(todayId1, todayId2))
+            }
             assertEquals("Today onUpdate non-mini should perform 0 buildRows calls", 0, todayCalls)
             awaitAsyncBroadcast {
                 provider.onAppWidgetOptionsChanged(app, mgr, todayId1, nonMiniOptions)
@@ -388,7 +399,9 @@ class WidgetResponsiveDedupAndHoistTest {
                 mgr.updateAppWidgetOptions(todayId2, miniOptions)
             }
             todayCalls = 0
-            provider.onUpdate(app, mgr, intArrayOf(todayId1, todayId2))
+            awaitAsyncBroadcast {
+                provider.onUpdate(app, mgr, intArrayOf(todayId1, todayId2))
+            }
             assertEquals("Today onUpdate mini should perform 1 buildRows call", 1, todayCalls)
 
             todayCalls = 0
@@ -405,8 +418,11 @@ class WidgetResponsiveDedupAndHoistTest {
         }
 
         // ScheduleWidgetProvider
-        val schedId1 = shadowMgr.createWidget(ScheduleWidgetProvider::class.java, R.layout.widget_schedule)
-        val schedId2 = shadowMgr.createWidget(ScheduleWidgetProvider::class.java, R.layout.widget_schedule)
+        val (schedId1, schedId2) =
+            awaitAsyncBroadcast(count = 2) {
+                shadowMgr.createWidget(ScheduleWidgetProvider::class.java, R.layout.widget_schedule) to
+                    shadowMgr.createWidget(ScheduleWidgetProvider::class.java, R.layout.widget_schedule)
+            }
         var schedCalls = 0
         ScheduleWidgetProvider.onBuildRowsForTest = { schedCalls++ }
         try {
@@ -417,7 +433,9 @@ class WidgetResponsiveDedupAndHoistTest {
                 mgr.updateAppWidgetOptions(schedId1, nonMiniOptions)
                 mgr.updateAppWidgetOptions(schedId2, nonMiniOptions)
             }
-            provider.onUpdate(app, mgr, intArrayOf(schedId1, schedId2))
+            awaitAsyncBroadcast {
+                provider.onUpdate(app, mgr, intArrayOf(schedId1, schedId2))
+            }
             assertEquals("Schedule onUpdate non-mini should perform 0 buildRows calls", 0, schedCalls)
             awaitAsyncBroadcast {
                 provider.onAppWidgetOptionsChanged(app, mgr, schedId1, nonMiniOptions)
@@ -432,7 +450,9 @@ class WidgetResponsiveDedupAndHoistTest {
                 mgr.updateAppWidgetOptions(schedId2, miniOptions)
             }
             schedCalls = 0
-            provider.onUpdate(app, mgr, intArrayOf(schedId1, schedId2))
+            awaitAsyncBroadcast {
+                provider.onUpdate(app, mgr, intArrayOf(schedId1, schedId2))
+            }
             assertEquals("Schedule onUpdate mini should perform 1 buildRows call", 1, schedCalls)
 
             schedCalls = 0
@@ -572,9 +592,27 @@ class WidgetResponsiveDedupAndHoistTest {
         val miniOpts = optionsWithSizes(*miniSizes.toTypedArray())
 
         // 2 widget instances per provider
-        val nextIds = listOf(shadowMgr.createWidget(NextWidgetProvider::class.java, R.layout.widget_next), shadowMgr.createWidget(NextWidgetProvider::class.java, R.layout.widget_next))
-        val todayIds = listOf(shadowMgr.createWidget(TodayWidgetProvider::class.java, R.layout.widget_today), shadowMgr.createWidget(TodayWidgetProvider::class.java, R.layout.widget_today))
-        val schedIds = listOf(shadowMgr.createWidget(ScheduleWidgetProvider::class.java, R.layout.widget_schedule), shadowMgr.createWidget(ScheduleWidgetProvider::class.java, R.layout.widget_schedule))
+        val nextIds =
+            awaitAsyncBroadcast(count = 2) {
+                listOf(
+                    shadowMgr.createWidget(NextWidgetProvider::class.java, R.layout.widget_next),
+                    shadowMgr.createWidget(NextWidgetProvider::class.java, R.layout.widget_next),
+                )
+            }
+        val todayIds =
+            awaitAsyncBroadcast(count = 2) {
+                listOf(
+                    shadowMgr.createWidget(TodayWidgetProvider::class.java, R.layout.widget_today),
+                    shadowMgr.createWidget(TodayWidgetProvider::class.java, R.layout.widget_today),
+                )
+            }
+        val schedIds =
+            awaitAsyncBroadcast(count = 2) {
+                listOf(
+                    shadowMgr.createWidget(ScheduleWidgetProvider::class.java, R.layout.widget_schedule),
+                    shadowMgr.createWidget(ScheduleWidgetProvider::class.java, R.layout.widget_schedule),
+                )
+            }
         val todoIds = listOf(shadowMgr.createWidget(TodoWidgetProvider::class.java, R.layout.widget_todo), shadowMgr.createWidget(TodoWidgetProvider::class.java, R.layout.widget_todo))
         val parcelIds = listOf(shadowMgr.createWidget(ParcelWidgetProvider::class.java, R.layout.widget_parcel), shadowMgr.createWidget(ParcelWidgetProvider::class.java, R.layout.widget_parcel))
 

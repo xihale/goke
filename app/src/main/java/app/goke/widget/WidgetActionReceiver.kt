@@ -160,29 +160,29 @@ class WidgetActionReceiver : BroadcastReceiver() {
     ) {
         val widgetId = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
         if (widgetId == AppWidgetManager.INVALID_APPWIDGET_ID) return
-        val initialMgr = AppWidgetManager.getInstance(context)
-        val providerComponent = ComponentName(context, WeeklyTimetableWidgetProvider::class.java)
-        if (widgetId !in initialMgr.getAppWidgetIds(providerComponent)) return
 
-        WidgetKit.runAfterRepoReady(this, context) { appCtx, snap, st ->
-            val mgr = AppWidgetManager.getInstance(appCtx)
-            if (widgetId !in mgr.getAppWidgetIds(ComponentName(appCtx, WeeklyTimetableWidgetProvider::class.java))) {
-                return@runAfterRepoReady
-            }
-            val currentOffset = WeeklyTimetableWidgetProvider.readWeekOffset(appCtx, widgetId)
-            val rawNext =
-                when (action) {
-                    WeeklyTimetableWidgetProvider.ACTION_PREV_WEEK -> currentOffset - 1
-                    WeeklyTimetableWidgetProvider.ACTION_NEXT_WEEK -> currentOffset + 1
-                    else -> 0
+        WidgetKit.runAsyncAfterRepoReady(this, context) { appCtx, snap, st ->
+            synchronized(weeklyActionLock) {
+                val mgr = AppWidgetManager.getInstance(appCtx)
+                if (widgetId !in mgr.getAppWidgetIds(ComponentName(appCtx, WeeklyTimetableWidgetProvider::class.java))) {
+                    return@synchronized
                 }
-            val clamped = WeeklyTimetableWidgetProvider.clampWeekOffset(snap, rawNext, LocalDateTime.now())
-            WeeklyTimetableWidgetProvider.writeWeekOffset(appCtx, widgetId, clamped)
-            WeeklyTimetableWidgetProvider.updateWidget(appCtx, mgr, widgetId, snap, st)
+                val currentOffset = WeeklyTimetableWidgetProvider.readWeekOffset(appCtx, widgetId)
+                val rawNext =
+                    when (action) {
+                        WeeklyTimetableWidgetProvider.ACTION_PREV_WEEK -> currentOffset - 1
+                        WeeklyTimetableWidgetProvider.ACTION_NEXT_WEEK -> currentOffset + 1
+                        else -> 0
+                    }
+                val clamped = WeeklyTimetableWidgetProvider.clampWeekOffset(snap, rawNext, LocalDateTime.now())
+                WeeklyTimetableWidgetProvider.writeWeekOffset(appCtx, widgetId, clamped)
+                WeeklyTimetableWidgetProvider.updateWidget(appCtx, mgr, widgetId, snap, st)
+            }
         }
     }
 
     companion object {
+        private val weeklyActionLock = Any()
         internal var hotWaterNowProvider: () -> LocalDateTime = { LocalDateTime.now() }
 
         private fun hasBlePermission(ctx: Context): Boolean {

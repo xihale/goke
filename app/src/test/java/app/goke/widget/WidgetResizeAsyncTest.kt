@@ -2,6 +2,7 @@ package app.goke.widget
 
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
+import android.content.Intent
 import android.os.Bundle
 import android.os.Looper
 import android.util.SizeF
@@ -63,6 +64,7 @@ class WidgetResizeAsyncTest {
         NextWidgetProvider.onPickSummariesForTest = null
         TodayWidgetProvider.onBuildRowsForTest = null
         ScheduleWidgetProvider.onBuildRowsForTest = null
+        WeeklyTimetableWidgetProvider.onRenderForTest = null
         ParcelWidgetProvider.onRowsForTest = null
         TodoWidgetProvider.onLoadRowsForTest = null
         FocusWidgetProvider.onComputeTodayTotalsForTest = null
@@ -383,6 +385,221 @@ class WidgetResizeAsyncTest {
                 "Expected async main-thread dispatch (${afterMs}ms) to be faster than synchronous render (${beforeMs}ms)",
                 asyncMainThreadNanos < syncMainThreadNanos,
             )
+        }
+
+    @Test
+    fun warmOnUpdateCallsGoAsyncAndRunsOffMainThreadForAllSixRepoProviders() =
+        runBlocking {
+            val today = LocalDate.now()
+            seedSnapshot(snapshotWithCourse(today, LocalTime.of(23, 50), LocalTime.of(23, 59)))
+            readyFlow().value = true
+
+            val mgr = AppWidgetManager.getInstance(app)
+            val shadowMgr = shadowOf(mgr)
+            val initDone = CountDownLatch(6)
+            WidgetKit.onAsyncBroadcastFinishedForTest = { _ -> initDone.countDown() }
+            val providers: List<Pair<AppWidgetProvider, Int>> =
+                listOf(
+                    WeeklyTimetableWidgetProvider() to shadowMgr.createWidget(WeeklyTimetableWidgetProvider::class.java, R.layout.widget_weekly_timetable),
+                    TodayWidgetProvider() to shadowMgr.createWidget(TodayWidgetProvider::class.java, R.layout.widget_today_mini),
+                    ScheduleWidgetProvider() to shadowMgr.createWidget(ScheduleWidgetProvider::class.java, R.layout.widget_schedule_mini),
+                    NextWidgetProvider() to shadowMgr.createWidget(NextWidgetProvider::class.java, R.layout.widget_next),
+                    ExamWidgetProvider() to shadowMgr.createWidget(ExamWidgetProvider::class.java, R.layout.widget_exam_compact),
+                    CountdownWidgetProvider() to shadowMgr.createWidget(CountdownWidgetProvider::class.java, R.layout.widget_countdown_wide),
+                )
+            assertTrue("Initial createWidget broadcasts must complete", initDone.await(5, TimeUnit.SECONDS))
+            WidgetKit.onAsyncBroadcastFinishedForTest = null
+
+            val executor = Executors.newSingleThreadExecutor()
+            WidgetKit.asyncBroadcastDispatcher = executor.asCoroutineDispatcher()
+            try {
+                for ((provider, widgetId) in providers) {
+                    val gate = CountDownLatch(1)
+                    val finished = CountDownLatch(1)
+                    val finishedOnMain = AtomicBoolean(true)
+                    executor.submit { gate.await(5, TimeUnit.SECONDS) }
+
+                    WidgetKit.onAsyncBroadcastFinishedForTest = { receiver ->
+                        if (receiver === provider) {
+                            finishedOnMain.set(Looper.getMainLooper().isCurrentThread)
+                            finished.countDown()
+                        }
+                    }
+
+                    provider.onUpdate(app, mgr, intArrayOf(widgetId))
+
+                    assertTrue(
+                        "${provider.javaClass.simpleName}.onUpdate must call goAsync() on warm start",
+                        shadowOf(provider).wentAsync(),
+                    )
+                    assertEquals(
+                        "${provider.javaClass.simpleName}.onUpdate must not run synchronously on the main thread",
+                        1L,
+                        finished.count,
+                    )
+
+                    gate.countDown()
+                    assertTrue(
+                        "${provider.javaClass.simpleName}.onUpdate async broadcast must complete",
+                        finished.await(5, TimeUnit.SECONDS),
+                    )
+                    assertFalse(
+                        "${provider.javaClass.simpleName}.onUpdate must execute off the main thread",
+                        finishedOnMain.get(),
+                    )
+                    assertNotNull(shadowMgr.getViewFor(widgetId))
+                }
+            } finally {
+                executor.shutdownNow()
+            }
+        }
+
+    @Test
+    fun warmWeeklyWeekSwitchBroadcastsCallGoAsyncRunOffMainThreadAndSerializeRapidTaps() =
+        runBlocking {
+            val today = LocalDate.now()
+            seedSnapshot(snapshotWithCourse(today, LocalTime.of(9, 0), LocalTime.of(10, 35)))
+            readyFlow().value = true
+
+            val mgr = AppWidgetManager.getInstance(app)
+            val shadowMgr = shadowOf(mgr)
+            val initDone = CountDownLatch(1)
+            WidgetKit.onAsyncBroadcastFinishedForTest = { finishedReceiver ->
+                if (finishedReceiver is WeeklyTimetableWidgetProvider) initDone.countDown()
+            }
+            val widgetId = shadowMgr.createWidget(WeeklyTimetableWidgetProvider::class.java, R.layout.widget_weekly_timetable)
+            assertTrue("Initial createWidget broadcast must complete", initDone.await(5, TimeUnit.SECONDS))
+            WidgetKit.onAsyncBroadcastFinishedForTest = null
+            WeeklyTimetableWidgetProvider.writeWeekOffset(app, widgetId, 0)
+
+            val executor = Executors.newSingleThreadExecutor()
+            WidgetKit.asyncBroadcastDispatcher = executor.asCoroutineDispatcher()
+            try {
+                val gate = CountDownLatch(1)
+                val finished = CountDownLatch(1)
+                val finishedOnMain = AtomicBoolean(true)
+                val rendered = AtomicBoolean(false)
+                val renderThread = AtomicReference<Thread?>(null)
+                val mainThread = Thread.currentThread()
+
+                executor.submit { gate.await(5, TimeUnit.SECONDS) }
+                WeeklyTimetableWidgetProvider.onRenderForTest = { id, _ ->
+                    if (id == widgetId) {
+                        rendered.set(true)
+                        renderThread.set(Thread.currentThread())
+                    }
+                }
+
+                val receiver = WidgetActionReceiver()
+                WidgetKit.onAsyncBroadcastFinishedForTest = { finishedReceiver ->
+                    if (finishedReceiver === receiver) {
+                        finishedOnMain.set(Looper.getMainLooper().isCurrentThread)
+                        finished.countDown()
+                    }
+                }
+
+                receiver.onReceive(
+                    app,
+                    Intent(app, WidgetActionReceiver::class.java)
+                        .setAction(WeeklyTimetableWidgetProvider.ACTION_NEXT_WEEK)
+                        .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId),
+                )
+
+                assertTrue("Weekly week-switch broadcast must call goAsync() on warm start", shadowOf(receiver).wentAsync())
+                assertEquals("Weekly week-switch must not complete synchronously on main thread", 1L, finished.count)
+                assertFalse("Weekly render must not execute synchronously on main thread", rendered.get())
+
+                gate.countDown()
+                assertTrue("Weekly week-switch async broadcast must complete", finished.await(5, TimeUnit.SECONDS))
+                assertFalse("Weekly week-switch must finish off main thread", finishedOnMain.get())
+                assertTrue("Weekly render must run in background", rendered.get())
+                assertTrue("Weekly render must run off main thread", renderThread.get() !== mainThread)
+                assertEquals(1, WeeklyTimetableWidgetProvider.readWeekOffset(app, widgetId))
+            } finally {
+                executor.shutdownNow()
+            }
+
+            // Rapid taps on multi-threaded Dispatchers.IO must serialize without losing increments.
+            WidgetKit.asyncBroadcastDispatcher = Dispatchers.IO
+            val tapCount = 3
+            val rapidReceivers = List(tapCount) { WidgetActionReceiver() }
+            val rapidFinished = CountDownLatch(tapCount)
+            WidgetKit.onAsyncBroadcastFinishedForTest = { finishedReceiver ->
+                if (rapidReceivers.any { it === finishedReceiver }) rapidFinished.countDown()
+            }
+            for (r in rapidReceivers) {
+                r.onReceive(
+                    app,
+                    Intent(app, WidgetActionReceiver::class.java)
+                        .setAction(WeeklyTimetableWidgetProvider.ACTION_NEXT_WEEK)
+                        .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId),
+                )
+            }
+            assertTrue("Rapid weekly taps must all complete", rapidFinished.await(10, TimeUnit.SECONDS))
+            assertEquals(1 + tapCount, WeeklyTimetableWidgetProvider.readWeekOffset(app, widgetId))
+        }
+
+    @Test
+    fun warmWidgetTickReceiverCallsGoAsyncAndRunsOffMainThread() =
+        runBlocking {
+            val today = LocalDate.now()
+            seedSnapshot(snapshotWithCourse(today, LocalTime.of(23, 50), LocalTime.of(23, 59)))
+            readyFlow().value = true
+
+            val mgr = AppWidgetManager.getInstance(app)
+            val shadowMgr = shadowOf(mgr)
+            val initDone = CountDownLatch(1)
+            WidgetKit.onAsyncBroadcastFinishedForTest = { finishedReceiver ->
+                if (finishedReceiver is NextWidgetProvider) initDone.countDown()
+            }
+            shadowMgr.createWidget(NextWidgetProvider::class.java, R.layout.widget_next)
+            assertTrue("Initial createWidget onUpdate must complete", initDone.await(5, TimeUnit.SECONDS))
+            WidgetKit.onAsyncBroadcastFinishedForTest = null
+
+            val executor = Executors.newSingleThreadExecutor()
+            WidgetKit.asyncBroadcastDispatcher = executor.asCoroutineDispatcher()
+            try {
+                val gate = CountDownLatch(1)
+                val finished = CountDownLatch(1)
+                val finishedOnMain = AtomicBoolean(true)
+                val hookCalled = AtomicBoolean(false)
+                val hookThread = AtomicReference<Thread?>(null)
+                val mainThread = Thread.currentThread()
+
+                executor.submit { gate.await(5, TimeUnit.SECONDS) }
+                NextWidgetProvider.onPickSummariesForTest = {
+                    hookCalled.set(true)
+                    hookThread.set(Thread.currentThread())
+                }
+
+                val receiver = WidgetTickReceiver()
+                WidgetKit.onAsyncBroadcastFinishedForTest = { finishedReceiver ->
+                    if (finishedReceiver === receiver) {
+                        finishedOnMain.set(Looper.getMainLooper().isCurrentThread)
+                        finished.countDown()
+                    }
+                }
+
+                val tickIntent =
+                    Intent(WidgetTickReceiver.ACTION_TICK)
+                        .putExtra(WidgetTickReceiver.EXTRA_TARGETS, arrayOf(WidgetKit.WidgetTarget.NEXT.name))
+                        .putExtra(WidgetTickReceiver.EXTRA_IS_ROLLOVER, false)
+                        .putExtra(WidgetTickReceiver.EXTRA_SCHEDULED_EPOCH_DAY, today.toEpochDay())
+
+                receiver.onReceive(app, tickIntent)
+
+                assertTrue("WidgetTickReceiver.onReceive must call goAsync() on warm start", shadowOf(receiver).wentAsync())
+                assertEquals("WidgetTickReceiver.onReceive must not complete synchronously on main thread", 1L, finished.count)
+                assertFalse("WidgetTickReceiver refresh must not run synchronously on main thread", hookCalled.get())
+
+                gate.countDown()
+                assertTrue("WidgetTickReceiver async broadcast must complete", finished.await(5, TimeUnit.SECONDS))
+                assertFalse("WidgetTickReceiver must finish off main thread", finishedOnMain.get())
+                assertTrue("WidgetTickReceiver refresh must run in background", hookCalled.get())
+                assertTrue("WidgetTickReceiver refresh must run off main thread", hookThread.get() !== mainThread)
+            } finally {
+                executor.shutdownNow()
+            }
         }
 
     private fun miniOptions(): Bundle =
