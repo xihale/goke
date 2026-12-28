@@ -43,6 +43,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -64,6 +65,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -90,6 +92,7 @@ import app.goke.ui.theme.LocalReduceMotion
 import app.goke.ui.theme.MintTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -106,114 +109,188 @@ internal fun ImageViewerDialog(
     onDismiss: () -> Unit,
     onDelete: ((Attachment) -> Unit)? = null,
 ) {
-    LaunchedEffect(images.isEmpty()) {
-        if (images.isEmpty()) onDismiss()
+    var dismissing by remember { mutableStateOf(false) }
+    var lastImages by remember { mutableStateOf(images) }
+    if (images.isNotEmpty()) lastImages = images
+    val displayImages =
+        if (images.isNotEmpty()) {
+            images
+        } else if (dismissing) {
+            lastImages
+        } else {
+            emptyList()
+        }
+
+    LaunchedEffect(displayImages.isEmpty()) {
+        if (displayImages.isEmpty()) onDismiss()
     }
-    if (images.isEmpty()) return
+    if (displayImages.isEmpty()) return
 
     val ctx = LocalContext.current
+    val density = LocalDensity.current
     val resources = LocalResources.current
     val app = LocalApp.current
     val actions = LocalActions.current
     val attachmentRevision by app.webDavSync.attachmentRevision.collectAsStateWithLifecycle()
     val pagerState =
         rememberPagerState(
-            initialPage = initialIndex.coerceIn(0, images.lastIndex),
-            pageCount = { images.size },
+            initialPage = initialIndex.coerceIn(0, displayImages.lastIndex),
+            pageCount = { displayImages.size },
         )
     var showChrome by remember { mutableStateOf(true) }
     val pageScales = remember { mutableStateMapOf<String, Float>() }
     var resetTrigger by remember { mutableIntStateOf(0) }
     var saving by remember { mutableStateOf(false) }
 
-    val currentImage = images.getOrNull(pagerState.currentPage) ?: images.first()
+    val currentImage = displayImages.getOrNull(pagerState.currentPage) ?: displayImages.first()
     val currentImageExists by produceState(false, currentImage.file, attachmentRevision) {
         value = withContext(Dispatchers.IO) { Attachments.exists(ctx, currentImage.file) }
     }
     val currentScale = pageScales[currentImage.file] ?: 1f
+    var lastZoomLabelScale by remember { mutableFloatStateOf(currentScale) }
+    if (currentScale > 1.05f) lastZoomLabelScale = currentScale
 
     val scope = rememberCoroutineScope()
     val reduce = LocalReduceMotion.current
+    val currentReduce by rememberUpdatedState(reduce)
+    val currentOnDismiss by rememberUpdatedState(onDismiss)
+    val progress = remember { Animatable(if (reduce) 1f else 0f) }
     val dragDismissY = remember { Animatable(0f) }
     val predictiveProgress = remember { Animatable(0f) }
 
+    LaunchedEffect(reduce) {
+        if (dismissing) return@LaunchedEffect
+        if (reduce) {
+            progress.snapTo(1f)
+        } else {
+            progress.animateTo(
+                1f,
+                MintTheme.overlayEnterSpec(reduce, visibilityThreshold = 0.001f),
+            )
+        }
+    }
+
+    fun requestDismiss(dragExitTargetY: Float? = null) {
+        if (dismissing) return
+        dismissing = true
+        scope.launch {
+            val r = currentReduce
+            if (r) {
+                progress.snapTo(0f)
+                if (dragExitTargetY != null) dragDismissY.snapTo(dragExitTargetY)
+            } else {
+                coroutineScope {
+                    launch {
+                        progress.animateTo(
+                            0f,
+                            MintTheme.tuckExitSpec(r, visibilityThreshold = 0.002f),
+                        )
+                    }
+                    if (dragExitTargetY != null) {
+                        launch {
+                            dragDismissY.animateTo(
+                                dragExitTargetY,
+                                MintTheme.tuckExitSpec(r, visibilityThreshold = 0.5f),
+                            )
+                        }
+                    }
+                }
+            }
+            currentOnDismiss()
+        }
+    }
+
     Dialog( // ui-lint-ok: full-screen edge-to-edge lightbox viewer with predictive back and pinch-to-zoom
-        onDismissRequest = onDismiss,
+        onDismissRequest = { requestDismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
-        PredictiveBackHandler { progress ->
+        PredictiveBackHandler(enabled = !dismissing) { backProgress ->
             try {
-                progress.collect { event ->
+                backProgress.collect { event ->
                     predictiveProgress.snapTo(event.progress.coerceIn(0f, 1f))
                 }
-                onDismiss()
+                requestDismiss()
             } catch (e: CancellationException) {
-                scope.launch {
-                    if (predictiveProgress.value > 0f && !reduce) {
-                        predictiveProgress.animateTo(0f, MintTheme.pressSpec(reduce))
-                    } else {
-                        predictiveProgress.snapTo(0f)
+                if (!dismissing) {
+                    scope.launch {
+                        if (predictiveProgress.value > 0f && !currentReduce) {
+                            predictiveProgress.animateTo(
+                                0f,
+                                MintTheme.pressSpec(currentReduce, visibilityThreshold = 0.001f),
+                            )
+                        } else {
+                            predictiveProgress.snapTo(0f)
+                        }
                     }
                 }
                 throw e
             }
         }
-        val dismissThresholdPx = with(androidx.compose.ui.platform.LocalDensity.current) { 110.dp.toPx() }
-        val maxPullScalePx = with(androidx.compose.ui.platform.LocalDensity.current) { 360.dp.toPx() }
-        Box(
-            Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    val dragFrac = (abs(dragDismissY.value) / maxPullScalePx).coerceIn(0f, 1f)
-                    val pred = predictiveProgress.value.coerceIn(0f, 1f)
-                    alpha = (1f - dragFrac * 0.65f) * (1f - pred * 0.45f)
-                }.background(Color.Black),
-        ) {
+        val dismissThresholdPx = with(density) { 110.dp.toPx() }
+        val maxPullScalePx = with(density) { 360.dp.toPx() }
+        Box(Modifier.fillMaxSize()) {
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .graphicsLayer {
+                        val p = progress.value.coerceIn(0f, 1f)
+                        val dragFrac = (abs(dragDismissY.value) / maxPullScalePx).coerceIn(0f, 1f)
+                        val pred = predictiveProgress.value.coerceIn(0f, 1f)
+                        alpha = p * (1f - dragFrac * 0.65f) * (1f - pred * 0.45f)
+                    }.background(Color.Black),
+            )
             HorizontalPager(
                 state = pagerState,
                 modifier =
                     Modifier
                         .fillMaxSize()
-                        .pointerInput(currentScale <= 1.02f) {
-                            if (currentScale > 1.02f) return@pointerInput
+                        .pointerInput(currentScale <= 1.02f && !dismissing) {
+                            if (currentScale > 1.02f || dismissing) return@pointerInput
                             detectVerticalDragGestures(
                                 onDragCancel = {
+                                    if (dismissing) return@detectVerticalDragGestures
                                     scope.launch {
-                                        if (reduce) {
+                                        if (currentReduce) {
                                             dragDismissY.snapTo(0f)
                                         } else {
-                                            dragDismissY.animateTo(0f, MintTheme.gestureSettleSpec(reduce))
+                                            dragDismissY.animateTo(0f, MintTheme.gestureSettleSpec(currentReduce))
                                         }
                                     }
                                 },
                                 onDragEnd = {
+                                    if (dismissing) return@detectVerticalDragGestures
                                     if (abs(dragDismissY.value) > dismissThresholdPx) {
-                                        onDismiss()
+                                        val exitY = if (dragDismissY.value >= 0f) maxPullScalePx else -maxPullScalePx
+                                        requestDismiss(dragExitTargetY = exitY)
                                     } else {
                                         scope.launch {
-                                            if (reduce) {
+                                            if (currentReduce) {
                                                 dragDismissY.snapTo(0f)
                                             } else {
-                                                dragDismissY.animateTo(0f, MintTheme.gestureSettleSpec(reduce))
+                                                dragDismissY.animateTo(0f, MintTheme.gestureSettleSpec(currentReduce))
                                             }
                                         }
                                     }
                                 },
                             ) { _, dragAmount ->
-                                scope.launch { dragDismissY.snapTo(dragDismissY.value + dragAmount) }
+                                if (!dismissing) {
+                                    scope.launch { dragDismissY.snapTo(dragDismissY.value + dragAmount) }
+                                }
                             }
                         }.graphicsLayer {
+                            val p = progress.value.coerceIn(0f, 1f)
                             val dragFrac = (abs(dragDismissY.value) / maxPullScalePx).coerceIn(0f, 1f)
                             val pred = predictiveProgress.value.coerceIn(0f, 1f)
-                            val sc = (1f - dragFrac * 0.18f) * (1f - pred * 0.10f)
+                            val sc = (0.92f + 0.08f * p) * (1f - dragFrac * 0.18f) * (1f - pred * 0.10f)
                             scaleX = sc
                             scaleY = sc
-                            translationY = dragDismissY.value
+                            translationY = dragDismissY.value + 12.dp.toPx() * pred
+                            alpha = (p * 1.4f).coerceIn(0f, 1f) * (1f - pred * 0.2f)
                         },
-                userScrollEnabled = currentScale <= 1.01f && abs(dragDismissY.value) < 4f,
-                key = { idx -> images[idx].file },
+                userScrollEnabled = currentScale <= 1.01f && abs(dragDismissY.value) < 4f && !dismissing,
+                key = { idx -> displayImages[idx].file },
             ) { page ->
-                val item = images[page]
+                val item = displayImages[page]
                 val file = remember(item.file) { Attachments.path(ctx, item) }
                 ZoomableImagePage(
                     file = file,
@@ -228,7 +305,7 @@ internal fun ImageViewerDialog(
             }
 
             AnimatedVisibility(
-                visible = showChrome,
+                visible = showChrome && !dismissing,
                 enter = fadeIn(MintTheme.fastEffects()),
                 exit = fadeOut(MintTheme.fastEffects()),
                 modifier = Modifier.align(Alignment.TopCenter),
@@ -244,7 +321,7 @@ internal fun ImageViewerDialog(
                         .padding(horizontal = 8.dp, vertical = 10.dp),
                 ) {
                     IconButton(
-                        onClick = onDismiss,
+                        onClick = { requestDismiss() },
                         modifier = Modifier.align(Alignment.CenterStart),
                     ) {
                         Icon(Icons.Rounded.Close, stringResource(R.string.close), tint = Color.White)
@@ -252,8 +329,12 @@ internal fun ImageViewerDialog(
 
                     Text(
                         text =
-                            if (images.size > 1) {
-                                stringResource(R.string.attachment_page_counter, pagerState.currentPage + 1, images.size)
+                            if (displayImages.size > 1) {
+                                stringResource(
+                                    R.string.attachment_page_counter,
+                                    pagerState.currentPage + 1,
+                                    displayImages.size,
+                                )
                             } else {
                                 currentImage.name
                             },
@@ -267,14 +348,18 @@ internal fun ImageViewerDialog(
                                 .padding(horizontal = 72.dp),
                     )
 
-                    if (currentScale > 1.05f) {
+                    AnimatedVisibility(
+                        visible = currentScale > 1.05f,
+                        enter = fadeIn(MintTheme.fastEffects()),
+                        exit = fadeOut(MintTheme.fastEffects()),
+                        modifier = Modifier.align(Alignment.CenterEnd),
+                    ) {
                         val resetZoomDesc = stringResource(R.string.attachment_zoom_reset)
                         Surface(
                             color = Color.Black.copy(alpha = 0.55f),
                             shape = RoundedCornerShape(999.dp),
                             modifier =
                                 Modifier
-                                    .align(Alignment.CenterEnd)
                                     .padding(end = 8.dp)
                                     .clip(RoundedCornerShape(999.dp))
                                     .mintClickable(
@@ -285,7 +370,7 @@ internal fun ImageViewerDialog(
                                     }.semantics { contentDescription = resetZoomDesc },
                         ) {
                             Text(
-                                text = String.format(Locale.US, "%.1f×", currentScale),
+                                text = String.format(Locale.US, "%.1f×", lastZoomLabelScale),
                                 style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                                 color = Color.White,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -296,7 +381,7 @@ internal fun ImageViewerDialog(
             }
 
             AnimatedVisibility(
-                visible = showChrome,
+                visible = showChrome && !dismissing,
                 enter = fadeIn(MintTheme.fastEffects()),
                 exit = fadeOut(MintTheme.fastEffects()),
                 modifier = Modifier.align(Alignment.BottomCenter),
@@ -344,9 +429,9 @@ internal fun ImageViewerDialog(
                             icon = Icons.Rounded.DeleteOutline,
                             label = stringResource(R.string.delete),
                         ) {
-                            val removingLast = images.size <= 1
+                            val removingLast = displayImages.size <= 1
                             onDelete(currentImage)
-                            if (removingLast) onDismiss()
+                            if (removingLast) requestDismiss()
                         }
                     }
                 }

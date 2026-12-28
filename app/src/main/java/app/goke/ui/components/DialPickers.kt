@@ -1,5 +1,11 @@
 package app.goke.ui.components
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -23,6 +29,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -32,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
@@ -44,6 +52,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.goke.R
+import app.goke.ui.theme.LocalReduceMotion
+import app.goke.ui.theme.MintTheme
+import kotlinx.coroutines.launch
 import java.time.LocalTime
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -210,6 +221,26 @@ private fun DialDialog(
                             } else {
                                 "${p / 60}${stringResource(R.string.dial_hours)}" + if (p % 60 > 0) "${p % 60}${stringResource(R.string.dial_minutes)}" else ""
                             }
+                        val containerColor by animateColorAsState(
+                            targetValue =
+                                if (sel) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                },
+                            animationSpec = MintTheme.fastEffects(),
+                            label = "dial-preset-bg",
+                        )
+                        val contentColor by animateColorAsState(
+                            targetValue =
+                                if (sel) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            animationSpec = MintTheme.fastEffects(),
+                            label = "dial-preset-fg",
+                        )
                         Surface(
                             selected = sel,
                             onClick = {
@@ -225,8 +256,8 @@ private fun DialDialog(
                                         contentDescription = desc
                                     },
                             shape = CircleShape,
-                            color = if (sel) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-                            contentColor = if (sel) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = containerColor,
+                            contentColor = contentColor,
                         ) {
                             Box(
                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
@@ -279,10 +310,15 @@ private fun Digit(
                 },
         contentAlignment = Alignment.Center,
     ) {
+        val textColor by animateColorAsState(
+            targetValue = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            animationSpec = MintTheme.fastEffects(),
+            label = "dial-digit-color",
+        )
         Text(
             text = text,
             style = MaterialTheme.typography.displaySmall.copy(fontFeatureSettings = "tnum"),
-            color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            color = textColor,
         )
     }
 }
@@ -296,9 +332,40 @@ private fun DialFace(
     onSelectDone: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
+    val reduce = LocalReduceMotion.current
     val size = DIAL_SIZE.dp
     val labelR = size * 0.40f
     val innerR = size * 0.275f
+
+    val targetAngleDeg: Float
+    val targetRadiusDp: Float
+    when (mode) {
+        DialMode.HOUR -> {
+            val (i, outer) = hourSlot(selected)
+            targetAngleDeg = (i * 30).toFloat()
+            targetRadiusDp = if (outer) labelR.value else innerR.value
+        }
+
+        DialMode.MINUTE -> {
+            targetAngleDeg = (selected * 6).toFloat()
+            targetRadiusDp = labelR.value
+        }
+    }
+
+    val handAngle = remember { Animatable(targetAngleDeg) }
+    val handRadiusDp = remember { Animatable(targetRadiusDp) }
+    val handSpec = MintTheme.spec<Float>()
+
+    LaunchedEffect(targetAngleDeg, targetRadiusDp, reduce) {
+        val nextAngle = shortestArcTarget(handAngle.value, targetAngleDeg)
+        if (reduce) {
+            handAngle.snapTo(nextAngle)
+            handRadiusDp.snapTo(targetRadiusDp)
+        } else {
+            launch { handAngle.animateTo(nextAngle, handSpec) }
+            launch { handRadiusDp.animateTo(targetRadiusDp, handSpec) }
+        }
+    }
 
     Box(
         Modifier
@@ -326,45 +393,46 @@ private fun DialFace(
             val c = center
             val r = this.size.width / 2f
             drawCircle(cs.surfaceContainerHighest, radius = r, center = c)
-            val pos =
-                when (mode) {
-                    DialMode.HOUR -> {
-                        val (i, outer) = hourSlot(selected)
-                        polar(i * 30.0, (if (outer) labelR else innerR).toPx(), c)
-                    }
-
-                    DialMode.MINUTE -> {
-                        polar(selected * 6.0, labelR.toPx(), c)
-                    }
-                }
+            val pos = polar(handAngle.value.toDouble(), handRadiusDp.value.dp.toPx(), c)
             drawLine(cs.primary, c, pos, strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
             drawCircle(cs.primary, radius = 4.dp.toPx(), center = c)
         }
         val c = size / 2
-        when (mode) {
-            DialMode.HOUR -> {
-                HOUR_OUTER.forEachIndexed { i, v ->
-                    hourLabel(i, v, selected = v == selected, c, labelR, onSelect, onSelectDone)
-                }
-                HOUR_INNER.forEachIndexed { i, v ->
-                    hourLabel(i, v, selected = v == selected, c, innerR, onSelect, onSelectDone)
-                }
-            }
+        val modeFadeSpec = MintTheme.fastEffects<Float>()
+        AnimatedContent(
+            targetState = mode,
+            transitionSpec = {
+                fadeIn(modeFadeSpec) togetherWith fadeOut(modeFadeSpec)
+            },
+            label = "dial-face-mode",
+        ) { activeMode ->
+            Box(Modifier.size(size)) {
+                when (activeMode) {
+                    DialMode.HOUR -> {
+                        HOUR_OUTER.forEachIndexed { i, v ->
+                            hourLabel(i, v, selected = activeMode == mode && v == selected, c, labelR, onSelect, onSelectDone)
+                        }
+                        HOUR_INNER.forEachIndexed { i, v ->
+                            hourLabel(i, v, selected = activeMode == mode && v == selected, c, innerR, onSelect, onSelectDone)
+                        }
+                    }
 
-            DialMode.MINUTE -> {
-                for (s in 0..59 step 5) {
-                    dialLabel(
-                        text = "%02d".format(s),
-                        desc = "$s ${stringResource(R.string.dial_minutes)}",
-                        selected = s == selected,
-                        c = c,
-                        radius = labelR,
-                        angleDeg = s * 6.0,
-                        onClick = {
-                            onSelect(s)
-                            onSelectDone()
-                        },
-                    )
+                    DialMode.MINUTE -> {
+                        for (s in 0..59 step 5) {
+                            dialLabel(
+                                text = "%02d".format(s),
+                                desc = "$s ${stringResource(R.string.dial_minutes)}",
+                                selected = activeMode == mode && s == selected,
+                                c = c,
+                                radius = labelR,
+                                angleDeg = s * 6.0,
+                                onClick = {
+                                    onSelect(s)
+                                    onSelectDone()
+                                },
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -406,12 +474,22 @@ private fun dialLabel(
     val rad = Math.toRadians(angleDeg - 90.0)
     val x = c + (radius * cos(rad).toFloat()) - 18.dp
     val y = c + (radius * sin(rad).toFloat()) - 18.dp
+    val bgColor by animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+        animationSpec = MintTheme.fastEffects(),
+        label = "dial-label-bg",
+    )
+    val textColor by animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+        animationSpec = MintTheme.fastEffects(),
+        label = "dial-label-fg",
+    )
     Box(
         Modifier
             .absoluteOffset(x = x, y = y)
             .size(36.dp) // ui-lint-ok: 12-point circular clock dial geometry
             .clip(CircleShape)
-            .then(if (selected) Modifier.background(MaterialTheme.colorScheme.primary) else Modifier)
+            .background(bgColor)
             .mintClickable(pressedScale = 0.94f, onClick = onClick)
             .semantics {
                 role = Role.Button
@@ -423,9 +501,18 @@ private fun dialLabel(
         Text(
             text,
             style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
-            color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+            color = textColor,
         )
     }
+}
+
+/** 计算从当前角度 [currentDeg] 沿最短圆弧到达目标角度 [targetDeg] 的连续目标值。 */
+internal fun shortestArcTarget(
+    currentDeg: Float,
+    targetDeg: Float,
+): Float {
+    val delta = ((targetDeg - currentDeg) % 360f + 540f) % 360f - 180f
+    return currentDeg + delta
 }
 
 /** 表盘角度（0 = 正上，顺时针）→ 圆上坐标。 */
