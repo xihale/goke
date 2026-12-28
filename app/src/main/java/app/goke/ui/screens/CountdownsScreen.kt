@@ -1,5 +1,12 @@
 package app.goke.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -40,7 +47,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
@@ -70,6 +77,7 @@ import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.ExpressiveGroupItem
 import app.goke.ui.components.InlineTabStrip
 import app.goke.ui.components.MintBottomSheet
+import app.goke.ui.components.MintContentSwap
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SectionLabel
 import app.goke.ui.components.SwitchRow
@@ -82,6 +90,7 @@ import app.goke.ui.fullDate
 import app.goke.ui.icons.ExpandMore
 import app.goke.ui.icons.Flag
 import app.goke.ui.theme.LocalMintColors
+import app.goke.ui.theme.MintTheme
 import app.goke.ui.weekdayShort
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -204,167 +213,247 @@ fun CountdownsScreen(
             }
         },
     ) {
-        LazyColumn(
+        Column(
             modifier = Modifier.fillMaxSize().navigationBarsPadding(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            item(key = "filter_strip") {
-                InlineTabStrip(
-                    options = filterOptions,
-                    selected = filter,
-                    onSelect = { filter = it },
-                    contentPadding = PaddingValues(0.dp),
-                )
-            }
+            InlineTabStrip(
+                options = filterOptions,
+                selected = filter,
+                onSelect = { filter = it },
+                modifier = Modifier.padding(top = 8.dp, bottom = 2.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp),
+            )
 
-            if (!schedule.isEmpty) {
-                item(key = "group_toggle") {
-                    ExpressiveGroup(modifier = Modifier.padding(top = 6.dp)) {
-                        item {
-                            SwitchRow(
-                                title = stringResource(R.string.countdowns_group_by_category),
-                                subtitle = null,
-                                checked = groupByCategory,
-                                onChange = { groupByCategory = it },
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (schedule.isEmpty) {
-                item(key = "empty") {
-                    EmptyState(
-                        title = stringResource(R.string.countdowns_empty_title),
-                        hint = stringResource(R.string.countdowns_empty_hint),
-                        icon = Icons.Rounded.Flag,
-                        actionLabel = stringResource(R.string.countdowns_add_action),
-                        onAction = {
-                            editingEvent = null
-                            showEditSheet = true
-                        },
-                        modifier = Modifier.padding(top = 8.dp),
-                    )
-                }
-            } else {
-                val pinned = schedule.pinnedUpcoming
-                if (pinned.isNotEmpty()) {
-                    item(key = "header_pinned") {
-                        SectionLabel(
-                            text = stringResource(R.string.countdowns_section_pinned, pinned.size),
-                            modifier = Modifier.padding(top = 12.dp),
-                        )
-                    }
-                    itemsIndexed(pinned, key = { _, e -> "pinned:${e.id}" }) { index, entry ->
-                        CountdownCard(
-                            entry = entry,
-                            index = index,
-                            count = pinned.size,
-                            onClick = {
-                                editingEvent = entry.event
+            MintContentSwap(
+                targetState = schedule.isEmpty,
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                label = "countdowns-content",
+            ) { isEmpty ->
+                if (isEmpty) {
+                    Box(
+                        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+                    ) {
+                        EmptyState(
+                            title = stringResource(R.string.countdowns_empty_title),
+                            hint = stringResource(R.string.countdowns_empty_hint),
+                            icon = Icons.Rounded.Flag,
+                            actionLabel = stringResource(R.string.countdowns_add_action),
+                            onAction = {
+                                editingEvent = null
                                 showEditSheet = true
                             },
-                            onTogglePin = { togglePin(entry) },
+                            modifier = Modifier.padding(top = 8.dp),
                         )
                     }
-                }
-
-                val remaining = schedule.unpinnedUpcoming
-                if (remaining.isNotEmpty()) {
-                    if (groupByCategory) {
-                        val uncategorizedLabel = resources.getString(R.string.countdowns_uncategorized)
-                        val grouped =
-                            remaining.groupBy { entry ->
-                                entry.category.ifBlank { uncategorizedLabel }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 0.dp, bottom = 28.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        item(key = "group_toggle") {
+                            ExpressiveGroup(
+                                modifier =
+                                    Modifier
+                                        .animateItem(
+                                            fadeInSpec = MintTheme.spec(),
+                                            placementSpec = MintTheme.spec(),
+                                            fadeOutSpec = MintTheme.spec(),
+                                        ).padding(top = 6.dp),
+                            ) {
+                                item {
+                                    SwitchRow(
+                                        title = stringResource(R.string.countdowns_group_by_category),
+                                        subtitle = null,
+                                        checked = groupByCategory,
+                                        onChange = { groupByCategory = it },
+                                    )
+                                }
                             }
-                        grouped.forEach { (categoryName, entries) ->
-                            item(key = "cat_header:$categoryName") {
+                        }
+
+                        val pinned = schedule.pinnedUpcoming
+                        if (pinned.isNotEmpty()) {
+                            item(key = "header_pinned") {
                                 SectionLabel(
-                                    text = "$categoryName · ${entries.size}",
-                                    modifier = Modifier.padding(top = 12.dp),
+                                    text = stringResource(R.string.countdowns_section_pinned, pinned.size),
+                                    modifier =
+                                        Modifier
+                                            .animateItem(
+                                                fadeInSpec = MintTheme.spec(),
+                                                placementSpec = MintTheme.spec(),
+                                                fadeOutSpec = MintTheme.spec(),
+                                            ).padding(top = 12.dp),
                                 )
                             }
-                            itemsIndexed(entries, key = { _, e -> "cat:$categoryName:${e.id}" }) { index, entry ->
+                            itemsIndexed(pinned, key = { _, e -> "entry:${e.id}" }) { index, entry ->
                                 CountdownCard(
                                     entry = entry,
                                     index = index,
-                                    count = entries.size,
+                                    count = pinned.size,
                                     onClick = {
                                         editingEvent = entry.event
                                         showEditSheet = true
                                     },
                                     onTogglePin = { togglePin(entry) },
+                                    modifier =
+                                        Modifier.animateItem(
+                                            fadeInSpec = MintTheme.spec(),
+                                            placementSpec = MintTheme.spec(),
+                                            fadeOutSpec = MintTheme.spec(),
+                                        ),
                                 )
                             }
                         }
-                    } else {
-                        item(key = "header_upcoming") {
-                            SectionLabel(
-                                text = stringResource(R.string.countdowns_section_upcoming, remaining.size),
-                                modifier = Modifier.padding(top = 12.dp),
-                            )
-                        }
-                        itemsIndexed(remaining, key = { _, e -> "upcoming:${e.id}" }) { index, entry ->
-                            CountdownCard(
-                                entry = entry,
-                                index = index,
-                                count = remaining.size,
-                                onClick = {
-                                    editingEvent = entry.event
-                                    showEditSheet = true
-                                },
-                                onTogglePin = { togglePin(entry) },
-                            )
-                        }
-                    }
-                }
 
-                if (schedule.completed.isNotEmpty()) {
-                    item(key = "header_completed") {
-                        Box(modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
-                            Row(
-                                modifier =
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 48.dp)
-                                        .clip(MaterialTheme.shapes.medium)
-                                        .mintClickable(role = Role.Button) {
-                                            completedExpanded = !completedExpanded
-                                        }.padding(horizontal = 4.dp)
-                                        .testTag("countdown_completed_header"),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.countdowns_section_completed, schedule.completed.size),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                Icon(
-                                    imageVector = Icons.Rounded.ExpandMore,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp).rotate(if (completedExpanded) 180f else 0f),
-                                )
+                        val remaining = schedule.unpinnedUpcoming
+                        if (remaining.isNotEmpty()) {
+                            if (groupByCategory) {
+                                val uncategorizedLabel = resources.getString(R.string.countdowns_uncategorized)
+                                val grouped =
+                                    remaining.groupBy { entry ->
+                                        entry.category.ifBlank { uncategorizedLabel }
+                                    }
+                                grouped.forEach { (categoryName, entries) ->
+                                    item(key = "cat_header:$categoryName") {
+                                        SectionLabel(
+                                            text = "$categoryName · ${entries.size}",
+                                            modifier =
+                                                Modifier
+                                                    .animateItem(
+                                                        fadeInSpec = MintTheme.spec(),
+                                                        placementSpec = MintTheme.spec(),
+                                                        fadeOutSpec = MintTheme.spec(),
+                                                    ).padding(top = 12.dp),
+                                        )
+                                    }
+                                    itemsIndexed(entries, key = { _, e -> "entry:${e.id}" }) { index, entry ->
+                                        CountdownCard(
+                                            entry = entry,
+                                            index = index,
+                                            count = entries.size,
+                                            onClick = {
+                                                editingEvent = entry.event
+                                                showEditSheet = true
+                                            },
+                                            onTogglePin = { togglePin(entry) },
+                                            modifier =
+                                                Modifier.animateItem(
+                                                    fadeInSpec = MintTheme.spec(),
+                                                    placementSpec = MintTheme.spec(),
+                                                    fadeOutSpec = MintTheme.spec(),
+                                                ),
+                                        )
+                                    }
+                                }
+                            } else {
+                                item(key = "header_upcoming") {
+                                    SectionLabel(
+                                        text = stringResource(R.string.countdowns_section_upcoming, remaining.size),
+                                        modifier =
+                                            Modifier
+                                                .animateItem(
+                                                    fadeInSpec = MintTheme.spec(),
+                                                    placementSpec = MintTheme.spec(),
+                                                    fadeOutSpec = MintTheme.spec(),
+                                                ).padding(top = 12.dp),
+                                    )
+                                }
+                                itemsIndexed(remaining, key = { _, e -> "entry:${e.id}" }) { index, entry ->
+                                    CountdownCard(
+                                        entry = entry,
+                                        index = index,
+                                        count = remaining.size,
+                                        onClick = {
+                                            editingEvent = entry.event
+                                            showEditSheet = true
+                                        },
+                                        onTogglePin = { togglePin(entry) },
+                                        modifier =
+                                            Modifier.animateItem(
+                                                fadeInSpec = MintTheme.spec(),
+                                                placementSpec = MintTheme.spec(),
+                                                fadeOutSpec = MintTheme.spec(),
+                                            ),
+                                    )
+                                }
                             }
                         }
-                    }
-                    if (completedExpanded) {
-                        itemsIndexed(schedule.completed, key = { _, e -> "completed:${e.id}" }) { index, entry ->
-                            CountdownCard(
-                                entry = entry,
-                                index = index,
-                                count = schedule.completed.size,
-                                dimmed = true,
-                                onClick = {
-                                    editingEvent = entry.event
-                                    showEditSheet = true
-                                },
-                                onTogglePin = { togglePin(entry) },
-                            )
+
+                        if (schedule.completed.isNotEmpty()) {
+                            item(key = "header_completed") {
+                                val chevronRotation by animateFloatAsState(
+                                    targetValue = if (completedExpanded) 180f else 0f,
+                                    animationSpec = MintTheme.spec(),
+                                    label = "countdown-completed-chevron",
+                                )
+                                Box(
+                                    modifier =
+                                        Modifier
+                                            .animateItem(
+                                                fadeInSpec = MintTheme.spec(),
+                                                placementSpec = MintTheme.spec(),
+                                                fadeOutSpec = MintTheme.spec(),
+                                            ).fillMaxWidth()
+                                            .padding(top = 12.dp),
+                                ) {
+                                    Row(
+                                        modifier =
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 48.dp)
+                                                .clip(MaterialTheme.shapes.medium)
+                                                .mintClickable(role = Role.Button) {
+                                                    completedExpanded = !completedExpanded
+                                                }.padding(horizontal = 4.dp)
+                                                .testTag("countdown_completed_header"),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text =
+                                                stringResource(
+                                                    R.string.countdowns_section_completed,
+                                                    schedule.completed.size,
+                                                ),
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Icon(
+                                            imageVector = Icons.Rounded.ExpandMore,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier =
+                                                Modifier
+                                                    .size(20.dp)
+                                                    .graphicsLayer { rotationZ = chevronRotation },
+                                        )
+                                    }
+                                }
+                            }
+                            if (completedExpanded) {
+                                itemsIndexed(schedule.completed, key = { _, e -> "completed:${e.id}" }) { index, entry ->
+                                    CountdownCard(
+                                        entry = entry,
+                                        index = index,
+                                        count = schedule.completed.size,
+                                        dimmed = true,
+                                        onClick = {
+                                            editingEvent = entry.event
+                                            showEditSheet = true
+                                        },
+                                        onTogglePin = { togglePin(entry) },
+                                        modifier =
+                                            Modifier.animateItem(
+                                                fadeInSpec = MintTheme.spec(),
+                                                placementSpec = MintTheme.spec(),
+                                                fadeOutSpec = MintTheme.spec(),
+                                            ),
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -393,6 +482,7 @@ private fun CountdownCard(
     dimmed: Boolean = false,
     onClick: () -> Unit,
     onTogglePin: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val ctx = LocalContext.current
     val scheme = MaterialTheme.colorScheme
@@ -426,7 +516,7 @@ private fun CountdownCard(
         index = index,
         count = count,
         modifier =
-            Modifier
+            modifier
                 .alpha(if (dimmed) 0.72f else 1f)
                 .clip(shape)
                 .mintClickable(role = Role.Button, onClick = onClick)
@@ -461,7 +551,11 @@ private fun CountdownCard(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
-                    if (entry.isPinned && !dimmed) {
+                    AnimatedVisibility(
+                        visible = entry.isPinned && !dimmed,
+                        enter = fadeIn(MintTheme.fastEffects()) + expandHorizontally(MintTheme.spec()),
+                        exit = fadeOut(MintTheme.fastEffects()) + shrinkHorizontally(MintTheme.spec()),
+                    ) {
                         Tag(
                             text = stringResource(R.string.countdowns_pinned_badge),
                             bg = scheme.primaryContainer,
@@ -507,6 +601,11 @@ private fun CountdownCard(
                     color = displayTone,
                     maxLines = 1,
                 )
+                val starTint by animateColorAsState(
+                    targetValue = if (entry.isPinned) scheme.primary else scheme.onSurfaceVariant.copy(alpha = 0.35f),
+                    animationSpec = MintTheme.fastEffects(),
+                    label = "countdown-pin-tint",
+                )
                 IconButton(
                     onClick = onTogglePin,
                     modifier = Modifier.size(48.dp).testTag("countdown_pin_${entry.id}"),
@@ -517,7 +616,7 @@ private fun CountdownCard(
                             stringResource(
                                 if (entry.isPinned) R.string.countdowns_unpin_action else R.string.countdowns_pin_action,
                             ),
-                        tint = if (entry.isPinned) scheme.primary else scheme.onSurfaceVariant.copy(alpha = 0.35f),
+                        tint = starTint,
                         modifier = Modifier.size(18.dp),
                     )
                 }
