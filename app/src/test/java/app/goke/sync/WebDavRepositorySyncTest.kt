@@ -2145,4 +2145,195 @@ class WebDavRepositorySyncTest {
                 db2.close()
             }
         }
+
+    @Test
+    fun remoteBackupsStateModelsIdleLoadingLoadedErrorAndCoalescesConcurrentRefresh() =
+        runBlocking {
+            val db = MintDb(app, name = "webdav-backups-state-${UUID.randomUUID()}.db")
+            val repo = Repository(db = db, clock = { 10_000L })
+            repo.load()
+
+            val backupsPropfindCount = AtomicInteger(0)
+            val backupsPropfindStarted = CountDownLatch(1)
+            val allowBackupsPropfind = CountDownLatch(1)
+            var backupsMode = "error"
+            val transport =
+                object : WebDavTransport {
+                    override fun execute(request: WebDavHttpRequest): WebDavHttpResponse {
+                        if (request.method == "PROPFIND" && request.url.contains("/backups/")) {
+                            val attempt = backupsPropfindCount.incrementAndGet()
+                            if (attempt == 1) {
+                                backupsPropfindStarted.countDown()
+                                allowBackupsPropfind.await(5, TimeUnit.SECONDS)
+                            }
+                            return when (backupsMode) {
+                                "error" -> {
+                                    WebDavHttpResponse(503)
+                                }
+
+                                "empty" -> {
+                                    WebDavHttpResponse(404)
+                                }
+
+                                else -> {
+                                    WebDavHttpResponse(
+                                        207,
+                                        body =
+                                            """
+                                            <d:multistatus xmlns:d="DAV:">
+                                              <d:response><d:href>/goke-sync/backups/backup-20260102-120000.json</d:href></d:response>
+                                            </d:multistatus>
+                                            """.trimIndent().toByteArray(),
+                                    )
+                                }
+                            }
+                        }
+                        return WebDavHttpResponse(500)
+                    }
+                }
+
+            val store = WebDavSyncStore(app)
+            store.clear()
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+            try {
+                val mgr =
+                    WebDavSyncManager(
+                        context = app,
+                        repo = repo,
+                        store = store,
+                        vault = MemoryWebDavVault(),
+                        scope = scope,
+                        client = WebDavClient(transport = transport, clock = { 10_000L }),
+                        clock = { 10_000L },
+                    )
+                assertEquals(RemoteBackupsState.Idle, mgr.state.value.backupsState)
+                assertNull(mgr.state.value.lastBackupRestoreError)
+
+                mgr.saveConfig("https://dav.example.com", "u", "p", "/goke-sync", "", false, true)
+                assertTrue(mgr.syncNow().isFailure)
+                val parentSyncError = mgr.state.value.lastError
+                assertNotNull(parentSyncError)
+
+                // Concurrent refreshes coalesce into a single PROPFIND and surface Loading -> Error without altering lastError
+                val first = async(Dispatchers.Default) { mgr.refreshRemoteBackups() }
+                assertTrue(backupsPropfindStarted.await(5, TimeUnit.SECONDS))
+                assertEquals(RemoteBackupsState.Loading, mgr.state.value.backupsState)
+                val second = async(Dispatchers.Default) { mgr.refreshRemoteBackups() }
+                allowBackupsPropfind.countDown()
+                val results = awaitAll(first, second)
+                assertTrue(results.all { it.isFailure })
+                assertEquals(1, backupsPropfindCount.get())
+                assertTrue(mgr.state.value.backupsState is RemoteBackupsState.Error)
+                assertEquals(parentSyncError, mgr.state.value.lastError)
+
+                // Subsequent empty fetch clears list error and records verified Loaded(emptyList())
+                backupsMode = "empty"
+                assertTrue(mgr.refreshRemoteBackups().isSuccess)
+                assertEquals(RemoteBackupsState.Loaded(emptyList()), mgr.state.value.backupsState)
+                assertEquals(parentSyncError, mgr.state.value.lastError)
+
+                // Populated fetch records Loaded with parsed backup info
+                backupsMode = "populated"
+                assertTrue(mgr.refreshRemoteBackups().isSuccess)
+                val loaded = mgr.state.value.backupsState as RemoteBackupsState.Loaded
+                assertEquals(listOf("backup-20260102-120000.json"), loaded.backups.map { it.fileName })
+                assertEquals(parentSyncError, mgr.state.value.lastError)
+            } finally {
+                allowBackupsPropfind.countDown()
+                scope.cancel()
+                db.close()
+            }
+        }
+
+    @Test
+    fun restoreRemoteBackupFailureIsolatesErrorAndTargetChangeOrDisconnectResetsState() =
+        runBlocking {
+            val db = MintDb(app, name = "webdav-restore-err-${UUID.randomUUID()}.db")
+            val repo = Repository(db = db, clock = { 20_000L })
+            repo.load()
+
+            val backupName = "backup-20260103-083000.json"
+            val transport =
+                object : WebDavTransport {
+                    override fun execute(request: WebDavHttpRequest): WebDavHttpResponse =
+                        when {
+                            request.method == "PROPFIND" && request.url.contains("/backups/") -> {
+                                WebDavHttpResponse(
+                                    207,
+                                    body =
+                                        """
+                                        <d:multistatus xmlns:d="DAV:">
+                                          <d:response><d:href>/goke-sync/backups/$backupName</d:href></d:response>
+                                        </d:multistatus>
+                                        """.trimIndent().toByteArray(),
+                                )
+                            }
+
+                            request.method == "GET" && request.url.endsWith("/backups/$backupName") -> {
+                                WebDavHttpResponse(503)
+                            }
+
+                            else -> {
+                                WebDavHttpResponse(500)
+                            }
+                        }
+                }
+
+            val store = WebDavSyncStore(app)
+            store.clear()
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+            try {
+                val mgr =
+                    WebDavSyncManager(
+                        context = app,
+                        repo = repo,
+                        store = store,
+                        vault = MemoryWebDavVault(),
+                        scope = scope,
+                        client = WebDavClient(transport = transport, clock = { 20_000L }),
+                        clock = { 20_000L },
+                    )
+                mgr.saveConfig("https://dav.example.com", "u", "p", "/goke-sync", "", false, true)
+                assertTrue(mgr.refreshRemoteBackups().isSuccess)
+                assertTrue(mgr.state.value.backupsState is RemoteBackupsState.Loaded)
+
+                // Seed a parent sync error and ensure restore failure leaves it untouched
+                assertTrue(mgr.syncNow().isFailure)
+                val parentSyncError = mgr.state.value.lastError
+                assertNotNull(parentSyncError)
+
+                val restoreResult = mgr.restoreRemoteBackup(backupName)
+                assertTrue(restoreResult.isFailure)
+                assertEquals(parentSyncError, mgr.state.value.lastError)
+                assertNull(mgr.state.value.restoringBackupFileName)
+                val restoreError = mgr.state.value.lastBackupRestoreError
+                assertNotNull(restoreError)
+                assertEquals(backupName, restoreError!!.fileName)
+                assertEquals(app.getString(R.string.webdav_error_server, 503), restoreError.message)
+                val loadedAfterFailure = mgr.state.value.backupsState as RemoteBackupsState.Loaded
+                assertEquals(listOf(backupName), loadedAfterFailure.backups.map { it.fileName })
+
+                // Saving non-target fields preserves loaded backups and restore error
+                mgr.saveConfig("https://dav.example.com", "u2", "p2", "/goke-sync", "", false, true)
+                assertTrue(mgr.state.value.backupsState is RemoteBackupsState.Loaded)
+                assertNotNull(mgr.state.value.lastBackupRestoreError)
+
+                // Changing remotePath (or URL/passphrase) resets backupsState to Idle and clears restore error
+                mgr.saveConfig("https://dav.example.com", "u2", "p2", "/goke-sync-v2", "", false, true)
+                assertEquals(RemoteBackupsState.Idle, mgr.state.value.backupsState)
+                assertNull(mgr.state.value.lastBackupRestoreError)
+
+                // Disconnect also resets backupsState to Idle and clears restore error
+                assertTrue(mgr.refreshRemoteBackups().isSuccess)
+                assertTrue(mgr.restoreRemoteBackup(backupName).isFailure)
+                assertNotNull(mgr.state.value.lastBackupRestoreError)
+                mgr.disconnect()
+                assertEquals(RemoteBackupsState.Idle, mgr.state.value.backupsState)
+                assertNull(mgr.state.value.lastBackupRestoreError)
+                assertNull(mgr.state.value.restoringBackupFileName)
+            } finally {
+                scope.cancel()
+                db.close()
+            }
+        }
 }

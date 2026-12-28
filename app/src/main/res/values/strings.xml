@@ -2904,12 +2904,15 @@
     <string name="webdav_attachment_error_prefix">附件同步失败：%1$s</string>
     <string name="webdav_backups_section">远端历史快照</string>
     <string name="webdav_backups_refresh">加载远端快照</string>
+    <string name="webdav_backups_loading">正在加载远端快照…</string>
+    <string name="webdav_backups_load_error_prefix">远端快照加载失败：%1$s</string>
     <string name="webdav_backups_empty">暂无远端历史快照，首次同步后将自动保留滚动备份</string>
     <string name="webdav_backup_restore">回滚</string>
     <string name="webdav_backup_restore_title">回滚到此远端快照？</string>
     <string name="webdav_backup_restore_body">将用远端快照「%1$s」覆盖本机数据并推送到云端，操作不可撤销。</string>
     <string name="webdav_backup_restore_confirm">确认回滚</string>
     <string name="webdav_backup_restored_toast">已回滚至远端快照 %1$s</string>
+    <string name="webdav_backup_restore_error_prefix">回滚快照「%1$s」失败：%2$s</string>
     <string name="webdav_disconnect">断开 WebDAV 连接</string>
     <string name="webdav_disconnect_title">断开 WebDAV 同步？</string>
     <string name="webdav_disconnect_body">将立即清除本机保存的密码与加密口令，不会删除本地课表待办或远端 WebDAV 文件。</string>
