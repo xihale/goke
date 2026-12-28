@@ -52,6 +52,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -113,6 +114,7 @@ import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
+import app.goke.ui.LocalRecompositionCounter
 import app.goke.ui.OnJxfwAuthReturn
 import app.goke.ui.Route
 import app.goke.ui.components.ConfirmDialog
@@ -128,7 +130,6 @@ import app.goke.ui.components.JxfwCaptchaRecoveryHost
 import app.goke.ui.components.JxfwErrorBanner
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
-import app.goke.ui.components.MintContentSwap
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.MintSearchBar
 import app.goke.ui.components.SectionLabel
@@ -314,9 +315,10 @@ internal fun CourseSelectionContent(
     onMoveWishlistItem: (String, Int) -> Unit = { _, _ -> },
     onClearWishlist: () -> Unit = {},
 ) {
+    LocalRecompositionCounter.current?.invoke("CourseSelectionContent")
     var tab by rememberSaveable { mutableStateOf(XkTab.AVAILABLE) }
-    var searchKey by rememberSaveable { mutableStateOf(xkState.searchKey.ifBlank { "kcmc" }) }
-    var searchQuery by rememberSaveable { mutableStateOf(xkState.searchValue) }
+    val searchKeyState = rememberSaveable { mutableStateOf(xkState.searchKey.ifBlank { "kcmc" }) }
+    val searchQueryState = rememberSaveable { mutableStateOf(xkState.searchValue) }
     var onlyHasSeats by rememberSaveable { mutableStateOf(false) }
     var onlyNoConflict by rememberSaveable { mutableStateOf(false) }
     var selectedItem by remember { mutableStateOf<XkCourseItem?>(null) }
@@ -327,12 +329,14 @@ internal fun CourseSelectionContent(
         remember(xkState.wishlist) {
             xkState.wishlist.associateBy { it.kcrwdm }
         }
+    val existingTiers = remember(xkState.wishlist) { XkWishlistOps.existingTiers(xkState.wishlist) }
+    val nextNewTier = remember(xkState.wishlist) { XkWishlistOps.nextNewTier(xkState.wishlist) }
 
     LaunchedEffect(xkState.searchKey, xkState.searchValue) {
         if (xkState.searchKey.isNotBlank()) {
-            searchKey = xkState.searchKey
+            searchKeyState.value = xkState.searchKey
         }
-        searchQuery = xkState.searchValue
+        searchQueryState.value = xkState.searchValue
     }
 
     val visibleAvailable =
@@ -342,6 +346,23 @@ internal fun CourseSelectionContent(
                     (!onlyNoConflict || !item.hasConflict)
             }
         }
+    val availableKeys = remember(visibleAvailable) { buildCourseItemKeys("avail", visibleAvailable) }
+    val enrolledKeys = remember(xkState.enrolled) { buildCourseItemKeys("enrolled", xkState.enrolled) }
+
+    val onCardClick = remember { { item: XkCourseItem -> selectedItem = item } }
+    val onCardDropClick = remember { { item: XkCourseItem -> confirmRequest = XkConfirmRequest(item, XkConfirmMode.DROP) } }
+    val onCardSelectWishlistTier =
+        remember(onAddToWishlist, onRemoveFromWishlist) {
+            { item: XkCourseItem, tier: Int ->
+                if (tier < 0) {
+                    onRemoveFromWishlist(item.kcrwdm, item.parsedTitle.shortTitle)
+                } else {
+                    onAddToWishlist(item, tier)
+                }
+            }
+        }
+    val onToggleHasSeats = remember { { onlyHasSeats = !onlyHasSeats } }
+    val onToggleNoConflict = remember { { onlyNoConflict = !onlyNoConflict } }
 
     MintScreen(
         title = stringResource(R.string.xk_title),
@@ -470,169 +491,134 @@ internal fun CourseSelectionContent(
                 }
             }
 
-            item(key = "tab-content") {
-                MintContentSwap(
-                    targetState = tab,
-                    modifier = Modifier.fillMaxWidth(),
-                    label = "xk-tab-content",
-                ) { activeTab ->
-                    when (activeTab) {
-                        XkTab.AVAILABLE -> {
-                            Column(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
-                            ) {
-                                Box(Modifier.padding(bottom = 8.dp)) {
-                                    XkSearchAndFilterPanel(
-                                        searchKey = searchKey,
-                                        searchQuery = searchQuery,
-                                        onlyHasSeats = onlyHasSeats,
-                                        onlyNoConflict = onlyNoConflict,
-                                        onSearchKeyChange = { searchKey = it },
-                                        onSearchQueryChange = { searchQuery = it },
-                                        onSubmitSearch = { onSearch(searchKey, searchQuery.trim()) },
-                                        onClearSearch = {
-                                            searchQuery = ""
-                                            onSearch(searchKey, "")
-                                        },
-                                        onToggleHasSeats = { onlyHasSeats = !onlyHasSeats },
-                                        onToggleNoConflict = { onlyNoConflict = !onlyNoConflict },
-                                    )
-                                }
-
-                                MintContentSwap(
-                                    targetState = visibleAvailable.isEmpty() && !xkState.loading,
-                                    modifier = Modifier.fillMaxWidth(),
-                                    label = "xk-available-empty",
-                                ) { showEmpty ->
-                                    if (showEmpty) {
-                                        EmptyState(
-                                            title = stringResource(R.string.xk_empty_available_title),
-                                            hint = stringResource(R.string.xk_empty_available_hint),
-                                            icon = Icons.Rounded.Checklist,
-                                            modifier = Modifier.padding(top = 12.dp),
-                                        )
-                                    } else {
-                                        Column(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                                        ) {
-                                            visibleAvailable.forEachIndexed { idx, item ->
-                                                key("avail-${item.kcrwdm}") {
-                                                    val wishEntry = wishlistById[item.kcrwdm]
-                                                    val existingTiers = remember(xkState.wishlist) { XkWishlistOps.existingTiers(xkState.wishlist) }
-                                                    val nextNewTier = remember(xkState.wishlist) { XkWishlistOps.nextNewTier(xkState.wishlist) }
-                                                    XkCourseCard(
-                                                        item = item,
-                                                        canDrop = window.canDrop,
-                                                        busy = xkState.actionBusyId == item.kcrwdm,
-                                                        actionsDisabled = xkState.actionBusyId != null,
-                                                        wishlistPriority = wishEntry?.priority,
-                                                        existingTiers = existingTiers,
-                                                        nextNewTier = nextNewTier,
-                                                        shape = expressiveItemShape(idx, visibleAvailable.size),
-                                                        onClick = { selectedItem = item },
-                                                        onDropClick = { confirmRequest = XkConfirmRequest(item, XkConfirmMode.DROP) },
-                                                        onSelectWishlistTier = { tier ->
-                                                            if (tier < 0) {
-                                                                onRemoveFromWishlist(item.kcrwdm, item.parsedTitle.shortTitle)
-                                                            } else {
-                                                                onAddToWishlist(item, tier)
-                                                            }
-                                                        },
-                                                    )
-                                                }
-                                            }
-                                            if (xkState.hasMore) {
-                                                Box(
-                                                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp),
-                                                    contentAlignment = Alignment.Center,
-                                                ) {
-                                                    FilledTonalButton(
-                                                        onClick = onLoadMore,
-                                                        enabled = !xkState.loadingMore && !xkState.loading,
-                                                        modifier = Modifier.heightIn(min = 48.dp),
-                                                    ) {
-                                                        if (xkState.loadingMore) {
-                                                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                                                            Spacer(Modifier.width(8.dp))
-                                                            Text(stringResource(R.string.xk_loading_more))
-                                                        } else {
-                                                            Text(stringResource(R.string.xk_load_more))
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        XkTab.WISHLIST -> {
-                            val enrolledIds = remember(xkState.enrolled) { xkState.enrolled.map { it.kcrwdm }.toSet() }
-                            XkWishlistTabContent(
-                                wishlist = xkState.wishlist,
-                                maxCourses = window.maxCourses,
-                                enrolledCount = xkState.enrolled.size,
-                                windowOpen = window.isOpen,
-                                enrolledIds = enrolledIds,
-                                busyId = xkState.actionBusyId,
-                                actionsDisabled = xkState.actionBusyId != null,
-                                onSetPriority = onSetWishlistPriority,
-                                onMoveItem = onMoveWishlistItem,
-                                onRemoveItem = { entry -> onRemoveFromWishlist(entry.kcrwdm, entry.parsedTitle.shortTitle) },
-                                onRequestClear = { showClearWishlistConfirm = true },
-                                onEnrollItem = { entry ->
-                                    val target =
-                                        xkState.available.find { it.kcrwdm == entry.kcrwdm }
-                                            ?: xkState.enrolled.find { it.kcrwdm == entry.kcrwdm }
-                                            ?: entry.toFallbackCourseItem()
-                                    confirmRequest = XkConfirmRequest(target, XkConfirmMode.ENROLL)
-                                },
-                                onOpenItem = { entry ->
-                                    selectedItem =
-                                        xkState.available.find { it.kcrwdm == entry.kcrwdm }
-                                            ?: xkState.enrolled.find { it.kcrwdm == entry.kcrwdm }
-                                            ?: entry.toFallbackCourseItem()
-                                },
+            when (tab) {
+                XkTab.AVAILABLE -> {
+                    item(key = "search-panel", contentType = "search-panel") {
+                        Box(Modifier.padding(bottom = 8.dp)) {
+                            XkSearchAndFilterPanel(
+                                searchKeyState = searchKeyState,
+                                searchQueryState = searchQueryState,
+                                onlyHasSeats = onlyHasSeats,
+                                onlyNoConflict = onlyNoConflict,
+                                onSearch = onSearch,
+                                onToggleHasSeats = onToggleHasSeats,
+                                onToggleNoConflict = onToggleNoConflict,
                             )
                         }
+                    }
 
-                        XkTab.ENROLLED -> {
-                            MintContentSwap(
-                                targetState = xkState.enrolled.isEmpty() && !xkState.loading,
-                                modifier = Modifier.fillMaxWidth(),
-                                label = "xk-enrolled-empty",
-                            ) { showEmpty ->
-                                if (showEmpty) {
-                                    EmptyState(
-                                        title = stringResource(R.string.xk_empty_enrolled_title),
-                                        hint = stringResource(R.string.xk_empty_enrolled_hint),
-                                        icon = Icons.Rounded.Checklist,
-                                        modifier = Modifier.padding(top = 12.dp),
-                                    )
-                                } else {
-                                    Column(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    if (visibleAvailable.isEmpty() && !xkState.loading) {
+                        item(key = "available-empty", contentType = "empty-state") {
+                            EmptyState(
+                                title = stringResource(R.string.xk_empty_available_title),
+                                hint = stringResource(R.string.xk_empty_available_hint),
+                                icon = Icons.Rounded.Checklist,
+                                modifier = Modifier.padding(top = 12.dp),
+                            )
+                        }
+                    } else {
+                        itemsIndexed(
+                            items = visibleAvailable,
+                            key = { idx, _ -> availableKeys[idx] },
+                            contentType = { _, _ -> "course-card" },
+                        ) { idx, item ->
+                            val wishEntry = wishlistById[item.kcrwdm]
+                            XkCourseCard(
+                                item = item,
+                                canDrop = window.canDrop,
+                                busy = xkState.actionBusyId == item.kcrwdm,
+                                actionsDisabled = xkState.actionBusyId != null,
+                                wishlistPriority = wishEntry?.priority,
+                                existingTiers = existingTiers,
+                                nextNewTier = nextNewTier,
+                                shape = expressiveItemShape(idx, visibleAvailable.size),
+                                onClick = onCardClick,
+                                onDropClick = onCardDropClick,
+                                onSelectWishlistTier = onCardSelectWishlistTier,
+                            )
+                        }
+                        if (xkState.hasMore) {
+                            item(key = "load-more", contentType = "load-more") {
+                                Box(
+                                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    FilledTonalButton(
+                                        onClick = onLoadMore,
+                                        enabled = !xkState.loadingMore && !xkState.loading,
+                                        modifier = Modifier.heightIn(min = 48.dp),
                                     ) {
-                                        xkState.enrolled.forEachIndexed { idx, item ->
-                                            key("enrolled-${item.kcrwdm}") {
-                                                XkCourseCard(
-                                                    item = item,
-                                                    canDrop = window.canDrop,
-                                                    busy = xkState.actionBusyId == item.kcrwdm,
-                                                    actionsDisabled = xkState.actionBusyId != null,
-                                                    shape = expressiveItemShape(idx, xkState.enrolled.size),
-                                                    onClick = { selectedItem = item },
-                                                    onDropClick = { confirmRequest = XkConfirmRequest(item, XkConfirmMode.DROP) },
-                                                )
-                                            }
+                                        if (xkState.loadingMore) {
+                                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(stringResource(R.string.xk_loading_more))
+                                        } else {
+                                            Text(stringResource(R.string.xk_load_more))
                                         }
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+
+                XkTab.WISHLIST -> {
+                    item(key = "wishlist-tab", contentType = "wishlist-tab") {
+                        val enrolledIds = remember(xkState.enrolled) { xkState.enrolled.map { it.kcrwdm }.toSet() }
+                        XkWishlistTabContent(
+                            wishlist = xkState.wishlist,
+                            maxCourses = window.maxCourses,
+                            enrolledCount = xkState.enrolled.size,
+                            windowOpen = window.isOpen,
+                            enrolledIds = enrolledIds,
+                            busyId = xkState.actionBusyId,
+                            actionsDisabled = xkState.actionBusyId != null,
+                            onSetPriority = onSetWishlistPriority,
+                            onMoveItem = onMoveWishlistItem,
+                            onRemoveItem = { entry -> onRemoveFromWishlist(entry.kcrwdm, entry.parsedTitle.shortTitle) },
+                            onRequestClear = { showClearWishlistConfirm = true },
+                            onEnrollItem = { entry ->
+                                val target =
+                                    xkState.available.find { it.kcrwdm == entry.kcrwdm }
+                                        ?: xkState.enrolled.find { it.kcrwdm == entry.kcrwdm }
+                                        ?: entry.toFallbackCourseItem()
+                                confirmRequest = XkConfirmRequest(target, XkConfirmMode.ENROLL)
+                            },
+                            onOpenItem = { entry ->
+                                selectedItem =
+                                    xkState.available.find { it.kcrwdm == entry.kcrwdm }
+                                        ?: xkState.enrolled.find { it.kcrwdm == entry.kcrwdm }
+                                        ?: entry.toFallbackCourseItem()
+                            },
+                        )
+                    }
+                }
+
+                XkTab.ENROLLED -> {
+                    if (xkState.enrolled.isEmpty() && !xkState.loading) {
+                        item(key = "enrolled-empty", contentType = "empty-state") {
+                            EmptyState(
+                                title = stringResource(R.string.xk_empty_enrolled_title),
+                                hint = stringResource(R.string.xk_empty_enrolled_hint),
+                                icon = Icons.Rounded.Checklist,
+                                modifier = Modifier.padding(top = 12.dp),
+                            )
+                        }
+                    } else {
+                        itemsIndexed(
+                            items = xkState.enrolled,
+                            key = { idx, _ -> enrolledKeys[idx] },
+                            contentType = { _, _ -> "course-card" },
+                        ) { idx, item ->
+                            XkCourseCard(
+                                item = item,
+                                canDrop = window.canDrop,
+                                busy = xkState.actionBusyId == item.kcrwdm,
+                                actionsDisabled = xkState.actionBusyId != null,
+                                shape = expressiveItemShape(idx, xkState.enrolled.size),
+                                onClick = onCardClick,
+                                onDropClick = onCardDropClick,
+                            )
                         }
                     }
                 }
@@ -641,8 +627,6 @@ internal fun CourseSelectionContent(
     }
 
     selectedItem?.let { item ->
-        val existingTiers = remember(xkState.wishlist) { XkWishlistOps.existingTiers(xkState.wishlist) }
-        val nextNewTier = remember(xkState.wishlist) { XkWishlistOps.nextNewTier(xkState.wishlist) }
         XkCourseDetailSheet(
             item = item,
             occupiedSlots = xkState.occupiedSlots,
@@ -999,31 +983,51 @@ private fun XkWindowBadges(window: XkWindowStatus) {
     }
 }
 
+private fun buildCourseItemKeys(
+    prefix: String,
+    items: List<XkCourseItem>,
+): List<String> {
+    val seen = HashMap<String, Int>(items.size)
+    return items.mapIndexed { idx, item ->
+        val rawId = item.kcrwdm
+        if (rawId.isBlank()) {
+            "$prefix-idx-$idx"
+        } else {
+            val occurrence = seen.getOrDefault(rawId, 0)
+            seen[rawId] = occurrence + 1
+            if (occurrence == 0) "$prefix-$rawId" else "$prefix-$rawId#$occurrence"
+        }
+    }
+}
+
 @Composable
 private fun XkSearchAndFilterPanel(
-    searchKey: String,
-    searchQuery: String,
+    searchKeyState: MutableState<String>,
+    searchQueryState: MutableState<String>,
     onlyHasSeats: Boolean,
     onlyNoConflict: Boolean,
-    onSearchKeyChange: (String) -> Unit,
-    onSearchQueryChange: (String) -> Unit,
-    onSubmitSearch: () -> Unit,
-    onClearSearch: () -> Unit,
+    onSearch: (String, String) -> Unit,
     onToggleHasSeats: () -> Unit,
     onToggleNoConflict: () -> Unit,
 ) {
+    LocalRecompositionCounter.current?.invoke("XkSearchAndFilterPanel")
     val scheme = MaterialTheme.colorScheme
     val searchLabel = stringResource(R.string.xk_search_label)
+    val searchKey = searchKeyState.value
+    val searchQuery = searchQueryState.value
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         MintSearchBar(
             value = searchQuery,
-            onValueChange = onSearchQueryChange,
+            onValueChange = { searchQueryState.value = it },
             placeholder = stringResource(R.string.xk_search_placeholder),
             contentDescription = searchLabel,
             clearContentDescription = stringResource(R.string.xk_search_clear_cd),
-            onClear = onClearSearch,
-            onSearch = onSubmitSearch,
+            onClear = {
+                searchQueryState.value = ""
+                onSearch(searchKeyState.value, "")
+            },
+            onSearch = { onSearch(searchKeyState.value, searchQueryState.value.trim()) },
             submitContentDescription = stringResource(R.string.xk_search_cd),
         )
 
@@ -1042,7 +1046,7 @@ private fun XkSearchAndFilterPanel(
                 InlineTabItem(
                     label = stringResource(labelRes),
                     selected = searchKey == key,
-                    onClick = { onSearchKeyChange(key) },
+                    onClick = { searchKeyState.value = key },
                 )
             }
             item(key = "filter-divider") {
@@ -1083,14 +1087,15 @@ private fun XkCourseCard(
     existingTiers: List<Int> = emptyList(),
     nextNewTier: Int = 1,
     shape: Shape = MaterialTheme.shapes.large,
-    onClick: () -> Unit,
-    onDropClick: () -> Unit,
-    onSelectWishlistTier: ((Int) -> Unit)? = null,
+    onClick: (XkCourseItem) -> Unit,
+    onDropClick: (XkCourseItem) -> Unit,
+    onSelectWishlistTier: ((XkCourseItem, Int) -> Unit)? = null,
 ) {
+    LocalRecompositionCounter.current?.invoke("XkCourseCard:${item.kcrwdm}")
     val scheme = MaterialTheme.colorScheme
     val ctx = LocalContext.current
     val parsed = remember(item.name, item.projectSuffix) { item.parsedTitle }
-    MintCard(shape = shape, onClick = onClick) {
+    MintCard(shape = shape, onClick = { onClick(item) }) {
         Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1190,7 +1195,7 @@ private fun XkCourseCard(
                             fg = scheme.onPrimaryContainer,
                         )
                         FilledTonalButton(
-                            onClick = onDropClick,
+                            onClick = { onDropClick(item) },
                             enabled = canDrop && !actionsDisabled,
                             modifier = Modifier.heightIn(min = 48.dp),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
@@ -1244,49 +1249,48 @@ private fun XkCourseCard(
                         if (onSelectWishlistTier != null) {
                             val res = LocalResources.current
                             val inWishlist = wishlistPriority != null
-                            val tierBadgeLabel = stringResource(R.string.xk_wishlist_tier_badge)
-                            val newTierLabel = stringResource(R.string.xk_wishlist_new_tier)
-                            val removeTierLabel = stringResource(R.string.xk_wishlist_remove)
                             val tierOptions =
-                                buildList {
-                                    val tiersToShow = existingTiers.ifEmpty { listOf(1) }
-                                    tiersToShow.forEach { tier ->
-                                        add(
-                                            HoldDragOption(
-                                                value = tier,
-                                                label = res.getString(R.string.xk_wishlist_tier_badge, tier),
-                                                dotColor =
-                                                    if (tier == 1) {
-                                                        scheme.primary
-                                                    } else {
-                                                        scheme.secondary
-                                                    },
-                                            ),
-                                        )
-                                    }
-                                    if (existingTiers.isNotEmpty()) {
-                                        add(
-                                            HoldDragOption(
-                                                value = nextNewTier,
-                                                label = "+ ${res.getString(R.string.xk_wishlist_new_tier)} ($nextNewTier)",
-                                                dotColor = scheme.tertiary,
-                                            ),
-                                        )
-                                    }
-                                    if (inWishlist) {
-                                        add(
-                                            HoldDragOption(
-                                                value = -1,
-                                                label = res.getString(R.string.xk_wishlist_remove),
-                                                dotColor = scheme.error,
-                                            ),
-                                        )
+                                remember(existingTiers, nextNewTier, inWishlist, scheme, res) {
+                                    buildList {
+                                        val tiersToShow = existingTiers.ifEmpty { listOf(1) }
+                                        tiersToShow.forEach { tier ->
+                                            add(
+                                                HoldDragOption(
+                                                    value = tier,
+                                                    label = res.getString(R.string.xk_wishlist_tier_badge, tier),
+                                                    dotColor =
+                                                        if (tier == 1) {
+                                                            scheme.primary
+                                                        } else {
+                                                            scheme.secondary
+                                                        },
+                                                ),
+                                            )
+                                        }
+                                        if (existingTiers.isNotEmpty()) {
+                                            add(
+                                                HoldDragOption(
+                                                    value = nextNewTier,
+                                                    label = "+ ${res.getString(R.string.xk_wishlist_new_tier)} ($nextNewTier)",
+                                                    dotColor = scheme.tertiary,
+                                                ),
+                                            )
+                                        }
+                                        if (inWishlist) {
+                                            add(
+                                                HoldDragOption(
+                                                    value = -1,
+                                                    label = res.getString(R.string.xk_wishlist_remove),
+                                                    dotColor = scheme.error,
+                                                ),
+                                            )
+                                        }
                                     }
                                 }
                             HoldDragMenu(
                                 options = tierOptions,
                                 selected = wishlistPriority,
-                                onSelect = onSelectWishlistTier,
+                                onSelect = { tier -> onSelectWishlistTier(item, tier) },
                             ) { expanded ->
                                 val bg =
                                     when {
