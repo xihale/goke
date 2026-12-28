@@ -185,23 +185,11 @@ internal fun JxfwNoticesContent(
                     Text(stringResource(R.string.jxfw_notices_mark_all_read))
                 }
             }
-            IconButton(
-                enabled = !state.busy && (state.publicEnabled || state.internalEnabled),
-                onClick = onRefresh,
-            ) {
-                if (state.busy) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Rounded.Refresh,
-                        contentDescription = stringResource(R.string.jxfw_notices_refresh),
-                    )
-                }
-            }
         },
+        onRefresh = onRefresh,
+        isRefreshing = state.busy,
+        refreshEnabled = state.publicEnabled || state.internalEnabled,
+        refreshContentDescription = stringResource(R.string.jxfw_notices_refresh),
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             SegmentedPill(

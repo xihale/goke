@@ -667,22 +667,21 @@ fun ClassroomScreen(
             stringResource(R.string.classroom_title)
         }
 
+    val isLoading = buildingsLoading || roomLoading
+
     MintScreen(
         title = screenTitle,
         onBack = {
             if (selectedRoom != null) selectedRoomCode = null else onBack()
         },
-        actions = {
+        onRefresh =
             if (jxfwState.loggedIn) {
-                IconButton(
-                    onClick = {
-                        reloadToken++
-                    },
-                ) {
-                    Icon(Icons.Rounded.Refresh, stringResource(R.string.classroom_refresh_cd))
-                }
-            }
-        },
+                { reloadToken++ }
+            } else {
+                null
+            },
+        isRefreshing = isLoading,
+        refreshContentDescription = stringResource(R.string.classroom_refresh_cd),
     ) {
         if (!jxfwState.loggedIn) {
             EmptyState(
@@ -696,7 +695,6 @@ fun ClassroomScreen(
             return@MintScreen
         }
 
-        val isLoading = buildingsLoading || roomLoading
         val reduce = reduceMotion()
         val slideSpec = MintTheme.spec<IntOffset>()
         val fadeSpec = MintTheme.effects<Float>()
@@ -1276,7 +1274,7 @@ private fun CompactWeekCapsule(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
                 Modifier
-                    .size(width = 36.dp, height = 48.dp)
+                    .size(48.dp)
                     .clip(CircleShape)
                     .mintClickable(enabled = canPrev, pressedScale = 0.92f, role = Role.Button, onClick = onPrev),
                 contentAlignment = Alignment.Center,
@@ -1317,7 +1315,7 @@ private fun CompactWeekCapsule(
             }
             Box(
                 Modifier
-                    .size(width = 36.dp, height = 48.dp)
+                    .size(48.dp)
                     .clip(CircleShape)
                     .mintClickable(enabled = canNext, pressedScale = 0.92f, role = Role.Button, onClick = onNext),
                 contentAlignment = Alignment.Center,
@@ -2000,6 +1998,7 @@ private fun ClassroomRoomRow(
                         .background(barColor)
                         .then(
                             if (highlighted) {
+                                // ui-lint-ok: highlighted period indicator
                                 Modifier.border(1.dp, highlightColor, RoundedCornerShape(3.5.dp))
                             } else {
                                 Modifier
@@ -2462,8 +2461,7 @@ private fun ClassroomWeekGrid(
                                         .width(colW - 3.dp)
                                         .height(bottom - top)
                                         .clip(RoundedCornerShape(10.dp))
-                                        .background(scheme.surfaceContainerHighest.copy(alpha = 0.65f))
-                                        .border(0.8.dp, scheme.outline.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                                        .background(scheme.surfaceContainerHighest.copy(alpha = 0.88f))
                                         .padding(4.dp),
                                 ) {
                                     Text(
@@ -2613,6 +2611,7 @@ private fun ClassroomWeekGrid(
                                 scaleY = boxScale
                             }.clip(RoundedCornerShape(14.dp))
                             .background(scheme.primary.copy(alpha = 0.28f))
+                            // ui-lint-ok: drag selection outline
                             .border(2.dp, scheme.primary, RoundedCornerShape(14.dp)),
                     )
 

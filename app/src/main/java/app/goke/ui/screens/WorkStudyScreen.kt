@@ -19,7 +19,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -323,14 +325,6 @@ fun WorkStudyScreen(onBack: () -> Unit) {
         title = stringResource(R.string.work_study_title),
         onBack = onBack,
         actions = {
-            if (app.workStudy.isSupported) {
-                IconButton(
-                    enabled = !isBusy,
-                    onClick = { requestRefresh(selectedMonthStr) },
-                ) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = stringResource(R.string.work_study_refresh_action))
-                }
-            }
             Box {
                 IconButton(onClick = { actionsMenuOpen = true }) {
                     Icon(Icons.Rounded.MoreVert, contentDescription = stringResource(R.string.more_options))
@@ -358,6 +352,14 @@ fun WorkStudyScreen(onBack: () -> Unit) {
                 }
             }
         },
+        onRefresh =
+            if (app.workStudy.isSupported) {
+                { requestRefresh(selectedMonthStr) }
+            } else {
+                null
+            },
+        isRefreshing = isBusy,
+        refreshContentDescription = stringResource(R.string.work_study_refresh_action),
     ) {
         LazyColumn(
             modifier =
@@ -993,8 +995,10 @@ private fun WorkStudyBalanceSection(
                     color = MaterialTheme.colorScheme.primary,
                     modifier =
                         Modifier
+                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                             .mintClickable(role = Role.Button, onClick = onPreviewTimetable)
-                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                            .padding(horizontal = 4.dp)
+                            .wrapContentSize(Alignment.Center),
                 )
             }
         }

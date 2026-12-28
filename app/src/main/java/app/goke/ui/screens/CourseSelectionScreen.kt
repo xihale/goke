@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -348,25 +349,15 @@ internal fun CourseSelectionContent(
         title = stringResource(R.string.xk_title),
         onBack = onBack,
         actions = {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Tag(
-                    text = stringResource(R.string.xk_exp_badge),
-                    bg = MaterialTheme.colorScheme.tertiaryContainer,
-                    fg = MaterialTheme.colorScheme.onTertiaryContainer,
-                )
-                if (loggedIn) {
-                    IconButton(
-                        onClick = onRefresh,
-                        enabled = !xkState.loading,
-                    ) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = stringResource(R.string.xk_refresh_cd))
-                    }
-                }
-            }
+            Tag(
+                text = stringResource(R.string.xk_exp_badge),
+                bg = MaterialTheme.colorScheme.tertiaryContainer,
+                fg = MaterialTheme.colorScheme.onTertiaryContainer,
+            )
         },
+        onRefresh = if (loggedIn) onRefresh else null,
+        isRefreshing = xkState.loading,
+        refreshContentDescription = stringResource(R.string.xk_refresh_cd),
     ) {
         if (!loggedIn) {
             EmptyState(
@@ -807,6 +798,7 @@ private fun XkClosedWindowCard(window: XkWindowStatus) {
                     modifier =
                         Modifier
                             .fillMaxWidth()
+                            .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .mintClickable(pressedScale = 0.99f) { plansExpanded = !plansExpanded }
                             .padding(vertical = 4.dp),
@@ -966,8 +958,10 @@ private fun XkOpenSummaryCard(
                     modifier =
                         Modifier
                             .fillMaxWidth()
+                            .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(8.dp))
-                            .mintClickable(pressedScale = 0.99f) { noticeExpanded = !noticeExpanded },
+                            .mintClickable(pressedScale = 0.99f) { noticeExpanded = !noticeExpanded }
+                            .wrapContentHeight(Alignment.CenterVertically),
                 )
             }
             if (loading) {
@@ -2091,6 +2085,7 @@ private fun XkTimetablePreview(preview: app.goke.core.jxfw.XkSchedulePreview) {
                         .size(10.dp)
                         .clip(RoundedCornerShape(3.dp))
                         .background(MintTheme.colors.conflictBg)
+                        // ui-lint-ok: legend swatch
                         .border(1.5.dp, MintTheme.colors.removed, RoundedCornerShape(3.dp)),
                 )
                 Icon(
@@ -2267,6 +2262,7 @@ private fun XkTimetablePreview(preview: app.goke.core.jxfw.XkSchedulePreview) {
                                                 height = (bottom - top - 2.dp).coerceAtLeast(1.dp),
                                             ).clip(RoundedCornerShape(6.dp))
                                             .background(scheme.primaryContainer)
+                                            // ui-lint-ok: selection ring
                                             .border(1.5.dp, scheme.primary, RoundedCornerShape(6.dp))
                                             .padding(horizontal = 2.dp, vertical = 1.dp),
                                     contentAlignment = Alignment.TopStart,
@@ -2298,6 +2294,7 @@ private fun XkTimetablePreview(preview: app.goke.core.jxfw.XkSchedulePreview) {
                                                 height = (bottom - top - 2.dp).coerceAtLeast(1.dp),
                                             ).clip(RoundedCornerShape(6.dp))
                                             .background(MintTheme.colors.conflictBg)
+                                            // ui-lint-ok: conflict highlight ring
                                             .border(2.dp, MintTheme.colors.removed, RoundedCornerShape(6.dp))
                                             .padding(horizontal = 2.dp, vertical = 1.dp),
                                     contentAlignment = Alignment.Center,
@@ -2346,6 +2343,7 @@ private fun XkLegendItem(
                 .size(10.dp)
                 .clip(RoundedCornerShape(3.dp))
                 .background(bg)
+        // ui-lint-ok: legend swatch
         Box(if (border != null) baseMod.border(1.dp, border, RoundedCornerShape(3.dp)) else baseMod)
         Text(
             label,
