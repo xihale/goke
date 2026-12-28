@@ -855,7 +855,10 @@ internal fun ProvideMintModalScope(
                                 maxWidth = entry.maxWidth,
                                 dragHandle = true,
                             ) {
-                                CompositionLocalProvider(LocalMintModalDismiss provides { entry.visible = false }) {
+                                CompositionLocalProvider(
+                                    LocalMintModalDismiss provides { entry.visible = false },
+                                    LocalInBottomSheet provides true,
+                                ) {
                                     entry.sheetContent(this)
                                 }
                             }
@@ -889,6 +892,9 @@ internal fun ProvideMintModalScope(
         }
     }
 }
+
+/** 指示当前内容位于 [MintBottomSheet] 底部抽屉内部，用于卡片与分组容器自动步进色调层级。 */
+val LocalInBottomSheet = compositionLocalOf { false }
 
 /**
  * 应用统一底部模态抽屉：基于窗口内 [MintSheetOverlay]（28dp 顶角、弹簧入退场、1:1 下拉关闭与预测性返回）。
@@ -925,8 +931,11 @@ fun MintBottomSheet(
                     .statusBarsPadding()
                     .padding(top = 16.dp)
                     .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars)),
-            content = content,
-        )
+        ) {
+            CompositionLocalProvider(LocalInBottomSheet provides true) {
+                content()
+            }
+        }
         return
     }
 
@@ -1489,6 +1498,12 @@ fun MintSheetOverlay(
         val globalWallpaper = LocalGlobalWallpaperActive.current
         val scheme = MaterialTheme.colorScheme
         val opaqueScheme = LocalOpaqueColorScheme.current
+        val sheetTintColor =
+            if (globalWallpaper && opaqueScheme != null && containerColor.alpha < 0.99f) {
+                opaqueScheme.surfaceContainerLow
+            } else {
+                containerColor
+            }
         val resolvedSheetColor =
             when {
                 sheetGlass -> {
@@ -1512,7 +1527,7 @@ fun MintSheetOverlay(
                 modifier =
                     surfaceModifier.then(
                         if (sheetGlass) {
-                            Modifier.liquidGlass(shape = shape, style = LiquidGlassStyle.Sheet, tintOverride = containerColor)
+                            Modifier.liquidGlass(shape = shape, style = LiquidGlassStyle.Sheet, tintOverride = sheetTintColor)
                         } else {
                             Modifier
                         },
@@ -1550,7 +1565,7 @@ fun MintSheetOverlay(
                 }
             }
         }
-        if (opaqueScheme != null && !sheetGlass) {
+        if (opaqueScheme != null) {
             CompositionLocalProvider(LocalGlobalWallpaperActive provides false) {
                 MaterialTheme(colorScheme = opaqueScheme, content = renderSheetSurface)
             }

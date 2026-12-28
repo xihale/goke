@@ -20,10 +20,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -47,6 +45,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -82,7 +81,6 @@ import app.goke.core.util.Ids
 import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalNav
-import app.goke.ui.LocalTabVisible
 import app.goke.ui.Route
 import app.goke.ui.dueLabel
 import app.goke.ui.fullDate
@@ -101,7 +99,6 @@ import app.goke.ui.weekdayShort
 import java.time.LocalDate
 import java.time.LocalDateTime
 
-private val CourseSheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
 private val RoomSplitRegex = Regex("[,，/、;；\\s]+")
 
 /** 调课面板预填状态：课表选位或站外直接调课共用。 */
@@ -132,70 +129,27 @@ fun CourseSheet(
     onJumpToWeek: ((Int) -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
-    var lastCell by remember { mutableStateOf(cell) }
-    var lastPrefill by remember { mutableStateOf(prefill) }
-    var localPrefill by remember { mutableStateOf<ReschedulePrefill?>(null) }
-    var bindingTodos by remember { mutableStateOf(false) }
-    var showTodos by remember { mutableStateOf(true) }
-    var bindQuery by remember { mutableStateOf("") }
-    LaunchedEffect(cell, prefill) {
-        if (cell != null) {
-            lastCell = cell
-            lastPrefill = null
-            localPrefill = null
-            bindingTodos = false
-            showTodos = true
-            bindQuery = ""
-        } else if (prefill != null) {
-            lastPrefill = prefill
-            lastCell = null
-            localPrefill = null
-            bindingTodos = false
-            showTodos = true
-            bindQuery = ""
-        } else {
-            localPrefill = null
-        }
-    }
     val visible = cell != null || prefill != null
-    val effectivePrefill = prefill ?: localPrefill
-    val activePrefill = effectivePrefill ?: if (cell == null) lastPrefill else null
-    val activeCell = cell ?: if (activePrefill == null) lastCell else null
-    val activeOcc = activePrefill?.occ ?: activeCell?.occ
+    val visibleState = rememberUpdatedState(visible)
+    if (!visible) return
 
-    var submitted by remember { mutableStateOf(false) }
-    LaunchedEffect(cell, prefill, localPrefill) {
-        if (cell != null || prefill != null || localPrefill != null) {
-            submitted = false
-        }
-    }
-    val canAct = visible && !submitted
+    var localPrefill by remember(cell, prefill) { mutableStateOf<ReschedulePrefill?>(null) }
+    var bindingTodos by remember(cell, prefill) { mutableStateOf(false) }
+    var showTodos by remember(cell, prefill) { mutableStateOf(true) }
+    var bindQuery by remember(cell, prefill) { mutableStateOf("") }
+    var submitted by remember(cell, prefill, localPrefill) { mutableStateOf(false) }
 
-    MintSheetOverlay(
-        visible = visible,
-        onDismissRequest = onDismiss,
-        scrimAlpha = 0.35f,
-        canDragDismiss = true,
-        predictiveBackEnabled = visible && LocalTabVisible.current.value,
-        sheetModifier =
-            Modifier
-                .statusBarsPadding()
-                .padding(top = 16.dp),
-        shape = CourseSheetShape,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-        tonalElevation = 2.dp,
-        dragHandle = true,
-    ) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding(),
-        ) {
-            if (activeOcc == null) return@Column
-            BackHandler(enabled = visible && activePrefill == null && bindingTodos) {
+    val activePrefill = prefill ?: localPrefill
+    val activeCell = cell
+    val activeOcc = activePrefill?.occ ?: activeCell?.occ ?: return
+    val canAct = visibleState.value && !submitted
+
+    MintBottomSheet(onDismissRequest = onDismiss) {
+        Column(Modifier.fillMaxWidth()) {
+            BackHandler(enabled = visibleState.value && activePrefill == null && bindingTodos) {
                 bindingTodos = false
             }
-            BackHandler(enabled = visible && prefill == null && localPrefill != null) {
+            BackHandler(enabled = visibleState.value && prefill == null && localPrefill != null) {
                 localPrefill = null
             }
             val ctx = LocalContext.current

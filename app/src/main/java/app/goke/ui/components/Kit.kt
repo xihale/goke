@@ -465,10 +465,10 @@ fun MintCard(
     }
 }
 
-/** 全局磨砂背景启用时，将默认的实色卡片底色替换为轻盈通透的雾感半透明底色（已由 Theme.kt 注入透明通道的 token 直接透传避免双重衰减）。 */
+/** 全局磨砂背景启用时，将默认的实色卡片底色替换为轻盈通透的雾感半透明底色（已由 Theme.kt 注入透明通道或位于底部抽屉内的 token 直接透传避免双重衰减或与抽屉底色融合）。 */
 @Composable
 fun mintFrostedSurface(base: Color = MintTheme.card): Color {
-    if (!LocalGlobalWallpaperActive.current || base.alpha < 0.99f) return base
+    if (!LocalGlobalWallpaperActive.current || LocalInBottomSheet.current || base.alpha < 0.99f) return base
     val scheme = MaterialTheme.colorScheme
     val dark = scheme.background.luminance() < 0.5f
     val neutral =
@@ -503,7 +503,7 @@ class ExpressiveGroupScope internal constructor() {
     }
 }
 
-/** MD3 Expressive 分段卡片组：2dp 间距、surfaceContainerLow 填充、无分割线、无阴影。 */
+/** MD3 Expressive 分段卡片组：2dp 间距、默认跟随 [MintTheme.card] 色阶、无分割线、无阴影。 */
 @Composable
 fun ExpressiveGroup(
     modifier: Modifier = Modifier,
@@ -511,11 +511,12 @@ fun ExpressiveGroup(
     trailing: String? = null,
     trailingColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     spacing: Dp = 2.dp,
-    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
+    containerColor: Color = MintTheme.card,
     content: ExpressiveGroupScope.() -> Unit,
 ) {
+    val defaultContainerColor = MintTheme.card
     val resolvedContainerColor =
-        if (containerColor == MaterialTheme.colorScheme.surfaceContainerLow) {
+        if (containerColor == defaultContainerColor) {
             mintFrostedSurface(containerColor)
         } else {
             containerColor
@@ -556,11 +557,12 @@ fun ExpressiveGroupItem(
     index: Int,
     count: Int,
     modifier: Modifier = Modifier,
-    color: Color = MaterialTheme.colorScheme.surfaceContainerLow,
+    color: Color = MintTheme.card,
     content: @Composable () -> Unit,
 ) {
+    val defaultColor = MintTheme.card
     val resolvedColor =
-        if (color == MaterialTheme.colorScheme.surfaceContainerLow) {
+        if (color == defaultColor) {
             mintFrostedSurface(color)
         } else {
             color
