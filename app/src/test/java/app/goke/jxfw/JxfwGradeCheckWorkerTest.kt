@@ -43,6 +43,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
@@ -163,7 +164,19 @@ class JxfwGradeCheckWorkerTest {
 
             val mgr = AppWidgetManager.getInstance(app)
             val shadowMgr = shadowOf(mgr)
-            val widgetId = shadowMgr.createWidget(ExamWidgetProvider::class.java, R.layout.widget_exam_wide)
+            val onUpdateDone = CountDownLatch(1)
+            WidgetKit.onAsyncBroadcastFinishedForTest = { _ -> onUpdateDone.countDown() }
+            val widgetId =
+                try {
+                    shadowMgr.createWidget(ExamWidgetProvider::class.java, R.layout.widget_exam_wide).also {
+                        assertTrue(
+                            "ExamWidgetProvider async onUpdate did not finish in time",
+                            onUpdateDone.await(5, TimeUnit.SECONDS),
+                        )
+                    }
+                } finally {
+                    WidgetKit.onAsyncBroadcastFinishedForTest = null
+                }
             mgr.updateAppWidget(
                 widgetId,
                 ExamWidgetProvider.build(app, snap, Settings(), size = WidgetKit.sizeClassFor(320, 180)),

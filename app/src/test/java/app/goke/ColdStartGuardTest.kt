@@ -45,6 +45,8 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.util.TimeZone
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
@@ -289,7 +291,9 @@ class ColdStartGuardTest {
             app.repo.commit(Edits.save(snap0, task, "test", System.currentTimeMillis()))
 
             val shadowMgr = shadowOf(AppWidgetManager.getInstance(app))
-            shadowMgr.createWidget(TodayWidgetProvider::class.java, R.layout.widget_today)
+            awaitAsyncBroadcast {
+                shadowMgr.createWidget(TodayWidgetProvider::class.java, R.layout.widget_today)
+            }
 
             val snap = app.repo.snapshot.value
             val st = app.settings.value
@@ -322,7 +326,9 @@ class ColdStartGuardTest {
         runBlocking {
             app.repo.load()
             val shadowMgr = shadowOf(AppWidgetManager.getInstance(app))
-            shadowMgr.createWidget(TodayWidgetProvider::class.java, R.layout.widget_today)
+            awaitAsyncBroadcast {
+                shadowMgr.createWidget(TodayWidgetProvider::class.java, R.layout.widget_today)
+            }
 
             val am = app.getSystemService(Context.ALARM_SERVICE) as AlarmManager
             val shadowAm = shadowOf(am)
@@ -401,7 +407,9 @@ class ColdStartGuardTest {
             waitUntil { app.repo.ready.value }
 
             val shadowMgr = shadowOf(AppWidgetManager.getInstance(app))
-            shadowMgr.createWidget(TodayWidgetProvider::class.java, R.layout.widget_today)
+            awaitAsyncBroadcast {
+                shadowMgr.createWidget(TodayWidgetProvider::class.java, R.layout.widget_today)
+            }
             val am = app.getSystemService(Context.ALARM_SERVICE) as AlarmManager
             val shadowAm = shadowOf(am)
             am.cancelAll()
@@ -499,6 +507,21 @@ class ColdStartGuardTest {
         WidgetKit.cancelTickAlarm(app)
         val removed = before - shadowAm.scheduledAlarms.toSet()
         assertEquals(AlarmManager.RTC, removed.single().getType())
+    }
+
+    private fun <T> awaitAsyncBroadcast(
+        count: Int = 1,
+        action: () -> T,
+    ): T {
+        val latch = CountDownLatch(count)
+        WidgetKit.onAsyncBroadcastFinishedForTest = { _ -> latch.countDown() }
+        return try {
+            action().also {
+                assertTrue("Async widget broadcast did not finish in time", latch.await(5, TimeUnit.SECONDS))
+            }
+        } finally {
+            WidgetKit.onAsyncBroadcastFinishedForTest = null
+        }
     }
 
     private fun waitUntil(
