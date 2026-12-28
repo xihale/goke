@@ -116,21 +116,21 @@ object WakeUpImporter {
     ): ImportResult<WakeUpImport> {
         val lines = nonBlankLines(rawText)
         if (lines.size < 5) {
-            return ImportResult.failure("wakeup_invalid_format")
+            return ImportResult.failure(ImportError.WakeUpInvalidFormat)
         }
 
         val timeDetails =
             runCatching { json.decodeFromString<List<WakeUpTimeDetail>>(lines[1]) }
-                .getOrElse { return ImportResult.failure("wakeup_invalid_periods") }
+                .getOrElse { return ImportResult.failure(ImportError.WakeUpInvalidPeriods) }
         val tableConfig =
             runCatching { json.decodeFromString<WakeUpTableConfig>(lines[2]) }
-                .getOrElse { return ImportResult.failure("wakeup_invalid_settings") }
+                .getOrElse { return ImportResult.failure(ImportError.WakeUpInvalidSettings) }
         val courseBases =
             runCatching { json.decodeFromString<List<WakeUpCourseBase>>(lines[3]) }
-                .getOrElse { return ImportResult.failure("wakeup_invalid_courses") }
+                .getOrElse { return ImportResult.failure(ImportError.WakeUpInvalidCourses) }
         val courseDetails =
             runCatching { json.decodeFromString<List<WakeUpCourseDetail>>(lines[4]) }
-                .getOrElse { return ImportResult.failure("wakeup_invalid_slots") }
+                .getOrElse { return ImportResult.failure(ImportError.WakeUpInvalidSlots) }
 
         val suggestedPeriods = parsePeriods(timeDetails)
         val suggestedWeek1Monday = parseFlexibleDate(tableConfig.startDate)?.with(DayOfWeek.MONDAY)
@@ -138,7 +138,7 @@ object WakeUpImporter {
         val tableName = tableConfig.tableName.trim().takeIf { it.isNotEmpty() }
 
         val baseById = courseBases.associateBy { it.id }
-        val warnings = mutableListOf<String>()
+        val warnings = mutableListOf<ImportWarning>()
         val skipped = mutableListOf<String>()
 
         val accumulator = CourseSlotAccumulator()
@@ -148,12 +148,12 @@ object WakeUpImporter {
             val name = base?.courseName?.trim().orEmpty()
             if (name.isEmpty()) {
                 skipped += "#${detail.id}"
-                warnings += "跳过无名称课程（id=${detail.id}）"
+                warnings += ImportWarning.SkippedUnnamedCourse
                 continue
             }
             if (detail.day !in 1..7) {
                 skipped += name
-                warnings += "跳过星期无效的课程：$name（day=${detail.day}）"
+                warnings += ImportWarning.SkippedInvalidWeekday(name)
                 continue
             }
             val startPeriod = detail.startNode
@@ -161,13 +161,13 @@ object WakeUpImporter {
             val endPeriod = startPeriod + step - 1
             if (startPeriod < 1 || endPeriod < startPeriod) {
                 skipped += name
-                warnings += "跳过节次无效的课程：$name"
+                warnings += ImportWarning.SkippedInvalidPeriod(name)
                 continue
             }
             val weeks = expandWeeks(detail.startWeek, detail.endWeek, detail.type)
             if (weeks.isEmpty()) {
                 skipped += name
-                warnings += "跳过周次为空的课程：$name"
+                warnings += ImportWarning.SkippedEmptyWeeks(name)
                 continue
             }
             val customStart = if (detail.ownTime) parseFlexibleTime(detail.startTime) else null
@@ -196,7 +196,7 @@ object WakeUpImporter {
         }
 
         if (accumulator.isEmpty()) {
-            return ImportResult(null, warnings, listOf("wakeup_no_courses"))
+            return ImportResult(null, warnings, listOf(ImportError.WakeUpNoCourses))
         }
 
         return ImportResult(

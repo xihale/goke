@@ -72,16 +72,16 @@ object XlsxReader {
                 }
             }
         } catch (_: XlsxTooLargeException) {
-            return ImportResult.failure("xlsx_too_large")
+            return ImportResult.failure(ImportError.XlsxTooLarge)
         } catch (_: Exception) {
-            return ImportResult.failure("not_xlsx")
+            return ImportResult.failure(ImportError.NotXlsx)
         }
-        val wb = files["xl/workbook.xml"] ?: return ImportResult.failure("not_xlsx")
+        val wb = files["xl/workbook.xml"] ?: return ImportResult.failure(ImportError.NotXlsx)
         return try {
             val shared = files["xl/sharedStrings.xml"]?.let(::parseShared).orEmpty()
             val rels = files["xl/_rels/workbook.xml.rels"]?.let(::parseRels).orEmpty()
             val sheets = mutableListOf<XlsxSheet>()
-            val warnings = mutableListOf<String>()
+            val warnings = mutableListOf<ImportWarning>()
             val sheetEls = doc(wb).getElementsByTagName("sheet")
             for (i in 0 until sheetEls.length) {
                 val el = sheetEls.item(i) as Element
@@ -90,14 +90,14 @@ object XlsxReader {
                 val target = rels[rid]?.let { t -> if (t.startsWith("/")) t.removePrefix("/") else "xl/$t" } ?: "xl/worksheets/sheet${i + 1}.xml"
                 val bytes = files[target]
                 if (bytes == null) {
-                    warnings += "missing_sheet:$name"
+                    warnings += ImportWarning.MissingSheet(name)
                     continue
                 }
                 sheets += parseSheet(name, bytes, shared)
             }
             ImportResult(sheets, warnings)
-        } catch (ex: Exception) {
-            ImportResult.failure("bad_xlsx:${ex.message}")
+        } catch (_: Exception) {
+            ImportResult.failure(ImportError.BadXlsx)
         }
     }
 

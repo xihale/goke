@@ -133,7 +133,7 @@ class WakeUpImporterTest {
         for (outOfRangeEndWeek in listOf(61, 50_000_000, Int.MAX_VALUE)) {
             val res = WakeUpImporter.import(singleSlotPayload(outOfRangeEndWeek), sem, now = 1000L, ids = seqIds())
             assertFalse(res.ok, "expected endWeek=$outOfRangeEndWeek to be rejected")
-            assertEquals(listOf("wakeup_no_courses"), res.errors)
+            assertEquals(listOf(ImportError.WakeUpNoCourses), res.errors)
             assertTrue(res.warnings.isNotEmpty(), "expected warning for endWeek=$outOfRangeEndWeek")
         }
 
@@ -151,6 +151,6 @@ class WakeUpImporterTest {
         assertEquals(listOf("ValidCourse"), mixedValue.courses.map { it.name })
         assertEquals(60, mixedValue.maxWeek)
         assertEquals(listOf("HugeWeekCourse"), mixedValue.skipped)
-        assertTrue(mixed.warnings.any { it.contains("HugeWeekCourse") })
+        assertTrue(mixed.warnings.any { it == ImportWarning.SkippedEmptyWeeks("HugeWeekCourse") })
     }
 }

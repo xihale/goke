@@ -85,6 +85,7 @@ import app.goke.core.importer.IcsCalendar
 import app.goke.core.importer.IcsImporter
 import app.goke.core.importer.IcsParser
 import app.goke.core.importer.ImportPlanner
+import app.goke.core.importer.ImportResult
 import app.goke.core.importer.ImportTargetMode
 import app.goke.core.importer.ParsedShiftSchedule
 import app.goke.core.importer.ShiftCsvImporter
@@ -119,6 +120,7 @@ import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.FieldText
 import app.goke.ui.components.FlatOptionGroup
 import app.goke.ui.components.FormSection
+import app.goke.ui.components.ImportDiagnosticMapper
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintContentSwap
@@ -1332,6 +1334,25 @@ internal sealed interface ImportState {
     enum class Kind { XLSX, WAKEUP, ICS, COURSE_CSV, EAS_HTML, SHIFT_CSV, SHIFT_XLSX, BACKUP_JSON, BACKUP_ZIP, TIMETABLE_JSON }
 }
 
+internal fun loadImportUri(
+    ctx: Context,
+    uri: Uri,
+    openStream: (Uri) -> InputStream? = { ctx.contentResolver.openInputStream(it) },
+    nameResolver: (Uri) -> String = { readName(ctx, it) },
+): Pair<String, ImportState> {
+    val name = runCatching { nameResolver(uri) }.getOrDefault("")
+    val state =
+        runCatching {
+            val raw = openStream(uri) ?: return name to ImportState.Failed(ctx.getString(R.string.import_failed))
+            raw.use { stream ->
+                loadImportStream(ctx, stream, name)
+            }
+        }.getOrElse { err ->
+            ImportState.Failed(ErrorMessageMapper.mapMessage(ctx, err, R.string.import_failed))
+        }
+    return name to state
+}
+
 internal fun loadImportStream(
     ctx: Context,
     raw: InputStream,
@@ -1556,21 +1577,12 @@ fun ImportScreen(
         useSuggestedWeek1 = false
         state = ImportState.Loading
         scope.launch {
-            val res =
+            val (name, loadedState) =
                 withContext(Dispatchers.IO) {
-                    runCatching {
-                        val name = readName(ctx, u)
-                        name to
-                            ctx.contentResolver.openInputStream(u)!!.use { raw ->
-                                loadImportStream(ctx, raw, name)
-                            }
-                    }
+                    loadImportUri(ctx, u)
                 }
-            res
-                .onSuccess { (name, s) ->
-                    fileName = name
-                    state = s
-                }.onFailure { state = ImportState.Failed(it.message.orEmpty()) }
+            fileName = name
+            state = loadedState
         }
     }
     LaunchedEffect(uri) { if (uri != null) load(uri.toUri()) }
@@ -1639,9 +1651,14 @@ fun ImportScreen(
                         }
 
                         is ImportState.Failed -> {
-                            Text(stringResource(R.string.import_failed), style = MaterialTheme.typography.titleMedium)
-                            Text(s.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            FilledTonalButton(onClick = { picker.launch(pickerMimes) }) { Text(stringResource(R.string.import_pick_again)) }
+                            val fallbackTitle = stringResource(R.string.import_failed)
+                            val displayMessage = s.message.ifBlank { fallbackTitle }
+                            MintErrorBanner(
+                                title = fallbackTitle.takeIf { it != displayMessage },
+                                message = displayMessage,
+                                primaryActionLabel = stringResource(R.string.import_pick_again),
+                                onPrimaryAction = { picker.launch(pickerMimes) },
+                            )
                         }
 
                         is ImportState.Ready -> {
@@ -1801,17 +1818,27 @@ fun ImportScreen(
                                             SharedTimetable.toImport(s.sharedTimetable, parseBaseSem, now)
                                         }
                                     val value = res.value
+                                    val mappedWarnings =
+                                        ImportDiagnosticMapper.mapWarnings(
+                                            resources = resources,
+                                            warnings = res.warnings,
+                                            excludeWeeksExceed = true,
+                                        )
                                     if (!res.ok || value == null) {
                                         parsedImport = null
-                                        parseWarnings = emptyList()
-                                        parseError = resources.getString(R.string.import_failed)
+                                        parseWarnings = mappedWarnings
+                                        parseError =
+                                            ImportDiagnosticMapper
+                                                .mapErrors(resources, res.errors)
+                                                .joinToString("\n")
+                                                .ifBlank { resources.getString(R.string.import_failed) }
                                     } else if (value.courses.isEmpty()) {
                                         parsedImport = null
-                                        parseWarnings = res.warnings
+                                        parseWarnings = mappedWarnings
                                         parseError = resources.getString(R.string.share_import_empty_courses)
                                     } else {
                                         parsedImport = value
-                                        parseWarnings = res.warnings
+                                        parseWarnings = mappedWarnings
                                         referenceName = value.displayName.ifBlank { value.semesterName.ifBlank { defaultRefName } }
                                     }
                                     parseDone = true
@@ -1829,9 +1856,7 @@ fun ImportScreen(
                                     MintErrorBanner(
                                         message = parseError ?: stringResource(R.string.import_failed),
                                     )
-                                    parseWarnings.take(5).forEach { w ->
-                                        Text("· $w", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
+                                    ImportWarningsList(skipped = emptyList(), warnings = parseWarnings)
                                     FilledTonalButton(
                                         onClick = { picker.launch(pickerMimes) },
                                         modifier = Modifier.fillMaxWidth(),
@@ -1961,10 +1986,11 @@ fun ImportScreen(
                             LaunchedEffect(fileName) {
                                 if (referenceName.isBlank()) referenceName = defaultRefName
                             }
-                            val cal: IcsCalendar? =
+                            val icsParseResult: ImportResult<IcsCalendar>? =
                                 remember(s) {
-                                    if (s.kind == ImportState.Kind.ICS) IcsParser.parse(s.text.orEmpty()).value else null
+                                    if (s.kind == ImportState.Kind.ICS) IcsParser.parse(s.text.orEmpty()) else null
                                 }
+                            val cal: IcsCalendar? = icsParseResult?.value
                             val suggested: LocalDate? =
                                 remember(cal, wakeUpParsed) {
                                     if (s.kind == ImportState.Kind.WAKEUP) {
@@ -2026,16 +2052,10 @@ fun ImportScreen(
                                             when {
                                                 s.kind == ImportState.Kind.COURSE_CSV -> {
                                                     val r = CourseCsvImporter.import(s.text.orEmpty(), usedSem, now)
-                                                    val mappedErrors =
-                                                        if (r.errors.isNotEmpty()) {
-                                                            listOf(resources.getString(R.string.import_parse_csv_failed))
-                                                        } else {
-                                                            emptyList()
-                                                        }
                                                     PlanResult(
                                                         r.value?.let { ImportPlanner.planCourses(snap, usedSem, it.courses, now, desc, replaceImported = effectiveReplaceImported) },
-                                                        r.warnings,
-                                                        mappedErrors,
+                                                        ImportDiagnosticMapper.mapWarnings(resources, r.warnings, excludeWeeksExceed = true),
+                                                        ImportDiagnosticMapper.mapErrors(resources, r.errors),
                                                         r.value?.skipped.orEmpty(),
                                                         r.value?.maxWeek ?: 0,
                                                         r.value?.courses?.size ?: 0,
@@ -2049,16 +2069,10 @@ fun ImportScreen(
                                                         } else {
                                                             EasHtmlTimetableImporter.importHtml(s.text.orEmpty(), usedSem, now)
                                                         }
-                                                    val mappedErrors =
-                                                        if (r.errors.isNotEmpty()) {
-                                                            listOf(resources.getString(R.string.import_parse_html_failed))
-                                                        } else {
-                                                            emptyList()
-                                                        }
                                                     PlanResult(
                                                         r.value?.let { ImportPlanner.planCourses(snap, usedSem, it.courses, now, desc, replaceImported = effectiveReplaceImported) },
-                                                        r.warnings,
-                                                        mappedErrors,
+                                                        ImportDiagnosticMapper.mapWarnings(resources, r.warnings, excludeWeeksExceed = true),
+                                                        ImportDiagnosticMapper.mapErrors(resources, r.errors),
                                                         r.value?.skipped.orEmpty(),
                                                         r.value?.maxWeek ?: 0,
                                                         r.value?.courses?.size ?: 0,
@@ -2069,8 +2083,8 @@ fun ImportScreen(
                                                     val r = XlsxTimetableImporter.import(s.bytes ?: ByteArray(0), usedSem, now)
                                                     PlanResult(
                                                         r.value?.let { ImportPlanner.planCourses(snap, usedSem, it.courses, now, desc, replaceImported = effectiveReplaceImported) },
-                                                        r.warnings,
-                                                        r.errors,
+                                                        ImportDiagnosticMapper.mapWarnings(resources, r.warnings, excludeWeeksExceed = true),
+                                                        ImportDiagnosticMapper.mapErrors(resources, r.errors),
                                                         r.value?.skipped.orEmpty(),
                                                         r.value?.maxWeek ?: 0,
                                                     )
@@ -2079,31 +2093,39 @@ fun ImportScreen(
                                                 s.kind == ImportState.Kind.WAKEUP -> {
                                                     val r = WakeUpImporter.import(s.text.orEmpty(), usedSem, now)
                                                     wakeUpParsed = r.value
-                                                    val mappedErrors =
-                                                        if (r.errors.isNotEmpty()) {
-                                                            listOf(resources.getString(R.string.import_parse_wakeup_failed))
-                                                        } else {
-                                                            emptyList()
-                                                        }
                                                     PlanResult(
                                                         r.value?.let { ImportPlanner.planCourses(snap, usedSem, it.courses, now, desc, replaceImported = effectiveReplaceImported) },
-                                                        r.warnings,
-                                                        mappedErrors,
+                                                        ImportDiagnosticMapper.mapWarnings(resources, r.warnings, excludeWeeksExceed = true),
+                                                        ImportDiagnosticMapper.mapErrors(resources, r.errors),
                                                         r.value?.skipped.orEmpty(),
                                                         r.value?.maxWeek ?: 0,
                                                     )
                                                 }
 
                                                 cal == null -> {
-                                                    PlanResult(null, emptyList(), listOf(resources.getString(R.string.import_parse_ics_failed)), emptyList(), 0)
+                                                    val icsErrors =
+                                                        ImportDiagnosticMapper
+                                                            .mapErrors(resources, icsParseResult?.errors.orEmpty())
+                                                            .ifEmpty { listOf(resources.getString(R.string.import_parse_ics_failed)) }
+                                                    PlanResult(
+                                                        null,
+                                                        ImportDiagnosticMapper.mapWarnings(resources, icsParseResult?.warnings.orEmpty(), excludeWeeksExceed = true),
+                                                        icsErrors,
+                                                        emptyList(),
+                                                        0,
+                                                    )
                                                 }
 
                                                 mode == IcsMode.COURSES -> {
                                                     val r = IcsImporter.toCourses(cal, usedSem, now)
                                                     PlanResult(
                                                         r.value?.let { ImportPlanner.planCourses(snap, usedSem, it.courses, now, desc, replaceImported = effectiveReplaceImported) },
-                                                        r.warnings,
-                                                        r.errors,
+                                                        ImportDiagnosticMapper.mapWarnings(
+                                                            resources,
+                                                            icsParseResult.warnings + r.warnings,
+                                                            excludeWeeksExceed = true,
+                                                        ),
+                                                        ImportDiagnosticMapper.mapErrors(resources, r.errors),
                                                         r.value?.skipped.orEmpty(),
                                                         r.value?.maxWeek ?: 0,
                                                     )
@@ -2114,10 +2136,28 @@ fun ImportScreen(
                                                     val tk = IcsImporter.toTasks(cal, now)
                                                     // 日程并进待办：导入的日历事件也落成待办
                                                     val recs = ev.value.orEmpty().map { Unify.eventToTask(it, it.id, 0) } + tk.value.orEmpty()
-                                                    PlanResult(ImportPlanner.planAdds(recs, now, desc), ev.warnings + tk.warnings, ev.errors + tk.errors, emptyList(), 0)
+                                                    PlanResult(
+                                                        ImportPlanner.planAdds(recs, now, desc),
+                                                        ImportDiagnosticMapper.mapWarnings(
+                                                            resources,
+                                                            icsParseResult.warnings + ev.warnings + tk.warnings,
+                                                            excludeWeeksExceed = true,
+                                                        ),
+                                                        ImportDiagnosticMapper.mapErrors(resources, ev.errors + tk.errors),
+                                                        emptyList(),
+                                                        0,
+                                                    )
                                                 }
                                             }
-                                        }.getOrElse { PlanResult(null, emptyList(), listOf(it.message.orEmpty()), emptyList(), 0) }
+                                        }.getOrElse { err ->
+                                            PlanResult(
+                                                null,
+                                                emptyList(),
+                                                listOf(ErrorMessageMapper.mapMessage(ctx, err, R.string.import_failed)),
+                                                emptyList(),
+                                                0,
+                                            )
+                                        }
                                     }
                             }
                             val effectiveSem: Semester =
@@ -2499,14 +2539,26 @@ fun ImportShareScreen(
                 val now = System.currentTimeMillis()
                 val res = withContext(Dispatchers.Default) { SharedTimetable.toImport(payload, parseBaseSem, now) }
                 val value = res.value
+                val mappedWarnings =
+                    ImportDiagnosticMapper.mapWarnings(
+                        resources = resources,
+                        warnings = res.warnings,
+                        excludeWeeksExceed = true,
+                    )
                 if (!res.ok || value == null) {
-                    errorMsg = resources.getString(R.string.import_failed)
+                    warnings = mappedWarnings
+                    errorMsg =
+                        ImportDiagnosticMapper
+                            .mapErrors(resources, res.errors)
+                            .joinToString("\n")
+                            .ifBlank { resources.getString(R.string.import_failed) }
                 } else if (value.courses.isEmpty()) {
+                    warnings = mappedWarnings
                     errorMsg = resources.getString(R.string.share_import_empty_courses)
                 } else {
                     fetchedPayload = payload
                     parsedImport = value
-                    warnings = res.warnings
+                    warnings = mappedWarnings
                     newSemId = Ids.next()
                     targetMode =
                         ImportPlanner.defaultTargetMode(
@@ -2607,6 +2659,9 @@ fun ImportShareScreen(
 
             errorMsg?.let { msg ->
                 MintErrorBanner(message = msg)
+                if (parsedImport == null && warnings.isNotEmpty()) {
+                    ImportWarningsList(skipped = emptyList(), warnings = warnings)
+                }
             }
 
             val imported = parsedImport
@@ -2819,20 +2874,52 @@ private fun SemesterMetadataSwitchRow(
     )
 }
 
+internal const val IMPORT_WARNINGS_COLLAPSED_LIMIT = 5
+
 @Composable
-private fun ImportWarningsList(
+internal fun ImportWarningsList(
     skipped: List<String>,
     warnings: List<String>,
 ) {
-    if (skipped.isNotEmpty()) {
-        Text(
-            stringResource(R.string.import_skipped, skipped.size, skipped.take(3).joinToString("、")),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-    warnings.take(5).forEach { w ->
-        Text("· $w", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (skipped.isEmpty() && warnings.isEmpty()) return
+    var expanded by remember(warnings) { mutableStateOf(false) }
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        if (skipped.isNotEmpty()) {
+            Text(
+                stringResource(R.string.import_skipped, skipped.size, skipped.take(3).joinToString("、")),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (warnings.isNotEmpty()) {
+            Text(
+                text = stringResource(R.string.import_warnings_header, warnings.size),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            val visibleWarnings = if (expanded) warnings else warnings.take(IMPORT_WARNINGS_COLLAPSED_LIMIT)
+            visibleWarnings.forEach { w ->
+                Text("· $w", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (warnings.size > IMPORT_WARNINGS_COLLAPSED_LIMIT) {
+                val remaining = warnings.size - IMPORT_WARNINGS_COLLAPSED_LIMIT
+                TextButton(
+                    onClick = { expanded = !expanded },
+                    contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp),
+                ) {
+                    Text(
+                        if (expanded) {
+                            stringResource(R.string.import_warnings_collapse)
+                        } else {
+                            stringResource(R.string.import_warnings_expand, remaining)
+                        },
+                    )
+                }
+            }
+        }
     }
 }
 

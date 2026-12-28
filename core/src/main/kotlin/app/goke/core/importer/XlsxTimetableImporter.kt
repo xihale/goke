@@ -41,7 +41,7 @@ object XlsxTimetableImporter {
         now: Long,
         ids: IdGenerator = Ids,
     ): ImportResult<TimetableImport> {
-        val warnings = mutableListOf<String>()
+        val warnings = mutableListOf<ImportWarning>()
         val raw = mutableListOf<Cell>()
         for ((idx, sheet) in sheets.withIndex()) {
             val week =
@@ -52,7 +52,7 @@ object XlsxTimetableImporter {
                     ?.toIntOrNull() ?: (idx + 1)
             val header = findHeader(sheet)
             if (header == null) {
-                warnings += "no_header:${sheet.name}"
+                warnings += ImportWarning.MissingSheetHeader(sheet.name)
                 continue
             }
             val dayCols = header.first
@@ -92,7 +92,7 @@ object XlsxTimetableImporter {
                 }
             }
         }
-        if (raw.isEmpty()) return ImportResult(null, warnings, listOf("no_courses"))
+        if (raw.isEmpty()) return ImportResult(null, warnings, listOf(ImportError.NoCourses))
 
         // 未合并但相邻的相同内容，合并为连续节次
         val merged = mutableListOf<Cell>()
@@ -125,7 +125,7 @@ object XlsxTimetableImporter {
             )
         }
         val timetable = accumulator.build(semester, now, ids)
-        if (timetable.maxWeek > semester.totalWeeks) warnings += "weeks_exceed:${timetable.maxWeek}"
+        if (timetable.maxWeek > semester.totalWeeks) warnings += ImportWarning.WeeksExceedSemester(timetable.maxWeek)
         return ImportResult(timetable, warnings)
     }
 
