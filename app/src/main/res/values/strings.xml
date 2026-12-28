@@ -1919,7 +1919,11 @@
     <string name="eval_preset_good">良好</string>
     <string name="eval_preset_average">一般</string>
     <string name="eval_batch_action">一键教评</string>
+    <string name="eval_batch_prefetch_progress">准备中 %1$d/%2$d</string>
     <string name="eval_batch_progress">提交中 %1$d/%2$d</string>
+    <string name="eval_batch_failures_title">%1$d 门教评未完成</string>
+    <string name="eval_batch_failures_dismiss">关闭</string>
+    <string name="eval_batch_failure_open">手动评教</string>
     <string name="eval_batch_confirm_title">一键教评</string>
     <string name="eval_batch_confirm_body">将为 %1$d 门待评课程按「%2$s」提交</string>
     <string name="eval_batch_done_toast">已提交 %1$d 门</string>

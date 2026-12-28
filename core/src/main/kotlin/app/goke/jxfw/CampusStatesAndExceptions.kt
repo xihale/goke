@@ -140,6 +140,20 @@ data class JxfwCourseSelectionState(
         get() = !reachedEnd && available.size < availableTotal
 }
 
+/** 批量教评当前阶段。 */
+enum class JxfwEvalBatchPhase {
+    IDLE,
+    PREFETCHING,
+    SUBMITTING,
+}
+
+/** 单条批量教评失败记录（持久保存在 [JxfwEvaluationState] 供 UI 展示与单门恢复）。 */
+data class JxfwEvalBatchFailure(
+    val pdm: String,
+    val courseName: String,
+    val message: String,
+)
+
 /** 教评状态（进程内只读/提交状态，不入 Repository/Sync）。 */
 data class JxfwEvaluationState(
     val term: String = "",
@@ -151,8 +165,10 @@ data class JxfwEvaluationState(
     val fetchedAt: Long? = null,
     val lastError: String? = null,
     val lastErrorKind: JxfwException.Kind? = null,
+    val batchPhase: JxfwEvalBatchPhase = JxfwEvalBatchPhase.IDLE,
+    val batchFailures: List<JxfwEvalBatchFailure> = emptyList(),
 ) {
-    val batchRunning: Boolean get() = batchTotal > 0
+    val batchRunning: Boolean get() = batchPhase != JxfwEvalBatchPhase.IDLE || batchTotal > 0
     val pendingCount: Int get() = items.count { !it.evaluated }
     val doneCount: Int get() = items.count { it.evaluated }
 }

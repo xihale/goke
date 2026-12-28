@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -56,12 +57,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.R
+import app.goke.core.jxfw.EvalBatchResult
 import app.goke.core.jxfw.EvalForm
 import app.goke.core.jxfw.EvalItem
 import app.goke.core.jxfw.EvalLogic
 import app.goke.core.jxfw.EvalPreset
 import app.goke.core.jxfw.EvalSubmission
 import app.goke.core.jxfw.JxfwParse
+import app.goke.jxfw.JxfwEvalBatchFailure
+import app.goke.jxfw.JxfwEvalBatchPhase
 import app.goke.jxfw.JxfwEvaluationState
 import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
@@ -201,6 +205,7 @@ fun EvaluationScreen(
             app.portalChecker.requestAutoCheckOnNextOpen()
             nav.push(Route.Reliability)
         },
+        onDismissBatchFailures = { app.jxfw.clearEvalBatchFailures() },
     )
 
     if (showBatchConfirm) {
@@ -216,7 +221,9 @@ fun EvaluationScreen(
                     app.jxfw
                         .submitAllEvaluations(selectedPreset, batchComment)
                         .onSuccess { res ->
-                            actions.feedback(FeedbackEvent.SUCCESS)
+                            if (shouldTriggerBatchSuccessFeedback(res)) {
+                                actions.feedback(FeedbackEvent.SUCCESS)
+                            }
                             val msg =
                                 if (res.failed == 0) {
                                     resources.getString(R.string.eval_batch_done_toast, res.submitted)
@@ -304,9 +311,11 @@ internal fun EvaluationContent(
     onOpenItem: (EvalItem) -> Unit,
     onStartCaptcha: () -> Unit,
     onPortalSelfCheck: (() -> Unit)? = null,
+    onDismissBatchFailures: () -> Unit = {},
 ) {
     val pendingItems = remember(evalState.items) { evalState.items.filter { !it.evaluated } }
     val doneItems = remember(evalState.items) { evalState.items.filter { it.evaluated } }
+    val itemsByPdm = remember(evalState.items) { evalState.items.associateBy { it.pdm } }
     val screenBodyState =
         when {
             !loggedIn -> EvalScreenBodyState.NOT_LOGGED_IN
@@ -380,6 +389,20 @@ internal fun EvaluationContent(
                                     onPresetChange = onPresetChange,
                                     onRequestBatch = onRequestBatch,
                                 )
+                            }
+                        }
+
+                        if (evalState.batchFailures.isNotEmpty()) {
+                            item(key = "batch-failures") {
+                                Box(Modifier.padding(top = 8.dp)) {
+                                    EvalBatchFailuresCard(
+                                        failures = evalState.batchFailures,
+                                        itemsByPdm = itemsByPdm,
+                                        enabled = !evalState.batchRunning && evalState.submittingPdm == null,
+                                        onOpenItem = onOpenItem,
+                                        onDismiss = onDismissBatchFailures,
+                                    )
+                                }
                             }
                         }
 
@@ -527,6 +550,14 @@ private fun EvalSummaryCard(
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) {
                     if (evalState.batchRunning) {
+                        val progressRes =
+                            when (evalState.batchPhase) {
+                                JxfwEvalBatchPhase.PREFETCHING -> R.string.eval_batch_prefetch_progress
+
+                                JxfwEvalBatchPhase.SUBMITTING,
+                                JxfwEvalBatchPhase.IDLE,
+                                -> R.string.eval_batch_progress
+                            }
                         CircularProgressIndicator(
                             modifier = Modifier.size(16.dp),
                             strokeWidth = 2.dp,
@@ -534,7 +565,7 @@ private fun EvalSummaryCard(
                         )
                         Spacer(Modifier.size(8.dp))
                         Text(
-                            stringResource(R.string.eval_batch_progress, evalState.batchDone, evalState.batchTotal),
+                            stringResource(progressRes, evalState.batchDone, evalState.batchTotal),
                             maxLines = 1,
                         )
                     } else {
@@ -553,6 +584,85 @@ private fun EvalSummaryCard(
                 onSelect = { if (!evalState.batchRunning) onPresetChange(it) },
                 contentPadding = PaddingValues(0.dp),
             )
+        }
+    }
+}
+
+@Composable
+private fun EvalBatchFailuresCard(
+    failures: List<JxfwEvalBatchFailure>,
+    itemsByPdm: Map<String, EvalItem>,
+    enabled: Boolean,
+    onOpenItem: (EvalItem) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    MintCard(
+        color = scheme.errorContainer,
+        contentPadding = PaddingValues(14.dp),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    stringResource(R.string.eval_batch_failures_title, failures.size),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = scheme.onErrorContainer,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                    onClick = onDismiss,
+                    enabled = enabled,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                    colors = ButtonDefaults.textButtonColors(contentColor = scheme.onErrorContainer),
+                ) {
+                    Text(stringResource(R.string.eval_batch_failures_dismiss))
+                }
+            }
+            failures.forEach { failure ->
+                val targetItem = itemsByPdm[failure.pdm]
+                MintCard(
+                    color = scheme.surfaceContainerLowest,
+                    shape = MaterialTheme.shapes.medium,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                    onClick = if (enabled && targetItem != null) ({ onOpenItem(targetItem) }) else null,
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                failure.courseName,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = scheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                failure.message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.error,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (targetItem != null) {
+                            Text(
+                                stringResource(R.string.eval_batch_failure_open),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = scheme.primary,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -978,6 +1088,8 @@ private fun presetLabel(preset: EvalPreset): String =
         EvalPreset.GOOD -> stringResource(R.string.eval_preset_good)
         EvalPreset.AVERAGE -> stringResource(R.string.eval_preset_average)
     }
+
+internal fun shouldTriggerBatchSuccessFeedback(result: EvalBatchResult): Boolean = result.submitted > 0 && result.failed == 0
 
 private fun formatEvalScore(value: Double): String {
     val rounded = value.toLong()

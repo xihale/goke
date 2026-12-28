@@ -1275,6 +1275,9 @@ private fun XkCourseCard(
                         }
                         if (onSelectWishlistTier != null) {
                             val inWishlist = wishlistPriority != null
+                            val tierBadgeLabel = stringResource(R.string.xk_wishlist_tier_badge)
+                            val newTierLabel = stringResource(R.string.xk_wishlist_new_tier)
+                            val removeTierLabel = stringResource(R.string.xk_wishlist_remove)
                             val tierOptions =
                                 buildList {
                                     val tiersToShow = existingTiers.ifEmpty { listOf(1) }
@@ -1282,7 +1285,7 @@ private fun XkCourseCard(
                                         add(
                                             HoldDragOption(
                                                 value = tier,
-                                                label = ctx.getString(R.string.xk_wishlist_tier_badge, tier),
+                                                label = tierBadgeLabel.format(tier),
                                                 dotColor =
                                                     if (tier == 1) {
                                                         scheme.primary
@@ -1296,7 +1299,7 @@ private fun XkCourseCard(
                                         add(
                                             HoldDragOption(
                                                 value = nextNewTier,
-                                                label = "+ ${ctx.getString(R.string.xk_wishlist_new_tier)} ($nextNewTier)",
+                                                label = "+ $newTierLabel ($nextNewTier)",
                                                 dotColor = scheme.tertiary,
                                             ),
                                         )
@@ -1305,7 +1308,7 @@ private fun XkCourseCard(
                                         add(
                                             HoldDragOption(
                                                 value = -1,
-                                                label = ctx.getString(R.string.xk_wishlist_remove),
+                                                label = removeTierLabel,
                                                 dotColor = scheme.error,
                                             ),
                                         )
