@@ -60,12 +60,14 @@ import app.goke.core.jxfw.JxfwHypotheticalGrade
 import app.goke.core.jxfw.JxfwParse
 import app.goke.core.jxfw.JxfwTargetGpaResult
 import app.goke.core.jxfw.JxfwTermGpaTrendPoint
+import app.goke.ui.components.DiscardChangesDialog
 import app.goke.ui.components.HoldDragMenu
 import app.goke.ui.components.HoldDragOption
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.SwitchRow
 import app.goke.ui.components.TonalField
+import app.goke.ui.components.isHypotheticalCourseDraftDirty
 import app.goke.ui.components.mintClickable
 import app.goke.ui.icons.ExpandMore
 import app.goke.ui.icons.Tune
@@ -630,15 +632,41 @@ internal fun HypotheticalCourseSheet(
     onDelete: (() -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
-    var name by remember(editing) { mutableStateOf(editing?.name.orEmpty()) }
-    var creditText by remember(editing) { mutableStateOf(editing?.credit?.let(::formatCompactNum).orEmpty()) }
-    var scoreText by remember(editing) { mutableStateOf(editing?.score.orEmpty()) }
+    val initialName = remember(editing) { editing?.name.orEmpty() }
+    val initialCreditText = remember(editing) { editing?.credit?.let(::formatCompactNum).orEmpty() }
+    val initialScoreText = remember(editing) { editing?.score.orEmpty() }
+    var name by remember(editing) { mutableStateOf(initialName) }
+    var creditText by remember(editing) { mutableStateOf(initialCreditText) }
+    var scoreText by remember(editing) { mutableStateOf(initialScoreText) }
+    var showDiscardConfirm by remember(editing) { mutableStateOf(false) }
+
+    val isDirty =
+        isHypotheticalCourseDraftDirty(
+            name = name,
+            creditText = creditText,
+            scoreText = scoreText,
+            initialName = initialName,
+            initialCreditText = initialCreditText,
+            initialScoreText = initialScoreText,
+        )
+
+    fun requestDismiss() {
+        if (isDirty) {
+            showDiscardConfirm = true
+        } else {
+            onDismiss()
+        }
+    }
 
     val parsedCredit = creditText.trim().toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 }
     val parsedGpa = remember(scoreText, scale) { JxfwParse.deriveGpaFromScore(scoreText, scale) }
     val canSave = name.trim().isNotEmpty() && parsedCredit != null && parsedGpa != null
 
-    MintBottomSheet(onDismissRequest = onDismiss) {
+    MintBottomSheet(
+        onDismissRequest = onDismiss,
+        needsConfirmOnDismiss = isDirty,
+        onDismissConfirmRequest = { showDiscardConfirm = true },
+    ) {
         Column(
             modifier =
                 Modifier
@@ -718,7 +746,7 @@ internal fun HypotheticalCourseSheet(
                     }
                 } else {
                     FilledTonalButton(
-                        onClick = onDismiss,
+                        onClick = ::requestDismiss,
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                     ) {
                         Text(stringResource(R.string.cancel), maxLines = 1)
@@ -741,5 +769,12 @@ internal fun HypotheticalCourseSheet(
                 }
             }
         }
+    }
+
+    if (showDiscardConfirm) {
+        DiscardChangesDialog(
+            onConfirm = onDismiss,
+            onDismiss = { showDiscardConfirm = false },
+        )
     }
 }

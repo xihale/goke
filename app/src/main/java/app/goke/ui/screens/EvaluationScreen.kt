@@ -74,6 +74,7 @@ import app.goke.ui.LocalNav
 import app.goke.ui.OnJxfwAuthReturn
 import app.goke.ui.Route
 import app.goke.ui.components.ConfirmDialog
+import app.goke.ui.components.DiscardChangesDialog
 import app.goke.ui.components.EmptyState
 import app.goke.ui.components.ErrorMessageMapper
 import app.goke.ui.components.ExpressiveGroupItem
@@ -91,6 +92,7 @@ import app.goke.ui.components.SectionLabel
 import app.goke.ui.components.Tag
 import app.goke.ui.components.TonalField
 import app.goke.ui.components.expressiveItemShape
+import app.goke.ui.components.isEvaluationDraftDirty
 import app.goke.ui.components.mintClickable
 import app.goke.ui.components.rememberJxfwCaptchaRecovery
 import app.goke.ui.icons.School
@@ -836,12 +838,28 @@ private fun EvaluationDetailSheet(
     onDismiss: () -> Unit,
     onSubmit: (EvalForm, EvalSubmission) -> Unit,
 ) {
-    var answers by remember(form) {
-        mutableStateOf(form?.let { EvalLogic.buildPresetAnswers(it, defaultPreset) } ?: emptyMap())
-    }
+    val initialAnswers =
+        remember(form) {
+            form?.let { EvalLogic.buildPresetAnswers(it, defaultPreset) } ?: emptyMap()
+        }
+    var answers by remember(form) { mutableStateOf(initialAnswers) }
     val impressionState = remember(form) { SliderState(value = defaultPreset.impressionDefault.toFloat(), trackRange = 1f..100f) }
     var comment by remember(item.pdm) { mutableStateOf("") }
     var scoreReason by remember(item.pdm) { mutableStateOf("") }
+    var showDiscardConfirm by remember(item.pdm) { mutableStateOf(false) }
+
+    val isDirty =
+        isEvaluationDraftDirty(
+            hasForm = form != null,
+            submitting = submitting,
+            answers = answers,
+            initialAnswers = initialAnswers,
+            requireImpression = item.requireImpression,
+            impressionScore = impressionState.value.roundToInt(),
+            initialImpressionScore = defaultPreset.impressionDefault,
+            comment = comment,
+            scoreReason = scoreReason,
+        )
 
     val currentScore =
         remember(form, answers) {
@@ -857,7 +875,11 @@ private fun EvaluationDetailSheet(
             EvalLogic.isComplete(form, answers) &&
             (!needsReason || scoreReason.isNotBlank())
 
-    MintBottomSheet(onDismissRequest = onDismiss) {
+    MintBottomSheet(
+        onDismissRequest = onDismiss,
+        needsConfirmOnDismiss = isDirty,
+        onDismissConfirmRequest = { showDiscardConfirm = true },
+    ) {
         Column(
             Modifier
                 .fillMaxWidth()
@@ -1075,6 +1097,13 @@ private fun EvaluationDetailSheet(
                 }
             }
         }
+    }
+
+    if (showDiscardConfirm) {
+        DiscardChangesDialog(
+            onConfirm = onDismiss,
+            onDismiss = { showDiscardConfirm = false },
+        )
     }
 }
 

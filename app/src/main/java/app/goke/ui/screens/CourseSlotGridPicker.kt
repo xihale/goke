@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -401,7 +402,7 @@ internal fun CourseSlotGridPicker(
                 if (workingSlots.isNotEmpty()) {
                     TextButton(
                         onClick = { workingSlots = emptyList() },
-                        modifier = Modifier.height(28.dp),
+                        modifier = Modifier.heightIn(min = 48.dp),
                     ) {
                         Text(
                             text = stringResource(R.string.slot_picker_clear_all),
@@ -679,6 +680,7 @@ internal fun CourseSlotGridPicker(
                                             .height(h)
                                             .clip(RoundedCornerShape(8.dp))
                                             .background(activeBgColor)
+                                            // ui-lint-ok: selection ring
                                             .border(1.5.dp, borderColor, RoundedCornerShape(8.dp))
                                             .padding(horizontal = 3.dp, vertical = 2.dp),
                                 ) {
@@ -732,6 +734,7 @@ internal fun CourseSlotGridPicker(
                                             .height(h)
                                             .clip(RoundedCornerShape(8.dp))
                                             .background(scheme.primaryContainer.copy(alpha = 0.58f))
+                                            // ui-lint-ok: drag selection outline
                                             .border(2.dp, scheme.primary, RoundedCornerShape(8.dp)),
                                     contentAlignment = Alignment.Center,
                                 ) {

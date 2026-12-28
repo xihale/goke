@@ -72,6 +72,7 @@ import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
 import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.DatePickerDlg
+import app.goke.ui.components.DiscardChangesDialog
 import app.goke.ui.components.EmptyState
 import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.ExpressiveGroupItem
@@ -85,6 +86,7 @@ import app.goke.ui.components.Tag
 import app.goke.ui.components.TonalField
 import app.goke.ui.components.ValueRow
 import app.goke.ui.components.expressiveItemShape
+import app.goke.ui.components.isCountdownDraftDirty
 import app.goke.ui.components.mintClickable
 import app.goke.ui.fullDate
 import app.goke.ui.icons.ExpandMore
@@ -651,14 +653,45 @@ internal fun CountdownEditSheet(
 ) {
     val ctx = LocalContext.current
     val isCreate = event == null
-    var title by remember(event?.id) { mutableStateOf(event?.title.orEmpty()) }
-    var targetDate by remember(event?.id) { mutableStateOf(event?.start?.toLocalDate() ?: defaultDate) }
-    var category by remember(event?.id) { mutableStateOf(event?.category.orEmpty()) }
-    var colorIndex by remember(event?.id) { mutableIntStateOf(event?.colorIndex ?: 4) }
-    var note by remember(event?.id) { mutableStateOf(event?.note.orEmpty()) }
-    var pinned by remember(event?.id) { mutableStateOf(event?.important ?: false) }
+    val initialTitle = remember(event?.id) { event?.title.orEmpty() }
+    val initialTargetDate = remember(event?.id) { event?.start?.toLocalDate() ?: defaultDate }
+    val initialCategory = remember(event?.id) { event?.category.orEmpty() }
+    val initialColorIndex = remember(event?.id) { event?.colorIndex ?: 4 }
+    val initialNote = remember(event?.id) { event?.note.orEmpty() }
+    val initialPinned = remember(event?.id) { event?.important ?: false }
+    var title by remember(event?.id) { mutableStateOf(initialTitle) }
+    var targetDate by remember(event?.id) { mutableStateOf(initialTargetDate) }
+    var category by remember(event?.id) { mutableStateOf(initialCategory) }
+    var colorIndex by remember(event?.id) { mutableIntStateOf(initialColorIndex) }
+    var note by remember(event?.id) { mutableStateOf(initialNote) }
+    var pinned by remember(event?.id) { mutableStateOf(initialPinned) }
     var pickDate by remember { mutableStateOf(false) }
     var confirmDelete by remember(event?.id) { mutableStateOf(false) }
+    var showDiscardConfirm by remember(event?.id) { mutableStateOf(false) }
+
+    val isDirty =
+        isCountdownDraftDirty(
+            title = title,
+            targetDate = targetDate,
+            category = category,
+            colorIndex = colorIndex,
+            note = note,
+            pinned = pinned,
+            initialTitle = initialTitle,
+            initialTargetDate = initialTargetDate,
+            initialCategory = initialCategory,
+            initialColorIndex = initialColorIndex,
+            initialNote = initialNote,
+            initialPinned = initialPinned,
+        )
+
+    fun requestDismiss() {
+        if (isDirty) {
+            showDiscardConfirm = true
+        } else {
+            onDismiss()
+        }
+    }
 
     val trimmedTitle = title.trim()
     val canSave = trimmedTitle.isNotEmpty()
@@ -671,7 +704,11 @@ internal fun CountdownEditSheet(
         )
     val categoryPresetOptions = categoryPresets.map { it to it }
 
-    MintBottomSheet(onDismissRequest = onDismiss) {
+    MintBottomSheet(
+        onDismissRequest = onDismiss,
+        needsConfirmOnDismiss = isDirty,
+        onDismissConfirmRequest = { showDiscardConfirm = true },
+    ) {
         Column(
             modifier =
                 Modifier
@@ -760,7 +797,7 @@ internal fun CountdownEditSheet(
                 }
                 Spacer(Modifier.weight(1f))
                 TextButton(
-                    onClick = onDismiss,
+                    onClick = ::requestDismiss,
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) {
                     Text(stringResource(R.string.cancel), maxLines = 1)
@@ -838,6 +875,13 @@ internal fun CountdownEditSheet(
             onConfirm = onDelete,
             onDismiss = { confirmDelete = false },
             danger = true,
+        )
+    }
+
+    if (showDiscardConfirm) {
+        DiscardChangesDialog(
+            onConfirm = onDismiss,
+            onDismiss = { showDiscardConfirm = false },
         )
     }
 }

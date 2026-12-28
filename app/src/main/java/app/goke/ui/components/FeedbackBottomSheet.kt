@@ -48,9 +48,23 @@ internal fun FeedbackBottomSheet(
     var submittedCode by remember { mutableStateOf<String?>(null) }
     var codeCopied by remember { mutableStateOf(false) }
     var errorRes by remember { mutableStateOf<Int?>(null) }
+    var showDiscardConfirm by remember { mutableStateOf(false) }
     val copiedToast = stringResource(R.string.feedback_code_copied)
+    val isDirty = isFeedbackDraftDirty(submittedCode = submittedCode, note = note)
 
-    MintBottomSheet(onDismissRequest = onDismiss) {
+    fun requestDismiss() {
+        if (isDirty) {
+            showDiscardConfirm = true
+        } else {
+            onDismiss()
+        }
+    }
+
+    MintBottomSheet(
+        onDismissRequest = onDismiss,
+        needsConfirmOnDismiss = isDirty,
+        onDismissConfirmRequest = { showDiscardConfirm = true },
+    ) {
         Column(
             modifier =
                 Modifier
@@ -179,7 +193,7 @@ internal fun FeedbackBottomSheet(
                             horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End),
                         ) {
                             TextButton(
-                                onClick = onDismiss,
+                                onClick = ::requestDismiss,
                                 modifier = Modifier.heightIn(min = 48.dp),
                             ) {
                                 Text(stringResource(R.string.cancel))
@@ -212,5 +226,12 @@ internal fun FeedbackBottomSheet(
                 }
             }
         }
+    }
+
+    if (showDiscardConfirm) {
+        DiscardChangesDialog(
+            onConfirm = onDismiss,
+            onDismiss = { showDiscardConfirm = false },
+        )
     }
 }
