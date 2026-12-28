@@ -10,11 +10,15 @@ import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
 import androidx.core.content.ContextCompat
+import app.goke.core.focus.FocusPhase
 import app.goke.core.focus.FocusTimerState
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -22,18 +26,41 @@ import kotlinx.coroutines.launch
  * Lifecycle boundary used by [FocusTimerManager] to coordinate ambient audio with focus timer state.
  */
 interface FocusAmbientAudio {
+    val playbackState: StateFlow<FocusAmbientPlaybackState>
+
+    val isPreviewActive: StateFlow<Boolean>
+
     fun syncTimerState(active: FocusTimerState?)
 
     fun updateConfig(config: FocusAmbientConfig)
+
+    fun resumeFromInterruption()
+
+    fun startPreview()
+
+    fun stopPreview()
 
     fun release()
 }
 
 /** No-op implementation used as the default in isolated [FocusTimerManager] unit tests. */
 object NoOpFocusAmbientAudio : FocusAmbientAudio {
+    private val _playbackState = MutableStateFlow(FocusAmbientPlaybackState.OFF)
+    private val _isPreviewActive = MutableStateFlow(false)
+
+    override val playbackState: StateFlow<FocusAmbientPlaybackState> = _playbackState.asStateFlow()
+
+    override val isPreviewActive: StateFlow<Boolean> = _isPreviewActive.asStateFlow()
+
     override fun syncTimerState(active: FocusTimerState?) = Unit
 
     override fun updateConfig(config: FocusAmbientConfig) = Unit
+
+    override fun resumeFromInterruption() = Unit
+
+    override fun startPreview() = Unit
+
+    override fun stopPreview() = Unit
 
     override fun release() = Unit
 }
@@ -160,10 +187,24 @@ class FocusAmbientAudioController(
 
     private var pausedByTransientFocusLoss: Boolean = false
     private var suppressedByInterruption: Boolean = false
+    private var previewActive: Boolean = false
     private var hasAudioFocus: Boolean = false
     private var audioFocusRequest: AudioFocusRequest? = null
     private var noisyReceiverRegistered: Boolean = false
     private var playbackJob: Job? = null
+
+    private val _playbackState =
+        MutableStateFlow(
+            if (config.sound == FocusAmbientSound.OFF) {
+                FocusAmbientPlaybackState.OFF
+            } else {
+                FocusAmbientPlaybackState.IDLE_DEFERRED
+            },
+        )
+    override val playbackState: StateFlow<FocusAmbientPlaybackState> = _playbackState.asStateFlow()
+
+    private val _isPreviewActive = MutableStateFlow(false)
+    override val isPreviewActive: StateFlow<Boolean> = _isPreviewActive.asStateFlow()
 
     private val audioManager: AudioManager?
         get() = runCatching { context.getSystemService(AudioManager::class.java) }.getOrNull()
@@ -196,6 +237,9 @@ class FocusAmbientAudioController(
                     prev.startedAtMs != active.startedAtMs ||
                     prev.phase != active.phase ||
                     prev.isRunning != active.isRunning
+            if (active != null && active.isRunning) {
+                previewActive = false
+            }
             if (sessionChanged) {
                 suppressedByInterruption = false
                 if (active == null || !active.isRunning) {
@@ -212,10 +256,46 @@ class FocusAmbientAudioController(
             val normalized = config.normalized()
             val soundChanged = normalized.sound != this.config.sound
             val muteChanged = normalized.muteOnBreak != this.config.muteOnBreak
+            val volumeChanged = normalized.volume != this.config.volume
             this.config = normalized
-            if (soundChanged || muteChanged) {
+            if (normalized.sound == FocusAmbientSound.OFF) {
+                previewActive = false
+            }
+            if (soundChanged || muteChanged || (volumeChanged && shouldPlayAmbient(activeTimer, normalized))) {
                 suppressedByInterruption = false
             }
+            reconcileLocked()
+        }
+    }
+
+    override fun resumeFromInterruption() {
+        synchronized(lock) {
+            suppressedByInterruption = false
+            pausedByTransientFocusLoss = false
+            duckMultiplier = 1f
+            reconcileLocked()
+        }
+    }
+
+    override fun startPreview() {
+        synchronized(lock) {
+            if (config.sound == FocusAmbientSound.OFF) {
+                previewActive = false
+                reconcileLocked()
+                return
+            }
+            previewActive = true
+            suppressedByInterruption = false
+            pausedByTransientFocusLoss = false
+            duckMultiplier = 1f
+            reconcileLocked()
+        }
+    }
+
+    override fun stopPreview() {
+        synchronized(lock) {
+            if (!previewActive) return
+            previewActive = false
             reconcileLocked()
         }
     }
@@ -223,6 +303,7 @@ class FocusAmbientAudioController(
     override fun release() {
         synchronized(lock) {
             activeTimer = null
+            previewActive = false
             desiredPlaying = false
             pausedByTransientFocusLoss = false
             suppressedByInterruption = false
@@ -231,6 +312,7 @@ class FocusAmbientAudioController(
             abandonAudioFocusLocked()
             playbackJob?.cancel()
             playbackJob = null
+            updatePlaybackStateLocked()
         }
     }
 
@@ -249,9 +331,15 @@ class FocusAmbientAudioController(
 
                 AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
                     hasAudioFocus = false
-                    pausedByTransientFocusLoss = true
-                    // Do NOT abandon audio focus here so AUDIOFOCUS_GAIN is delivered when interruption ends.
-                    stopPlaybackLocked(abandonFocus = false)
+                    if (previewActive && !shouldPlayAmbient(activeTimer, config)) {
+                        previewActive = false
+                        pausedByTransientFocusLoss = false
+                        stopPlaybackLocked(abandonFocus = true)
+                    } else {
+                        pausedByTransientFocusLoss = true
+                        // Do NOT abandon audio focus here so AUDIOFOCUS_GAIN is delivered when interruption ends.
+                        stopPlaybackLocked(abandonFocus = false)
+                    }
                 }
 
                 AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
@@ -261,7 +349,10 @@ class FocusAmbientAudioController(
                 AudioManager.AUDIOFOCUS_LOSS -> {
                     hasAudioFocus = false
                     pausedByTransientFocusLoss = false
-                    suppressedByInterruption = true
+                    previewActive = false
+                    if (shouldPlayAmbient(activeTimer, config)) {
+                        suppressedByInterruption = true
+                    }
                     duckMultiplier = 1f
                     stopPlaybackLocked(abandonFocus = true)
                 }
@@ -272,23 +363,62 @@ class FocusAmbientAudioController(
     /** Handles [AudioManager.ACTION_AUDIO_BECOMING_NOISY] (e.g. headphones unplugged). */
     internal fun onBecomingNoisy() {
         synchronized(lock) {
-            suppressedByInterruption = true
+            previewActive = false
+            if (shouldPlayAmbient(activeTimer, config)) {
+                suppressedByInterruption = true
+            }
             pausedByTransientFocusLoss = false
             duckMultiplier = 1f
             stopPlaybackLocked(abandonFocus = true)
         }
     }
 
+    private fun shouldPlayEffectiveLocked(): Boolean {
+        if (config.sound == FocusAmbientSound.OFF) return false
+        val normalPlay = shouldPlayAmbient(activeTimer, config)
+        return (normalPlay || previewActive) && !pausedByTransientFocusLoss && !suppressedByInterruption
+    }
+
+    private fun computePlaybackStateLocked(): FocusAmbientPlaybackState {
+        if (config.sound == FocusAmbientSound.OFF) {
+            return FocusAmbientPlaybackState.OFF
+        }
+        if (desiredPlaying) {
+            return FocusAmbientPlaybackState.PLAYING
+        }
+        val active = activeTimer
+        if (active == null || !active.isRunning) {
+            return FocusAmbientPlaybackState.IDLE_DEFERRED
+        }
+        if (active.phase == FocusPhase.BREAK && config.muteOnBreak) {
+            return FocusAmbientPlaybackState.MUTED_ON_BREAK
+        }
+        if (pausedByTransientFocusLoss) {
+            return FocusAmbientPlaybackState.TRANSIENT_PAUSED
+        }
+        if (suppressedByInterruption) {
+            return FocusAmbientPlaybackState.INTERRUPTED
+        }
+        return FocusAmbientPlaybackState.IDLE_DEFERRED
+    }
+
+    private fun updatePlaybackStateLocked() {
+        _isPreviewActive.value = previewActive && desiredPlaying
+        _playbackState.value = computePlaybackStateLocked()
+    }
+
     private fun reconcileLocked() {
-        val shouldPlay =
-            shouldPlayAmbient(activeTimer, config) &&
-                !pausedByTransientFocusLoss &&
-                !suppressedByInterruption
+        val shouldPlay = shouldPlayEffectiveLocked()
 
         if (shouldPlay) {
             if (!hasAudioFocus) {
                 val granted = requestAudioFocusLocked()
                 if (!granted) {
+                    if (previewActive && !shouldPlayAmbient(activeTimer, config)) {
+                        previewActive = false
+                    } else if (shouldPlayAmbient(activeTimer, config)) {
+                        suppressedByInterruption = true
+                    }
                     stopPlaybackLocked(abandonFocus = false)
                     return
                 }
@@ -296,6 +426,7 @@ class FocusAmbientAudioController(
             desiredPlaying = true
             registerNoisyReceiverLocked()
             ensurePlaybackLoopLocked()
+            updatePlaybackStateLocked()
         } else {
             stopPlaybackLocked(abandonFocus = !pausedByTransientFocusLoss)
         }
@@ -307,6 +438,7 @@ class FocusAmbientAudioController(
         if (abandonFocus) {
             abandonAudioFocusLocked()
         }
+        updatePlaybackStateLocked()
         // If playbackJob is active, it will render a smooth fade-out tail and then stopAndRelease() the AudioTrack.
     }
 
@@ -325,9 +457,11 @@ class FocusAmbientAudioController(
             synchronized(lock) {
                 if (playbackJob === selfJob) {
                     desiredPlaying = false
+                    previewActive = false
                     unregisterNoisyReceiverLocked()
                     abandonAudioFocusLocked()
                     playbackJob = null
+                    updatePlaybackStateLocked()
                 }
             }
             return
@@ -373,7 +507,7 @@ class FocusAmbientAudioController(
             synchronized(lock) {
                 if (playbackJob === selfJob) {
                     playbackJob = null
-                    if (desiredPlaying && shouldPlayAmbient(activeTimer, config) && !pausedByTransientFocusLoss && !suppressedByInterruption) {
+                    if (desiredPlaying && shouldPlayEffectiveLocked()) {
                         ensurePlaybackLoopLocked()
                     }
                 }

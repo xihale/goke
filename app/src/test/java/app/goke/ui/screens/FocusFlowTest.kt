@@ -2,7 +2,9 @@ package app.goke.ui.screens
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.media.AudioManager
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.graphics.asAndroidBitmap
@@ -14,12 +16,14 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.test.core.app.ApplicationProvider
 import app.goke.GokeApp
 import app.goke.R
@@ -38,6 +42,7 @@ import app.goke.data.DarkMode
 import app.goke.data.Settings
 import app.goke.data.ThemeSource
 import app.goke.focus.CompletedFocusBanner
+import app.goke.focus.FocusAmbientPlaybackState
 import app.goke.focus.FocusAmbientSound
 import app.goke.focus.FocusTimerUiState
 import app.goke.ui.Actions
@@ -943,6 +948,164 @@ class FocusFlowTest {
         rule.onNodeWithText(ctx.getString(R.string.focus_sound_mute_on_break)).performClick()
         rule.waitForIdle()
         assertFalse(app.settings.value.focusAmbientMuteOnBreak)
+    }
+
+    @Test
+    fun focusAmbientPlaybackStateShowsStandbyInterruptedResumeAndPreviewControls() {
+        val task = Task(id = "t-sound-state", title = "操作系统复习")
+        seedTasksAndClearSessions(listOf(task))
+        app.settings.update {
+            it.copy(
+                darkMode = DarkMode.LIGHT,
+                focusAmbientSound = FocusAmbientSound.SOFT_RAIN,
+                focusAmbientVolume = 0.6f,
+                focusAmbientMuteOnBreak = true,
+            )
+        }
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+
+        rule.setContent {
+            val nav = rememberNav(initialTab = Tab.TODO)
+            val scope = rememberCoroutineScope()
+            val actions = remember { Actions(app, scope, nav) }
+            GokeTheme(settings = Settings(themeSource = ThemeSource.DYNAMIC, darkMode = DarkMode.LIGHT)) {
+                CompositionLocalProvider(LocalApp provides app, LocalActions provides actions, LocalNav provides nav) {
+                    FocusTimerScreen(taskId = task.id, onBack = {})
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        // 1. Idle with sound selected -> top-bar icon reflects standby (IDLE_DEFERRED), not playing
+        rule.waitUntil(3_000) { app.focusAmbientAudio.playbackState.value == FocusAmbientPlaybackState.IDLE_DEFERRED }
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription(ctx.getString(R.string.focus_sound_button_cd_standby)).assertIsDisplayed()
+
+        // Open sheet while idle -> shows idle hint + Preview button
+        rule.onNodeWithTag("focus_sound_picker_btn").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("focus_sound_status_banner").assertIsDisplayed()
+        rule.onNodeWithText(ctx.getString(R.string.focus_sound_status_idle)).assertIsDisplayed()
+        rule.onNodeWithTag("focus_sound_preview_btn").assertIsDisplayed()
+        saveShot("focus_ambient_sheet_idle_preview")
+
+        // Activate preview -> transitions to PLAYING and shows Stop Preview
+        rule.onNodeWithTag("focus_sound_preview_btn").performClick()
+        rule.waitUntil(3_000) {
+            app.focusAmbientAudio.isPreviewActive.value &&
+                app.focusAmbientAudio.playbackState.value == FocusAmbientPlaybackState.PLAYING
+        }
+        rule.waitForIdle()
+        rule.onNodeWithText(ctx.getString(R.string.focus_sound_status_previewing)).assertIsDisplayed()
+        saveShot("focus_ambient_sheet_previewing")
+
+        // Stop preview button stops preview cleanly
+        rule.onNodeWithTag("focus_sound_preview_btn").performClick()
+        rule.waitUntil(3_000) {
+            !app.focusAmbientAudio.isPreviewActive.value &&
+                app.focusAmbientAudio.playbackState.value == FocusAmbientPlaybackState.IDLE_DEFERRED
+        }
+        rule.waitForIdle()
+
+        // 2. Start focus session -> PLAYING, then simulate interruption -> INTERRUPTED
+        app.focusTimer.start(
+            taskId = task.id,
+            taskTitle = task.title,
+            courseId = null,
+            courseName = null,
+            mode = FocusMode.POMODORO,
+            workMinutes = 25,
+        )
+        rule.waitUntil(3_000) { app.focusAmbientAudio.playbackState.value == FocusAmbientPlaybackState.PLAYING }
+        rule.waitForIdle()
+
+        app.focusAmbientAudio.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS)
+        rule.waitUntil(3_000) { app.focusAmbientAudio.playbackState.value == FocusAmbientPlaybackState.INTERRUPTED }
+        rule.waitForIdle()
+        rule.onNodeWithText(ctx.getString(R.string.focus_sound_status_interrupted)).assertIsDisplayed()
+        rule.onNodeWithTag("focus_sound_resume_btn").assertIsDisplayed()
+        saveShot("focus_ambient_sheet_interrupted")
+
+        // Tap Resume button -> restores PLAYING
+        rule.onNodeWithTag("focus_sound_resume_btn").performClick()
+        rule.waitUntil(3_000) { app.focusAmbientAudio.playbackState.value == FocusAmbientPlaybackState.PLAYING }
+        rule.waitForIdle()
+        rule.onNodeWithTag("focus_sound_resume_btn").assertDoesNotExist()
+
+        // Interrupt again via becoming noisy, then re-tap already-selected SOFT_RAIN -> restores PLAYING
+        app.focusAmbientAudio.onBecomingNoisy()
+        rule.waitUntil(3_000) { app.focusAmbientAudio.playbackState.value == FocusAmbientPlaybackState.INTERRUPTED }
+        rule.waitForIdle()
+        rule.onNodeWithTag("focus_sound_option_${FocusAmbientSound.SOFT_RAIN.name}").performClick()
+        rule.waitUntil(3_000) { app.focusAmbientAudio.playbackState.value == FocusAmbientPlaybackState.PLAYING }
+        rule.waitForIdle()
+
+        // 3. Switch to break phase with muteOnBreak = true -> MUTED_ON_BREAK hint shown
+        app.focusTimer.cancelActive()
+        app.focusTimer.start(
+            taskId = task.id,
+            taskTitle = task.title,
+            courseId = null,
+            courseName = null,
+            mode = FocusMode.POMODORO,
+            breakMinutes = 5,
+            phase = FocusPhase.BREAK,
+        )
+        rule.waitUntil(3_000) { app.focusAmbientAudio.playbackState.value == FocusAmbientPlaybackState.MUTED_ON_BREAK }
+        rule.waitForIdle()
+        rule.onNodeWithText(ctx.getString(R.string.focus_sound_status_muted_on_break)).assertIsDisplayed()
+        saveShot("focus_ambient_sheet_muted_break")
+    }
+
+    @Test
+    fun focusAmbientSoundSheetDismissalStopsActivePreviewViaDisposableEffect() {
+        val task = Task(id = "t-sound-dismiss", title = "线性代数练习")
+        seedTasksAndClearSessions(listOf(task))
+        app.settings.update {
+            it.copy(
+                darkMode = DarkMode.LIGHT,
+                focusAmbientSound = FocusAmbientSound.WHITE_NOISE,
+                focusAmbientVolume = 0.5f,
+                focusAmbientMuteOnBreak = true,
+            )
+        }
+        val showSheet = MutableStateFlow(true)
+        var stopPreviewCalls = 0
+
+        rule.setContent {
+            val visible by showSheet.collectAsStateWithLifecycle()
+            GokeTheme(settings = Settings(themeSource = ThemeSource.DYNAMIC, darkMode = DarkMode.LIGHT)) {
+                if (visible) {
+                    FocusAmbientSoundSheet(
+                        config = app.settings.value.focusAmbientConfig,
+                        playbackState = FocusAmbientPlaybackState.PLAYING,
+                        isPreviewActive = true,
+                        onDismiss = { showSheet.value = false },
+                        onSelectSound = {},
+                        onVolumeChange = {},
+                        onMuteOnBreakChange = {},
+                        onResumeFromInterruption = {},
+                        onTogglePreview = { active ->
+                            if (!active) {
+                                stopPreviewCalls++
+                                app.focusAmbientAudio.stopPreview()
+                            } else {
+                                app.focusAmbientAudio.startPreview()
+                            }
+                        },
+                    )
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        app.focusAmbientAudio.startPreview()
+        rule.waitUntil(3_000) { app.focusAmbientAudio.isPreviewActive.value }
+
+        // Removing sheet from composition triggers DisposableEffect onDispose -> stopPreview()
+        showSheet.value = false
+        rule.waitUntil(3_000) { !app.focusAmbientAudio.isPreviewActive.value && stopPreviewCalls > 0 }
+        assertEquals(FocusAmbientPlaybackState.IDLE_DEFERRED, app.focusAmbientAudio.playbackState.value)
     }
 
     @Test
