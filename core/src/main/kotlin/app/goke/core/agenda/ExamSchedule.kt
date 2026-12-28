@@ -48,7 +48,6 @@ data class ExamEntry(
 ) {
     val isDeferred: Boolean get() = status == ExamStatus.DEFERRED
     val isFinished: Boolean get() = status == ExamStatus.FINISHED
-    val isUpcomingOrInProgress: Boolean get() = status == ExamStatus.UPCOMING || status == ExamStatus.IN_PROGRESS
 }
 
 /** 考试安排聚合结果（已按待考、缓考、已考完分好组并排好序）。 */

@@ -637,49 +637,6 @@ class WebDavClient(
         return extractRemoteAttachmentNames(xml)
     }
 
-    fun uploadAttachment(
-        config: WebDavConfig,
-        fileName: String,
-        plainBytes: ByteArray,
-    ) {
-        require(isSafeAttachmentFileName(fileName)) { "Unsafe attachment file name: $fileName" }
-        val passphrase =
-            config.passphrase?.takeIf { it.isNotEmpty() }
-                ?: throw WebDavException(
-                    WebDavErrorCode.CRYPTO_ERROR,
-                    "Passphrase is required to upload encrypted attachments",
-                )
-        if (plainBytes.size.toLong() > MAX_ATTACHMENT_BYTES) {
-            throw WebDavException(
-                WebDavErrorCode.NETWORK_ERROR,
-                "Attachment exceeds maximum allowed size ($MAX_ATTACHMENT_BYTES bytes)",
-            )
-        }
-        val folderUrl = resolveFolderUrl(config)
-        val attachmentsUrl = "${folderUrl}$ATTACHMENTS_DIR_NAME/"
-        ensureCollection(config, folderUrl)
-        ensureCollection(config, attachmentsUrl)
-        val encodedName = encodePathSegment("$fileName$ATTACHMENT_BLOB_SUFFIX")
-        val contentLength = SyncCrypto.encodedAttachmentBlobLength(plainBytes.size)
-        val putResp =
-            try {
-                transport.executeUpload(
-                    request =
-                        WebDavHttpRequest(
-                            method = "PUT",
-                            url = "$attachmentsUrl$encodedName",
-                            headers = authHeaders(config) + ("Content-Type" to "application/json; charset=utf-8"),
-                        ),
-                    contentLength = contentLength,
-                ) { out ->
-                    SyncCrypto.encodeAttachmentBlobToStream(plainBytes, passphrase, out)
-                }
-            } catch (e: SyncCryptoException) {
-                throw WebDavException(WebDavErrorCode.CRYPTO_ERROR, e.message ?: "Crypto error", cause = e)
-            }
-        checkWriteStatus(putResp)
-    }
-
     fun downloadAttachment(
         config: WebDavConfig,
         fileName: String,
