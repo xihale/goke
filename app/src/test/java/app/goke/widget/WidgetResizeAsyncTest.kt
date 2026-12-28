@@ -79,21 +79,24 @@ class WidgetResizeAsyncTest {
             val mgr = AppWidgetManager.getInstance(app)
             val shadowMgr = shadowOf(mgr)
 
-            val providers: List<Pair<AppWidgetProvider, Int>> =
-                listOf(
-                    WeeklyTimetableWidgetProvider() to shadowMgr.createWidget(WeeklyTimetableWidgetProvider::class.java, R.layout.widget_weekly_timetable),
-                    ExamWidgetProvider() to shadowMgr.createWidget(ExamWidgetProvider::class.java, R.layout.widget_exam_compact),
-                    TodayWidgetProvider() to shadowMgr.createWidget(TodayWidgetProvider::class.java, R.layout.widget_today_mini),
-                    ScheduleWidgetProvider() to shadowMgr.createWidget(ScheduleWidgetProvider::class.java, R.layout.widget_schedule_mini),
-                    NextWidgetProvider() to shadowMgr.createWidget(NextWidgetProvider::class.java, R.layout.widget_next),
-                    ParcelWidgetProvider() to shadowMgr.createWidget(ParcelWidgetProvider::class.java, R.layout.widget_parcel_mini),
-                    TodoWidgetProvider() to shadowMgr.createWidget(TodoWidgetProvider::class.java, R.layout.widget_todo_mini),
-                    FocusWidgetProvider() to shadowMgr.createWidget(FocusWidgetProvider::class.java, R.layout.widget_focus),
-                )
-
             val executor = Executors.newSingleThreadExecutor()
             WidgetKit.asyncBroadcastDispatcher = executor.asCoroutineDispatcher()
             try {
+                val providers: List<Pair<AppWidgetProvider, Int>> =
+                    listOf(
+                        WeeklyTimetableWidgetProvider() to shadowMgr.createWidget(WeeklyTimetableWidgetProvider::class.java, R.layout.widget_weekly_timetable),
+                        ExamWidgetProvider() to shadowMgr.createWidget(ExamWidgetProvider::class.java, R.layout.widget_exam_compact),
+                        TodayWidgetProvider() to shadowMgr.createWidget(TodayWidgetProvider::class.java, R.layout.widget_today_mini),
+                        ScheduleWidgetProvider() to shadowMgr.createWidget(ScheduleWidgetProvider::class.java, R.layout.widget_schedule_mini),
+                        NextWidgetProvider() to shadowMgr.createWidget(NextWidgetProvider::class.java, R.layout.widget_next),
+                        ParcelWidgetProvider() to shadowMgr.createWidget(ParcelWidgetProvider::class.java, R.layout.widget_parcel_mini),
+                        TodoWidgetProvider() to shadowMgr.createWidget(TodoWidgetProvider::class.java, R.layout.widget_todo_mini),
+                        FocusWidgetProvider() to shadowMgr.createWidget(FocusWidgetProvider::class.java, R.layout.widget_focus),
+                    )
+                // Drain any async onUpdate broadcasts triggered by createWidget (e.g., FocusWidgetProvider)
+                // before installing onAsyncBroadcastFinishedForTest for the resize assertions below.
+                executor.submit {}.get(5, TimeUnit.SECONDS)
+
                 for ((provider, widgetId) in providers) {
                     val gate = CountDownLatch(1)
                     val finished = CountDownLatch(1)

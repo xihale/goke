@@ -479,10 +479,10 @@ private fun CountdownCard(
     entry: CountdownEntry,
     index: Int,
     count: Int,
-    dimmed: Boolean = false,
     onClick: () -> Unit,
     onTogglePin: () -> Unit,
     modifier: Modifier = Modifier,
+    dimmed: Boolean = false,
 ) {
     val ctx = LocalContext.current
     val scheme = MaterialTheme.colorScheme

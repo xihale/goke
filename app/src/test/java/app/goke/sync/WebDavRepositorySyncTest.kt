@@ -63,6 +63,7 @@ import java.security.MessageDigest
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -1159,8 +1160,8 @@ class WebDavRepositorySyncTest {
 
             var snapshotBytes: ByteArray? = null
             var etagCounter = 0
-            val remoteAttachments = linkedMapOf<String, ByteArray>()
-            val recordedRequests = mutableListOf<WebDavHttpRequest>()
+            val remoteAttachments = ConcurrentHashMap<String, ByteArray>()
+            val recordedRequests = CopyOnWriteArrayList<WebDavHttpRequest>()
 
             val transport =
                 object : WebDavTransport {
