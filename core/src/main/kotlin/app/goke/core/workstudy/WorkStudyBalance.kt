@@ -158,8 +158,6 @@ data class WorkStudyBalancePlan(
     val actualHours: Double get() = actualMinutes / 60.0
     val inScopeActualHours: Double get() = inScopeActualMinutes / 60.0
     val carryInHours: Double get() = carryInMinutes / 60.0
-    val lockedRemoteHours: Double get() = lockedRemoteMinutes / 60.0
-    val plannedSubmitHours: Double get() = plannedSubmitMinutes / 60.0
     val totalReportableHours: Double get() = totalReportableMinutes / 60.0
     val unplacedInMonthHours: Double get() = unplacedInMonthMinutes / 60.0
     val carryOutHours: Double get() = carryOutMinutes / 60.0
