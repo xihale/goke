@@ -33,6 +33,7 @@ class HotWaterWidgetProvider : AppWidgetProvider() {
         appWidgetIds: IntArray,
     ) {
         if (appWidgetIds.isEmpty()) return
+        WidgetKit.invalidateActiveWidgetsCache()
         val ids = appWidgetIds.copyOf()
         val app = context.gokeApp
         val appCtx = context.applicationContext ?: context

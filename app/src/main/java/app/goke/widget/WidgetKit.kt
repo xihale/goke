@@ -52,6 +52,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import java.lang.ref.WeakReference
 import java.security.MessageDigest
 import java.time.Duration
 import java.time.LocalDate
@@ -80,6 +81,29 @@ internal object WidgetKit {
     /** 测试钩子：携带完成广播的 receiver，供测试归属「本次」广播（陈旧的后台广播可能晚到）。 */
     internal var onAsyncBroadcastFinishedForTest: ((BroadcastReceiver) -> Unit)? = null
     internal var onComputeStateSignatureForTest: (() -> Unit)? = null
+    internal var onQueryActiveWidgetsForTest: (() -> Unit)? = null
+
+    private class ActiveWidgetsCache(
+        val appCtxRef: WeakReference<Context>,
+        val targets: Set<WidgetTarget>,
+    )
+
+    @Volatile
+    private var activeWidgetsCache: ActiveWidgetsCache? = null
+
+    internal fun invalidateActiveWidgetsCache() {
+        activeWidgetsCache = null
+    }
+
+    private fun cacheActiveWidgets(
+        ctx: Context,
+        active: Set<WidgetTarget>,
+    ) {
+        val appCtx = ctx.applicationContext ?: ctx
+        activeWidgetsCache = ActiveWidgetsCache(WeakReference(appCtx), active)
+    }
+
+    internal fun hasActiveWidgets(ctx: Context): Boolean = activeTimeAwareWidgets(ctx).isNotEmpty()
 
     /** 等待仓库首启水合完成，受超时约束以避免超过 BroadcastReceiver 10s ANR 上限。 */
     internal suspend fun awaitRepoReady(app: GokeApp): Boolean {
@@ -155,6 +179,7 @@ internal object WidgetKit {
         prepare: (appCtx: Context, snap: Snapshot, st: Settings, now: LocalDateTime) -> S,
         build: (appCtx: Context, widgetId: Int, snap: Snapshot, st: Settings, now: LocalDateTime, size: SizeClass, state: S) -> RemoteViews,
     ) {
+        invalidateActiveWidgetsCache()
         val ids = appWidgetIds.copyOf()
         runAfterRepoReady(receiver, ctx) { appCtx, snap, st ->
             val now = LocalDateTime.now()
@@ -177,9 +202,11 @@ internal object WidgetKit {
         appWidgetIds: IntArray,
         listViewId: Int? = null,
         rescheduleTick: Boolean = true,
+        invalidateCache: Boolean = true,
         prepare: (now: LocalDateTime) -> S,
         build: (widgetId: Int, now: LocalDateTime, size: SizeClass, state: S) -> RemoteViews,
     ) {
+        if (invalidateCache) invalidateActiveWidgetsCache()
         val now = LocalDateTime.now()
         updateResponsiveWidgets(
             ctx = ctx,
@@ -197,7 +224,10 @@ internal object WidgetKit {
         ctx: Context,
         providerClass: Class<*>,
     ) {
-        syncTickAlarm(ctx, excludingProvider = providerClass)
+        invalidateActiveWidgetsCache()
+        val remaining = activeTimeAwareWidgets(ctx, excludingProvider = providerClass)
+        syncTickAlarm(ctx, activeWidgets = remaining)
+        cacheActiveWidgets(ctx, remaining)
     }
 
     /** 仓库就绪型小组件的 `refreshAll` 共享实现。 */
@@ -244,6 +274,7 @@ internal object WidgetKit {
             appWidgetIds = ids,
             listViewId = listViewId,
             rescheduleTick = rescheduleTick,
+            invalidateCache = false,
             prepare = prepare,
             build = build,
         )
@@ -624,28 +655,41 @@ internal object WidgetKit {
         }
     }
 
-    /** 查询当前仍有实例的时间敏感型桌面小组件。 */
+    /** 查询当前仍有实例的时间敏感型桌面小组件（无排除项时复用进程内缓存，生命周期回调负责失效）。 */
     fun activeTimeAwareWidgets(
         ctx: Context,
         excludingProvider: Class<*>? = null,
     ): Set<WidgetTarget> {
-        val mgr = AppWidgetManager.getInstance(ctx)
-
-        fun hasIds(cls: Class<*>): Boolean = cls != excludingProvider && mgr.getAppWidgetIds(ComponentName(ctx, cls)).isNotEmpty()
-        return buildSet {
-            if (hasIds(TodayWidgetProvider::class.java)) add(WidgetTarget.TODAY)
-            if (hasIds(ScheduleWidgetProvider::class.java)) add(WidgetTarget.SCHEDULE)
-            if (hasIds(WeeklyTimetableWidgetProvider::class.java)) add(WidgetTarget.WEEKLY)
-            if (hasIds(NextWidgetProvider::class.java)) add(WidgetTarget.NEXT)
-            if (hasIds(TodoWidgetProvider::class.java)) add(WidgetTarget.TODO)
-            if (hasIds(ParcelWidgetProvider::class.java)) add(WidgetTarget.PARCEL)
-            if (hasIds(ExamWidgetProvider::class.java)) add(WidgetTarget.EXAM)
-            if (hasIds(CountdownWidgetProvider::class.java)) add(WidgetTarget.COUNTDOWN)
-            if (hasIds(FocusWidgetProvider::class.java)) add(WidgetTarget.FOCUS)
-            if (hasIds(HotWaterWidgetProvider::class.java)) add(WidgetTarget.HOT_WATER)
-            if (hasIds(TodayHabitsWidgetProvider::class.java)) add(WidgetTarget.HABIT_TODAY)
-            if (hasIds(HabitHeatmapWidgetProvider::class.java)) add(WidgetTarget.HABIT_HEATMAP)
+        val appCtx = ctx.applicationContext ?: ctx
+        if (excludingProvider == null) {
+            val cached = activeWidgetsCache
+            if (cached != null && cached.appCtxRef.get() === appCtx) {
+                return cached.targets
+            }
         }
+        onQueryActiveWidgetsForTest?.invoke()
+        val mgr = AppWidgetManager.getInstance(appCtx)
+
+        fun hasIds(cls: Class<*>): Boolean = cls != excludingProvider && mgr.getAppWidgetIds(ComponentName(appCtx, cls)).isNotEmpty()
+        val active =
+            buildSet {
+                if (hasIds(TodayWidgetProvider::class.java)) add(WidgetTarget.TODAY)
+                if (hasIds(ScheduleWidgetProvider::class.java)) add(WidgetTarget.SCHEDULE)
+                if (hasIds(WeeklyTimetableWidgetProvider::class.java)) add(WidgetTarget.WEEKLY)
+                if (hasIds(NextWidgetProvider::class.java)) add(WidgetTarget.NEXT)
+                if (hasIds(TodoWidgetProvider::class.java)) add(WidgetTarget.TODO)
+                if (hasIds(ParcelWidgetProvider::class.java)) add(WidgetTarget.PARCEL)
+                if (hasIds(ExamWidgetProvider::class.java)) add(WidgetTarget.EXAM)
+                if (hasIds(CountdownWidgetProvider::class.java)) add(WidgetTarget.COUNTDOWN)
+                if (hasIds(FocusWidgetProvider::class.java)) add(WidgetTarget.FOCUS)
+                if (hasIds(HotWaterWidgetProvider::class.java)) add(WidgetTarget.HOT_WATER)
+                if (hasIds(TodayHabitsWidgetProvider::class.java)) add(WidgetTarget.HABIT_TODAY)
+                if (hasIds(HabitHeatmapWidgetProvider::class.java)) add(WidgetTarget.HABIT_HEATMAP)
+            }
+        if (excludingProvider == null) {
+            cacheActiveWidgets(appCtx, active)
+        }
+        return active
     }
 
     /** 取消统一的桌面小组件 RTC 闹钟。 */
@@ -681,8 +725,9 @@ internal object WidgetKit {
         now: LocalDateTime = LocalDateTime.now(),
         excludingProvider: Class<*>? = null,
         grades: List<JxfwGrade> = readCachedGrades(ctx),
+        activeWidgets: Set<WidgetTarget>? = null,
     ): LocalDateTime? {
-        val active = activeTimeAwareWidgets(ctx, excludingProvider)
+        val active = activeWidgets ?: activeTimeAwareWidgets(ctx, excludingProvider)
         if (active.isEmpty()) {
             cancelTickAlarm(ctx)
             return null
@@ -798,11 +843,12 @@ internal object WidgetKit {
         ctx: Context,
         now: LocalDateTime = LocalDateTime.now(),
         excludingProvider: Class<*>? = null,
+        activeWidgets: Set<WidgetTarget>? = null,
     ): LocalDateTime? {
         val app = ctx.applicationContext as? GokeApp
         val snap = if (app != null && app.repo.ready.value) app.repo.snapshot.value else null
         val st = app?.settings?.value ?: Settings()
-        return syncTickAlarm(ctx, snap, st, now, excludingProvider)
+        return syncTickAlarm(ctx, snap, st, now, excludingProvider, activeWidgets = activeWidgets)
     }
 
     /** 清除持久化的小组件状态签名（开机、升级、改时间/时区时由 [app.goke.notify.BootReceiver] 调用）。 */
@@ -887,6 +933,9 @@ internal object WidgetKit {
         prevGrades: List<JxfwGrade>? = null,
         currGrades: List<JxfwGrade> = readCachedGrades(ctx),
     ): WidgetRefreshPlan {
+        if (!hasActiveWidgets(ctx)) {
+            return WidgetRefreshPlan(targets = emptySet(), rescheduleTick = false)
+        }
         if (prevSnap == null || prevSettings == null) {
             val sig = computeStateSignature(ctx, currSnap, currSettings, now, bootCount, grades = currGrades)
             val persisted = ctx.getSharedPreferences(SIG_PREFS_NAME, Context.MODE_PRIVATE).getString(KEY_STATE_SIGNATURE, null)
@@ -1016,19 +1065,22 @@ internal object WidgetKit {
         now: LocalDateTime = LocalDateTime.now(),
         grades: List<JxfwGrade> = readCachedGrades(ctx),
     ) {
-        if (WidgetTarget.TODO in plan.targets) {
+        val active = activeTimeAwareWidgets(ctx)
+        if (active.isEmpty()) return
+        val effectiveTargets = plan.targets.intersect(active)
+        if (WidgetTarget.TODO in effectiveTargets) {
             TodoWidgetProvider.refreshAll(ctx, rescheduleTick = false)
         }
-        if (WidgetTarget.PARCEL in plan.targets) {
+        if (WidgetTarget.PARCEL in effectiveTargets) {
             ParcelWidgetProvider.refreshAll(ctx, rescheduleTick = false)
         }
-        if (WidgetTarget.TODAY in plan.targets) {
+        if (WidgetTarget.TODAY in effectiveTargets) {
             TodayWidgetProvider.refreshAll(ctx, snap, st, rescheduleTick = false)
         }
-        if (WidgetTarget.SCHEDULE in plan.targets) {
+        if (WidgetTarget.SCHEDULE in effectiveTargets) {
             ScheduleWidgetProvider.refreshAll(ctx, snap, st, rescheduleTick = false)
         }
-        if (WidgetTarget.WEEKLY in plan.targets) {
+        if (WidgetTarget.WEEKLY in effectiveTargets) {
             WeeklyTimetableWidgetProvider.refreshAll(
                 ctx,
                 snap,
@@ -1037,29 +1089,29 @@ internal object WidgetKit {
                 intradayTick = plan.intradayTick,
             )
         }
-        if (WidgetTarget.NEXT in plan.targets) {
+        if (WidgetTarget.NEXT in effectiveTargets) {
             NextWidgetProvider.refreshAll(ctx, snap, st, rescheduleTick = false)
         }
-        if (WidgetTarget.EXAM in plan.targets) {
+        if (WidgetTarget.EXAM in effectiveTargets) {
             ExamWidgetProvider.refreshAll(ctx, snap, st, rescheduleTick = false)
         }
-        if (WidgetTarget.COUNTDOWN in plan.targets) {
+        if (WidgetTarget.COUNTDOWN in effectiveTargets) {
             CountdownWidgetProvider.refreshAll(ctx, snap, st, rescheduleTick = false)
         }
-        if (WidgetTarget.FOCUS in plan.targets) {
+        if (WidgetTarget.FOCUS in effectiveTargets) {
             FocusWidgetProvider.refreshAll(ctx, snap, st, rescheduleTick = false)
         }
-        if (WidgetTarget.HOT_WATER in plan.targets) {
+        if (WidgetTarget.HOT_WATER in effectiveTargets) {
             HotWaterWidgetProvider.refreshAll(ctx, rescheduleTick = false, now = now)
         }
-        if (WidgetTarget.HABIT_TODAY in plan.targets) {
+        if (WidgetTarget.HABIT_TODAY in effectiveTargets) {
             TodayHabitsWidgetProvider.refreshAll(ctx, rescheduleTick = false)
         }
-        if (WidgetTarget.HABIT_HEATMAP in plan.targets) {
+        if (WidgetTarget.HABIT_HEATMAP in effectiveTargets) {
             HabitHeatmapWidgetProvider.refreshAll(ctx, snap, st, rescheduleTick = false)
         }
         if (plan.rescheduleTick) {
-            syncTickAlarm(ctx, snap, st, now, grades = grades)
+            syncTickAlarm(ctx, snap, st, now, grades = grades, activeWidgets = active)
         }
         if (plan.persistSignature) {
             val sig = computeStateSignature(ctx, snap, st, now, grades = grades)

@@ -22,6 +22,7 @@ class BootReceiver : BroadcastReceiver() {
         val appCtx = context.applicationContext
         app.reminders.clearPersistedSignature()
         WidgetKit.clearPersistedSignature(appCtx)
+        WidgetKit.invalidateActiveWidgetsCache()
         LiveClassNotifier.clearScheduledAlarmCache()
         val pending = goAsync()
         app.scope.launch(Dispatchers.Default) {

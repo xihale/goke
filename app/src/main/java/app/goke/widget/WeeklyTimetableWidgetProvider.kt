@@ -29,6 +29,7 @@ class WeeklyTimetableWidgetProvider : AppWidgetProvider() {
         manager: AppWidgetManager,
         appWidgetIds: IntArray,
     ) {
+        WidgetKit.invalidateActiveWidgetsCache()
         val ids = appWidgetIds.copyOf()
         WidgetKit.runAfterRepoReady(this, context) { appCtx, snap, st ->
             updateWidgets(appCtx, manager, ids, snap, st)
@@ -83,7 +84,7 @@ class WeeklyTimetableWidgetProvider : AppWidgetProvider() {
     override fun onDisabled(context: Context) {
         super.onDisabled(context)
         cleanupWidgetFiles(context, widgetId = null)
-        WidgetKit.syncTickAlarm(context, excludingProvider = WeeklyTimetableWidgetProvider::class.java)
+        WidgetKit.onProviderDisabled(context, WeeklyTimetableWidgetProvider::class.java)
     }
 
     companion object {
