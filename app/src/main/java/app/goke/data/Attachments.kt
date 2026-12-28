@@ -23,6 +23,7 @@ import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
 import java.util.UUID
 
 /** 待办附件的本机存储：文件放私有目录，记录里只存文件名。 */
@@ -144,6 +145,22 @@ object Attachments {
         fileName: String,
     ): Boolean = resolveInDir(dir(ctx), fileName)?.isFile == true
 
+    fun listFileNames(ctx: Context): Set<String> = listFileNamesInDir(dir(ctx))
+
+    fun fileLength(
+        ctx: Context,
+        fileName: String,
+    ): Long? = fileLengthInDir(dir(ctx), fileName)
+
+    internal fun fileLengthInDir(
+        baseDir: File,
+        fileName: String,
+    ): Long? {
+        val file = resolveInDir(baseDir, fileName) ?: return null
+        if (!file.isFile) return null
+        return file.length()
+    }
+
     fun openInputStream(
         ctx: Context,
         fileName: String,
@@ -221,6 +238,74 @@ object Attachments {
         }.onFailure {
             tmp.delete()
         }.getOrDefault(false)
+    }
+
+    fun writeStream(
+        ctx: Context,
+        fileName: String,
+        maxBytes: Long = MAX_ATTACHMENT_BYTES,
+        writer: (OutputStream) -> Unit,
+    ): Boolean = writeStreamInDir(dir(ctx), fileName, maxBytes, writer)
+
+    internal fun writeStreamInDir(
+        baseDir: File,
+        fileName: String,
+        maxBytes: Long = MAX_ATTACHMENT_BYTES,
+        writer: (OutputStream) -> Unit,
+    ): Boolean {
+        baseDir.mkdirs()
+        val dest = resolveInDir(baseDir, fileName) ?: return false
+        val tmp = File(baseDir, ".tmp-${UUID.randomUUID()}")
+        var committed = false
+        try {
+            var total = 0L
+            BufferedOutputStream(tmp.outputStream()).use { rawOut ->
+                val boundedOut =
+                    object : OutputStream() {
+                        override fun write(b: Int) {
+                            total += 1L
+                            if (total > maxBytes) {
+                                throw AttachmentTooLargeException()
+                            }
+                            rawOut.write(b)
+                        }
+
+                        override fun write(
+                            b: ByteArray,
+                            off: Int,
+                            len: Int,
+                        ) {
+                            if (len <= 0) return
+                            total += len.toLong()
+                            if (total > maxBytes) {
+                                throw AttachmentTooLargeException()
+                            }
+                            rawOut.write(b, off, len)
+                        }
+
+                        override fun flush() {
+                            rawOut.flush()
+                        }
+                    }
+                writer(boundedOut)
+                boundedOut.flush()
+            }
+            if (total == 0L) {
+                return false
+            }
+            if (!tmp.renameTo(dest)) {
+                tmp.copyTo(dest, overwrite = true)
+                tmp.delete()
+            }
+            committed = true
+            return true
+        } catch (_: AttachmentTooLargeException) {
+            return false
+        } finally {
+            if (!committed) {
+                tmp.delete()
+            }
+        }
     }
 
     fun writeBytes(

@@ -87,12 +87,6 @@ object EasHtmlTimetableImporter {
             "十二" to 12,
         )
 
-    private data class HtmlCell(
-        val rawHtml: String,
-        val rowSpan: Int,
-        val colSpan: Int,
-    )
-
     private data class GridCell(
         val rawHtml: String,
         val rowSpan: Int,

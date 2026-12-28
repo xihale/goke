@@ -14,8 +14,11 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.FilterInputStream
 import java.io.IOException
@@ -132,6 +135,12 @@ data class AttachmentSyncSummary(
     val skippedOversized: Int = 0,
     val failedTransfers: Int = 0,
     val lastError: Throwable? = null,
+    val missingRemote: Set<String> = emptySet(),
+)
+
+data class LocalAttachmentInput(
+    val sizeBytes: Long,
+    val openStream: () -> InputStream?,
 )
 
 /**
@@ -628,59 +637,41 @@ class WebDavClient(
         return extractRemoteAttachmentNames(xml)
     }
 
-    fun uploadAttachment(
-        config: WebDavConfig,
-        fileName: String,
-        plainBytes: ByteArray,
-    ) {
-        require(isSafeAttachmentFileName(fileName)) { "Unsafe attachment file name: $fileName" }
-        val passphrase =
-            config.passphrase?.takeIf { it.isNotEmpty() }
-                ?: throw WebDavException(
-                    WebDavErrorCode.CRYPTO_ERROR,
-                    "Passphrase is required to upload encrypted attachments",
-                )
-        if (plainBytes.size.toLong() > MAX_ATTACHMENT_BYTES) {
-            throw WebDavException(
-                WebDavErrorCode.NETWORK_ERROR,
-                "Attachment exceeds maximum allowed size ($MAX_ATTACHMENT_BYTES bytes)",
-            )
-        }
-        val folderUrl = resolveFolderUrl(config)
-        val attachmentsUrl = "${folderUrl}$ATTACHMENTS_DIR_NAME/"
-        ensureCollection(config, folderUrl)
-        ensureCollection(config, attachmentsUrl)
-        val encodedName = encodePathSegment("$fileName$ATTACHMENT_BLOB_SUFFIX")
-        val contentLength = SyncCrypto.encodedAttachmentBlobLength(plainBytes.size)
-        val putResp =
-            try {
-                transport.executeUpload(
-                    request =
-                        WebDavHttpRequest(
-                            method = "PUT",
-                            url = "$attachmentsUrl$encodedName",
-                            headers = authHeaders(config) + ("Content-Type" to "application/json; charset=utf-8"),
-                        ),
-                    contentLength = contentLength,
-                ) { out ->
-                    SyncCrypto.encodeAttachmentBlobToStream(plainBytes, passphrase, out)
-                }
-            } catch (e: SyncCryptoException) {
-                throw WebDavException(WebDavErrorCode.CRYPTO_ERROR, e.message ?: "Crypto error", cause = e)
-            }
-        checkWriteStatus(putResp)
-    }
-
     fun downloadAttachment(
         config: WebDavConfig,
         fileName: String,
-    ): ByteArray? = downloadAttachment(config, fileName, keyCache = null)
+    ): ByteArray? {
+        var result: ByteArray? = null
+        val downloaded =
+            downloadAttachment(config, fileName, keyCache = null) { write ->
+                val out = ByteArrayOutputStream()
+                write(out)
+                result = out.toByteArray()
+                true
+            }
+        return if (downloaded == true) result else null
+    }
+
+    /**
+     * Streams and decrypts a remote attachment directly into [writeStream] (typically backed by a
+     * temporary file that is renamed atomically only after [writeStream]'s callback completes without
+     * throwing, guaranteeing AES-GCM tag verification before commit).
+     *
+     * @return `null` if the remote blob was not found (HTTP 404), `true` if downloaded and committed,
+     * or `false` if [writeStream] declined the payload (e.g. empty or local I/O rejection).
+     */
+    fun downloadAttachment(
+        config: WebDavConfig,
+        fileName: String,
+        writeStream: ((OutputStream) -> Unit) -> Boolean,
+    ): Boolean? = downloadAttachment(config, fileName, keyCache = null, writeStream = writeStream)
 
     private fun downloadAttachment(
         config: WebDavConfig,
         fileName: String,
         keyCache: ConcurrentHashMap<Pair<String, Int>, SecretKeySpec>?,
-    ): ByteArray? {
+        writeStream: ((OutputStream) -> Unit) -> Boolean,
+    ): Boolean? {
         require(isSafeAttachmentFileName(fileName)) { "Unsafe attachment file name: $fileName" }
         val passphrase =
             config.passphrase?.takeIf { it.isNotEmpty() }
@@ -702,7 +693,9 @@ class WebDavClient(
             if (statusCode == 404) return@executeDownload null
             if (statusCode != 200) throw mapErrorStatus(statusCode)
             try {
-                SyncCrypto.decodeAttachmentBlob(stream, passphrase, keyCache)
+                writeStream { out ->
+                    SyncCrypto.decodeAttachmentBlobToStream(stream, passphrase, out, keyCache)
+                }
             } catch (e: SyncCryptoException) {
                 throw WebDavException(WebDavErrorCode.CRYPTO_ERROR, e.message ?: "Crypto error", cause = e)
             }
@@ -749,11 +742,55 @@ class WebDavClient(
         ) : TransferItemOutcome
     }
 
+    private class ByteBudgetSemaphore(
+        budgetBytes: Long,
+    ) {
+        private val totalUnits: Int =
+            ((budgetBytes + BUDGET_UNIT_BYTES - 1L) / BUDGET_UNIT_BYTES)
+                .coerceAtLeast(1L)
+                .coerceAtMost(Int.MAX_VALUE.toLong())
+                .toInt()
+        private val acquireMutex = Mutex()
+        private val semaphore = Semaphore(totalUnits)
+
+        suspend fun <T> withBudget(
+            bytes: Long,
+            block: suspend () -> T,
+        ): T {
+            val units =
+                ((bytes.coerceAtLeast(1L) + BUDGET_UNIT_BYTES - 1L) / BUDGET_UNIT_BYTES)
+                    .coerceAtLeast(1L)
+                    .coerceAtMost(totalUnits.toLong())
+                    .toInt()
+            var acquired = 0
+            acquireMutex.withLock {
+                try {
+                    while (acquired < units) {
+                        semaphore.acquire()
+                        acquired++
+                    }
+                } catch (t: Throwable) {
+                    repeat(acquired) { semaphore.release() }
+                    throw t
+                }
+            }
+            return try {
+                block()
+            } finally {
+                repeat(units) { semaphore.release() }
+            }
+        }
+
+        companion object {
+            private const val BUDGET_UNIT_BYTES = 64L * 1024L
+        }
+    }
+
     private suspend fun <T, R> runPhase(
         items: List<T>,
         maxConcurrency: Int,
         dispatcher: CoroutineDispatcher = Dispatchers.IO,
-        block: (T) -> R,
+        block: suspend (T) -> R,
     ): List<R> {
         if (items.isEmpty()) return emptyList()
         if (items.size == 1 || maxConcurrency <= 1) {
@@ -791,8 +828,45 @@ class WebDavClient(
         writeLocal: (String, ByteArray) -> Boolean,
         deleteRemoteOrphans: Boolean = true,
         maxConcurrency: Int = DEFAULT_ATTACHMENT_SYNC_CONCURRENCY,
+    ): AttachmentSyncSummary =
+        syncAttachments(
+            config = config,
+            snapshot = snapshot,
+            hasLocal = hasLocal,
+            openLocal = { fileName ->
+                readLocal(fileName)?.let { bytes ->
+                    LocalAttachmentInput(sizeBytes = bytes.size.toLong()) { ByteArrayInputStream(bytes) }
+                }
+            },
+            writeLocalStream = { fileName, write ->
+                val out = ByteArrayOutputStream()
+                write(out)
+                val bytes = out.toByteArray()
+                bytes.isNotEmpty() && writeLocal(fileName, bytes)
+            },
+            deleteRemoteOrphans = deleteRemoteOrphans,
+            maxConcurrency = maxConcurrency,
+        )
+
+    /**
+     * Streaming variant of [syncAttachments] that avoids loading full attachment payloads into memory
+     * by streaming local reads via [openLocal] and verified decrypted writes via [writeLocalStream],
+     * bounded by [maxConcurrency], [maxDownloadConcurrency], and [maxInFlightBytes].
+     */
+    suspend fun syncAttachments(
+        config: WebDavConfig,
+        snapshot: Snapshot,
+        hasLocal: (String) -> Boolean,
+        openLocal: (String) -> LocalAttachmentInput?,
+        writeLocalStream: (fileName: String, write: (OutputStream) -> Unit) -> Boolean,
+        deleteRemoteOrphans: Boolean = true,
+        maxConcurrency: Int = DEFAULT_ATTACHMENT_SYNC_CONCURRENCY,
+        maxDownloadConcurrency: Int = maxConcurrency,
+        maxInFlightBytes: Long = DEFAULT_ATTACHMENT_SYNC_MEMORY_BUDGET_BYTES,
     ): AttachmentSyncSummary {
         require(maxConcurrency >= 1) { "maxConcurrency must be at least 1" }
+        require(maxDownloadConcurrency >= 1) { "maxDownloadConcurrency must be at least 1" }
+        require(maxInFlightBytes >= 1L) { "maxInFlightBytes must be positive" }
         currentCoroutineContext().ensureActive()
         val passphrase = config.passphrase?.takeIf { it.isNotEmpty() } ?: return AttachmentSyncSummary()
         val referenced = AttachmentRefs.referencedFileNames(snapshot, includeDeleted = false).sorted()
@@ -807,7 +881,9 @@ class WebDavClient(
         var failedTransfers = 0
         var lastError: Throwable? = null
 
-        val toUpload = referenced.filter { it !in remoteFiles && hasLocal(it) }
+        val localPresent = referenced.filterTo(LinkedHashSet()) { hasLocal(it) }
+        val missingRemote = referenced.filterTo(LinkedHashSet()) { it !in localPresent && it !in remoteFiles }
+        val toUpload = referenced.filter { it !in remoteFiles && it in localPresent }
         if (toUpload.isNotEmpty()) {
             currentCoroutineContext().ensureActive()
             if (remoteFiles.isEmpty()) {
@@ -815,45 +891,51 @@ class WebDavClient(
                 ensureCollection(config, attachmentsUrl)
             }
             val batchUploadKey = SyncCrypto.deriveBatchKey(passphrase)
+            val uploadBudget = ByteBudgetSemaphore(maxInFlightBytes)
             val uploadOutcomes =
                 runPhase(toUpload, maxConcurrency) { fileName ->
-                    val localBytes = readLocal(fileName)
-                    if (localBytes == null || localBytes.isEmpty()) {
+                    val localInput = openLocal(fileName)
+                    if (localInput == null || localInput.sizeBytes <= 0L) {
                         return@runPhase UploadItemOutcome.Skipped
                     }
-                    if (localBytes.size.toLong() > MAX_ATTACHMENT_BYTES) {
+                    if (localInput.sizeBytes > MAX_ATTACHMENT_BYTES) {
                         return@runPhase UploadItemOutcome.Oversized
                     }
-                    val encodedName = encodePathSegment("$fileName$ATTACHMENT_BLOB_SUFFIX")
-                    val contentLength = SyncCrypto.encodedAttachmentBlobLength(localBytes.size, batchUploadKey.iterations)
-                    try {
-                        val putResp =
-                            transport.executeUpload(
-                                request =
-                                    WebDavHttpRequest(
-                                        method = "PUT",
-                                        url = "$attachmentsUrl$encodedName",
-                                        headers = authHeaders(config) + ("Content-Type" to "application/json; charset=utf-8"),
-                                    ),
-                                contentLength = contentLength,
-                            ) { out ->
-                                SyncCrypto.encodeAttachmentBlobToStream(localBytes, batchUploadKey, out)
-                            }
-                        if (putResp.statusCode in 200..299) {
-                            UploadItemOutcome.Uploaded
-                        } else {
-                            UploadItemOutcome.Failed(mapErrorStatus(putResp.statusCode))
-                        }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (err: Throwable) {
-                        val mapped =
-                            if (err is SyncCryptoException) {
-                                WebDavException(WebDavErrorCode.CRYPTO_ERROR, err.message ?: "Crypto error", cause = err)
+                    uploadBudget.withBudget(localInput.sizeBytes) {
+                        val encodedName = encodePathSegment("$fileName$ATTACHMENT_BLOB_SUFFIX")
+                        val contentLength = SyncCrypto.encodedAttachmentBlobLength(localInput.sizeBytes, batchUploadKey.iterations)
+                        try {
+                            val inputStream = localInput.openStream() ?: return@withBudget UploadItemOutcome.Skipped
+                            val putResp =
+                                inputStream.use { stream ->
+                                    transport.executeUpload(
+                                        request =
+                                            WebDavHttpRequest(
+                                                method = "PUT",
+                                                url = "$attachmentsUrl$encodedName",
+                                                headers = authHeaders(config) + ("Content-Type" to "application/json; charset=utf-8"),
+                                            ),
+                                        contentLength = contentLength,
+                                    ) { out ->
+                                        SyncCrypto.encodeAttachmentBlobFromStream(stream, batchUploadKey, out)
+                                    }
+                                }
+                            if (putResp.statusCode in 200..299) {
+                                UploadItemOutcome.Uploaded
                             } else {
-                                err
+                                UploadItemOutcome.Failed(mapErrorStatus(putResp.statusCode))
                             }
-                        UploadItemOutcome.Failed(mapped)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (err: Throwable) {
+                            val mapped =
+                                if (err is SyncCryptoException) {
+                                    WebDavException(WebDavErrorCode.CRYPTO_ERROR, err.message ?: "Crypto error", cause = err)
+                                } else {
+                                    err
+                                }
+                            UploadItemOutcome.Failed(mapped)
+                        }
                     }
                 }
             for (outcome in uploadOutcomes) {
@@ -876,15 +958,18 @@ class WebDavClient(
             }
         }
 
-        val toDownload = referenced.filter { !hasLocal(it) && it in remoteFiles }
+        val toDownload = referenced.filter { it !in localPresent && it in remoteFiles }
         if (toDownload.isNotEmpty()) {
             currentCoroutineContext().ensureActive()
             val downloadKeyCache = ConcurrentHashMap<Pair<String, Int>, SecretKeySpec>()
             val downloadOutcomes =
-                runPhase(toDownload, maxConcurrency) { fileName ->
+                runPhase(toDownload, maxDownloadConcurrency) { fileName ->
                     try {
-                        val plain = downloadAttachment(config, fileName, downloadKeyCache)
-                        if (plain != null && plain.isNotEmpty() && writeLocal(fileName, plain)) {
+                        val downloadedOk =
+                            downloadAttachment(config, fileName, downloadKeyCache) { write ->
+                                writeLocalStream(fileName, write)
+                            }
+                        if (downloadedOk == true) {
                             TransferItemOutcome.Succeeded
                         } else {
                             TransferItemOutcome.Failed(null)
@@ -944,6 +1029,7 @@ class WebDavClient(
             skippedOversized = skippedOversized,
             failedTransfers = failedTransfers,
             lastError = lastError,
+            missingRemote = missingRemote,
         )
     }
 
@@ -1081,6 +1167,7 @@ class WebDavClient(
         const val ATTACHMENTS_DIR_NAME = "attachments"
         const val ATTACHMENT_BLOB_SUFFIX = ".enc"
         const val DEFAULT_ATTACHMENT_SYNC_CONCURRENCY = 4
+        const val DEFAULT_ATTACHMENT_SYNC_MEMORY_BUDGET_BYTES = 24L * 1024L * 1024L
         private const val PROBE_FILE_NAME = ".goke-probe"
         const val MAX_CONFLICT_RETRIES = 3
         private val BACKUP_STAMP_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")
