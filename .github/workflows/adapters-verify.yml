@@ -6,9 +6,11 @@ name: Verify Private Adapters
 # PostHog secrets.
 #
 # Secret scoping note:
-# - ADAPTERS_SSH_KEY must be exposed via a repository secret or a dedicated non-release CI
-#   environment (never `environment: release`) so release signing keys and PostHog credentials
-#   remain isolated from verification runs.
+# - Runs inside the `main`-restricted `adapters-ci` GitHub Environment (never `environment: release`),
+#   which stores only the read-only `ADAPTERS_SSH_KEY` deploy key so release signing keys and
+#   PostHog credentials remain isolated in `release`.
+# - On `xihale/goke`, a missing `ADAPTERS_SSH_KEY` fails the job instead of silently skipping;
+#   forks skip private adapter verification gracefully.
 on:
   push:
     branches: [main]
@@ -39,6 +41,7 @@ jobs:
   verify-adapters:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    environment: adapters-ci
     permissions:
       contents: read
     steps:
@@ -58,12 +61,17 @@ jobs:
         id: adapters_secret
         env:
           ADAPTERS_SSH_KEY: ${{ secrets.ADAPTERS_SSH_KEY }}
+          REPOSITORY: ${{ github.repository }}
         run: |
-          if [ -n "$ADAPTERS_SSH_KEY" ]; then
+          set -euo pipefail
+          if [ -n "${ADAPTERS_SSH_KEY:-}" ]; then
             echo "available=true" >> "$GITHUB_OUTPUT"
+          elif [ "${REPOSITORY:-}" = "xihale/goke" ]; then
+            echo "::error::ADAPTERS_SSH_KEY is missing in the adapters-ci environment for xihale/goke; refusing to skip private adapters verification."
+            exit 1
           else
             echo "available=false" >> "$GITHUB_OUTPUT"
-            echo "ADAPTERS_SSH_KEY is unavailable; skipping private adapters integration verification."
+            echo "ADAPTERS_SSH_KEY is unavailable on fork (${REPOSITORY:-unknown}); skipping private adapters integration verification."
           fi
 
       - name: Checkout private adapters at .adapters-ref
