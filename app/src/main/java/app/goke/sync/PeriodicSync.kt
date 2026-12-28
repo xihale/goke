@@ -42,7 +42,7 @@ object PeriodicSync {
     private const val SUB_SYNC_INTERVAL_DISABLED = 0
     internal const val KEY_CAL_SYNC_ENABLED = "cal_periodic_sync_enabled"
     internal const val KEY_CAL_SCHEDULE_VERSION = "cal_periodic_schedule_version"
-    internal const val CAL_SCHEDULE_VERSION = 2
+    internal const val CAL_SCHEDULE_VERSION = 3
     internal const val KEY_WEBDAV_SYNC_ENABLED = "webdav_periodic_sync_enabled"
     internal const val KEY_WEBDAV_SCHEDULE_VERSION = "webdav_periodic_schedule_version"
     internal const val WEBDAV_SCHEDULE_VERSION = 2
@@ -72,8 +72,8 @@ object PeriodicSync {
             .Builder()
             .addContentUriTrigger(CalendarContract.Events.CONTENT_URI, true)
             .setRequiresBatteryNotLow(true)
-            .setTriggerContentUpdateDelay(5, TimeUnit.SECONDS)
-            .setTriggerContentMaxDelay(1, TimeUnit.MINUTES)
+            .setTriggerContentUpdateDelay(60, TimeUnit.SECONDS)
+            .setTriggerContentMaxDelay(15, TimeUnit.MINUTES)
             .build()
 
     /** 清理历史版本遗留的云同步周期任务（持久化一次性标记，避免每次冷启动重复写 WorkManager）。 */
@@ -103,7 +103,7 @@ object PeriodicSync {
         scheduleVersionKey: String? = null,
         scheduleVersion: Int = 0,
         extraCancelWorkName: String? = null,
-        onEnqueued: () -> Unit = {},
+        onEnqueued: (needsMigration: Boolean) -> Unit = {},
     ): Boolean {
         val sp = context.getSharedPreferences(GUARD_PREFS_NAME, Context.MODE_PRIVATE)
         val hasPersisted = sp.contains(guardKey)
@@ -131,7 +131,7 @@ object PeriodicSync {
                     .setBackoffCriteria(backoffPolicy, backoffDelay, backoffTimeUnit)
                     .build()
             wm.enqueueUniquePeriodicWork(workName, effectivePolicy, req)
-            onEnqueued()
+            onEnqueued(needsMigration)
             sp.edit {
                 putBoolean(guardKey, true)
                 if (needsMigration) {
@@ -165,7 +165,15 @@ object PeriodicSync {
             scheduleVersionKey = KEY_CAL_SCHEDULE_VERSION,
             scheduleVersion = CAL_SCHEDULE_VERSION,
             extraCancelWorkName = CAL_CONTENT_WORK_NAME,
-            onEnqueued = { scheduleContentTrigger(context, ExistingWorkPolicy.KEEP) },
+            onEnqueued = { needsMigration ->
+                val contentPolicy =
+                    if (needsMigration) {
+                        ExistingWorkPolicy.REPLACE
+                    } else {
+                        ExistingWorkPolicy.KEEP
+                    }
+                scheduleContentTrigger(context, contentPolicy)
+            },
         )
 
     internal fun scheduleContentTrigger(
@@ -325,7 +333,12 @@ class CalendarSyncWorker(
         val app = applicationContext.gokeApp
         if (!app.calendarSync.state.value.prefs.enabled) return Result.success()
         val contentTriggered = inputData.getBoolean(PeriodicSync.KEY_CONTENT_TRIGGERED, false)
-        if (!contentTriggered || !app.calendarSync.isWithinSelfWriteSuppressionWindow()) {
+        if (!contentTriggered) {
+            runCatching { app.calendarSync.syncNow() }
+        } else if (
+            !app.calendarSync.isWithinSelfWriteSuppressionWindow() &&
+            app.calendarSync.hasWatchedCalendarChanges(triggeredContentUris)
+        ) {
             runCatching { app.calendarSync.syncNow() }
         }
         if (contentTriggered && app.calendarSync.state.value.prefs.enabled) {

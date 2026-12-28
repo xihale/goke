@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.OperationApplicationException
 import android.content.pm.PackageManager
 import android.database.ContentObserver
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.RemoteException
@@ -36,6 +37,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.security.MessageDigest
 import java.time.ZoneId
 import java.util.TimeZone
 
@@ -94,6 +96,47 @@ class SystemCalendarSync(
         }
 
     internal fun isWithinSelfWriteSuppressionWindow(): Boolean = clock() < store.readSuppressWorkerUntil()
+
+    /**
+     * 后台内容触发器轻量预检：
+     * 1. 若尚未建立水位线，或用户修改了所选日历/主日历/课表导出配置，则放行至完整 syncNow()；
+     * 2. 若 triggeredContentUris 全部指向具体事件 ID 且均不属于关注日历，直接跳过；
+     * 3. 否则仅查询关注日历的用户可见事件字段并计算 SHA-256 水位线（不含 _sync_id/DIRTY 等同步元数据与提醒表），
+     *    与持久化水位线一致时跳过完整对账。
+     */
+    internal suspend fun hasWatchedCalendarChanges(triggeredContentUris: List<Uri> = emptyList()): Boolean =
+        withContext(Dispatchers.IO) {
+            if (!hasPermissions()) return@withContext false
+            val prefs = store.readPrefs()
+            if (!prefs.enabled && !store.hasCourseLinks()) return@withContext false
+
+            val savedWatermark = store.readSyncWatermark() ?: return@withContext true
+            val watchedIds = watchedCalendarIds(prefs)
+            val configPrefix = buildWatermarkConfigPrefix(prefs, watchedIds)
+            if (!savedWatermark.startsWith("$configPrefix|hash=")) {
+                return@withContext true
+            }
+
+            val watchedIdSet = watchedIds.toHashSet()
+            val specificEventIds = extractSpecificEventIds(triggeredContentUris)
+            if (specificEventIds != null) {
+                val eventCalendars = queryEventCalendarIds(specificEventIds)
+                if (eventCalendars != null && eventCalendars.size == specificEventIds.size) {
+                    if (eventCalendars.values.none { it in watchedIdSet }) {
+                        return@withContext false
+                    }
+                }
+            }
+
+            val currentEvents =
+                if (watchedIds.isEmpty()) {
+                    emptyList()
+                } else {
+                    queryWatchedRawEvents(watchedIds, clock()) ?: return@withContext true
+                }
+            val currentWatermark = computeWatchedEventsWatermark(configPrefix, currentEvents)
+            currentWatermark != savedWatermark
+        }
 
     fun hasPermissions(): Boolean =
         ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED &&
@@ -438,6 +481,19 @@ class SystemCalendarSync(
                     val finishedAt = clock()
                     lastAttemptAt = finishedAt
                     val nextPrefs = prefs.copy(lastSyncAt = finishedAt)
+                    val postSyncWatchedIds = watchedCalendarIds(nextPrefs)
+                    val watermarkConfigPrefix = buildWatermarkConfigPrefix(nextPrefs, postSyncWatchedIds)
+                    val watermarkEvents =
+                        if (!executedRemoteWrite && postSyncWatchedIds == queryIds.sorted()) {
+                            remotes
+                        } else if (postSyncWatchedIds.isEmpty()) {
+                            emptyList()
+                        } else {
+                            queryWatchedRawEvents(postSyncWatchedIds, finishedAt)
+                        }
+                    if (watermarkEvents != null) {
+                        store.writeSyncWatermark(computeWatchedEventsWatermark(watermarkConfigPrefix, watermarkEvents))
+                    }
                     val persistedLastSyncAt = prefs.lastSyncAt
                     val shouldPersistLastSyncAt =
                         changedCount > 0 ||
@@ -505,11 +561,132 @@ class SystemCalendarSync(
         return out
     }
 
-    private fun queryEvents(
+    private fun watchedCalendarIds(prefs: CalendarSyncPrefs): List<Long> {
+        val courseCalendarIds =
+            if (store.hasCourseLinks()) {
+                store.loadCourseLinks().map { it.calendarId }
+            } else {
+                emptyList()
+            }
+        return (prefs.selectedCalendarIds + courseCalendarIds).distinct().sorted()
+    }
+
+    private fun buildWatermarkConfigPrefix(
+        prefs: CalendarSyncPrefs,
+        watchedCalendarIds: List<Long>,
+    ): String =
+        buildString {
+            append("v1|sel=")
+            append(prefs.selectedCalendarIds.sorted().joinToString(","))
+            append("|pri=")
+            append(prefs.primaryCalendarId ?: -1L)
+            append("|exp=")
+            append(prefs.exportCourses)
+            append("|watch=")
+            append(watchedCalendarIds.sorted().joinToString(","))
+        }
+
+    private fun extractSpecificEventIds(triggeredContentUris: List<Uri>): List<Long>? {
+        if (triggeredContentUris.isEmpty()) return null
+        val ids = ArrayList<Long>(triggeredContentUris.size)
+        for (uri in triggeredContentUris) {
+            if (uri.authority != CalendarContract.AUTHORITY) return null
+            val segments = uri.pathSegments
+            if (segments.size != 2 || segments[0] != "events") return null
+            val id = segments[1].toLongOrNull()?.takeIf { it >= 0L } ?: return null
+            ids += id
+        }
+        return ids.distinct()
+    }
+
+    private fun queryEventCalendarIds(eventIds: List<Long>): Map<Long, Long>? {
+        if (eventIds.isEmpty()) return emptyMap()
+        val result = HashMap<Long, Long>(eventIds.size)
+        val projection =
+            arrayOf(
+                CalendarContract.Events._ID,
+                CalendarContract.Events.CALENDAR_ID,
+            )
+        for (chunk in eventIds.chunked(200)) {
+            val ph = chunk.joinToString(",") { "?" }
+            val queried =
+                runCatching {
+                    context.contentResolver
+                        .query(
+                            CalendarContract.Events.CONTENT_URI,
+                            projection,
+                            "${CalendarContract.Events._ID} IN ($ph)",
+                            chunk.map { it.toString() }.toTypedArray(),
+                            null,
+                        )?.use { c ->
+                            while (c.moveToNext()) {
+                                if (!c.isNull(0) && !c.isNull(1)) {
+                                    result[c.getLong(0)] = c.getLong(1)
+                                }
+                            }
+                            true
+                        } ?: false
+                }.getOrDefault(false)
+            if (!queried) return null
+        }
+        return result
+    }
+
+    private fun computeWatchedEventsWatermark(
+        configPrefix: String,
+        events: List<SystemEvent>,
+    ): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+
+        fun updateField(value: String?) {
+            if (value == null) {
+                digest.update(0)
+            } else {
+                digest.update(1)
+                val bytes = value.toByteArray(Charsets.UTF_8)
+                digest.update((bytes.size ushr 24).toByte())
+                digest.update((bytes.size ushr 16).toByte())
+                digest.update((bytes.size ushr 8).toByte())
+                digest.update(bytes.size.toByte())
+                digest.update(bytes)
+            }
+        }
+
+        fun updateLong(value: Long) {
+            for (shift in 56 downTo 0 step 8) {
+                digest.update((value ushr shift).toByte())
+            }
+        }
+
+        val sorted = events.sortedWith(compareBy<SystemEvent>({ it.calendarId }, { it.eventId }))
+        for (ev in sorted) {
+            updateLong(ev.calendarId)
+            updateLong(ev.eventId)
+            updateField(ev.title)
+            updateField(ev.description)
+            updateField(ev.location)
+            updateLong(ev.dtStartMillis)
+            val dtEnd = ev.dtEndMillis
+            if (dtEnd != null) {
+                digest.update(1)
+                updateLong(dtEnd)
+            } else {
+                digest.update(0)
+            }
+            updateField(ev.durationRfc2445)
+            digest.update(if (ev.allDay) 1 else 0)
+            updateField(ev.rrule)
+            digest.update(if (ev.deleted) 1 else 0)
+            updateField(ev.customAppUri)
+        }
+        val hex = digest.digest().joinToString("") { "%02x".format(it) }
+        return "$configPrefix|hash=$hex"
+    }
+
+    private fun watchedEventsSelection(
         calendarIds: List<Long>,
         nowMillis: Long,
-    ): List<SystemEvent> {
-        if (calendarIds.isEmpty()) return emptyList()
+    ): Pair<String, Array<String>> {
         val windowStart = nowMillis - 90L * 24L * 3600_000L
         val windowEnd = nowMillis + 365L * 24L * 3600_000L
         val placeholders = calendarIds.joinToString(",") { "?" }
@@ -517,6 +694,24 @@ class SystemCalendarSync(
             "${CalendarContract.Events.CALENDAR_ID} IN ($placeholders) AND " +
                 "(${CalendarContract.Events.RRULE} IS NOT NULL OR (${CalendarContract.Events.DTSTART} >= ? AND ${CalendarContract.Events.DTSTART} <= ?))"
         val args = (calendarIds.map { it.toString() } + listOf(windowStart.toString(), windowEnd.toString())).toTypedArray()
+        return selection to args
+    }
+
+    private fun queryWatchedRawEvents(
+        calendarIds: List<Long>,
+        nowMillis: Long,
+    ): List<SystemEvent>? {
+        if (calendarIds.isEmpty()) return emptyList()
+        val (selection, args) = watchedEventsSelection(calendarIds, nowMillis)
+        return queryRawEventsOrNull(selection, args)
+    }
+
+    private fun queryEvents(
+        calendarIds: List<Long>,
+        nowMillis: Long,
+    ): List<SystemEvent> {
+        if (calendarIds.isEmpty()) return emptyList()
+        val (selection, args) = watchedEventsSelection(calendarIds, nowMillis)
 
         val rawEvents = queryRawEvents(selection, args)
         if (rawEvents.isEmpty()) return emptyList()
@@ -550,7 +745,12 @@ class SystemCalendarSync(
     private fun queryRawEvents(
         selection: String,
         args: Array<String>,
-    ): List<SystemEvent> {
+    ): List<SystemEvent> = queryRawEventsOrNull(selection, args).orEmpty()
+
+    private fun queryRawEventsOrNull(
+        selection: String,
+        args: Array<String>,
+    ): List<SystemEvent>? {
         val projection =
             arrayOf(
                 CalendarContract.Events._ID,
@@ -567,44 +767,46 @@ class SystemCalendarSync(
                 CalendarContract.Events.CUSTOM_APP_URI,
             )
 
-        val rawEvents = mutableListOf<SystemEvent>()
-        runCatching {
-            context.contentResolver
-                .query(CalendarContract.Events.CONTENT_URI, projection, selection, args, null)
-                ?.use { c ->
-                    while (c.moveToNext()) {
-                        val evId = c.getLong(0)
-                        val calId = c.getLong(1)
-                        val title = c.getString(2).orEmpty()
-                        val desc = c.getString(3).orEmpty()
-                        val loc = c.getString(4).orEmpty()
-                        val dtStart = if (c.isNull(5)) continue else c.getLong(5)
-                        val dtEnd = if (c.isNull(6)) null else c.getLong(6).takeIf { it > 0L }
-                        val dur = c.getString(7)?.takeIf { it.isNotBlank() }
-                        val allDay = !c.isNull(8) && c.getInt(8) != 0
-                        val rrule = c.getString(9)?.takeIf { it.isNotBlank() }
-                        val deleted = !c.isNull(10) && c.getInt(10) != 0
-                        val appUri = c.getString(11)?.takeIf { it.isNotBlank() }
-                        rawEvents +=
-                            SystemEvent(
-                                eventId = evId,
-                                calendarId = calId,
-                                title = title,
-                                description = desc,
-                                location = loc,
-                                dtStartMillis = dtStart,
-                                dtEndMillis = dtEnd,
-                                durationRfc2445 = dur,
-                                allDay = allDay,
-                                rrule = rrule,
-                                remindMinutes = null,
-                                deleted = deleted,
-                                customAppUri = appUri,
-                            )
-                    }
+        return runCatching {
+            val rawEvents = mutableListOf<SystemEvent>()
+            val cursor =
+                context.contentResolver
+                    .query(CalendarContract.Events.CONTENT_URI, projection, selection, args, null)
+                    ?: return@runCatching null
+            cursor.use { c ->
+                while (c.moveToNext()) {
+                    val evId = c.getLong(0)
+                    val calId = c.getLong(1)
+                    val title = c.getString(2).orEmpty()
+                    val desc = c.getString(3).orEmpty()
+                    val loc = c.getString(4).orEmpty()
+                    val dtStart = if (c.isNull(5)) continue else c.getLong(5)
+                    val dtEnd = if (c.isNull(6)) null else c.getLong(6).takeIf { it > 0L }
+                    val dur = c.getString(7)?.takeIf { it.isNotBlank() }
+                    val allDay = !c.isNull(8) && c.getInt(8) != 0
+                    val rrule = c.getString(9)?.takeIf { it.isNotBlank() }
+                    val deleted = !c.isNull(10) && c.getInt(10) != 0
+                    val appUri = c.getString(11)?.takeIf { it.isNotBlank() }
+                    rawEvents +=
+                        SystemEvent(
+                            eventId = evId,
+                            calendarId = calId,
+                            title = title,
+                            description = desc,
+                            location = loc,
+                            dtStartMillis = dtStart,
+                            dtEndMillis = dtEnd,
+                            durationRfc2445 = dur,
+                            allDay = allDay,
+                            rrule = rrule,
+                            remindMinutes = null,
+                            deleted = deleted,
+                            customAppUri = appUri,
+                        )
                 }
-        }
-        return rawEvents
+            }
+            rawEvents
+        }.getOrNull()
     }
 
     private fun queryReminders(eventIds: List<Long>): Map<Long, List<Int>> {
@@ -887,7 +1089,7 @@ class SystemCalendarSync(
     companion object {
         const val LOCAL_ACCOUNT_NAME = "Goke"
         internal const val MAX_BATCH_OPS = 100
-        internal const val SELF_WRITE_SUPPRESSION_WINDOW_MS = 12_000L
+        internal const val SELF_WRITE_SUPPRESSION_WINDOW_MS = 60_000L
         internal const val FOREGROUND_RESUME_COOLDOWN_MS = 60_000L
         internal const val LAST_SYNC_PERSIST_INTERVAL_MS = 15L * 60L * 1_000L
         private const val DEFAULT_CALENDAR_COLOR = 0xFF2B6CB0.toInt()
