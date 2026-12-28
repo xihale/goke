@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -31,6 +32,9 @@ import app.goke.core.parcel.ParcelRuleEngine
 import app.goke.core.parcel.RuleTemplate
 import app.goke.core.util.Ids
 import app.goke.data.ParcelRuleStore
+import app.goke.ui.FeedbackEvent
+import app.goke.ui.LocalActions
+import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.FieldText
 import app.goke.ui.components.FlatOptionGroup
@@ -182,8 +186,10 @@ fun RuleEditSheet(
     store: ParcelRuleStore,
     onDismiss: () -> Unit,
 ) {
+    val actions = LocalActions.current
     var rule by remember(draft) { mutableStateOf(draft.rule) }
     var sample by remember(draft) { mutableStateOf(draft.sample) }
+    var confirmDelete by remember(draft) { mutableStateOf(false) }
     val err = RuleTemplate.validate(rule.template, rule.deadline)
 
     fun sampleCode(): String? {
@@ -278,10 +284,10 @@ fun RuleEditSheet(
 
             Row {
                 if (draft.originBuiltinId == null && !draft.isNew) {
-                    TextButton({
-                        store.remove(rule.id)
-                        onDismiss()
-                    }) { Text(stringResource(R.string.parcel_rule_delete)) }
+                    TextButton(
+                        onClick = { confirmDelete = true },
+                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    ) { Text(stringResource(R.string.parcel_rule_delete)) }
                 }
                 Spacer(Modifier.weight(1f))
                 Button(
@@ -295,6 +301,25 @@ fun RuleEditSheet(
                 ) { Text(stringResource(R.string.parcel_rule_save)) }
             }
         }
+    }
+
+    if (confirmDelete) {
+        ConfirmDialog(
+            title = stringResource(R.string.parcel_rule_delete_confirm_title),
+            text =
+                stringResource(
+                    R.string.parcel_rule_delete_confirm_body,
+                    rule.name.ifBlank { rule.template.take(12) },
+                ),
+            confirm = stringResource(R.string.parcel_rule_delete_confirm_action),
+            danger = true,
+            onConfirm = {
+                actions.feedback(FeedbackEvent.DELETE)
+                store.remove(rule.id)
+                onDismiss()
+            },
+            onDismiss = { confirmDelete = false },
+        )
     }
 }
 

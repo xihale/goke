@@ -763,6 +763,7 @@ private fun WebDavSyncSection() {
             title = stringResource(R.string.webdav_backup_restore_title),
             text = stringResource(R.string.webdav_backup_restore_body, target),
             confirm = stringResource(R.string.webdav_backup_restore_confirm),
+            danger = true,
             onConfirm = {
                 scope.launch {
                     app.webDavSync.restoreRemoteBackup(target).onSuccess {

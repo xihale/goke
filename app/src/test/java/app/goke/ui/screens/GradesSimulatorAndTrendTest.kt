@@ -208,8 +208,11 @@ class GradesSimulatorAndTrendTest {
             .performScrollTo()
             .assertIsDisplayed()
 
-        // Reset simulator returns to official baseline
+        // Reset simulator requires confirmation before returning to official baseline
         rule.onNodeWithText(ctx.getString(R.string.grades_sim_reset)).performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText(ctx.getString(R.string.grades_sim_reset_confirm_title)).assertIsDisplayed()
+        rule.onNodeWithText(ctx.getString(R.string.grades_sim_reset_confirm_action)).performClick()
         rule.waitForIdle()
         rule
             .onAllNodesWithText(ctx.getString(R.string.grades_sim_planned_name_prefix, "机器学习基础"))
@@ -345,9 +348,11 @@ class GradesSimulatorAndTrendTest {
         scrollListToText(overrideBadge)
         rule.onNodeWithText(overrideBadge).assertIsDisplayed()
 
-        // Reset clears drafts so toggling off afterward hides the paused-draft subtitle
+        // Reset clears drafts after confirmation so toggling off afterward hides the paused-draft subtitle
         scrollListToText(ctx.getString(R.string.grades_sim_reset))
         rule.onNodeWithText(ctx.getString(R.string.grades_sim_reset)).performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText(ctx.getString(R.string.grades_sim_reset_confirm_action)).performClick()
         rule.waitForIdle()
         scrollListToText(ctx.getString(R.string.grades_sim_title))
         rule.onNodeWithText(ctx.getString(R.string.grades_sim_title)).performClick()

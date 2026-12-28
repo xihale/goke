@@ -59,6 +59,7 @@ import app.goke.ui.LocalNav
 import app.goke.ui.LocalNowClock
 import app.goke.ui.LocalRecompositionCounter
 import app.goke.ui.Route
+import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.CopyErrorButton
 import app.goke.ui.components.ErrorMessageMapper
 import app.goke.ui.components.ExpressiveGroup
@@ -716,29 +717,16 @@ fun HotWaterScreen(onBack: () -> Unit) {
     }
 
     if (confirmUnbind) {
-        MintAlertDialog(
-            onDismissRequest = { confirmUnbind = false },
-            title = { Text(stringResource(R.string.hotwater_unbind_confirm_title)) },
-            text = { Text(stringResource(R.string.hotwater_unbind_confirm_body)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        confirmUnbind = false
-                        app.hotWater.unbind()
-                        app.hotWaterBillsCache.clear()
-                    },
-                ) {
-                    Text(
-                        stringResource(R.string.hotwater_unbind_confirm_action),
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
+        ConfirmDialog(
+            title = stringResource(R.string.hotwater_unbind_confirm_title),
+            text = stringResource(R.string.hotwater_unbind_confirm_body),
+            confirm = stringResource(R.string.hotwater_unbind_confirm_action),
+            danger = true,
+            onConfirm = {
+                app.hotWater.unbind()
+                app.hotWaterBillsCache.clear()
             },
-            dismissButton = {
-                TextButton(onClick = { confirmUnbind = false }) {
-                    Text(stringResource(R.string.cancel))
-                }
-            },
+            onDismiss = { confirmUnbind = false },
         )
     }
 }

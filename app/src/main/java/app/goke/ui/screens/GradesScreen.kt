@@ -65,6 +65,7 @@ import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
 import app.goke.ui.OnJxfwAuthReturn
 import app.goke.ui.Route
+import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.EmptyState
 import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.ExpressiveHeroCard
@@ -205,6 +206,7 @@ fun GradesScreen(onBack: () -> Unit) {
             app.portalChecker.requestAutoCheckOnNextOpen()
             nav.push(Route.Reliability)
         },
+        onFeedback = actions::feedback,
     )
 
     JxfwCaptchaRecoveryHost(captchaRecovery)
@@ -226,6 +228,7 @@ internal fun GradesContent(
     onRetryError: () -> Unit = onRefresh,
     onStartCaptcha: (() -> Unit)? = null,
     onPortalSelfCheck: (() -> Unit)? = null,
+    onFeedback: (FeedbackEvent) -> Unit = {},
 ) {
     var selectedTerm by rememberSaveable { mutableStateOf<String?>(null) }
     var localSelectedScale by rememberSaveable { mutableStateOf(selectedScale ?: GpaScale.GDUT_5) }
@@ -247,6 +250,8 @@ internal fun GradesContent(
     var plannedCreditsText by remember { mutableStateOf("") }
     var showAddPlannedSheet by remember { mutableStateOf(false) }
     var editingHypothetical by remember { mutableStateOf<JxfwHypotheticalGrade?>(null) }
+    var showResetSimulationConfirm by remember { mutableStateOf(false) }
+    var pendingDeleteHypothetical by remember { mutableStateOf<JxfwHypotheticalGrade?>(null) }
     var inspectedGrade by remember { mutableStateOf<JxfwGrade?>(null) }
     var showTranscriptConfirm by remember { mutableStateOf(false) }
     val isBusy = gradesState.busy || transcriptBusy
@@ -529,7 +534,7 @@ internal fun GradesContent(
                         hasModifications = hasAnyModification,
                         hasPausedDrafts = hasSavedSimulationDrafts,
                         onAddPlannedCourse = { showAddPlannedSheet = true },
-                        onResetSimulation = resetSimulation,
+                        onResetSimulation = { showResetSimulationConfirm = true },
                         modifier = Modifier.padding(top = 8.dp),
                     )
                 }
@@ -799,8 +804,7 @@ internal fun GradesContent(
             onDelete =
                 if (currentEditing != null) {
                     {
-                        hypotheticals = hypotheticals.filterNot { it.id == currentEditing.id }
-                        editingHypothetical = null
+                        pendingDeleteHypothetical = currentEditing
                     }
                 } else {
                     null
@@ -809,6 +813,35 @@ internal fun GradesContent(
                 showAddPlannedSheet = false
                 editingHypothetical = null
             },
+        )
+    }
+
+    if (showResetSimulationConfirm) {
+        ConfirmDialog(
+            title = stringResource(R.string.grades_sim_reset_confirm_title),
+            text = stringResource(R.string.grades_sim_reset_confirm_body),
+            confirm = stringResource(R.string.grades_sim_reset_confirm_action),
+            danger = true,
+            onConfirm = {
+                onFeedback(FeedbackEvent.DELETE)
+                resetSimulation()
+            },
+            onDismiss = { showResetSimulationConfirm = false },
+        )
+    }
+
+    pendingDeleteHypothetical?.let { target ->
+        ConfirmDialog(
+            title = stringResource(R.string.grades_sim_planned_delete_confirm_title),
+            text = stringResource(R.string.grades_sim_planned_delete_confirm_body, target.name),
+            confirm = stringResource(R.string.grades_sim_planned_delete_confirm_action),
+            danger = true,
+            onConfirm = {
+                onFeedback(FeedbackEvent.DELETE)
+                hypotheticals = hypotheticals.filterNot { it.id == target.id }
+                editingHypothetical = null
+            },
+            onDismiss = { pendingDeleteHypothetical = null },
         )
     }
 
