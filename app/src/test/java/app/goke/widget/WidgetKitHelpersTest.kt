@@ -40,6 +40,8 @@ import org.robolectric.annotation.Config
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = SmokeTestApp::class)
@@ -51,6 +53,21 @@ class WidgetKitHelpersTest {
     private val compactTallSingleRow = WidgetKit.sizeClassFor(widthDp = 150, heightDp = 120)
     private val wideTallSingleRow = WidgetKit.sizeClassFor(widthDp = 280, heightDp = 120)
     private val defaultRegular = WidgetKit.sizeClassFor(widthDp = 280, heightDp = 70)
+
+    private fun <T> awaitAsyncBroadcast(
+        count: Int = 1,
+        action: () -> T,
+    ): T {
+        val latch = CountDownLatch(count)
+        WidgetKit.onAsyncBroadcastFinishedForTest = { _ -> latch.countDown() }
+        return try {
+            action().also {
+                assertTrue("Async widget broadcast did not finish in time", latch.await(5, TimeUnit.SECONDS))
+            }
+        } finally {
+            WidgetKit.onAsyncBroadcastFinishedForTest = null
+        }
+    }
 
     @Test
     fun miniPaddingDpMatchesEmptyAndNextProfileAcrossAllTiers() {
@@ -296,9 +313,11 @@ class WidgetKitHelpersTest {
         val shadowMgr = Shadows.shadowOf(AppWidgetManager.getInstance(ctx))
 
         // Pin Today, Schedule, and Next together
-        shadowMgr.createWidget(TodayWidgetProvider::class.java, R.layout.widget_today)
-        shadowMgr.createWidget(ScheduleWidgetProvider::class.java, R.layout.widget_schedule)
-        shadowMgr.createWidget(NextWidgetProvider::class.java, R.layout.widget_next)
+        awaitAsyncBroadcast(count = 3) {
+            shadowMgr.createWidget(TodayWidgetProvider::class.java, R.layout.widget_today)
+            shadowMgr.createWidget(ScheduleWidgetProvider::class.java, R.layout.widget_schedule)
+            shadowMgr.createWidget(NextWidgetProvider::class.java, R.layout.widget_next)
+        }
 
         // Calling syncTickAlarm multiple times still leaves exactly ONE shared RTC alarm
         WidgetKit.syncTickAlarm(ctx, snap, Settings(), now)
