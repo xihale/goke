@@ -186,10 +186,6 @@ data class Settings(
     val parcelEnabled: Boolean = false,
     /** 演出短信/通知自动识别（新建日程 + 提前 1 天/3 小时/1.5 小时重要提醒），默认关。 */
     val showSmsEnabled: Boolean = false,
-    /** 快递取件时段开始（当日分钟数，默认 14:00）：识别出的待办排进每天的这段时间。 */
-    val parcelWindowStart: Int = 14 * 60,
-    /** 取件时段结束（当日分钟数，默认 22:00）。 */
-    val parcelWindowEnd: Int = 22 * 60,
     val weekStartsMonday: Boolean = true,
     /** 一次性迁移标记：日程已并入待办。 */
     val unifiedTasks: Boolean = false,
@@ -222,8 +218,6 @@ data class Settings(
     val workStudyHourlyWage: Float = 23.7f,
     /** 勤工俭学岗位申请 ID（`job_application_id`），留空时自动从学工系统获取。 */
     val workStudyJobId: String = "",
-    /** 勤工俭学自动补齐模式下的月度目标工时（小时）。 */
-    val workStudyTargetHours: Float = 40f,
     /** 勤工俭学排班是否按 1 节 = 1 小时折算（特殊岗位手动开启，默认按实际节次时长）。 */
     val workStudyOnePeriodOneHour: Boolean = false,
     /** 勤工俭学是否启用削峰填谷与跨月结转（默认开启：周 8h / 月 32h）。 */
@@ -477,8 +471,6 @@ class SettingsStore(
             backupKeep = sp.getInt("backupKeep", d.backupKeep),
             parcelEnabled = sp.getBoolean("parcelEnabled", d.parcelEnabled),
             showSmsEnabled = sp.getBoolean("showSmsEnabled", d.showSmsEnabled),
-            parcelWindowStart = sp.getInt("parcelWindowStart", d.parcelWindowStart).coerceIn(0, 24 * 60 - 1),
-            parcelWindowEnd = sp.getInt("parcelWindowEnd", d.parcelWindowEnd).coerceIn(0, 24 * 60),
             weekStartsMonday = sp.getBoolean("weekStartsMonday", d.weekStartsMonday),
             unifiedTasks = sp.getBoolean("unifiedTasks", d.unifiedTasks),
             updateInterval = runCatching { UpdateInterval.valueOf(sp.getString("updateInterval", d.updateInterval.name)!!) }.getOrDefault(d.updateInterval),
@@ -501,7 +493,6 @@ class SettingsStore(
             shiftPersonName = sp.getString("shiftPersonName", d.shiftPersonName) ?: d.shiftPersonName,
             workStudyHourlyWage = sp.getFloat("workStudyHourlyWage", d.workStudyHourlyWage).coerceIn(0f, 500f),
             workStudyJobId = runCatching { sp.getString("workStudyJobId", d.workStudyJobId) }.getOrNull()?.trim().orEmpty(),
-            workStudyTargetHours = sp.getFloat("workStudyTargetHours", d.workStudyTargetHours).coerceIn(1f, 200f),
             workStudyOnePeriodOneHour = sp.getBoolean("workStudyOnePeriodOneHour", d.workStudyOnePeriodOneHour),
             workStudyBalanceEnabled = sp.getBoolean("workStudyBalanceEnabled", d.workStudyBalanceEnabled),
             workStudyWeeklyCapHours = sp.getFloat("workStudyWeeklyCapHours", d.workStudyWeeklyCapHours).coerceIn(1f, 40f),
@@ -631,8 +622,6 @@ class SettingsStore(
             putInt("backupKeep", n.backupKeep)
             putBoolean("parcelEnabled", n.parcelEnabled)
             putBoolean("showSmsEnabled", n.showSmsEnabled)
-            putInt("parcelWindowStart", n.parcelWindowStart)
-            putInt("parcelWindowEnd", n.parcelWindowEnd)
             putBoolean("weekStartsMonday", n.weekStartsMonday)
             putBoolean("unifiedTasks", n.unifiedTasks)
             putString("updateInterval", n.updateInterval.name)
@@ -655,7 +644,6 @@ class SettingsStore(
             putString("shiftPersonName", n.shiftPersonName.trim())
             putFloat("workStudyHourlyWage", n.workStudyHourlyWage.coerceIn(0f, 500f))
             putString("workStudyJobId", n.workStudyJobId.trim())
-            putFloat("workStudyTargetHours", n.workStudyTargetHours.coerceIn(1f, 200f))
             putBoolean("workStudyOnePeriodOneHour", n.workStudyOnePeriodOneHour)
             putBoolean("workStudyBalanceEnabled", n.workStudyBalanceEnabled)
             putFloat("workStudyWeeklyCapHours", n.workStudyWeeklyCapHours.coerceIn(1f, 40f))
