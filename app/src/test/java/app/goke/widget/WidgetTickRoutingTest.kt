@@ -80,8 +80,11 @@ class WidgetTickRoutingTest {
         TodoWidgetProvider.onLoadRowsForTest = null
         ParcelWidgetProvider.onRowsForTest = null
         ExamWidgetProvider.onPickStateForTest = null
+        FocusWidgetProvider.onRefreshAllForTest = null
         WidgetKit.onComputeStateSignatureForTest = null
+        WidgetKit.onQueryActiveWidgetsForTest = null
         WidgetKit.onAsyncBroadcastFinishedForTest = null
+        WidgetKit.invalidateActiveWidgetsCache()
     }
 
     private fun sampleSemester(day: LocalDate): Semester =
@@ -453,6 +456,10 @@ class WidgetTickRoutingTest {
             app.repo.replaceAll(snap)
         }
 
+        Shadows
+            .shadowOf(AppWidgetManager.getInstance(app))
+            .createWidget(TodayWidgetProvider::class.java, R.layout.widget_today)
+
         val sigPrefs = app.getSharedPreferences(WidgetKit.SIG_PREFS_NAME, Context.MODE_PRIVATE)
         val sentinel = "sentinel-existing-signature"
         sigPrefs.edit { putString(WidgetKit.KEY_STATE_SIGNATURE, sentinel) }
@@ -603,6 +610,172 @@ class WidgetTickRoutingTest {
         } finally {
             app.setHotWaterForTest(null)
         }
+    }
+
+    @Test
+    fun planRefreshAndApplyRefreshPlanShortCircuitWhenNoWidgetsExist() {
+        val today = LocalDate.now()
+        val snap = Snapshot(semesters = listOf(sampleSemester(today)))
+        val st = Settings()
+        val now = today.atTime(9, 0)
+        runBlocking {
+            app.repo.load()
+            app.repo.replaceAll(snap)
+        }
+
+        val sigPrefs = app.getSharedPreferences(WidgetKit.SIG_PREFS_NAME, Context.MODE_PRIVATE)
+        val sentinel = "sentinel-no-widgets"
+        sigPrefs.edit { putString(WidgetKit.KEY_STATE_SIGNATURE, sentinel) }
+
+        var computeCalls = 0
+        var activeQueryCalls = 0
+        var todayRefreshes = 0
+        var examRefreshes = 0
+        var focusRefreshAllCalls = 0
+        WidgetKit.onComputeStateSignatureForTest = { computeCalls++ }
+        WidgetKit.onQueryActiveWidgetsForTest = { activeQueryCalls++ }
+        TodayWidgetProvider.onBuildRowsForTest = { todayRefreshes++ }
+        ExamWidgetProvider.onPickStateForTest = { examRefreshes++ }
+        FocusWidgetProvider.onRefreshAllForTest = { focusRefreshAllCalls++ }
+
+        assertFalse(WidgetKit.hasActiveWidgets(app))
+        assertEquals(1, activeQueryCalls)
+
+        val coldPlan = WidgetKit.planRefresh(app, null, snap, null, st, now)
+        assertTrue("Cold-start planRefresh must return empty plan when zero widgets exist", coldPlan.isEmpty)
+        assertEquals(0, computeCalls)
+        assertEquals("planRefresh must reuse cached active widgets", 1, activeQueryCalls)
+
+        WidgetKit.applyRefreshPlan(
+            ctx = app,
+            plan =
+                WidgetKit.WidgetRefreshPlan(
+                    targets = WidgetKit.WidgetTarget.entries.toSet(),
+                    rescheduleTick = true,
+                    persistSignature = true,
+                ),
+            snap = snap,
+            st = st,
+            now = now,
+        )
+        assertEquals(0, computeCalls)
+        assertEquals(0, todayRefreshes)
+        assertEquals(0, examRefreshes)
+        assertEquals(0, focusRefreshAllCalls)
+        assertEquals("applyRefreshPlan must reuse cached active widgets", 1, activeQueryCalls)
+        assertEquals(sentinel, sigPrefs.getString(WidgetKit.KEY_STATE_SIGNATURE, null))
+
+        val am = app.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        assertNull(Shadows.shadowOf(am).peekNextScheduledAlarm())
+    }
+
+    @Test
+    fun activeWidgetsCacheInvalidatesOnWidgetAddAndDisable() {
+        val today = LocalDate.now()
+        val snap = Snapshot(semesters = listOf(sampleSemester(today)))
+        val st = Settings()
+        val now = today.atTime(9, 0)
+        runBlocking {
+            app.repo.load()
+            app.repo.replaceAll(snap)
+        }
+
+        val mgr = AppWidgetManager.getInstance(app)
+        val shadowMgr = Shadows.shadowOf(mgr)
+        val am = app.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val shadowAm = Shadows.shadowOf(am)
+
+        // Warm cache with zero widgets
+        assertFalse(WidgetKit.hasActiveWidgets(app))
+
+        // Pinning a widget fires onUpdate -> invalidates cache and schedules tick alarm
+        shadowMgr.createWidget(TodayWidgetProvider::class.java, R.layout.widget_today)
+        assertTrue(WidgetKit.hasActiveWidgets(app))
+        assertEquals(setOf(WidgetKit.WidgetTarget.TODAY), WidgetKit.activeTimeAwareWidgets(app))
+        assertNotNull(shadowAm.peekNextScheduledAlarm())
+
+        // Disabling the last widget cancels the tick alarm and updates cache to empty
+        TodayWidgetProvider().onDisabled(app)
+        assertNull(shadowAm.peekNextScheduledAlarm())
+        assertFalse(WidgetKit.hasActiveWidgets(app))
+
+        var computeCalls = 0
+        WidgetKit.onComputeStateSignatureForTest = { computeCalls++ }
+        WidgetKit.applyRefreshPlan(
+            ctx = app,
+            plan = WidgetKit.WidgetRefreshPlan(targets = setOf(WidgetKit.WidgetTarget.TODAY), rescheduleTick = true),
+            snap = snap,
+            st = st,
+            now = now,
+        )
+        assertEquals(0, computeCalls)
+    }
+
+    @Test
+    fun applyRefreshPlanFiltersTargetsToActiveWidgetsAndSkipsDuplicateActiveQueries() {
+        val today = LocalDate.now()
+        val snap = Snapshot(semesters = listOf(sampleSemester(today)))
+        val st = Settings()
+        val now = today.atTime(9, 0)
+        runBlocking {
+            app.repo.load()
+            app.repo.replaceAll(snap)
+        }
+
+        val mgr = AppWidgetManager.getInstance(app)
+        val shadowMgr = Shadows.shadowOf(mgr)
+        val todayId = shadowMgr.createWidget(TodayWidgetProvider::class.java, R.layout.widget_today)
+        val miniOpts =
+            Bundle().apply {
+                putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 220)
+                putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 70)
+            }
+        awaitAsyncBroadcast(count = 1) {
+            mgr.updateAppWidgetOptions(todayId, miniOpts)
+        }
+
+        // Warm cache once before measuring applyRefreshPlan
+        assertEquals(setOf(WidgetKit.WidgetTarget.TODAY), WidgetKit.activeTimeAwareWidgets(app))
+
+        var activeQueryCalls = 0
+        var computeCalls = 0
+        var todayCount = 0
+        var nextCount = 0
+        var schedCount = 0
+        var examCount = 0
+        var todoCount = 0
+        var focusRefreshAllCalls = 0
+        WidgetKit.onQueryActiveWidgetsForTest = { activeQueryCalls++ }
+        WidgetKit.onComputeStateSignatureForTest = { computeCalls++ }
+        TodayWidgetProvider.onBuildRowsForTest = { todayCount++ }
+        NextWidgetProvider.onPickSummariesForTest = { nextCount++ }
+        ScheduleWidgetProvider.onBuildRowsForTest = { schedCount++ }
+        ExamWidgetProvider.onPickStateForTest = { examCount++ }
+        TodoWidgetProvider.onLoadRowsForTest = { todoCount++ }
+        FocusWidgetProvider.onRefreshAllForTest = { focusRefreshAllCalls++ }
+
+        WidgetKit.applyRefreshPlan(
+            ctx = app,
+            plan =
+                WidgetKit.WidgetRefreshPlan(
+                    targets = WidgetKit.WidgetTarget.entries.toSet(),
+                    rescheduleTick = true,
+                    persistSignature = true,
+                ),
+            snap = snap,
+            st = st,
+            now = now,
+        )
+
+        assertEquals(1, todayCount)
+        assertEquals(0, nextCount)
+        assertEquals(0, schedCount)
+        assertEquals(0, examCount)
+        assertEquals(0, todoCount)
+        assertEquals(0, focusRefreshAllCalls)
+        assertEquals(1, computeCalls)
+        assertEquals("applyRefreshPlan and syncTickAlarm must not issue duplicate active-widget queries", 0, activeQueryCalls)
+        assertEquals(setOf(WidgetKit.WidgetTarget.TODAY), scheduledTargets(scheduledTickIntent()))
     }
 
     private class TickHydratingHotWaterAdapter(

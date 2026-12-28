@@ -386,6 +386,8 @@ class ExamCountdownWidgetTest {
         val sigWithGrades = WidgetKit.computeStateSignature(ctx, snap, st, now, bootCount = 1, grades = deferredGrades)
         assertFalse("State signature must change when cached grades change", sigWithoutGrades == sigWithGrades)
 
+        shadowOf(AppWidgetManager.getInstance(ctx))
+            .createWidget(ExamWidgetProvider::class.java, R.layout.widget_exam_wide)
         WidgetKit.clearPersistedSignature(ctx)
         val initialPlan = WidgetKit.planRefresh(ctx, null, snap, null, st, now, currGrades = emptyGrades)
         assertFalse(initialPlan.isEmpty)

@@ -529,19 +529,21 @@ open class GokeApp : Application() {
                     prevSettings = st
                     prevGrades = grades
                     prevSubscribedEvents = subscribedEvents
-                    withContext(Dispatchers.Default) {
-                        val refreshPlan =
-                            WidgetKit.planRefresh(
-                                ctx = this@GokeApp,
-                                prevSnap = previousSnap,
-                                currSnap = snap,
-                                prevSettings = previousSettings,
-                                currSettings = st,
-                                prevGrades = previousGrades,
-                                currGrades = grades,
-                            )
-                        if (!refreshPlan.isEmpty) {
-                            WidgetKit.applyRefreshPlan(this@GokeApp, refreshPlan, snap, st, grades = grades)
+                    if (WidgetKit.hasActiveWidgets(this@GokeApp)) {
+                        withContext(Dispatchers.Default) {
+                            val refreshPlan =
+                                WidgetKit.planRefresh(
+                                    ctx = this@GokeApp,
+                                    prevSnap = previousSnap,
+                                    currSnap = snap,
+                                    prevSettings = previousSettings,
+                                    currSettings = st,
+                                    prevGrades = previousGrades,
+                                    currGrades = grades,
+                                )
+                            if (!refreshPlan.isEmpty) {
+                                WidgetKit.applyRefreshPlan(this@GokeApp, refreshPlan, snap, st, grades = grades)
+                            }
                         }
                     }
                 }

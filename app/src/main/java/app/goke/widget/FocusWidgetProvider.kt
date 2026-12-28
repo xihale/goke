@@ -33,6 +33,7 @@ class FocusWidgetProvider : AppWidgetProvider() {
         appWidgetIds: IntArray,
     ) {
         if (appWidgetIds.isEmpty()) return
+        WidgetKit.invalidateActiveWidgetsCache()
         val ids = appWidgetIds.copyOf()
         WidgetKit.runAsyncAfterRepoReady(this, context) { appCtx, snap, st ->
             val uiState = appCtx.gokeApp.focusTimer.state.value
