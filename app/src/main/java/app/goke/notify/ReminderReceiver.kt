@@ -4,6 +4,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import app.goke.GokeApp
+import app.goke.core.habit.HabitLogic
+import app.goke.core.model.HabitCheckInStatus
 import app.goke.core.model.Snapshot
 import app.goke.core.recurrence.CourseExpander
 import kotlinx.coroutines.flow.first
@@ -21,8 +23,10 @@ class ReminderReceiver : BroadcastReceiver() {
             SnoozePlanner.markSnoozeFired(context, taskId)
         }
         val courseId = intent.getStringExtra(EXTRA_COURSE_ID)
+        val habitId = intent.getStringExtra(EXTRA_HABIT_ID)
+        val habitDate = intent.getStringExtra(EXTRA_HABIT_DATE)
         val app = context.applicationContext as? GokeApp
-        if ((taskId == null && courseId == null) || app == null) {
+        if ((taskId == null && courseId == null && habitId == null) || app == null) {
             dispatch(context, intent, title, taskId)
             return
         }
@@ -30,7 +34,7 @@ class ReminderReceiver : BroadcastReceiver() {
         val courseStartPeriod = intent.getIntExtra(EXTRA_COURSE_START_PERIOD, -1).takeIf { it > 0 }
         val courseEndPeriod = intent.getIntExtra(EXTRA_COURSE_END_PERIOD, -1).takeIf { it > 0 }
         if (app.repo.ready.value) {
-            if (shouldFire(app.repo.snapshot.value, taskId, courseId, courseDate, courseStartPeriod, courseEndPeriod)) {
+            if (shouldFire(app.repo.snapshot.value, taskId, courseId, courseDate, courseStartPeriod, courseEndPeriod, habitId, habitDate)) {
                 dispatch(context, intent, title, taskId)
             }
             return
@@ -39,7 +43,7 @@ class ReminderReceiver : BroadcastReceiver() {
         app.scope.launch {
             try {
                 app.repo.ready.first { it }
-                if (shouldFire(app.repo.snapshot.value, taskId, courseId, courseDate, courseStartPeriod, courseEndPeriod)) {
+                if (shouldFire(app.repo.snapshot.value, taskId, courseId, courseDate, courseStartPeriod, courseEndPeriod, habitId, habitDate)) {
                     dispatch(context, intent, title, taskId)
                 }
             } finally {
@@ -65,6 +69,8 @@ class ReminderReceiver : BroadcastReceiver() {
         val digest = intent.getBooleanExtra(EXTRA_DIGEST, false)
         val digestDate = intent.getStringExtra(EXTRA_DIGEST_DATE)
         val targetAtMs = intent.getLongExtra(EXTRA_TARGET_AT_MS, 0L).takeIf { it > 0L }
+        val habitId = intent.getStringExtra(EXTRA_HABIT_ID)
+        val habitDate = intent.getStringExtra(EXTRA_HABIT_DATE)
         Notifications.ensureChannels(context)
         if (insistent && Notifications.canPost(context)) {
             val started =
@@ -104,6 +110,8 @@ class ReminderReceiver : BroadcastReceiver() {
             courseEndPeriod = courseEndPeriod,
             digestDate = digestDate,
             targetAtMs = targetAtMs,
+            habitId = habitId,
+            habitDate = habitDate,
         )
     }
 
@@ -114,10 +122,27 @@ class ReminderReceiver : BroadcastReceiver() {
         courseDate: String?,
         courseStartPeriod: Int?,
         courseEndPeriod: Int?,
+        habitId: String?,
+        habitDate: String?,
     ): Boolean {
         if (taskId != null && !shouldFireTaskReminder(snap, taskId)) return false
         if (courseId != null && !shouldFireCourseReminder(snap, courseId, courseDate, courseStartPeriod, courseEndPeriod)) return false
+        if (habitId != null && !shouldFireHabitReminder(snap, habitId, habitDate)) return false
         return true
+    }
+
+    private fun shouldFireHabitReminder(
+        snap: Snapshot,
+        habitId: String,
+        habitDate: String?,
+    ): Boolean {
+        val habit = snap.habits.firstOrNull { it.id == habitId } ?: return false
+        if (habit.deletedAt != null || habit.archived) return false
+        val date = habitDate?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: LocalDate.now()
+        if (!HabitLogic.isScheduledOn(habit, date)) return false
+        val ci = HabitLogic.checkInMapFor(habit.id, snap.habitCheckIns)[date]
+        val status = HabitLogic.effectiveStatus(habit, ci)
+        return status != HabitCheckInStatus.COMPLETED && status != HabitCheckInStatus.SKIPPED
     }
 
     private fun shouldFireTaskReminder(
@@ -161,5 +186,7 @@ class ReminderReceiver : BroadcastReceiver() {
         const val EXTRA_DIGEST = "digest"
         const val EXTRA_DIGEST_DATE = "digest_date"
         const val EXTRA_TARGET_AT_MS = "target_at_ms"
+        const val EXTRA_HABIT_ID = "habit_id"
+        const val EXTRA_HABIT_DATE = "habit_date"
     }
 }

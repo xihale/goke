@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.core.net.toUri
 import app.goke.MainActivity
+import app.goke.R
 import app.goke.core.change.Edits
 import app.goke.gokeApp
 import app.goke.notify.SnoozePlanner
@@ -26,6 +27,7 @@ class WidgetActionActivity : Activity() {
         super.onCreate(savedInstanceState)
         val op = intent.getStringExtra(TodoWidgetProvider.EXTRA_OP)
         val id = intent.getStringExtra(TodoWidgetProvider.EXTRA_TASK_ID)
+        val habitId = intent.getStringExtra(TodayHabitsWidgetProvider.EXTRA_HABIT_ID)
         val courseId = intent.getStringExtra(EXTRA_COURSE_ID)
         val eventId = intent.getStringExtra(EXTRA_EVENT_ID)
         val dateStr = intent.getStringExtra(EXTRA_DATE)
@@ -35,6 +37,35 @@ class WidgetActionActivity : Activity() {
         val app = gokeApp
 
         when {
+            op == TodayHabitsWidgetProvider.OP_HABIT_CHECK_IN && !habitId.isNullOrBlank() -> {
+                app.scope.launch {
+                    app.repo.ready.first { it }
+                    val snap = app.repo.snapshot.value
+                    val habit = snap.habits.firstOrNull { it.id == habitId && it.deletedAt == null && !it.archived }
+                    if (habit != null) {
+                        val today = LocalDateTime.now().toLocalDate()
+                        app.feedback.play(FeedbackEvent.TASK_COMPLETE)
+                        app.repo.commit(
+                            Edits.quickCheckInHabit(
+                                s = snap,
+                                habit = habit,
+                                date = today,
+                                description = app.getString(R.string.habit_checkin_desc, habit.name),
+                                now = System.currentTimeMillis(),
+                            ),
+                        )
+                        app.reminders.reschedule(
+                            app.repo.snapshot.value,
+                            app.settings.value,
+                            subscribedEvents = app.calendarSubscriptions.enabledOverlayEvents(),
+                        )
+                        withContext(Dispatchers.Default) {
+                            WidgetKit.refreshAllWidgets(app)
+                        }
+                    }
+                }
+            }
+
             op == TodoWidgetProvider.OP_DONE && id != null -> {
                 app.scope.launch {
                     app.repo.ready.first { it }

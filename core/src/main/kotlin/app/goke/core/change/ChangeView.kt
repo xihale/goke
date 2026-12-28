@@ -5,6 +5,8 @@ import app.goke.core.model.CourseException
 import app.goke.core.model.EntityType
 import app.goke.core.model.Event
 import app.goke.core.model.FocusSession
+import app.goke.core.model.Habit
+import app.goke.core.model.HabitCheckIn
 import app.goke.core.model.Record
 import app.goke.core.model.Semester
 import app.goke.core.model.Task
@@ -152,6 +154,26 @@ object ChangeViews {
                     FieldKey.ESTIMATE to (r.estimateMinutes?.toString() ?: ""),
                     FieldKey.REMIND to r.effectiveRemindMinutes.joinToString(","),
                     FieldKey.TAGS to r.tags.joinToString(","),
+                ).filter { it.second.isNotEmpty() }
+            }
+
+            is Habit -> {
+                listOf(
+                    FieldKey.NAME to r.name,
+                    FieldKey.NOTE to r.note,
+                    FieldKey.CATEGORY to r.checkInMode.name,
+                    FieldKey.RECURRENCE to r.scheduleType.name,
+                    FieldKey.REMIND to r.effectiveReminderTimes.joinToString(","),
+                    FieldKey.DONE to r.archived.toString(),
+                ).filter { it.second.isNotEmpty() }
+            }
+
+            is HabitCheckIn -> {
+                listOf(
+                    FieldKey.DAY to r.date.toString(),
+                    FieldKey.DONE to r.status.name,
+                    FieldKey.ESTIMATE to r.amount.toString(),
+                    FieldKey.NOTE to r.note,
                 ).filter { it.second.isNotEmpty() }
             }
         }

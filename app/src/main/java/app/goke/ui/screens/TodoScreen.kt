@@ -601,6 +601,28 @@ fun TodoScreen() {
                     onManageList = { l -> managingList = l },
                 )
             }
+            if (!selecting && !searchActive) {
+                item(key = "habits-entry", contentType = "habits_entry") {
+                    HabitEntryCard(
+                        snap = snap,
+                        date = today,
+                        onOpenHabits = { nav.push(Route.Habits) },
+                        onOpenDetail = { nav.push(Route.HabitDetail(it)) },
+                        onQuickCheckIn = { habit ->
+                            actions.commit(
+                                Edits.quickCheckInHabit(
+                                    s = snap,
+                                    habit = habit,
+                                    date = today,
+                                    description = ctx.getString(R.string.habit_checkin_desc, habit.name),
+                                    now = System.currentTimeMillis(),
+                                ),
+                            )
+                        },
+                        modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
+                    )
+                }
+            }
             if (sections.isEmpty()) {
                 // 有搜索词或清单/标签/优先级筛选时是「没匹配到」，否则是真空白；有筛选时优先给「清除筛选」与新建两条出路
                 val hasNonSearchFilter = listFilter != null || tagFilter != null || priorityFilter != 0

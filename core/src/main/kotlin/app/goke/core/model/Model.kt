@@ -421,6 +421,86 @@ data class FocusSession(
     ) = copy(updatedAt = updatedAt, deletedAt = deletedAt)
 }
 
+/** 习惯打卡方式：一键完成 / 固定步长自动累加 / 手动输入定量数值。 */
+@Serializable
+enum class HabitCheckInMode { COMPLETE_ALL, AUTO_INCREMENT, MANUAL }
+
+/** 习惯计划频率：每天 / 指定星期几 / 每周 N 天。 */
+@Serializable
+enum class HabitScheduleType { DAILY, WEEKDAYS, WEEKLY_COUNT }
+
+/** 单日习惯打卡状态。 */
+@Serializable
+enum class HabitCheckInStatus { COMPLETED, PARTIAL, SKIPPED, UNACHIEVED }
+
+/** 独立的每日习惯实体：支持二元/定量打卡、灵活周期、归档与每日多时间提醒。 */
+@Serializable
+@SerialName("habit")
+data class Habit(
+    override val id: String,
+    val name: String,
+    val note: String = "",
+    val colorIndex: Int = 0,
+    val checkInMode: HabitCheckInMode = HabitCheckInMode.COMPLETE_ALL,
+    /** 每日目标值（定量模式下 >= 1；二元模式固定为 1）。 */
+    val targetAmount: Int = 1,
+    /** 自动累加模式下每次点击的步长（>= 1）。 */
+    val incrementAmount: Int = 1,
+    /** 定量单位（如「词」「页」「分钟」）。 */
+    val unit: String = "",
+    val scheduleType: HabitScheduleType = HabitScheduleType.DAILY,
+    /** `WEEKDAYS` 模式下的星期集合（1=周一 … 7=周日）。 */
+    val weekdays: Set<Int> = setOf(1, 2, 3, 4, 5, 6, 7),
+    /** `WEEKLY_COUNT` 模式下的每周目标天数（1…7）。 */
+    val weeklyTargetDays: Int = 7,
+    /** 每日多个提醒时间点（升序去重）。 */
+    val reminderTimes: List<
+        @Serializable(with = LocalTimeSerializer::class)
+        LocalTime,
+    > = emptyList(),
+    @Serializable(with = LocalDateSerializer::class) val startDate: LocalDate? = null,
+    val archived: Boolean = false,
+    val sortOrder: Int = 0,
+    val source: Source = Source.MANUAL,
+    override val updatedAt: Long = 0,
+    override val deletedAt: Long? = null,
+    override val userId: String? = null,
+) : Record {
+    val effectiveTarget: Int
+        get() = if (checkInMode == HabitCheckInMode.COMPLETE_ALL) 1 else targetAmount.coerceAtLeast(1)
+
+    val effectiveIncrement: Int
+        get() = incrementAmount.coerceAtLeast(1)
+
+    val effectiveReminderTimes: List<LocalTime>
+        get() = reminderTimes.distinct().sorted()
+
+    override fun withMeta(
+        updatedAt: Long,
+        deletedAt: Long?,
+    ) = copy(updatedAt = updatedAt, deletedAt = deletedAt)
+}
+
+/** 习惯单日打卡记录：同一习惯同一天对应一条记录，支持补签与跳过。 */
+@Serializable
+@SerialName("habitCheckIn")
+data class HabitCheckIn(
+    override val id: String,
+    val habitId: String,
+    @Serializable(with = LocalDateSerializer::class) val date: LocalDate,
+    val status: HabitCheckInStatus = HabitCheckInStatus.COMPLETED,
+    val amount: Int = 0,
+    val note: String = "",
+    override val updatedAt: Long = 0,
+    override val deletedAt: Long? = null,
+    override val userId: String? = null,
+) : Record {
+    override fun withMeta(
+        updatedAt: Long,
+        deletedAt: Long?,
+    ) = copy(updatedAt = updatedAt, deletedAt = deletedAt)
+}
+
 /** 广工全校统一作息节次时间（08:30 / 13:50 / 18:30，见学校作息时间表）。 */
 object GdutPeriods {
     val default: List<PeriodTime> =

@@ -296,6 +296,8 @@ internal object WidgetKit {
         COUNTDOWN,
         FOCUS,
         HOT_WATER,
+        HABIT_TODAY,
+        HABIT_HEATMAP,
     }
 
     data class WidgetRefreshPlan(
@@ -641,6 +643,8 @@ internal object WidgetKit {
             if (hasIds(CountdownWidgetProvider::class.java)) add(WidgetTarget.COUNTDOWN)
             if (hasIds(FocusWidgetProvider::class.java)) add(WidgetTarget.FOCUS)
             if (hasIds(HotWaterWidgetProvider::class.java)) add(WidgetTarget.HOT_WATER)
+            if (hasIds(TodayHabitsWidgetProvider::class.java)) add(WidgetTarget.HABIT_TODAY)
+            if (hasIds(HabitHeatmapWidgetProvider::class.java)) add(WidgetTarget.HABIT_HEATMAP)
         }
     }
 
@@ -860,6 +864,10 @@ internal object WidgetKit {
         for (item in snap.tasks) feed(item.toString())
         feed(snap.focusSessions.size.toString())
         for (item in snap.focusSessions) feed(item.toString())
+        feed(snap.habits.size.toString())
+        for (item in snap.habits) feed(item.toString())
+        feed(snap.habitCheckIns.size.toString())
+        for (item in snap.habitCheckIns) feed(item.toString())
         return md.digest().joinToString("") { "%02x".format(it) }
     }
 
@@ -924,6 +932,9 @@ internal object WidgetKit {
         val tasksRefChanged = prevSnap.tasks !== currSnap.tasks && prevSnap.tasks != currSnap.tasks
         val focusSessionsChanged =
             prevSnap.focusSessions !== currSnap.focusSessions && prevSnap.focusSessions != currSnap.focusSessions
+        val habitsChanged =
+            (prevSnap.habits !== currSnap.habits && prevSnap.habits != currSnap.habits) ||
+                (prevSnap.habitCheckIns !== currSnap.habitCheckIns && prevSnap.habitCheckIns != currSnap.habitCheckIns)
         val parcelTasksChanged =
             tasksRefChanged && prevSnap.tasks.filter(::isParcel) != currSnap.tasks.filter(::isParcel)
         val nonParcelTasksChanged =
@@ -978,6 +989,10 @@ internal object WidgetKit {
         }
         if (focusSessionsChanged || themeScopeChanged || widgetThemePaletteChanged) {
             targets += WidgetTarget.FOCUS
+        }
+        if (habitsChanged || themeScopeChanged || widgetThemePaletteChanged) {
+            targets += WidgetTarget.HABIT_TODAY
+            targets += WidgetTarget.HABIT_HEATMAP
         }
 
         val rescheduleTick =
@@ -1036,6 +1051,12 @@ internal object WidgetKit {
         }
         if (WidgetTarget.HOT_WATER in plan.targets) {
             HotWaterWidgetProvider.refreshAll(ctx, rescheduleTick = false, now = now)
+        }
+        if (WidgetTarget.HABIT_TODAY in plan.targets) {
+            TodayHabitsWidgetProvider.refreshAll(ctx, rescheduleTick = false)
+        }
+        if (WidgetTarget.HABIT_HEATMAP in plan.targets) {
+            HabitHeatmapWidgetProvider.refreshAll(ctx, snap, st, rescheduleTick = false)
         }
         if (plan.rescheduleTick) {
             syncTickAlarm(ctx, snap, st, now, grades = grades)

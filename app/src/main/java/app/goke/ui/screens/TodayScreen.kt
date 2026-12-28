@@ -783,6 +783,27 @@ private fun TodayDayPage(
                 }
             }
         }
+        if (isToday) {
+            item(key = "habits-entry") {
+                HabitEntryCard(
+                    snap = snap,
+                    date = date,
+                    onOpenHabits = { nav.push(Route.Habits) },
+                    onOpenDetail = { nav.push(Route.HabitDetail(it)) },
+                    onQuickCheckIn = { habit ->
+                        actions.commit(
+                            Edits.quickCheckInHabit(
+                                s = snap,
+                                habit = habit,
+                                date = date,
+                                description = ctx.getString(R.string.habit_checkin_desc, habit.name),
+                                now = System.currentTimeMillis(),
+                            ),
+                        )
+                    },
+                )
+            }
+        }
         if (parcels.isNotEmpty()) {
             item(key = "h-parcel") {
                 SectionLabel(

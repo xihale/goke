@@ -112,10 +112,13 @@ import app.goke.ui.theme.MintTheme
 import app.goke.widget.CountdownWidgetProvider
 import app.goke.widget.ExamWidgetProvider
 import app.goke.widget.FocusWidgetProvider
+import app.goke.widget.HabitHeatmapRenderer
+import app.goke.widget.HabitHeatmapWidgetProvider
 import app.goke.widget.HotWaterWidgetProvider
 import app.goke.widget.NextWidgetProvider
 import app.goke.widget.ParcelWidgetProvider
 import app.goke.widget.ScheduleWidgetProvider
+import app.goke.widget.TodayHabitsWidgetProvider
 import app.goke.widget.TodayWidgetProvider
 import app.goke.widget.TodoWidgetProvider
 import app.goke.widget.WeeklyTimetableRenderer
@@ -196,6 +199,18 @@ internal enum class WidgetSpec(
         descRes = R.string.widget_focus_desc,
         sizeLabel = "2×1",
         providerClass = FocusWidgetProvider::class.java,
+    ),
+    HABIT_TODAY(
+        labelRes = R.string.widget_habit_today_name,
+        descRes = R.string.widget_habit_today_desc,
+        sizeLabel = "3×2",
+        providerClass = TodayHabitsWidgetProvider::class.java,
+    ),
+    HABIT_HEATMAP(
+        labelRes = R.string.widget_habit_heatmap_name,
+        descRes = R.string.widget_habit_heatmap_desc,
+        sizeLabel = "4×2",
+        providerClass = HabitHeatmapWidgetProvider::class.java,
     ),
 }
 
@@ -616,6 +631,8 @@ private fun WidgetItemBlock(
                 WidgetSpec.COUNTDOWN -> CountdownWidgetPreview(snap, nowState)
                 WidgetSpec.HOT_WATER -> HotWaterWidgetPreview()
                 WidgetSpec.FOCUS -> FocusWidgetPreview(snap)
+                WidgetSpec.HABIT_TODAY -> HabitTodayWidgetPreview(snap, nowState)
+                WidgetSpec.HABIT_HEATMAP -> HabitHeatmapWidgetPreview(snap, st, nowState)
             }
         }
     }
@@ -1811,6 +1828,106 @@ private fun WeeklyWidgetPreview(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun HabitTodayWidgetPreview(
+    snap: Snapshot,
+    nowState: State<LocalDateTime>,
+) {
+    LocalRecompositionCounter.current?.invoke("HabitTodayWidgetPreview")
+    val ctx = LocalContext.current
+    val scheme = MaterialTheme.colorScheme
+    val typography = MaterialTheme.typography
+    val mintColors = MintTheme.colors
+    val today = nowState.value.toLocalDate()
+    val summary = remember(ctx, snap, today) { TodayHabitsWidgetProvider.buildSummary(ctx, snap, today) }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.widget_habit_today_name), style = typography.titleSmall, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.weight(1f))
+            if (summary.totalCount > 0) {
+                Tag("${summary.completedCount}/${summary.totalCount}", scheme.primaryContainer, scheme.onPrimaryContainer)
+            }
+        }
+        if (summary.rows.isNotEmpty()) {
+            summary.rows.take(3).forEach { row ->
+                val accent = mintColors.resolveFg(row.colorIndex, row.customColor)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    PreviewCheckbox(if (row.achieved) accent else scheme.outline)
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            row.name,
+                            style = typography.bodyMedium,
+                            color = if (row.achieved) scheme.onSurfaceVariant else scheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            row.meta,
+                            style = typography.labelSmall,
+                            color = scheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        } else {
+            Text(
+                stringResource(R.string.widget_habit_today_empty),
+                style = typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun HabitHeatmapWidgetPreview(
+    snap: Snapshot,
+    st: Settings,
+    nowState: State<LocalDateTime>,
+) {
+    LocalRecompositionCounter.current?.invoke("HabitHeatmapWidgetPreview")
+    val ctx = LocalContext.current
+    val scheme = MaterialTheme.colorScheme
+    val typography = MaterialTheme.typography
+    val today = nowState.value.toLocalDate()
+    val rendered =
+        remember(ctx, snap, st.themeScopeWidgets, st.themeSource, st.seedColor, today) {
+            HabitHeatmapRenderer.render(
+                ctx = ctx,
+                snap = snap,
+                settings = st,
+                date = today,
+                size = WidgetKit.SizeClass(widthDp = 320, heightDp = 156),
+            )
+        }
+    val imageBitmap = remember(rendered.bitmap) { rendered.bitmap.asImageBitmap() }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.widget_habit_heatmap_name), style = typography.titleSmall, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.weight(1f))
+            Text(
+                stringResource(R.string.widget_habit_heatmap_summary, rendered.heatmap.activeDays, rendered.heatmap.totalCompleted),
+                style = typography.labelSmall,
+                color = scheme.onSurfaceVariant,
+            )
+        }
+        Image(
+            bitmap = imageBitmap,
+            contentDescription = stringResource(R.string.widget_habit_heatmap_name),
+            contentScale = ContentScale.FillWidth,
+            modifier = Modifier.fillMaxWidth().height(92.dp),
+        )
     }
 }
 

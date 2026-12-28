@@ -1,0 +1,627 @@
+package app.goke.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import app.goke.R
+import app.goke.core.change.Edits
+import app.goke.core.habit.HabitLogic
+import app.goke.core.model.Habit
+import app.goke.core.model.HabitCheckIn
+import app.goke.core.model.HabitCheckInMode
+import app.goke.core.model.HabitCheckInStatus
+import app.goke.core.model.Snapshot
+import app.goke.ui.LocalActions
+import app.goke.ui.LocalNav
+import app.goke.ui.Route
+import app.goke.ui.components.EmptyState
+import app.goke.ui.components.MintBottomSheet
+import app.goke.ui.components.MintCard
+import app.goke.ui.components.MintScreen
+import app.goke.ui.components.Tag
+import app.goke.ui.components.TonalField
+import app.goke.ui.components.mintClickable
+import app.goke.ui.liveSnapshot
+import app.goke.ui.rememberNowGatedState
+import app.goke.ui.rememberTodayGated
+import app.goke.ui.theme.MintTheme
+import java.time.LocalDate
+
+/**
+ * 习惯打卡主列表页：展示今日活跃习惯、一键打卡/累加/手动定量弹窗，以及已归档习惯折叠区。
+ */
+@Composable
+fun HabitsScreen(onBack: () -> Unit) {
+    val ctx = LocalContext.current
+    val nav = LocalNav.current
+    val actions = LocalActions.current
+    val snap = liveSnapshot()
+    val nowState = rememberNowGatedState()
+    val today by rememberTodayGated(nowState)
+
+    val active = remember(snap.habits) { HabitLogic.activeHabits(snap.habits) }
+    val archived = remember(snap.habits) { HabitLogic.archivedHabits(snap.habits) }
+    var showArchived by remember { mutableStateOf(false) }
+    var manualTarget by remember { mutableStateOf<Habit?>(null) }
+
+    val completedTodayCount =
+        remember(active, snap.habitCheckIns, today) {
+            active.count { h ->
+                val ci = HabitLogic.checkInMapFor(h.id, snap.habitCheckIns)[today]
+                HabitLogic.isAchieved(h, ci)
+            }
+        }
+
+    MintScreen(
+        title = stringResource(R.string.habit_title),
+        onBack = onBack,
+        actions = {
+            IconButton(onClick = { nav.push(Route.HabitEdit()) }) {
+                Icon(Icons.Rounded.Add, contentDescription = stringResource(R.string.habit_add_action))
+            }
+        },
+    ) {
+        if (active.isEmpty() && archived.isEmpty()) {
+            EmptyState(
+                title = stringResource(R.string.habit_empty_title),
+                hint = stringResource(R.string.habit_empty_hint),
+                actionLabel = stringResource(R.string.habit_add_action),
+                onAction = { nav.push(Route.HabitEdit()) },
+            )
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                item(key = "summary") {
+                    MintCard(contentPadding = PaddingValues(16.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    text = stringResource(R.string.habit_today_progress, completedTodayCount, active.size),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    text = stringResource(R.string.habit_today_hint),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            TextButton(onClick = { nav.push(Route.HabitEdit()) }) {
+                                Text(stringResource(R.string.habit_add_action))
+                            }
+                        }
+                    }
+                }
+
+                items(active, key = { it.id }) { habit ->
+                    val checkIn =
+                        remember(snap.habitCheckIns, habit.id, today) {
+                            HabitLogic.checkInMapFor(habit.id, snap.habitCheckIns)[today]
+                        }
+                    val streak =
+                        remember(snap.habitCheckIns, habit.id, today) {
+                            HabitLogic.currentStreak(habit, snap.habitCheckIns, today)
+                        }
+                    HabitRowCard(
+                        habit = habit,
+                        checkIn = checkIn,
+                        streak = streak,
+                        onOpenDetail = { nav.push(Route.HabitDetail(habit.id)) },
+                        onQuickCheckIn = {
+                            if (habit.checkInMode == HabitCheckInMode.MANUAL) {
+                                manualTarget = habit
+                            } else {
+                                actions.commit(
+                                    Edits.quickCheckInHabit(
+                                        s = snap,
+                                        habit = habit,
+                                        date = today,
+                                        description = ctx.getString(R.string.habit_checkin_desc, habit.name),
+                                        now = System.currentTimeMillis(),
+                                    ),
+                                )
+                            }
+                        },
+                    )
+                }
+
+                if (archived.isNotEmpty()) {
+                    item(key = "archived-header") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.habit_archived_section, archived.size),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            TextButton(onClick = { showArchived = !showArchived }) {
+                                Text(
+                                    stringResource(
+                                        if (showArchived) R.string.habit_hide_archived else R.string.habit_show_archived,
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                    if (showArchived) {
+                        items(archived, key = { "arch-${it.id}" }) { habit ->
+                            MintCard(
+                                onClick = { nav.push(Route.HabitDetail(habit.id)) },
+                                contentPadding = PaddingValues(14.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = habit.name,
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.habit_archived_badge),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    TextButton(
+                                        onClick = {
+                                            actions.commit(
+                                                Edits.save(
+                                                    s = snap,
+                                                    r = habit.copy(archived = false, updatedAt = System.currentTimeMillis()),
+                                                    description = ctx.getString(R.string.habit_unarchive_desc, habit.name),
+                                                    now = System.currentTimeMillis(),
+                                                ),
+                                            )
+                                        },
+                                    ) {
+                                        Text(stringResource(R.string.habit_unarchive_action))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    val target = manualTarget
+    if (target != null) {
+        val existing =
+            remember(snap.habitCheckIns, target.id, today) {
+                HabitLogic.checkInMapFor(target.id, snap.habitCheckIns)[today]
+            }
+        HabitCheckInSheet(
+            habit = target,
+            date = today,
+            existing = existing,
+            onDismiss = { manualTarget = null },
+            onSave = { status, amount, note ->
+                actions.commit(
+                    Edits.saveHabitCheckIn(
+                        s = snap,
+                        habit = target,
+                        date = today,
+                        status = status,
+                        amount = amount,
+                        note = note,
+                        description = ctx.getString(R.string.habit_checkin_desc, target.name),
+                        now = System.currentTimeMillis(),
+                    ),
+                )
+                manualTarget = null
+            },
+        )
+    }
+}
+
+@Composable
+private fun HabitRowCard(
+    habit: Habit,
+    checkIn: HabitCheckIn?,
+    streak: Int,
+    onOpenDetail: () -> Unit,
+    onQuickCheckIn: () -> Unit,
+) {
+    val mintColors = MintTheme.colors
+    val accent = mintColors.fg(habit.colorIndex)
+    val accentBg = mintColors.bg(habit.colorIndex)
+    val status = HabitLogic.effectiveStatus(habit, checkIn)
+    val achieved = status == HabitCheckInStatus.COMPLETED
+    val skipped = status == HabitCheckInStatus.SKIPPED
+    val currentAmt = HabitLogic.effectiveAmount(habit, checkIn)
+    val target = habit.effectiveTarget
+    val progress = HabitLogic.progressRatio(habit, checkIn)
+
+    MintCard(
+        onClick = onOpenDetail,
+        contentPadding = PaddingValues(14.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            IconButton(
+                onClick = onQuickCheckIn,
+                modifier =
+                    Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (achieved) accent else accentBg,
+                        ),
+            ) {
+                if (achieved) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = stringResource(R.string.habit_checkin_action),
+                        tint = MaterialTheme.colorScheme.surface,
+                    )
+                } else {
+                    Text(
+                        text =
+                            if (habit.checkInMode == HabitCheckInMode.AUTO_INCREMENT) {
+                                "+${habit.effectiveIncrement}"
+                            } else {
+                                ""
+                            },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = accent,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = habit.name,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (streak > 0) {
+                        Tag(
+                            text = stringResource(R.string.habit_streak_short, streak),
+                            fg = accent,
+                            bg = accentBg,
+                        )
+                    }
+                    if (skipped) {
+                        Tag(
+                            text = stringResource(R.string.habit_status_skipped),
+                            fg = MaterialTheme.colorScheme.onSurfaceVariant,
+                            bg = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        )
+                    }
+                }
+                val subtitle =
+                    when {
+                        habit.effectiveTarget > 1 -> {
+                            val unitText = habit.unit.trim()
+                            stringResource(R.string.habit_progress_label, currentAmt, target, unitText)
+                        }
+
+                        achieved -> {
+                            stringResource(R.string.habit_status_completed)
+                        }
+
+                        skipped -> {
+                            stringResource(R.string.habit_status_skipped)
+                        }
+
+                        else -> {
+                            stringResource(R.string.habit_status_pending)
+                        }
+                    }
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (habit.effectiveTarget > 1) {
+                    LinearProgressIndicator(
+                        progress = { progress },
+                        modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)),
+                        color = accent,
+                        trackColor = accentBg,
+                    )
+                }
+            }
+
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/** 紧凑习惯入口卡片：供今日页与待办页共用，支持 3 步内直接打卡并进入完整习惯页。 */
+@Composable
+fun HabitEntryCard(
+    snap: Snapshot,
+    date: LocalDate,
+    onOpenHabits: () -> Unit,
+    onOpenDetail: (String) -> Unit,
+    onQuickCheckIn: (Habit) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val active = remember(snap.habits) { HabitLogic.activeHabits(snap.habits) }
+    val scheduled = remember(active, date) { active.filter { HabitLogic.isScheduledOn(it, date) } }
+    val displayList = if (scheduled.isNotEmpty()) scheduled else active
+    val doneCount =
+        remember(displayList, snap.habitCheckIns, date) {
+            displayList.count { h ->
+                val ci = HabitLogic.checkInMapFor(h.id, snap.habitCheckIns)[date]
+                HabitLogic.isAchieved(h, ci)
+            }
+        }
+
+    MintCard(
+        onClick = onOpenHabits,
+        modifier = modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.habit_entry_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text =
+                        if (displayList.isEmpty()) {
+                            stringResource(R.string.habit_entry_empty)
+                        } else {
+                            stringResource(R.string.habit_today_progress, doneCount, displayList.size)
+                        },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = stringResource(R.string.habit_title),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (displayList.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                displayList.take(3).forEach { habit ->
+                    val ci = HabitLogic.checkInMapFor(habit.id, snap.habitCheckIns)[date]
+                    val achieved = HabitLogic.isAchieved(habit, ci)
+                    HabitOptionPill(
+                        label = habit.name,
+                        selected = achieved,
+                        onClick = {
+                            if (habit.checkInMode == HabitCheckInMode.MANUAL) {
+                                onOpenDetail(habit.id)
+                            } else {
+                                onQuickCheckIn(habit)
+                            }
+                        },
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** 单日打卡/补签底部抽屉（供手动定量打卡与历史日期补签/跳过共用）。 */
+@Composable
+fun HabitCheckInSheet(
+    habit: Habit,
+    date: LocalDate,
+    existing: HabitCheckIn?,
+    onDismiss: () -> Unit,
+    onSave: (status: HabitCheckInStatus, amount: Int, note: String) -> Unit,
+) {
+    val initialStatus = HabitLogic.effectiveStatus(habit, existing) ?: HabitCheckInStatus.COMPLETED
+    var status by remember(habit.id, date, existing?.id) { mutableStateOf(initialStatus) }
+    var amountText by remember(habit.id, date, existing?.id) {
+        val initAmt = existing?.amount?.takeIf { it > 0 } ?: habit.effectiveTarget
+        mutableStateOf(initAmt.toString())
+    }
+    var note by remember(habit.id, date, existing?.id) { mutableStateOf(existing?.note.orEmpty()) }
+
+    MintBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = "${habit.name} · $date",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                val options =
+                    listOf(
+                        HabitCheckInStatus.COMPLETED to R.string.habit_status_completed,
+                        HabitCheckInStatus.PARTIAL to R.string.habit_status_partial,
+                        HabitCheckInStatus.SKIPPED to R.string.habit_status_skipped,
+                        HabitCheckInStatus.UNACHIEVED to R.string.habit_status_unachieved,
+                    )
+                options.forEach { (st, labelRes) ->
+                    HabitOptionPill(
+                        label = stringResource(labelRes),
+                        selected = status == st,
+                        onClick = { status = st },
+                    )
+                }
+            }
+
+            if (habit.checkInMode != HabitCheckInMode.COMPLETE_ALL &&
+                (status == HabitCheckInStatus.COMPLETED || status == HabitCheckInStatus.PARTIAL)
+            ) {
+                TonalField(
+                    label =
+                        stringResource(
+                            R.string.habit_checkin_amount_label,
+                            habit.effectiveTarget,
+                            habit.unit.trim(),
+                        ),
+                    value = amountText,
+                    onChange = { input -> amountText = input.filter { it.isDigit() } },
+                    number = true,
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
+            TonalField(
+                label = stringResource(R.string.habit_checkin_note_label),
+                value = note,
+                onChange = { note = it },
+                singleLine = false,
+                maxLines = 3,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                TextButton(onClick = onDismiss) {
+                    Text(stringResource(R.string.cancel))
+                }
+                Spacer(Modifier.width(8.dp))
+                Button(
+                    onClick = {
+                        val parsed = amountText.toIntOrNull() ?: habit.effectiveTarget
+                        onSave(status, parsed, note)
+                    },
+                ) {
+                    Text(stringResource(R.string.save))
+                }
+            }
+        }
+    }
+}
+
+/** 符合设计系统的无描边色调选择胶囊（满足 ≥48dp 触控热区）。 */
+@Composable
+internal fun HabitOptionPill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    trailing: (@Composable () -> Unit)? = null,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val bg = if (selected) scheme.primaryContainer else scheme.surfaceContainerHigh
+    val fg = if (selected) scheme.onPrimaryContainer else scheme.onSurfaceVariant
+    Box(
+        modifier =
+            modifier
+                .heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .mintClickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(
+            modifier =
+                Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(bg)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                color = fg,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            trailing?.invoke()
+        }
+    }
+}
