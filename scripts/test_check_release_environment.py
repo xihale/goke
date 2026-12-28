@@ -270,5 +270,93 @@ class CheckReleaseEnvironmentCliAndApplyTest(unittest.TestCase):
         self.assertIn("created=1, deleted=1", stdout.getvalue())
 
 
+class ReleaseEnvironmentAuditWorkflowTest(unittest.TestCase):
+    AUDIT_WORKFLOW_PATH = cre.ROOT / ".github" / "workflows" / "release-environment-audit.yml"
+    CHECKOUT_SHA = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+
+    def setUp(self) -> None:
+        self.workflow_text = self.AUDIT_WORKFLOW_PATH.read_text(encoding="utf-8")
+        self.lines = self.workflow_text.splitlines()
+        self.jobs = cre._extract_jobs(self.workflow_text)
+
+    def test_workflow_dispatch_apply_input_defaults_false(self) -> None:
+        on_block = "\n".join(
+            cre._strip_yaml_comment(line) for line in cre._extract_top_level_block(self.lines, "on")
+        )
+        self.assertIn("schedule:", on_block)
+        self.assertIn("workflow_dispatch:", on_block)
+        self.assertIn("inputs:", on_block)
+        self.assertIn("apply:", on_block)
+        self.assertIn("type: boolean", on_block)
+        self.assertIn("required: false", on_block)
+        self.assertIn("default: false", on_block)
+        self.assertIn("Environments: Read and write", on_block)
+
+    def test_concurrency_does_not_cancel_manual_dispatch(self) -> None:
+        concurrency_block = "\n".join(
+            cre._strip_yaml_comment(line)
+            for line in cre._extract_top_level_block(self.lines, "concurrency")
+        )
+        self.assertIn(
+            "cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}",
+            concurrency_block,
+        )
+
+    def test_checkout_steps_are_pinned_and_disable_persist_credentials(self) -> None:
+        self.assertEqual(
+            set(self.jobs.keys()),
+            {"apply-release-environment", "audit-release-environment"},
+        )
+        for job_name, job_lines in self.jobs.items():
+            job_body = "\n".join(cre._strip_yaml_comment(line) for line in job_lines)
+            self.assertIn(
+                f"uses: {self.CHECKOUT_SHA}",
+                job_body,
+                msg=f"job {job_name!r} must pin actions/checkout to full commit SHA",
+            )
+            self.assertIn(
+                "persist-credentials: false",
+                job_body,
+                msg=f"job {job_name!r} must set persist-credentials: false",
+            )
+
+    def test_apply_job_is_gated_and_resolves_admin_token_with_fallback(self) -> None:
+        apply_body = "\n".join(
+            cre._strip_yaml_comment(line) for line in self.jobs["apply-release-environment"]
+        )
+        self.assertIn(
+            "if: github.event_name == 'workflow_dispatch' && inputs.apply == true",
+            apply_body,
+        )
+        self.assertIn("contents: read", apply_body)
+        self.assertIn("timeout-minutes: 5", apply_body)
+        self.assertIn("secrets.RELEASE_ENVIRONMENT_ADMIN_TOKEN", apply_body)
+        self.assertIn("secrets.BRANCH_PROTECTION_ADMIN_TOKEN", apply_body)
+        self.assertIn("::error::", apply_body)
+        self.assertIn("Environments: Read and write", apply_body)
+        self.assertIn(
+            'GH_TOKEN="${ADMIN_TOKEN}" python3 scripts/check_release_environment.py '
+            '--repo "${GITHUB_REPOSITORY}" --apply',
+            apply_body,
+        )
+
+    def test_audit_job_chains_after_apply_and_isolates_admin_secrets(self) -> None:
+        audit_body = "\n".join(
+            cre._strip_yaml_comment(line) for line in self.jobs["audit-release-environment"]
+        )
+        self.assertIn("needs: apply-release-environment", audit_body)
+        self.assertIn(
+            "if: always() && (needs.apply-release-environment.result == 'success' || "
+            "needs.apply-release-environment.result == 'skipped')",
+            audit_body,
+        )
+        self.assertIn("contents: read", audit_body)
+        self.assertIn("GH_TOKEN: ${{ github.token }}", audit_body)
+        self.assertNotIn("secrets.", audit_body)
+        self.assertNotIn("RELEASE_ENVIRONMENT_ADMIN_TOKEN", audit_body)
+        self.assertNotIn("BRANCH_PROTECTION_ADMIN_TOKEN", audit_body)
+        self.assertNotIn("--apply", audit_body)
+
+
 if __name__ == "__main__":
     unittest.main()
