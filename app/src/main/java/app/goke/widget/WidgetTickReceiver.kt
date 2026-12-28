@@ -3,18 +3,53 @@ package app.goke.widget
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import app.goke.gokeApp
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.time.LocalDate
+import java.time.LocalDateTime
 
-/** 统一小组件边界刷新接收器：仅在课程/日程起止与次日 00:01 边界触发一次非唤醒 RTC 闹钟。 */
+/** 统一小组件边界刷新接收器：仅在课程/日程/供水时段起止与次日 00:01 边界触发一次非唤醒 RTC 闹钟。 */
 class WidgetTickReceiver : BroadcastReceiver() {
     override fun onReceive(
         context: Context,
         intent: Intent,
     ) {
         if (intent.action != ACTION_TICK) return
-        WidgetKit.runAfterRepoReady(this, context) { appCtx, snap, st ->
-            val plan = resolveRefreshPlan(intent)
-            WidgetKit.applyRefreshPlan(appCtx, plan, snap, st)
+        val plan = resolveRefreshPlan(intent)
+        val app = context.gokeApp
+        val appCtx = context.applicationContext ?: context
+        val needsHotWaterHydration =
+            WidgetKit.WidgetTarget.HOT_WATER in plan.targets &&
+                HotWaterWidgetProvider.hasWidgets(appCtx)
+        if (!needsHotWaterHydration) {
+            WidgetKit.runAfterRepoReady(this, context) { resolvedCtx, snap, st ->
+                WidgetKit.applyRefreshPlan(resolvedCtx, plan, snap, st)
+            }
+            return
+        }
+        val pending = goAsync()
+        app.scope.launch {
+            try {
+                withTimeoutOrNull(WidgetKit.coldStartHydrationTimeoutMs) {
+                    app.hotWater.ensureHydrated()
+                }
+                if (WidgetKit.awaitRepoReady(app)) {
+                    WidgetKit.applyRefreshPlan(appCtx, plan, app.repo.snapshot.value, app.settings.value)
+                } else {
+                    val now = LocalDateTime.now()
+                    HotWaterWidgetProvider.refreshAll(appCtx, rescheduleTick = false, now = now)
+                    if (plan.rescheduleTick) {
+                        WidgetKit.syncTickAlarm(appCtx, snap = null, st = app.settings.value, now = now)
+                    }
+                }
+            } finally {
+                try {
+                    pending?.finish()
+                } finally {
+                    WidgetKit.onColdStartHydrationFinishedForTest?.invoke()
+                }
+            }
         }
     }
 

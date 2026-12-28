@@ -71,6 +71,21 @@ object HotWaterSchedule {
             listOf(NOON, EVENING)
         }
 
+    /** 返回当日全部供水状态切换边界：各时段开始、停水前 [ENDING_SOON_MINUTES] 分钟与时段结束。 */
+    fun transitionTimesForDate(date: LocalDate): List<LocalDateTime> =
+        buildList {
+            for (window in windowsForDate(date)) {
+                val start = window.startDateTimeOn(date)
+                val end = window.endDateTimeOn(date)
+                val endingSoonStart = end.minusMinutes(ENDING_SOON_MINUTES.toLong())
+                add(start)
+                if (endingSoonStart.isAfter(start)) {
+                    add(endingSoonStart)
+                }
+                add(end)
+            }
+        }
+
     fun statusAt(now: LocalDateTime): HotWaterSupplyState {
         val today = now.toLocalDate()
         val isWinter = isWinterDate(today)

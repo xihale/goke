@@ -138,6 +138,7 @@ import app.goke.core.todo.TodoWidgetRange
 import app.goke.data.Settings
 import app.goke.data.Telemetry
 import app.goke.gokeApp
+import app.goke.hotwater.HotWaterSchedule
 import app.goke.notify.Notifications
 import app.goke.notify.ReminderAlertService
 import app.goke.notify.ReminderReceiver
@@ -247,6 +248,8 @@ internal sealed interface OverlayTarget {
         val kind: WidgetListKind,
         val widgetId: Int = AppWidgetManager.INVALID_APPWIDGET_ID,
     ) : OverlayTarget
+
+    data object HotWaterOffHoursConfirm : OverlayTarget
 }
 
 /**
@@ -355,6 +358,8 @@ class WidgetOverlayActivity : ComponentActivity() {
         private const val MODE_TASK = "task"
         private const val MODE_EVENT = "event"
         internal const val MODE_LIST = "list"
+        internal const val MODE_HOT_WATER_OFF_HOURS = "hotwater_off_hours"
+        internal var hotWaterNowProvider: () -> LocalDateTime = { LocalDateTime.now() }
 
         fun addIntent(
             ctx: Context,
@@ -433,6 +438,10 @@ class WidgetOverlayActivity : ComponentActivity() {
                     }
                 }
 
+        fun hotWaterOffHoursIntent(ctx: Context): Intent =
+            Intent(ctx, WidgetOverlayActivity::class.java)
+                .putExtra(EXTRA_MODE, MODE_HOT_WATER_OFF_HOURS)
+
         internal fun parseTarget(intent: Intent?): OverlayTarget {
             intent ?: return OverlayTarget.Add()
             val mode = intent.getStringExtra(EXTRA_MODE)
@@ -458,6 +467,10 @@ class WidgetOverlayActivity : ComponentActivity() {
                     null
                 }
             return when {
+                mode == MODE_HOT_WATER_OFF_HOURS -> {
+                    OverlayTarget.HotWaterOffHoursConfirm
+                }
+
                 mode == MODE_LIST && listKind != null -> {
                     OverlayTarget.WidgetList(listKind, listWidgetId)
                 }
@@ -615,9 +628,10 @@ internal fun WidgetOverlayRoot(
         active = visible,
         onModalOpenChange = { hasNestedModal = it },
     ) {
+        val contentReady = ready || target is OverlayTarget.HotWaterOffHoursConfirm
         Box(Modifier.fillMaxSize()) {
             MintSheetOverlay(
-                visible = shown && ready && visible,
+                visible = shown && contentReady && visible,
                 onDismissRequest = {
                     if (!closing) {
                         val hook = dismissHook
@@ -660,6 +674,7 @@ internal fun WidgetOverlayRoot(
                             is OverlayTarget.TaskDetail -> "task:${t.taskId}:${t.reminder?.notifId ?: 0}"
                             is OverlayTarget.EventDetail -> "event:${t.eventId}"
                             is OverlayTarget.WidgetList -> "list:${t.kind.name}:${t.widgetId}"
+                            OverlayTarget.HotWaterOffHoursConfirm -> "hotwater_off_hours"
                         }
                     },
                     transitionSpec = {
@@ -930,9 +945,70 @@ internal fun WidgetOverlayRoot(
                                     onOpenInApp = onOpenInApp,
                                 )
                             }
+
+                            OverlayTarget.HotWaterOffHoursConfirm -> {
+                                OverlayHotWaterOffHoursCard(
+                                    now = WidgetOverlayActivity.hotWaterNowProvider(),
+                                    onCancel = onDismiss,
+                                    onConfirm = {
+                                        if (closing) return@OverlayHotWaterOffHoursCard
+                                        closing = true
+                                        app.scope.launch {
+                                            app.hotWater.ensureHydrated()
+                                            if (app.hotWater.toggleValve().ok) {
+                                                app.feedback.play(FeedbackEvent.SUCCESS)
+                                            }
+                                        }
+                                        onDismiss()
+                                    },
+                                )
+                            }
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OverlayHotWaterOffHoursCard(
+    now: LocalDateTime,
+    onCancel: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val supply = remember(now) { HotWaterSchedule.statusAt(now) }
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.hotwater_off_hours_title),
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = scheme.onSurface,
+        )
+        Text(
+            text =
+                stringResource(
+                    R.string.hotwater_off_hours_body,
+                    supply.nextWindow.startLabel,
+                    supply.nextWindow.rangeLabel,
+                ),
+            style = MaterialTheme.typography.bodyMedium,
+            color = scheme.onSurfaceVariant,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextButton(onClick = onCancel) {
+                Text(stringResource(R.string.cancel))
+            }
+            Button(onClick = onConfirm) {
+                Text(stringResource(R.string.hotwater_off_hours_force_open))
             }
         }
     }

@@ -352,8 +352,7 @@ class WidgetKitHelpersTest {
         val shadowAm = Shadows.shadowOf(am)
         val shadowMgr = Shadows.shadowOf(AppWidgetManager.getInstance(ctx))
 
-        // Only HotWater pinned -> zero alarms
-        shadowMgr.createWidget(HotWaterWidgetProvider::class.java, R.layout.widget_hotwater)
+        // No widgets pinned -> zero alarms
         assertNull(WidgetKit.syncTickAlarm(ctx, snap, Settings(), now))
         assertEquals(0, shadowAm.scheduledAlarms.size)
 
