@@ -10,9 +10,12 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import app.goke.R
@@ -28,6 +31,7 @@ import app.goke.data.ThemeSource
 import app.goke.ui.LocalNav
 import app.goke.ui.rememberNav
 import app.goke.ui.theme.GokeTheme
+import app.goke.ui.theme.LocalReduceMotion
 import app.goke.ui.theme.resolveCustomCourseColors
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -135,5 +139,77 @@ class GlobalSearchSheetTest {
             "Expected custom course badge color pixels in GlobalSearchSheet, found $matchedPixels",
             matchedPixels > 20,
         )
+    }
+
+    @Test
+    fun stateTransitionsResetFooterAndReducedMotionWorkCleanly() {
+        val sem =
+            Semester(
+                id = "sem-1",
+                name = "2026秋",
+                week1Monday = LocalDate.of(2026, 9, 7),
+                totalWeeks = 20,
+                periods = GdutPeriods.default,
+                isCurrent = true,
+                updatedAt = 1L,
+            )
+        val course =
+            Course(
+                id = "course-1",
+                semesterId = sem.id,
+                name = "操作系统",
+                teacher = "李老师",
+                room = "教2-101",
+                dayOfWeek = 2,
+                startPeriod = 3,
+                endPeriod = 4,
+                weeks = setOf(1, 2),
+                colorIndex = 1,
+                source = Source.MANUAL,
+                updatedAt = 1L,
+            )
+        val snap = Snapshot(semesters = listOf(sem), courses = listOf(course))
+
+        rule.setContent {
+            val nav = rememberNav()
+            GokeTheme(settings = Settings(themeSource = ThemeSource.CUSTOM, darkMode = DarkMode.LIGHT)) {
+                CompositionLocalProvider(LocalNav provides nav, LocalReduceMotion provides true) {
+                    GlobalSearchSheet(snap = snap, onDismiss = {})
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        // Blank query shows hint and hides Reset footer
+        val hintText = ctx.getString(R.string.global_search_hint)
+        val resetText = ctx.getString(R.string.global_search_reset)
+        val emptyText = ctx.getString(R.string.global_search_empty)
+        rule.onNodeWithText(hintText).assertIsDisplayed()
+        assertTrue(rule.onAllNodesWithText(resetText).fetchSemanticsNodes().isEmpty())
+
+        // Typing a matching query swaps to results and reveals Reset footer
+        rule.onNode(hasSetTextAction()).performTextInput("操作")
+        rule.waitUntil(5_000) {
+            rule.onAllNodesWithTag("global-search-results").fetchSemanticsNodes().isNotEmpty()
+        }
+        rule.waitForIdle()
+        rule.onNodeWithText("操作系统").assertIsDisplayed()
+        rule.onNodeWithText(resetText).assertIsDisplayed()
+
+        // Typing an unmatched query swaps to empty state
+        rule.onNode(hasSetTextAction()).performTextClearance()
+        rule.onNode(hasSetTextAction()).performTextInput("完全不存在的课程")
+        rule.waitUntil(5_000) {
+            rule.onAllNodesWithText(emptyText).fetchSemanticsNodes().isNotEmpty()
+        }
+        rule.waitForIdle()
+        rule.onNodeWithText(emptyText).assertIsDisplayed()
+
+        // Tapping Reset returns to hint state and collapses Reset footer
+        val resetButtons = rule.onAllNodesWithText(resetText)
+        resetButtons[resetButtons.fetchSemanticsNodes().lastIndex].performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText(hintText).assertIsDisplayed()
+        assertTrue(rule.onAllNodesWithText(resetText).fetchSemanticsNodes().isEmpty())
     }
 }

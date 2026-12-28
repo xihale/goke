@@ -42,6 +42,7 @@ import app.goke.ui.LocalNav
 import app.goke.ui.Tab
 import app.goke.ui.rememberNav
 import app.goke.ui.theme.GokeTheme
+import app.goke.ui.theme.LocalReduceMotion
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -350,5 +351,63 @@ class CountdownsScreenTest {
         assertNotNull("Expected saved countdown in snapshot", saved)
         assertEquals(studyPreset, saved!!.category)
         assertNull("Save should commit with undoable = false", capturedActions.undo)
+    }
+
+    @Test
+    fun transitionsPinGroupingCompletedAccordionAndEmptySwapWorkCleanly() {
+        val up1 = makeCountdown(id = "u-1", title = "毕业答辩", daysOffset = 20, category = "学业")
+        val up2 = makeCountdown(id = "u-2", title = "暑假返乡", daysOffset = 30, category = "生活")
+        val done1 = makeCountdown(id = "d-1", title = "期中测验", daysOffset = -5, category = "考试")
+        seedEvents(listOf(up1, up2, done1))
+
+        rule.setContent {
+            val nav = rememberNav(initialTab = Tab.ME)
+            val scope = rememberCoroutineScope()
+            val actions = remember { Actions(app, scope, nav) }
+            GokeTheme(settings = Settings(themeSource = ThemeSource.DYNAMIC, darkMode = DarkMode.LIGHT)) {
+                CompositionLocalProvider(
+                    LocalApp provides app,
+                    LocalActions provides actions,
+                    LocalNav provides nav,
+                    LocalReduceMotion provides true,
+                ) {
+                    CountdownsScreen(onBack = {})
+                }
+            }
+        }
+        rule.waitUntil(timeoutMillis = 3_000) {
+            rule.onAllNodesWithTag("countdown_card_u-1").fetchSemanticsNodes().isNotEmpty()
+        }
+        rule.waitForIdle()
+
+        // Completed cards are collapsed initially, then expand cleanly on header tap
+        assertTrue(rule.onAllNodesWithTag("countdown_card_d-1").fetchSemanticsNodes().isEmpty())
+        rule.onNodeWithTag("countdown_completed_header").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("countdown_card_d-1").assertIsDisplayed()
+        saveShot("countdowns_completed_expanded")
+
+        // Pinning u-1 moves it to pinned section with stable key and shows pinned badge
+        rule.onNodeWithTag("countdown_pin_u-1").performClick()
+        rule.waitUntil(timeoutMillis = 3_000) {
+            rule.onAllNodesWithText(app.getString(R.string.countdowns_pinned_badge)).fetchSemanticsNodes().isNotEmpty()
+        }
+        rule.waitForIdle()
+        rule.onNodeWithTag("countdown_card_u-1").assertIsDisplayed()
+        rule.onNodeWithText(app.getString(R.string.countdowns_pinned_badge)).assertIsDisplayed()
+
+        // Toggling category grouping keeps remaining card displayed with stable key
+        rule.onNodeWithText(app.getString(R.string.countdowns_group_by_category)).performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("countdown_card_u-2").assertIsDisplayed()
+
+        // Switching to Exam filter swaps to EmptyState, then back to All restores list
+        rule.onAllNodesWithText(app.getString(R.string.countdowns_filter_exam))[0].performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText(app.getString(R.string.countdowns_empty_title)).assertIsDisplayed()
+
+        rule.onNodeWithText(app.getString(R.string.countdowns_filter_all)).performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("countdown_card_u-1").assertIsDisplayed()
     }
 }

@@ -1,5 +1,10 @@
 package app.goke.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -52,6 +57,7 @@ import app.goke.ui.Tab
 import app.goke.ui.components.EmptyState
 import app.goke.ui.components.InlineTabStrip
 import app.goke.ui.components.MintBottomSheet
+import app.goke.ui.components.MintContentSwap
 import app.goke.ui.components.MintSearchBar
 import app.goke.ui.components.SectionLabel
 import app.goke.ui.components.TonalIconBadge
@@ -66,6 +72,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 private const val SEARCH_DEBOUNCE_MS = 120L
+
+private enum class GlobalSearchBodyState {
+    HINT,
+    EMPTY,
+    RESULTS,
+    LOADING,
+}
 
 /**
  * 全局跨实体搜索抽屉：纯内存检索 [Snapshot.live] 中的课程、考试、日程与待办，
@@ -227,63 +240,107 @@ fun GlobalSearchSheet(
                     result.query == query.trim() &&
                     result.category == selectedCategory
 
-            if (query.isBlank()) {
-                Box(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = stringResource(R.string.global_search_hint),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+            val bodyState =
+                when {
+                    query.isBlank() -> GlobalSearchBodyState.HINT
+                    result.isEmpty && resultMatchesActiveInput -> GlobalSearchBodyState.EMPTY
+                    !result.isEmpty -> GlobalSearchBodyState.RESULTS
+                    else -> GlobalSearchBodyState.LOADING
                 }
-            } else if (result.isEmpty && resultMatchesActiveInput) {
-                EmptyState(
-                    title = stringResource(R.string.global_search_empty),
-                    hint = null,
-                    actionLabel = stringResource(R.string.global_search_reset),
-                    onAction = ::resetSearch,
-                )
-            } else if (!result.isEmpty) {
-                LazyColumn(
-                    modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp).testTag("global-search-results"),
-                    contentPadding = PaddingValues(bottom = 20.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    val sections =
-                        listOf(
-                            Triple(GlobalSearchCategory.COURSES, R.string.global_search_cat_courses, result.courses),
-                            Triple(GlobalSearchCategory.EXAMS, R.string.global_search_cat_exams, result.exams),
-                            Triple(GlobalSearchCategory.EVENTS, R.string.global_search_cat_events, result.events),
-                            Triple(GlobalSearchCategory.TODOS, R.string.global_search_cat_todos, result.todos),
-                        ).filter { it.third.isNotEmpty() }
 
-                    for ((sectionCat, titleRes, hits) in sections) {
-                        item(key = "sec-${sectionCat.name}") {
-                            SectionLabel(
-                                text = stringResource(R.string.global_search_section_count, stringResource(titleRes), hits.size),
-                                modifier = Modifier.padding(top = 8.dp),
-                            )
-                        }
-                        itemsIndexed(
-                            items = hits,
-                            key = { _, hit -> "${hit.category.name}-${hit.entityKind.name}-${hit.id}" },
-                        ) { idx, hit ->
-                            GlobalSearchHitRow(
-                                hit = hit,
-                                categoryLabel = stringResource(titleRes),
-                                shape = expressiveItemShape(idx, hits.size),
-                                onClick = { activateHit(hit) },
+            MintContentSwap(
+                targetState = bodyState,
+                modifier = Modifier.fillMaxWidth(),
+                animateSize = true,
+                label = "global-search-body",
+            ) { state ->
+                when (state) {
+                    GlobalSearchBodyState.HINT -> {
+                        Box(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.global_search_hint),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }
+
+                    GlobalSearchBodyState.EMPTY -> {
+                        EmptyState(
+                            title = stringResource(R.string.global_search_empty),
+                            hint = null,
+                            actionLabel = stringResource(R.string.global_search_reset),
+                            onAction = ::resetSearch,
+                        )
+                    }
+
+                    GlobalSearchBodyState.RESULTS -> {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp).testTag("global-search-results"),
+                            contentPadding = PaddingValues(bottom = 20.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            val sections =
+                                listOf(
+                                    Triple(GlobalSearchCategory.COURSES, R.string.global_search_cat_courses, result.courses),
+                                    Triple(GlobalSearchCategory.EXAMS, R.string.global_search_cat_exams, result.exams),
+                                    Triple(GlobalSearchCategory.EVENTS, R.string.global_search_cat_events, result.events),
+                                    Triple(GlobalSearchCategory.TODOS, R.string.global_search_cat_todos, result.todos),
+                                ).filter { it.third.isNotEmpty() }
+
+                            for ((sectionCat, titleRes, hits) in sections) {
+                                item(key = "sec-${sectionCat.name}") {
+                                    SectionLabel(
+                                        text =
+                                            stringResource(
+                                                R.string.global_search_section_count,
+                                                stringResource(titleRes),
+                                                hits.size,
+                                            ),
+                                        modifier =
+                                            Modifier
+                                                .animateItem(
+                                                    fadeInSpec = MintTheme.spec(),
+                                                    placementSpec = MintTheme.spec(),
+                                                    fadeOutSpec = MintTheme.spec(),
+                                                ).padding(top = 8.dp),
+                                    )
+                                }
+                                itemsIndexed(
+                                    items = hits,
+                                    key = { _, hit -> "${hit.category.name}-${hit.entityKind.name}-${hit.id}" },
+                                ) { idx, hit ->
+                                    GlobalSearchHitRow(
+                                        hit = hit,
+                                        categoryLabel = stringResource(titleRes),
+                                        shape = expressiveItemShape(idx, hits.size),
+                                        onClick = { activateHit(hit) },
+                                        modifier =
+                                            Modifier.animateItem(
+                                                fadeInSpec = MintTheme.spec(),
+                                                placementSpec = MintTheme.spec(),
+                                                fadeOutSpec = MintTheme.spec(),
+                                            ),
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    GlobalSearchBodyState.LOADING -> {
+                        Box(modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp))
+                    }
                 }
-            } else {
-                Box(modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp))
             }
 
-            if (query.isNotBlank() || selectedCategory != GlobalSearchCategory.ALL) {
+            AnimatedVisibility(
+                visible = query.isNotBlank() || selectedCategory != GlobalSearchCategory.ALL,
+                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End,
@@ -303,6 +360,7 @@ private fun GlobalSearchHitRow(
     categoryLabel: String,
     shape: androidx.compose.ui.graphics.Shape,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
     val icon: ImageVector =
@@ -335,7 +393,7 @@ private fun GlobalSearchHitRow(
 
     Row(
         modifier =
-            Modifier
+            modifier
                 .fillMaxWidth()
                 .heightIn(min = 52.dp)
                 .clip(shape)
