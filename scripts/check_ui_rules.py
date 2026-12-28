@@ -60,7 +60,25 @@ LABEL_ARG_RE = re.compile(r'\blabel\s*=\s*"([^"]*)"')
 ADHOC_MOTION_SPEC_RE = re.compile(r"(?<![.\w])(?:spring|tween)\s*(?:<[^>]+>\s*)?\(")
 COMPOSE_FILE_RE = re.compile(r"@Composable\b|(?<![.\w])setContent\s*[\({]")
 TOUCH_TARGET_DIM_RE = re.compile(
-    r"\.(size|height)\(\s*(\d+(?:\.\d+)?)\.dp\s*\)|\.(heightIn)\(\s*min\s*=\s*(\d+(?:\.\d+)?)\.dp"
+    r"\.(size|height|width)\(\s*(\d+(?:\.\d+)?)\.dp\s*\)"
+    r"|\.(size)\(\s*(?:(?:width|height)\s*=\s*)?(\d+(?:\.\d+)?)\.dp\s*,\s*(?:(?:width|height)\s*=\s*)?(\d+(?:\.\d+)?)\.dp\s*,?\s*\)"
+    r"|\.(heightIn|widthIn|sizeIn)\(\s*([^)]*)\)"
+)
+TOUCH_TARGET_MIN_ARG_RE = re.compile(r"\b(?:min|minWidth|minHeight)\s*=\s*(\d+(?:\.\d+)?)\.dp\b")
+TOUCH_TARGET_ALWAYS_INTERACTIVE = (
+    "IconButton",
+    "FilledTonalButton",
+    "Button",
+    "TextButton",
+    "OutlinedButton",
+)
+TOUCH_TARGET_COMPOSABLES = (
+    *TOUCH_TARGET_ALWAYS_INTERACTIVE,
+    "Box",
+    "Row",
+    "Column",
+    "Surface",
+    "Text",
 )
 CLICKABLE_MODIFIER_RE = re.compile(r"\b(?:mintClickable|mintPressable)\b")
 MIN_TOUCH_TARGET_DP = 48.0
@@ -542,43 +560,45 @@ def check_kotlin_file(path: pathlib.Path, violations: list[tuple[str, str, int, 
                 )
             )
 
-    # 12. no-undersized-touch-target (CountdownsScreen.kt tracked separately)
-    if path.name != "CountdownsScreen.kt":
-        for name, start, call in iter_calls(
-            text, ("IconButton", "FilledTonalButton", "Box", "Row", "Column", "Surface")
-        ):
-            call_start_line = text[:start].count("\n") + 1
-            stripped = lines[call_start_line - 1].lstrip()
-            if (
-                stripped.startswith("//")
-                or stripped.startswith("*")
-                or stripped.startswith("import ")
+    # 12. no-undersized-touch-target
+    for name, start, call in iter_calls(text, TOUCH_TARGET_COMPOSABLES):
+        call_start_line = text[:start].count("\n") + 1
+        stripped = lines[call_start_line - 1].lstrip()
+        if stripped.startswith("//") or stripped.startswith("*") or stripped.startswith("import "):
+            continue
+        code_call = re.sub(r"//[^\n]*", lambda m: " " * len(m.group(0)), call)
+        is_interactive = name in TOUCH_TARGET_ALWAYS_INTERACTIVE or bool(
+            CLICKABLE_MODIFIER_RE.search(code_call)
+        )
+        if not is_interactive:
+            continue
+        for m_dim in TOUCH_TARGET_DIM_RE.finditer(code_call):
+            if m_dim.group(1):
+                dim_fn = m_dim.group(1)
+                candidates = [m_dim.group(2)]
+            elif m_dim.group(3):
+                dim_fn = m_dim.group(3)
+                candidates = [m_dim.group(4), m_dim.group(5)]
+            else:
+                dim_fn = m_dim.group(6)
+                candidates = [m.group(1) for m in TOUCH_TARGET_MIN_ARG_RE.finditer(m_dim.group(7))]
+            undersized = [val for val in candidates if float(val) < MIN_TOUCH_TARGET_DP]
+            if not undersized:
+                continue
+            dp_raw = min(undersized, key=float)
+            match_line = text[: start + m_dim.start()].count("\n") + 1
+            if has_opt_out(lines, call_start_line, KT_OPT_OUT) or has_opt_out(
+                lines, match_line, KT_OPT_OUT
             ):
                 continue
-            code_call = re.sub(r"//[^\n]*", lambda m: " " * len(m.group(0)), call)
-            is_interactive = name in ("IconButton", "FilledTonalButton") or bool(
-                CLICKABLE_MODIFIER_RE.search(code_call)
-            )
-            if not is_interactive:
-                continue
-            for m_dim in TOUCH_TARGET_DIM_RE.finditer(code_call):
-                dim_fn = m_dim.group(1) or m_dim.group(3)
-                dp_raw = m_dim.group(2) or m_dim.group(4)
-                if float(dp_raw) >= MIN_TOUCH_TARGET_DP:
-                    continue
-                match_line = text[: start + m_dim.start()].count("\n") + 1
-                if has_opt_out(lines, call_start_line, KT_OPT_OUT) or has_opt_out(
-                    lines, match_line, KT_OPT_OUT
-                ):
-                    continue
-                violations.append(
-                    (
-                        "no-undersized-touch-target",
-                        rel,
-                        match_line,
-                        f"{name} 交互热区使用 .{dim_fn}({dp_raw}.dp)（小于 48dp 无障碍最小触控热区），请扩大至 >= 48.dp、移除缩窄覆盖或使用外层 48dp 容器 / minimumInteractiveComponentSize()（确需豁免请加 // ui-lint-ok:）",
-                    )
+            violations.append(
+                (
+                    "no-undersized-touch-target",
+                    rel,
+                    match_line,
+                    f"{name} 交互热区使用 .{dim_fn}({dp_raw}.dp)（小于 48dp 无障碍最小触控热区），请扩大至 >= 48.dp、移除缩窄覆盖或使用外层 48dp 容器 / minimumInteractiveComponentSize()（确需豁免请加 // ui-lint-ok:）",
                 )
+            )
 
 
 class _WidgetXmlHandler(xml.sax.handler.ContentHandler):

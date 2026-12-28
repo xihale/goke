@@ -1109,6 +1109,7 @@ fun TodoEditScreen(
                                 Row(
                                     Modifier
                                         .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
                                         .clip(RoundedCornerShape(8.dp))
                                         .mintClickable(pressedScale = 0.98f) {
                                             if (dirty) {

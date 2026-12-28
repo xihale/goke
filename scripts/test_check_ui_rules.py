@@ -574,6 +574,86 @@ class CheckUiRulesTouchTargetTest(unittest.TestCase):
         )
         self.assertEqual(violations, [])
 
+    def test_flags_undersized_button_text_button_outlined_button_and_clickable_text(self) -> None:
+        violations = self._check_snippet(
+            """
+            @Composable
+            fun Demo() {
+                Button(onClick = {}, modifier = Modifier.heightIn(min = 44.dp)) {
+                    Text("Apply")
+                }
+                TextButton(onClick = {}, modifier = Modifier.height(28.dp)) {
+                    Text("Clear")
+                }
+                OutlinedButton(onClick = {}, modifier = Modifier.heightIn(min = 40.dp)) {
+                    Text("Outline")
+                }
+                Text(
+                    "Jump",
+                    modifier = Modifier.height(24.dp).mintClickable { },
+                )
+            }
+            """
+        )
+        rules = [v[0] for v in violations]
+        self.assertEqual(rules.count("no-undersized-touch-target"), 4)
+
+    def test_flags_two_argument_size_and_size_in_below_48dp(self) -> None:
+        violations = self._check_snippet(
+            """
+            @Composable
+            fun Demo() {
+                Box(Modifier.size(width = 36.dp, height = 48.dp).mintClickable { }) {}
+                Box(Modifier.size(48.dp, 36.dp).mintClickable { }) {}
+                Row(Modifier.sizeIn(minWidth = 36.dp, minHeight = 48.dp).mintClickable { }) {}
+                Text(
+                    "Link",
+                    modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 32.dp).mintClickable { },
+                )
+            }
+            """
+        )
+        rules = [v[0] for v in violations]
+        self.assertEqual(rules.count("no-undersized-touch-target"), 4)
+
+    def test_enforces_rule_on_countdowns_screen(self) -> None:
+        violations = self._check_snippet(
+            """
+            @Composable
+            fun CountdownsDemo() {
+                Button(onClick = {}, modifier = Modifier.heightIn(min = 44.dp)) {
+                    Text("Add")
+                }
+            }
+            """,
+            filename="CountdownsScreen.kt",
+        )
+        rules = [v[0] for v in violations]
+        self.assertEqual(rules.count("no-undersized-touch-target"), 1)
+
+    def test_allows_valid_48dp_buttons_text_two_arg_size_and_non_clickable_text(self) -> None:
+        violations = self._check_snippet(
+            """
+            @Composable
+            fun Demo() {
+                Button(onClick = {}, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text("Save")
+                }
+                TextButton(onClick = {}, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text("Clear")
+                }
+                Box(Modifier.size(width = 48.dp, height = 48.dp).mintClickable { }) {}
+                Box(Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).mintClickable { }) {}
+                Text(
+                    "Preset",
+                    modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).mintClickable { },
+                )
+                Text("Static label", modifier = Modifier.height(20.dp))
+            }
+            """
+        )
+        self.assertEqual(violations, [])
+
 
 class CheckUiRulesNewGuardrailsTest(unittest.TestCase):
     def _check_ui(self, content: str, rel_subpath: str = "screens/SampleScreen.kt"):

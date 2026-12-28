@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -806,6 +807,7 @@ private fun XkClosedWindowCard(window: XkWindowStatus) {
                     modifier =
                         Modifier
                             .fillMaxWidth()
+                            .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .mintClickable(pressedScale = 0.99f) { plansExpanded = !plansExpanded }
                             .padding(vertical = 4.dp),
@@ -965,8 +967,10 @@ private fun XkOpenSummaryCard(
                     modifier =
                         Modifier
                             .fillMaxWidth()
+                            .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(8.dp))
-                            .mintClickable(pressedScale = 0.99f) { noticeExpanded = !noticeExpanded },
+                            .mintClickable(pressedScale = 0.99f) { noticeExpanded = !noticeExpanded }
+                            .wrapContentHeight(Alignment.CenterVertically),
                 )
             }
             if (loading) {

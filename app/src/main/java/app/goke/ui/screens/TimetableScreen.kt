@@ -36,8 +36,11 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
@@ -2014,9 +2017,11 @@ private fun PreviewBanner(
                             fontWeight = FontWeight.Medium,
                             modifier =
                                 Modifier
+                                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                                     .clip(RoundedCornerShape(6.dp))
                                     .mintClickable(role = Role.Button) { conflictsExpanded = !conflictsExpanded }
-                                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                                    .padding(horizontal = 4.dp)
+                                    .wrapContentSize(Alignment.Center),
                         )
                     }
                 }
@@ -2050,9 +2055,11 @@ private fun PreviewBanner(
                             modifier =
                                 Modifier
                                     .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
                                     .clip(RoundedCornerShape(6.dp))
                                     .mintClickable(role = Role.Button) { onJumpToWeek(conflict.week) }
-                                    .padding(vertical = 1.dp),
+                                    .padding(vertical = 4.dp)
+                                    .wrapContentHeight(Alignment.CenterVertically),
                         )
                     }
                 }

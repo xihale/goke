@@ -99,6 +99,7 @@ internal fun TimetableViewingBanner(
         Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 4.dp)
+            .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(containerColor)
             .mintClickable(pressedScale = 0.99f, role = Role.Button, onClick = onOpenSwitcher)

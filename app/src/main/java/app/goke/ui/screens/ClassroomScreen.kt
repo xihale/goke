@@ -1273,7 +1273,7 @@ private fun CompactWeekCapsule(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
                 Modifier
-                    .size(width = 36.dp, height = 48.dp)
+                    .size(48.dp)
                     .clip(CircleShape)
                     .mintClickable(enabled = canPrev, pressedScale = 0.92f, role = Role.Button, onClick = onPrev),
                 contentAlignment = Alignment.Center,
@@ -1314,7 +1314,7 @@ private fun CompactWeekCapsule(
             }
             Box(
                 Modifier
-                    .size(width = 36.dp, height = 48.dp)
+                    .size(48.dp)
                     .clip(CircleShape)
                     .mintClickable(enabled = canNext, pressedScale = 0.92f, role = Role.Button, onClick = onNext),
                 contentAlignment = Alignment.Center,
