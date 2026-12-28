@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -49,6 +50,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -90,7 +92,12 @@ import app.goke.core.model.Task
 import app.goke.core.parcel.ParcelPlaceHighlight
 import app.goke.core.todo.SmartList
 import app.goke.core.todo.TaskLogic
+import app.goke.data.CourseColorMode
 import app.goke.data.Settings
+import app.goke.data.ThemeContrast
+import app.goke.data.ThemePaletteStyle
+import app.goke.data.ThemeSource
+import app.goke.data.TimetableCardStyle
 import app.goke.ui.LocalApp
 import app.goke.ui.LocalRecompositionCounter
 import app.goke.ui.components.ExpressiveHeroCard
@@ -124,11 +131,15 @@ import app.goke.widget.TodoWidgetProvider
 import app.goke.widget.WeeklyTimetableRenderer
 import app.goke.widget.WeeklyTimetableWidgetProvider
 import app.goke.widget.WidgetKit
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDateTime
+import java.util.concurrent.atomic.AtomicReference
 import android.provider.Settings as AndroidSettings
 
 private const val ACTION_WIDGET_PINNED = "app.goke.widget.PINNED"
@@ -1717,15 +1728,39 @@ private fun PreviewParcelRow(
     }
 }
 
+private data class WeeklyPreviewRenderKey(
+    val ctx: Context,
+    val snap: Snapshot,
+    val themeScopeWidgets: Boolean,
+    val courseColorMode: CourseColorMode,
+    val timetableCardStyle: TimetableCardStyle,
+    val showWeekend: Boolean,
+    val weekStartsMonday: Boolean,
+    val paletteStyle: ThemePaletteStyle,
+    val contrastLevel: ThemeContrast,
+    val themeSource: ThemeSource,
+    val seedColor: Int,
+    val amoledBlack: Boolean,
+    val bucket: Long,
+)
+
 @Composable
-private fun WeeklyWidgetPreview(
+internal fun WeeklyWidgetPreview(
     snap: Snapshot,
     st: Settings,
     nowState: State<LocalDateTime>,
+    renderDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    renderTimetable: (
+        ctx: Context,
+        snap: Snapshot,
+        settings: Settings,
+        size: WidgetKit.SizeClass,
+        now: LocalDateTime,
+        weekOffset: Int,
+    ) -> WeeklyTimetableRenderer.RenderResult = WeeklyTimetableRenderer::render,
 ) {
     LocalRecompositionCounter.current?.invoke("WeeklyWidgetPreview")
     val ctx = LocalContext.current
-    val typography = MaterialTheme.typography
     val bucket by
         remember(nowState) {
             derivedStateOf {
@@ -1733,33 +1768,88 @@ private fun WeeklyWidgetPreview(
                 t.toLocalDate().toEpochDay() * 288L + t.hour * 12L + (t.minute / 5)
             }
         }
-    val rendered =
+    val renderKey =
+        WeeklyPreviewRenderKey(
+            ctx = ctx,
+            snap = snap,
+            themeScopeWidgets = st.themeScopeWidgets,
+            courseColorMode = st.courseColorMode,
+            timetableCardStyle = st.timetableCardStyle,
+            showWeekend = st.showWeekend,
+            weekStartsMonday = st.weekStartsMonday,
+            paletteStyle = st.paletteStyle,
+            contrastLevel = st.contrastLevel,
+            themeSource = st.themeSource,
+            seedColor = st.seedColor,
+            amoledBlack = st.amoledBlack,
+            bucket = bucket,
+        )
+    val renderedState =
+        produceState<WeeklyTimetableRenderer.RenderResult?>(
+            initialValue = null,
+            key1 = renderKey,
+        ) {
+            val renderNow = nowState.peek()
+            val pending = AtomicReference<WeeklyTimetableRenderer.RenderResult?>(null)
+            try {
+                val next =
+                    withContext(renderDispatcher) {
+                        ensureActive()
+                        renderTimetable(
+                            ctx,
+                            snap,
+                            st,
+                            WidgetKit.SizeClass(widthDp = 360, heightDp = 360),
+                            renderNow,
+                            0,
+                        ).also { pending.set(it) }
+                    }
+                if (isActive) {
+                    pending.set(null)
+                    value = next
+                }
+            } finally {
+                pending.getAndSet(null)?.bitmap?.let { bmp ->
+                    if (!bmp.isRecycled) bmp.recycle()
+                }
+            }
+        }
+    val fallbackPalette =
         remember(
             ctx,
-            snap,
             st.themeScopeWidgets,
-            st.courseColorMode,
-            st.timetableCardStyle,
-            st.showWeekend,
-            st.weekStartsMonday,
             st.paletteStyle,
             st.contrastLevel,
             st.themeSource,
             st.seedColor,
             st.amoledBlack,
-            bucket,
         ) {
-            WeeklyTimetableRenderer.render(
-                ctx = ctx,
-                snap = snap,
-                settings = st,
-                size = WidgetKit.SizeClass(widthDp = 360, heightDp = 360),
-                now = nowState.peek(),
-                weekOffset = 0,
-            )
+            WeeklyTimetableRenderer.resolvePalette(ctx, st, hasWallpaper = false)
         }
-    val palette = rendered.palette
-    val imageBitmap = remember(rendered.bitmap) { rendered.bitmap.asImageBitmap() }
+
+    WeeklyWidgetPreviewContent(
+        renderedState = renderedState,
+        fallbackPalette = fallbackPalette,
+    )
+}
+
+@Composable
+private fun WeeklyWidgetPreviewContent(
+    renderedState: State<WeeklyTimetableRenderer.RenderResult?>,
+    fallbackPalette: WeeklyTimetableRenderer.RenderPalette,
+) {
+    val typography = MaterialTheme.typography
+    val rendered = renderedState.value
+    val currentBitmap = rendered?.bitmap
+    DisposableEffect(currentBitmap) {
+        onDispose {
+            if (currentBitmap != null && !currentBitmap.isRecycled) {
+                currentBitmap.recycle()
+            }
+        }
+    }
+    val activeRendered = rendered?.takeUnless { it.bitmap.isRecycled }
+    val palette = activeRendered?.palette ?: fallbackPalette
     val bgColor = Color(palette.paperBg)
     val accentColor = Color(palette.headerAccent)
     val secondaryInk = Color(palette.secondaryInk)
@@ -1770,12 +1860,23 @@ private fun WeeklyWidgetPreview(
             .fillMaxWidth()
             .background(bgColor),
     ) {
-        Image(
-            bitmap = imageBitmap,
-            contentDescription = stringResource(R.string.widget_weekly_name),
-            contentScale = ContentScale.FillWidth,
-            modifier = Modifier.fillMaxWidth(),
-        )
+        if (activeRendered != null) {
+            val imageBitmap = remember(activeRendered.bitmap) { activeRendered.bitmap.asImageBitmap() }
+            Image(
+                bitmap = imageBitmap,
+                contentDescription = stringResource(R.string.widget_weekly_name),
+                contentScale = ContentScale.FillWidth,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        } else {
+            Spacer(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(1f)
+                        .background(bgColor),
+            )
+        }
         Row(
             modifier =
                 Modifier
@@ -1784,16 +1885,19 @@ private fun WeeklyWidgetPreview(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = rendered.displayedWeek?.let { stringResource(R.string.week_n, it) } ?: stringResource(R.string.widget_weekly_name),
+                text =
+                    activeRendered?.displayedWeek?.let { stringResource(R.string.week_n, it) }
+                        ?: stringResource(R.string.widget_weekly_name),
                 style = typography.titleSmall.copy(fontFeatureSettings = "tnum"),
                 fontWeight = FontWeight.Bold,
                 color = accentColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (rendered.dateRangeText != null) {
+            val dateRangeText = activeRendered?.dateRangeText
+            if (dateRangeText != null) {
                 Text(
-                    text = rendered.dateRangeText,
+                    text = dateRangeText,
                     style = typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                     color = secondaryInk,
                     maxLines = 1,
