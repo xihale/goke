@@ -20,6 +20,7 @@ data class WebDavPrefs(
     val lastEtag: String? = null,
     val lastSyncedSnapshotHash: String? = null,
     val lastSyncedAttachmentsHash: String? = null,
+    val missingRemoteAttachments: Set<String> = emptySet(),
     val lastRemoteBackupAt: Long? = null,
 ) {
     val isConfigured: Boolean
@@ -47,6 +48,8 @@ class WebDavSyncStore(
             lastEtag = sp.getString(KEY_LAST_ETAG, null),
             lastSyncedSnapshotHash = sp.getString(KEY_LAST_SYNCED_SNAPSHOT_HASH, null),
             lastSyncedAttachmentsHash = sp.getString(KEY_LAST_SYNCED_ATTACHMENTS_HASH, null),
+            missingRemoteAttachments =
+                sp.getStringSet(KEY_MISSING_REMOTE_ATTACHMENTS, null)?.toSet().orEmpty(),
             lastRemoteBackupAt = sp.getLong(KEY_LAST_BACKUP_AT, -1L).takeIf { it > 0L },
         )
 
@@ -74,6 +77,11 @@ class WebDavSyncStore(
             } else {
                 remove(KEY_LAST_SYNCED_ATTACHMENTS_HASH)
             }
+            if (prefs.missingRemoteAttachments.isNotEmpty()) {
+                putStringSet(KEY_MISSING_REMOTE_ATTACHMENTS, LinkedHashSet(prefs.missingRemoteAttachments))
+            } else {
+                remove(KEY_MISSING_REMOTE_ATTACHMENTS)
+            }
             if (prefs.lastRemoteBackupAt != null) putLong(KEY_LAST_BACKUP_AT, prefs.lastRemoteBackupAt) else remove(KEY_LAST_BACKUP_AT)
         }
     }
@@ -94,6 +102,7 @@ class WebDavSyncStore(
             remove(KEY_LAST_ETAG)
             remove(KEY_LAST_SYNCED_SNAPSHOT_HASH)
             remove(KEY_LAST_SYNCED_ATTACHMENTS_HASH)
+            remove(KEY_MISSING_REMOTE_ATTACHMENTS)
             remove(KEY_LAST_BACKUP_AT)
         }
     }
@@ -113,6 +122,7 @@ class WebDavSyncStore(
         private const val KEY_LAST_ETAG = "webdav_last_etag"
         private const val KEY_LAST_SYNCED_SNAPSHOT_HASH = "webdav_last_synced_snapshot_hash"
         private const val KEY_LAST_SYNCED_ATTACHMENTS_HASH = "webdav_last_synced_attachments_hash"
+        private const val KEY_MISSING_REMOTE_ATTACHMENTS = "webdav_missing_remote_attachments"
         private const val KEY_LAST_BACKUP_AT = "webdav_last_backup_at"
     }
 }
