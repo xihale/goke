@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       apply:
-        description: 'Apply .github/environments/release.json to GitHub (requires RELEASE_ENVIRONMENT_ADMIN_TOKEN or BRANCH_PROTECTION_ADMIN_TOKEN secret with Environments: Read and write)'
+        description: 'Apply .github/environments/release.json and adapters-ci.json to GitHub (requires RELEASE_ENVIRONMENT_ADMIN_TOKEN or BRANCH_PROTECTION_ADMIN_TOKEN secret with Environments: Read and write)'
         type: boolean
         required: false
         default: false
@@ -30,7 +30,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Apply .github/environments/release.json to GitHub
+      - name: Apply .github/environments/release.json and adapters-ci.json to GitHub
         env:
           ADMIN_TOKEN: ${{ secrets.RELEASE_ENVIRONMENT_ADMIN_TOKEN || secrets.BRANCH_PROTECTION_ADMIN_TOKEN }}
         run: |
@@ -52,7 +52,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Verify live release environment policy and release.yml isolation
+      - name: Verify live release and adapters-ci environment policies and workflow isolation
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/check_release_environment.py --repo "${GITHUB_REPOSITORY}"
