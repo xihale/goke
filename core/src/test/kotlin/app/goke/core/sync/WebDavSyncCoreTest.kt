@@ -1365,4 +1365,279 @@ class WebDavSyncCoreTest {
         assertArrayEquals(putBody, capturedPayload)
         assertEquals(12_345L, capturedTime)
     }
+
+    @Test
+    fun `encodeAttachmentBlobFromStream and decodeAttachmentBlobToStream round-trip multi-chunk payloads and out-of-order JSON`() {
+        val plain = ByteArray(200_003) { ((it * 73 + 19) and 0xFF).toByte() }
+        val passphrase = "streaming-multi-chunk-pass"
+        val iterations = 10_000
+
+        val encodedOut = ByteArrayOutputStream()
+        SyncCrypto.encodeAttachmentBlobFromStream(plain.inputStream(), passphrase, encodedOut, iterations = iterations)
+        val encodedBytes = encodedOut.toByteArray()
+        assertEquals(SyncCrypto.encodedAttachmentBlobLength(plain.size.toLong(), iterations), encodedBytes.size.toLong())
+
+        // Cross-check compatibility with existing decodeAttachmentBlob and streaming decodeAttachmentBlobToStream
+        assertArrayEquals(plain, SyncCrypto.decodeAttachmentBlob(encodedBytes, passphrase))
+
+        val decodedOut = ByteArrayOutputStream()
+        val decodedLen = SyncCrypto.decodeAttachmentBlobToStream(encodedBytes.inputStream(), passphrase, decodedOut)
+        assertEquals(plain.size.toLong(), decodedLen)
+        assertArrayEquals(plain, decodedOut.toByteArray())
+
+        // Out-of-order JSON with ciphertext before salt/nonce/format/encrypted, \/ escapes, and unknown keys
+        val env =
+            app.goke.core.util.MintJson
+                .decodeFromString(SyncEnvelope.serializer(), encodedBytes.toString(Charsets.UTF_8))
+        val escapedCiphertext = env.ciphertext.replace("/", "\\/")
+        val reorderedJson =
+            """{
+                "extra": {"nested": [1, true, null, "ok"]},
+                "ciphertext": "$escapedCiphertext",
+                "nonce": "${env.nonce}",
+                "salt": "${env.salt}",
+                "cipher": "${env.cipher}",
+                "kdf": "${env.kdf}",
+                "iterations": ${env.iterations},
+                "version": ${env.version},
+                "encrypted": true,
+                "format": "${env.format}"
+            }""".toByteArray(Charsets.UTF_8)
+        val reorderedOut = ByteArrayOutputStream()
+        val reorderedLen = SyncCrypto.decodeAttachmentBlobToStream(reorderedJson.inputStream(), passphrase, reorderedOut)
+        assertEquals(plain.size.toLong(), reorderedLen)
+        assertArrayEquals(plain, reorderedOut.toByteArray())
+    }
+
+    @Test
+    fun `streaming attachment crypto rejects corrupted GCM tag, wrong passphrase, and oversized streams`() {
+        val plain = ByteArray(131_077) { ((it * 13) and 0xFF).toByte() }
+        val passphrase = "tag-check-passphrase"
+        val iterations = 10_000
+
+        val encodedOut = ByteArrayOutputStream()
+        SyncCrypto.encodeAttachmentBlobFromStream(plain.inputStream(), passphrase, encodedOut, iterations = iterations)
+        val encoded = encodedOut.toByteArray()
+
+        // Corrupt last byte of ciphertext (inside 16-byte GCM authentication tag)
+        val env =
+            app.goke.core.util.MintJson
+                .decodeFromString(SyncEnvelope.serializer(), encoded.toString(Charsets.UTF_8))
+        val rawCt = Base64.getDecoder().decode(env.ciphertext)
+        rawCt[rawCt.lastIndex] = (rawCt[rawCt.lastIndex].toInt() xor 0xFF).toByte()
+        val tamperedJson =
+            app.goke.core.util.MintJson
+                .encodeToString(SyncEnvelope.serializer(), env.copy(ciphertext = Base64.getEncoder().encodeToString(rawCt)))
+                .toByteArray(Charsets.UTF_8)
+
+        val badTagErr =
+            assertThrows(SyncCryptoException::class.java) {
+                SyncCrypto.decodeAttachmentBlobToStream(tamperedJson.inputStream(), passphrase, ByteArrayOutputStream())
+            }
+        assertEquals(SyncCryptoErrorCode.WRONG_PASSPHRASE_OR_CORRUPTED, badTagErr.code)
+
+        val wrongPassErr =
+            assertThrows(SyncCryptoException::class.java) {
+                SyncCrypto.decodeAttachmentBlobToStream(encoded.inputStream(), "wrong-pass", ByteArrayOutputStream())
+            }
+        assertEquals(SyncCryptoErrorCode.WRONG_PASSPHRASE_OR_CORRUPTED, wrongPassErr.code)
+
+        // Streaming upload rejects > MAX_ATTACHMENT_BYTES without allocating full payload
+        val oversizedStream =
+            object : java.io.InputStream() {
+                private var remaining = app.goke.core.model.MAX_ATTACHMENT_BYTES + 1L
+
+                override fun read(): Int {
+                    if (remaining <= 0L) return -1
+                    remaining--
+                    return 0x41
+                }
+
+                override fun read(
+                    b: ByteArray,
+                    off: Int,
+                    len: Int,
+                ): Int {
+                    if (remaining <= 0L) return -1
+                    val toRead = minOf(len.toLong(), remaining).toInt()
+                    b.fill(0x41, off, off + toRead)
+                    remaining -= toRead.toLong()
+                    return toRead
+                }
+            }
+        val discardOut =
+            object : java.io.OutputStream() {
+                override fun write(b: Int) = Unit
+
+                override fun write(
+                    b: ByteArray,
+                    off: Int,
+                    len: Int,
+                ) = Unit
+            }
+        val oversizedUploadErr =
+            assertThrows(SyncCryptoException::class.java) {
+                SyncCrypto.encodeAttachmentBlobFromStream(oversizedStream, passphrase, discardOut, iterations = iterations)
+            }
+        assertEquals(SyncCryptoErrorCode.INVALID_PAYLOAD, oversizedUploadErr.code)
+
+        // Streaming download rejects ciphertext Base64 exceeding MAX_ATTACHMENT_BASE64_CHARS
+        val prefix =
+            """{"format":"${SyncEnvelope.FORMAT}","version":${SyncEnvelope.VERSION},"encrypted":true,"kdf":"${SyncEnvelope.KDF_PBKDF2_SHA256}","iterations":$iterations,"salt":"${env.salt}","cipher":"${SyncEnvelope.CIPHER_AES_256_GCM}","nonce":"${env.nonce}","ciphertext":""""
+                .toByteArray(Charsets.US_ASCII)
+        val oversizedDownloadStream =
+            object : java.io.InputStream() {
+                private var prefixIdx = 0
+                private var emittedB64 = 0L
+                private val totalB64 = (((app.goke.core.model.MAX_ATTACHMENT_BYTES + 16L + 2L) / 3L) * 4L) + 4L
+
+                override fun read(): Int {
+                    if (prefixIdx < prefix.size) return prefix[prefixIdx++].toInt() and 0xFF
+                    if (emittedB64 < totalB64) {
+                        emittedB64++
+                        return 'A'.code
+                    }
+                    return -1
+                }
+
+                override fun read(
+                    b: ByteArray,
+                    off: Int,
+                    len: Int,
+                ): Int {
+                    if (prefixIdx < prefix.size) {
+                        val n = minOf(len, prefix.size - prefixIdx)
+                        System.arraycopy(prefix, prefixIdx, b, off, n)
+                        prefixIdx += n
+                        return n
+                    }
+                    if (emittedB64 >= totalB64) return -1
+                    val n = minOf(len.toLong(), totalB64 - emittedB64).toInt()
+                    b.fill('A'.code.toByte(), off, off + n)
+                    emittedB64 += n.toLong()
+                    return n
+                }
+            }
+        val oversizedDownloadErr =
+            assertThrows(SyncCryptoException::class.java) {
+                SyncCrypto.decodeAttachmentBlobToStream(oversizedDownloadStream, passphrase, discardOut)
+            }
+        assertEquals(SyncCryptoErrorCode.INVALID_PAYLOAD, oversizedDownloadErr.code)
+    }
+
+    @Test
+    fun `syncAttachments streaming reports missingRemote and enforces byte-budget and download concurrency`() =
+        runBlocking {
+            val remoteDir = "https://dav.example.com/goke-sync/attachments/"
+            val config =
+                WebDavConfig(
+                    serverUrl = "https://dav.example.com",
+                    username = "u",
+                    password = "p",
+                    passphrase = "bounded-stream-pass",
+                )
+            val remoteFiles = ConcurrentHashMap<String, ByteArray>()
+            val localFiles = ConcurrentHashMap<String, ByteArray>()
+
+            val up1 = ByteArray(160 * 1024) { 1 }
+            val up2 = ByteArray(160 * 1024) { 2 }
+            localFiles["up-1.bin"] = up1
+            localFiles["up-2.bin"] = up2
+
+            val batchKey = SyncCrypto.deriveBatchKey(config.passphrase, iterations = 10_000)
+            for (i in 1..3) {
+                val out = ByteArrayOutputStream()
+                SyncCrypto.encodeAttachmentBlobFromStream("dl-$i".toByteArray(Charsets.UTF_8).inputStream(), batchKey, out)
+                remoteFiles["${remoteDir}dl-$i.bin.enc"] = out.toByteArray()
+            }
+
+            val attachments =
+                listOf(
+                    Attachment("up-1.bin", "application/octet-stream", "up-1.bin"),
+                    Attachment("up-2.bin", "application/octet-stream", "up-2.bin"),
+                    Attachment("dl-1.bin", "application/octet-stream", "dl-1.bin"),
+                    Attachment("dl-2.bin", "application/octet-stream", "dl-2.bin"),
+                    Attachment("dl-3.bin", "application/octet-stream", "dl-3.bin"),
+                    Attachment("gone.pdf", "application/pdf", "gone.pdf"),
+                )
+
+            val putInFlight = AtomicInteger(0)
+            val maxPutInFlight = AtomicInteger(0)
+            val getInFlight = AtomicInteger(0)
+            val maxGetInFlight = AtomicInteger(0)
+            val transport =
+                object : WebDavTransport {
+                    override fun execute(request: WebDavHttpRequest): WebDavHttpResponse =
+                        when (request.method) {
+                            "PROPFIND" -> {
+                                val items =
+                                    remoteFiles.keys.sorted().joinToString("\n") { path ->
+                                        "<d:response><d:href>$path</d:href></d:response>"
+                                    }
+                                val xml = """<?xml version="1.0"?><d:multistatus xmlns:d="DAV:">$items</d:multistatus>"""
+                                WebDavHttpResponse(207, emptyMap(), xml.toByteArray(Charsets.UTF_8))
+                            }
+
+                            "PUT" -> {
+                                val active = putInFlight.incrementAndGet()
+                                maxPutInFlight.accumulateAndGet(active, ::maxOf)
+                                try {
+                                    Thread.sleep(40)
+                                    remoteFiles[request.url] = request.body ?: ByteArray(0)
+                                    WebDavHttpResponse(201)
+                                } finally {
+                                    putInFlight.decrementAndGet()
+                                }
+                            }
+
+                            "GET" -> {
+                                val active = getInFlight.incrementAndGet()
+                                maxGetInFlight.accumulateAndGet(active, ::maxOf)
+                                try {
+                                    Thread.sleep(40)
+                                    val data = remoteFiles[request.url]
+                                    if (data != null) WebDavHttpResponse(200, emptyMap(), data) else WebDavHttpResponse(404)
+                                } finally {
+                                    getInFlight.decrementAndGet()
+                                }
+                            }
+
+                            else -> {
+                                WebDavHttpResponse(200)
+                            }
+                        }
+                }
+
+            val snap = Snapshot(tasks = listOf(Task(id = "t-stream", title = "Stream", attachments = attachments, updatedAt = 1000L)))
+            val summary =
+                WebDavClient(transport).syncAttachments(
+                    config = config,
+                    snapshot = snap,
+                    hasLocal = { localFiles.containsKey(it) },
+                    openLocal = { name ->
+                        localFiles[name]?.let { bytes ->
+                            LocalAttachmentInput(sizeBytes = bytes.size.toLong()) { bytes.inputStream() }
+                        }
+                    },
+                    writeLocalStream = { name, write ->
+                        val out = ByteArrayOutputStream()
+                        write(out)
+                        localFiles[name] = out.toByteArray()
+                        true
+                    },
+                    maxConcurrency = 4,
+                    maxDownloadConcurrency = 1,
+                    maxInFlightBytes = 200L * 1024L,
+                )
+
+            assertEquals(2, summary.uploaded)
+            assertEquals(3, summary.downloaded)
+            assertEquals(0, summary.failedTransfers)
+            assertEquals(setOf("gone.pdf"), summary.missingRemote)
+            assertEquals(1, maxPutInFlight.get(), "Byte budget (200 KiB) must serialize 160 KiB uploads")
+            assertEquals(1, maxGetInFlight.get(), "maxDownloadConcurrency=1 must serialize downloads")
+            assertArrayEquals("dl-1".toByteArray(Charsets.UTF_8), localFiles["dl-1.bin"])
+            assertArrayEquals("dl-2".toByteArray(Charsets.UTF_8), localFiles["dl-2.bin"])
+            assertArrayEquals("dl-3".toByteArray(Charsets.UTF_8), localFiles["dl-3.bin"])
+        }
 }

@@ -26,9 +26,17 @@ import app.goke.calendar.IcsFetchErrorCode
 import app.goke.calendar.IcsFetchResult
 import app.goke.calendar.SystemCalendarSync
 import app.goke.core.change.Edits
+import app.goke.core.model.Attachment
 import app.goke.core.model.Task
 import app.goke.core.subscription.SubscriptionRefreshInterval
+import app.goke.core.sync.WebDavClient
+import app.goke.core.sync.WebDavHttpRequest
+import app.goke.core.sync.WebDavHttpResponse
+import app.goke.core.sync.WebDavTransport
 import app.goke.core.util.Ids
+import app.goke.data.MintDb
+import app.goke.data.Repository
+import app.goke.data.WebDavCredentialVault
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -584,4 +592,146 @@ class PeriodicSyncTest {
                 .all { it.state == WorkInfo.State.CANCELLED },
         )
     }
+
+    @Test
+    fun webDavSyncWorkerDoesNotReenqueueAttachmentWorkerAfterMissingRemoteReconciliation(): Unit =
+        runBlocking {
+            workManager.cancelUniqueWork(PeriodicSync.WEBDAV_ATTACHMENT_WORK_NAME).result.get()
+            workManager.pruneWork().result.get()
+
+            val db = MintDb(app, name = "periodic-missing-remote-${UUID.randomUUID()}.db")
+            val nowMs = AtomicLong(30_000L)
+            val repo = Repository(db = db, clock = { nowMs.get() })
+            repo.load()
+
+            val missingFile = "periodic-missing-${UUID.randomUUID()}.pdf"
+            val task =
+                Task(
+                    id = "t-periodic-missing",
+                    title = "Periodic Missing Attachment",
+                    attachments =
+                        listOf(
+                            Attachment(
+                                name = "Missing.pdf",
+                                mime = "application/pdf",
+                                file = missingFile,
+                            ),
+                        ),
+                    updatedAt = 30_000L,
+                )
+            repo.commit(Edits.saveAll(repo.snapshot.value, listOf(task), "seed-missing", nowMs.get()))
+
+            var snapshotBytes: ByteArray? = null
+            val attachmentPropfindCount = AtomicInteger(0)
+            val transport =
+                object : WebDavTransport {
+                    override fun execute(request: WebDavHttpRequest): WebDavHttpResponse =
+                        when {
+                            request.method == "PROPFIND" && request.url.contains("/attachments/") -> {
+                                attachmentPropfindCount.incrementAndGet()
+                                WebDavHttpResponse(
+                                    207,
+                                    emptyMap(),
+                                    """<?xml version="1.0"?><d:multistatus xmlns:d="DAV:"></d:multistatus>""".encodeToByteArray(),
+                                )
+                            }
+
+                            request.method == "PROPFIND" -> {
+                                WebDavHttpResponse(207)
+                            }
+
+                            request.method == "GET" && request.url.endsWith("/goke-sync.json") -> {
+                                val bytes = snapshotBytes
+                                when {
+                                    bytes == null -> {
+                                        WebDavHttpResponse(404)
+                                    }
+
+                                    request.headers["If-None-Match"] == "\"e1\"" -> {
+                                        WebDavHttpResponse(304, mapOf("ETag" to "\"e1\""))
+                                    }
+
+                                    else -> {
+                                        WebDavHttpResponse(200, mapOf("ETag" to "\"e1\""), bytes)
+                                    }
+                                }
+                            }
+
+                            request.method == "PUT" && request.url.endsWith("/goke-sync.json") -> {
+                                snapshotBytes = request.body ?: ByteArray(0)
+                                WebDavHttpResponse(204, mapOf("ETag" to "\"e1\""))
+                            }
+
+                            else -> {
+                                WebDavHttpResponse(200)
+                            }
+                        }
+                }
+
+            val vault =
+                object : WebDavCredentialVault {
+                    private var pw: String? = null
+                    private var pp: String? = null
+
+                    override fun webDavPassword(): String? = pw
+
+                    override fun setWebDavPassword(plain: String) {
+                        pw = plain.takeIf { it.isNotEmpty() }
+                    }
+
+                    override fun webDavPassphrase(): String? = pp
+
+                    override fun setWebDavPassphrase(plain: String) {
+                        pp = plain.takeIf { it.isNotEmpty() }
+                    }
+
+                    override fun clearWebDavCredentials() {
+                        pw = null
+                        pp = null
+                    }
+                }
+            val store = WebDavSyncStore(app)
+            store.clear()
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+            val originalWebDavSync = app.webDavSync
+            val field = GokeApp::class.java.getDeclaredField("webDavSync").apply { isAccessible = true }
+            try {
+                val mgr =
+                    WebDavSyncManager(
+                        context = app,
+                        repo = repo,
+                        store = store,
+                        vault = vault,
+                        scope = scope,
+                        client = WebDavClient(transport = transport, clock = { nowMs.get() }),
+                        clock = { nowMs.get() },
+                    )
+                mgr.saveConfig("https://dav.example.com", "u", "p", "/goke-sync", "periodic-secret", false, true)
+                field.set(app, mgr)
+
+                // 1. First periodic WebDavSyncWorker run enqueues WebDavAttachmentSyncWorker
+                val syncWorker1 = TestListenableWorkerBuilder<WebDavSyncWorker>(app).build()
+                assertEquals(ListenableWorker.Result.success(), syncWorker1.doWork())
+                assertEquals(1, workManager.getWorkInfosForUniqueWork(PeriodicSync.WEBDAV_ATTACHMENT_WORK_NAME).get().size)
+
+                // 2. WebDavAttachmentSyncWorker reconciles missing-remote attachment via one PROPFIND
+                val attWorker = TestListenableWorkerBuilder<WebDavAttachmentSyncWorker>(app).build()
+                assertEquals(ListenableWorker.Result.success(), attWorker.doWork())
+                assertEquals(1, attachmentPropfindCount.get())
+                assertEquals(setOf(missingFile), store.load().missingRemoteAttachments)
+
+                // 3. Subsequent 6-hour WebDavSyncWorker run does NOT re-enqueue WebDavAttachmentSyncWorker
+                workManager.cancelUniqueWork(PeriodicSync.WEBDAV_ATTACHMENT_WORK_NAME).result.get()
+                workManager.pruneWork().result.get()
+                nowMs.addAndGet(TimeUnit.HOURS.toMillis(6))
+                val syncWorker2 = TestListenableWorkerBuilder<WebDavSyncWorker>(app).build()
+                assertEquals(ListenableWorker.Result.success(), syncWorker2.doWork())
+                assertTrue(workManager.getWorkInfosForUniqueWork(PeriodicSync.WEBDAV_ATTACHMENT_WORK_NAME).get().isEmpty())
+                assertEquals(1, attachmentPropfindCount.get())
+            } finally {
+                field.set(app, originalWebDavSync)
+                scope.cancel()
+                db.close()
+            }
+        }
 }

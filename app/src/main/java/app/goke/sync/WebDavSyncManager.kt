@@ -6,6 +6,7 @@ import app.goke.core.model.AttachmentRefs
 import app.goke.core.model.Snapshot
 import app.goke.core.model.isSafeAttachmentFileName
 import app.goke.core.sync.AttachmentSyncSummary
+import app.goke.core.sync.LocalAttachmentInput
 import app.goke.core.sync.RemoteBackupInfo
 import app.goke.core.sync.SyncCryptoErrorCode
 import app.goke.core.sync.SyncCryptoException
@@ -197,6 +198,7 @@ class WebDavSyncManager(
                 lastEtag = if (syncTargetChanged) null else current.lastEtag,
                 lastSyncedSnapshotHash = if (syncTargetChanged) null else current.lastSyncedSnapshotHash,
                 lastSyncedAttachmentsHash = if (syncTargetChanged) null else current.lastSyncedAttachmentsHash,
+                missingRemoteAttachments = if (syncTargetChanged) emptySet() else current.missingRemoteAttachments,
             )
         store.save(updated)
         resetFailureBackoff()
@@ -427,10 +429,50 @@ class WebDavSyncManager(
                                 lastEtag = outcome.etag,
                                 lastSyncedSnapshotHash = postSyncHash,
                             )
-                        store.save(nextPrefs)
+                        val persistedSyncFieldsUnchanged =
+                            prefs.lastSyncAt != null &&
+                                prefs.lastPulledCount == nextPrefs.lastPulledCount &&
+                                prefs.lastPushedCount == nextPrefs.lastPushedCount &&
+                                prefs.lastConflictCount == nextPrefs.lastConflictCount &&
+                                prefs.lastEtag == nextPrefs.lastEtag &&
+                                prefs.lastSyncedSnapshotHash == nextPrefs.lastSyncedSnapshotHash
+                        val referencedAfterSync =
+                            AttachmentRefs.referencedFileNames(outcome.mergeResult.mergedSnapshot, includeDeleted = false)
+                        val localFilesAfterSync =
+                            if (!cfg.passphrase.isNullOrEmpty() && referencedAfterSync.isNotEmpty()) {
+                                Attachments.listFileNames(context)
+                            } else {
+                                emptySet()
+                            }
+                        val attachmentsAlreadyReconciled =
+                            if (cfg.passphrase.isNullOrEmpty()) {
+                                _state.value.attachmentSyncSkippedNoPassphrase == referencedAfterSync.isNotEmpty()
+                            } else {
+                                val hashCurrent =
+                                    prefs.lastSyncedAttachmentsHash != null &&
+                                        prefs.lastSyncedAttachmentsHash == attachmentsHash(referencedAfterSync)
+                                hashCurrent &&
+                                    referencedAfterSync.none {
+                                        it !in localFilesAfterSync && it !in prefs.missingRemoteAttachments
+                                    }
+                            }
+                        val skipIdlePersist = isIdle304 && persistedSyncFieldsUnchanged && attachmentsAlreadyReconciled
+                        if (!skipIdlePersist) {
+                            store.save(nextPrefs)
+                        }
                         resetFailureBackoff()
                         _state.update { it.copy(prefs = nextPrefs, syncing = false, lastError = null, connectionVerified = true) }
-                        scheduleBackgroundAttachmentSync(outcome.mergeResult.mergedSnapshot)
+                        if (!(isIdle304 && attachmentsAlreadyReconciled)) {
+                            scheduleBackgroundAttachmentSync(
+                                snapshot = outcome.mergeResult.mergedSnapshot,
+                                preloadedLocalFiles =
+                                    if (!cfg.passphrase.isNullOrEmpty() && referencedAfterSync.isNotEmpty()) {
+                                        localFilesAfterSync
+                                    } else {
+                                        null
+                                    },
+                            )
+                        }
                         Result.success(outcome)
                     } catch (e: Exception) {
                         lastAttemptAt = clock()
@@ -448,6 +490,7 @@ class WebDavSyncManager(
     internal fun scheduleBackgroundAttachmentSync(
         snapshot: Snapshot,
         force: Boolean = false,
+        preloadedLocalFiles: Set<String>? = null,
     ) {
         val prefs = _state.value.prefs
         if (!prefs.isConfigured) return
@@ -464,10 +507,18 @@ class WebDavSyncManager(
         }
         _state.update { it.copy(attachmentSyncSkippedNoPassphrase = false) }
         val currentAttachmentsHash = attachmentsHash(referenced)
+        val hashChanged = currentAttachmentsHash != prefs.lastSyncedAttachmentsHash
+        val localFiles =
+            when {
+                referenced.isEmpty() -> emptySet()
+                preloadedLocalFiles != null -> preloadedLocalFiles
+                else -> Attachments.listFileNames(context)
+            }
+        val acknowledgedMissing = if (hashChanged) emptySet() else prefs.missingRemoteAttachments
         val needsAttachmentSync =
             force ||
-                currentAttachmentsHash != prefs.lastSyncedAttachmentsHash ||
-                referenced.any { !Attachments.exists(context, it) }
+                hashChanged ||
+                referenced.any { it !in localFiles && it !in acknowledgedMissing }
         if (needsAttachmentSync) {
             PeriodicSync.enqueueWebDavAttachmentSync(context)
         }
@@ -516,15 +567,24 @@ class WebDavSyncManager(
             return AttachmentDownloadResult.MissingPassphrase
         }
         return try {
-            val bytes = client.downloadAttachment(cfg, fileName) ?: return AttachmentDownloadResult.NotFound
-            if (bytes.isEmpty()) {
-                return AttachmentDownloadResult.Error(context.getString(R.string.attachment_failed))
+            val downloaded =
+                client.downloadAttachment(cfg, fileName) { writer ->
+                    Attachments.writeStream(context, fileName, writer = writer)
+                }
+            when (downloaded) {
+                null -> {
+                    AttachmentDownloadResult.NotFound
+                }
+
+                false -> {
+                    AttachmentDownloadResult.Error(context.getString(R.string.attachment_failed))
+                }
+
+                true -> {
+                    _attachmentRevision.update { it + 1L }
+                    AttachmentDownloadResult.Success
+                }
             }
-            if (!Attachments.writeBytes(context, fileName, bytes)) {
-                return AttachmentDownloadResult.Error(context.getString(R.string.attachment_failed))
-            }
-            _attachmentRevision.update { it + 1L }
-            AttachmentDownloadResult.Success
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -572,17 +632,30 @@ class WebDavSyncManager(
                     )
                 }
                 try {
+                    val localFilesBefore = Attachments.listFileNames(context)
                     val summary =
                         client.syncAttachments(
                             config = cfg,
                             snapshot = snapshot,
-                            hasLocal = { fileName -> Attachments.exists(context, fileName) },
-                            readLocal = { fileName -> Attachments.readBytes(context, fileName) },
-                            writeLocal = { fileName, bytes ->
-                                Attachments.writeBytes(context, fileName, bytes).also { written ->
+                            hasLocal = { fileName -> fileName in localFilesBefore },
+                            openLocal = { fileName ->
+                                val size = Attachments.fileLength(context, fileName)
+                                if (size == null || size <= 0L) {
+                                    null
+                                } else {
+                                    LocalAttachmentInput(sizeBytes = size) {
+                                        Attachments.openInputStream(context, fileName)
+                                    }
+                                }
+                            },
+                            writeLocalStream = { fileName, writer ->
+                                Attachments.writeStream(context, fileName, writer = writer).also { written ->
                                     if (written) _attachmentRevision.update { it + 1L }
                                 }
                             },
+                            maxConcurrency = ANDROID_ATTACHMENT_UPLOAD_CONCURRENCY,
+                            maxDownloadConcurrency = ANDROID_ATTACHMENT_DOWNLOAD_CONCURRENCY,
+                            maxInFlightBytes = ANDROID_ATTACHMENT_MEMORY_BUDGET_BYTES,
                         )
                     if (summary.failedTransfers > 0) {
                         val err =
@@ -599,9 +672,12 @@ class WebDavSyncManager(
                         }
                         return@withLock Result.failure(err)
                     }
-                    val allReferencedPresentLocally = referenced.all { Attachments.exists(context, it) }
-                    if (allReferencedPresentLocally) {
+                    val localFilesAfter = Attachments.listFileNames(context)
+                    val missingLocallyAfter = referenced.filterTo(LinkedHashSet()) { it !in localFilesAfter }
+                    val unresolvedMissing = missingLocallyAfter - summary.missingRemote
+                    if (unresolvedMissing.isEmpty()) {
                         val syncedHash = attachmentsHash(referenced)
+                        val reconciledMissingRemote = missingLocallyAfter.intersect(summary.missingRemote)
                         syncMutex.withLock {
                             val latestPrefs = _state.value.prefs
                             val stillSameTarget =
@@ -611,7 +687,11 @@ class WebDavSyncManager(
                                     latestPrefs.remotePath == prefs.remotePath &&
                                     vault.webDavPassphrase()?.takeIf { it.isNotEmpty() } == cfg.passphrase
                             if (stillSameTarget) {
-                                val updated = latestPrefs.copy(lastSyncedAttachmentsHash = syncedHash)
+                                val updated =
+                                    latestPrefs.copy(
+                                        lastSyncedAttachmentsHash = syncedHash,
+                                        missingRemoteAttachments = reconciledMissingRemote,
+                                    )
                                 store.save(updated)
                                 _state.update { it.copy(prefs = updated) }
                             }
@@ -686,6 +766,7 @@ class WebDavSyncManager(
                             lastEtag = etag,
                             lastSyncedSnapshotHash = cachedOrComputeSnapshotHash(bundle.snapshot),
                             lastSyncedAttachmentsHash = null,
+                            missingRemoteAttachments = emptySet(),
                         )
                     store.save(nextPrefs)
                     resetFailureBackoff()
@@ -774,6 +855,9 @@ class WebDavSyncManager(
         const val FOREGROUND_RESUME_COOLDOWN_MS = 10L * 60L * 1000L
         const val FAILURE_BACKOFF_BASE_MS = 60_000L
         const val REMOTE_BACKUP_INTERVAL_MS = 24L * 60L * 60L * 1000L
+        const val ANDROID_ATTACHMENT_UPLOAD_CONCURRENCY = 2
+        const val ANDROID_ATTACHMENT_DOWNLOAD_CONCURRENCY = 1
+        const val ANDROID_ATTACHMENT_MEMORY_BUDGET_BYTES = 24L * 1024L * 1024L
 
         internal fun failureBackoffMs(failures: Int): Long {
             if (failures <= 0) return 0L
