@@ -350,6 +350,33 @@ def check_kotlin_file(path: pathlib.Path, violations: list[tuple[str, str, int, 
                 if pattern.search(line) and not has_opt_out(lines, i, KT_OPT_OUT):
                     violations.append((rule_id, rel, i, message))
 
+    # 8b. Direct MintSheetOverlay calls outside FormKit.kt
+    is_form_kit = path.is_relative_to(UI_DIR) and path.relative_to(UI_DIR).parts == (
+        "components",
+        "FormKit.kt",
+    )
+    if not is_form_kit:
+        for i, line in enumerate(lines, 1):
+            stripped = line.lstrip()
+            if (
+                stripped.startswith("//")
+                or stripped.startswith("*")
+                or stripped.startswith("import ")
+            ):
+                continue
+            code_part = line.split("//", 1)[0]
+            if re.search(r"\bMintSheetOverlay\s*\(", code_part) and not has_opt_out(
+                lines, i, KT_OPT_OUT
+            ):
+                violations.append(
+                    (
+                        "no-direct-mint-sheet-overlay",
+                        rel,
+                        i,
+                        "禁止在 FormKit.kt 之外直接调用 MintSheetOverlay，底部抽屉请统一使用 MintBottomSheet（非抽屉浮层确需豁免请加 // ui-lint-ok:）",
+                    )
+                )
+
     # 8c. MintScreen action cap, custom MintDialog confirmation layout, and Course color bypass
     # Scoped to ui/ files outside canonical primitive files (Kit.kt, FormKit.kt).
     if path.is_relative_to(UI_DIR) and not in_canonical_primitives:

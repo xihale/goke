@@ -60,6 +60,7 @@ import app.goke.data.Settings
 import app.goke.data.ThemeContrast
 import app.goke.data.ThemePaletteStyle
 import app.goke.data.ThemeSource
+import app.goke.ui.components.LocalInBottomSheet
 import com.materialkolor.Contrast
 import com.materialkolor.PaletteStyle
 import com.materialkolor.dynamicColorScheme
@@ -349,10 +350,15 @@ object MintTheme {
         @Composable @ReadOnlyComposable
         get() = LocalMintColors.current
 
-    /** 普通内容统一使用低层容器，主色留给选中态与操作。 */
+    /** 普通内容在主画布使用低层容器，在底部抽屉内自动步进至高层容器以保持无阴影色阶分层；主色留给选中态与操作。 */
     val card: Color
         @Composable @ReadOnlyComposable
-        get() = MaterialTheme.colorScheme.surfaceContainerLow
+        get() =
+            if (LocalInBottomSheet.current) {
+                MaterialTheme.colorScheme.surfaceContainerHigh
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerLow
+            }
 
     /**
      * 位移、尺寸、旋转与缩放共用 M3 standard 的 spatial spring（阻尼 0.9 / 刚度 700）。

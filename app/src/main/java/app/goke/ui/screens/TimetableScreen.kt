@@ -281,7 +281,6 @@ private val BlockOuterInset = 1.5.dp
 private val NowBarOuterInset = 3.dp
 private val HeaderDayShape = RoundedCornerShape(14.dp)
 private val StickyTabShape = RoundedCornerShape(6.dp)
-private val SheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
 
 private val BoundariesAbove8 = listOf(4, 8)
 private val BoundariesAbove4 = listOf(4)
@@ -1796,27 +1795,20 @@ private fun ParcelDaySheet(
     onOpenTodoTab: () -> Unit,
     onOpenTask: (String) -> Unit,
 ) {
-    var lastPair by remember { mutableStateOf(dayParcels) }
-    LaunchedEffect(dayParcels) { if (dayParcels != null) lastPair = dayParcels }
-    val active = dayParcels ?: lastPair
+    val active = dayParcels ?: return
     val ctx = LocalContext.current
     val resources = LocalResources.current
     val actions = LocalActions.current
     val now = remember { LocalDateTime.now() }
     val liveTasks =
         remember(active, snap) {
-            active?.let { (d, list) ->
-                val ids = list.map { it.id }.toSet()
-                d to snap.tasks.filter { it.id in ids && !it.done && it.deletedAt == null }
-            }
+            val (d, list) = active
+            val ids = list.map { it.id }.toSet()
+            d to snap.tasks.filter { it.id in ids && !it.done && it.deletedAt == null }
         }
 
-    InWindowSheet(
-        visible = dayParcels != null,
-        onDismiss = onDismiss,
-    ) {
-        val current = liveTasks ?: return@InWindowSheet
-        val (date, parcels) = current
+    MintBottomSheet(onDismissRequest = onDismiss) {
+        val (date, parcels) = liveTasks
         Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
             Row(
                 Modifier.fillMaxWidth().padding(bottom = 8.dp),
@@ -3526,38 +3518,6 @@ internal data class SlotEntry(
     val task: Task?,
 )
 
-/** 应用窗口内轻量抽屉：避免 ModalBottomSheet 新建独立 Dialog Window 带来的 14 次同步 Binder 与窗口重排。 */
-@Composable
-private fun InWindowSheet(
-    visible: Boolean,
-    onDismiss: () -> Unit,
-    content: @Composable () -> Unit,
-) {
-    app.goke.ui.components.MintSheetOverlay(
-        visible = visible,
-        onDismissRequest = onDismiss,
-        scrimAlpha = 0.35f,
-        canDragDismiss = true,
-        predictiveBackEnabled = visible && LocalTabVisible.current.value,
-        sheetModifier =
-            Modifier
-                .statusBarsPadding()
-                .padding(top = 16.dp),
-        shape = SheetShape,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-        tonalElevation = 2.dp,
-        dragHandle = true,
-    ) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding(),
-        ) {
-            content()
-        }
-    }
-}
-
 /** 冲突簇弹层请求，区分「同一时段重叠」与「课后多项安排」。 */
 private data class SlotPick(
     val entries: List<SlotEntry>,
@@ -3571,24 +3531,12 @@ private fun SlotSheet(
     onDismiss: () -> Unit,
     onOpen: (SlotEntry) -> Unit,
 ) {
-    val visible = pick != null
-    var lastPick by remember { mutableStateOf(pick) }
-    var submitted by remember { mutableStateOf(false) }
-    LaunchedEffect(pick) {
-        if (pick != null) {
-            lastPick = pick
-            submitted = false
-        }
-    }
-    val activePick = pick ?: lastPick
+    if (pick == null) return
+    val active = pick.entries
+    val titleRes = if (pick.isAfterHours) R.string.conflict_after_hours_title else R.string.conflict_slot_title
+    var submitted by remember(pick) { mutableStateOf(false) }
 
-    InWindowSheet(
-        visible = visible,
-        onDismiss = onDismiss,
-    ) {
-        if (activePick == null) return@InWindowSheet
-        val active = activePick.entries
-        val titleRes = if (activePick.isAfterHours) R.string.conflict_after_hours_title else R.string.conflict_slot_title
+    MintBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
             Text(
                 stringResource(titleRes, active.size),
@@ -3602,8 +3550,8 @@ private fun SlotSheet(
                         .fillMaxWidth()
                         .heightIn(min = 52.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .mintClickable(enabled = visible && !submitted, pressedScale = 0.98f) {
-                            if (!visible || submitted) return@mintClickable
+                        .mintClickable(enabled = !submitted, pressedScale = 0.98f) {
+                            if (submitted) return@mintClickable
                             submitted = true
                             onOpen(e)
                         }.padding(horizontal = 8.dp, vertical = 6.dp),

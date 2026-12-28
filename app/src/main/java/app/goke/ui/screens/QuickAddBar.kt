@@ -468,6 +468,7 @@ internal fun QuickAddSheet(
     val effectiveDefaultListId = if (clearedDefaultList) null else (selectedListIdOverride ?: listFilter)
     val defaultListLabel = remember(snap.lists, effectiveDefaultListId) { effectiveDefaultListId?.let { id -> snap.lists.firstOrNull { it.id == id }?.name } }
 
+    // ui-lint-ok: 快速添加浮层需要自定义 IME 贴底、手势门控与未保存放弃确认，非标准底部抽屉
     app.goke.ui.components.MintSheetOverlay(
         visible = visible,
         onDismissRequest = { discard() },

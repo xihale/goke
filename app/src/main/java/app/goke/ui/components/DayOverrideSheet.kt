@@ -142,23 +142,19 @@ fun DayOverrideSheet(
 
             ExpressiveGroup {
                 item {
-                    Column(Modifier.fillMaxWidth()) {
+                    ValueRow(
+                        label = stringResource(R.string.day_override_source_date),
+                        value = ctx.fullDate(sourceDate),
+                        onClick = { pickSource = true },
+                    )
+                }
+                if (mode == DayScheduleOverrideMode.MOVE) {
+                    item {
                         ValueRow(
-                            label = stringResource(R.string.day_override_source_date),
-                            value = ctx.fullDate(sourceDate),
-                            onClick = { pickSource = true },
+                            label = stringResource(R.string.day_override_target_date),
+                            value = ctx.fullDate(targetDate),
+                            onClick = { pickTarget = true },
                         )
-                        AnimatedVisibility(
-                            visible = mode == DayScheduleOverrideMode.MOVE,
-                            enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
-                            exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
-                        ) {
-                            ValueRow(
-                                label = stringResource(R.string.day_override_target_date),
-                                value = ctx.fullDate(targetDate),
-                                onClick = { pickTarget = true },
-                            )
-                        }
                     }
                 }
             }
