@@ -2,6 +2,9 @@ package app.goke.ui.theme
 
 import android.content.Context
 import android.os.Build
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.Spring
@@ -24,6 +27,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -61,6 +65,7 @@ import com.materialkolor.PaletteStyle
 import com.materialkolor.dynamicColorScheme
 import com.materialkolor.dynamiccolor.ColorSpec
 import kotlinx.coroutines.launch
+import android.graphics.Color as AndroidColor
 
 /** 默认蓝色主题种子（系统动态取色不可用时自动回退）。 */
 val DefaultBlueSeed = Color(0xFF2B6CB0)
@@ -839,5 +844,25 @@ fun GokeTheme(
                 )
             }
         }
+    }
+}
+
+/** 系统栏图标明暗跟随应用内深色模式设置（而非系统 uiMode），否则强制深色时图标不可见。 */
+@Composable
+fun ComponentActivity.SyncSystemBarsEffect(darkMode: DarkMode) {
+    val dark =
+        when (darkMode) {
+            DarkMode.SYSTEM -> isSystemInDarkTheme()
+            DarkMode.LIGHT -> false
+            DarkMode.DARK -> true
+        }
+    LaunchedEffect(dark) {
+        val style =
+            if (dark) {
+                SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+            } else {
+                SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+            }
+        enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
     }
 }
