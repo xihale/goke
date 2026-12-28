@@ -5,11 +5,11 @@ import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.os.Bundle
 import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
+import androidx.core.net.toUri
 import app.goke.DeepLinks
 import app.goke.GokeApp
 import app.goke.R
@@ -236,7 +236,7 @@ class CountdownWidgetProvider : AppWidgetProvider() {
             val intent =
                 Intent(ctx, CountdownWidgetConfigActivity::class.java)
                     .setAction(AppWidgetManager.ACTION_APPWIDGET_CONFIGURE)
-                    .setData(Uri.parse("goke://widget/countdown/config/$appWidgetId"))
+                    .setData("goke://widget/countdown/config/$appWidgetId".toUri())
                     .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             return PendingIntent.getActivity(

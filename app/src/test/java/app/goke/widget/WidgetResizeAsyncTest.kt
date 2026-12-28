@@ -101,9 +101,12 @@ class WidgetResizeAsyncTest {
                     // Block the single worker thread so any synchronous execution on the main thread is immediately detected.
                     executor.submit { gate.await(5, TimeUnit.SECONDS) }
 
-                    WidgetKit.onAsyncBroadcastFinishedForTest = {
-                        finishedOnMain.set(Looper.getMainLooper().isCurrentThread)
-                        finished.countDown()
+                    WidgetKit.onAsyncBroadcastFinishedForTest = { receiver ->
+                        // 只归属本次 provider 的广播：前序测试遗留的后台广播可能晚到，不得干扰断言。
+                        if (receiver === provider) {
+                            finishedOnMain.set(Looper.getMainLooper().isCurrentThread)
+                            finished.countDown()
+                        }
                     }
 
                     val opts = miniOptions()
@@ -162,9 +165,11 @@ class WidgetResizeAsyncTest {
                     hookCalled.set(true)
                     hookThread.set(Thread.currentThread())
                 }
-                WidgetKit.onAsyncBroadcastFinishedForTest = { finished.countDown() }
 
                 val provider = NextWidgetProvider()
+                WidgetKit.onAsyncBroadcastFinishedForTest = { receiver ->
+                    if (receiver === provider) finished.countDown()
+                }
                 provider.onAppWidgetOptionsChanged(app, mgr, nextId, miniOptions())
 
                 assertFalse("pickSummaries must not execute synchronously on main thread", hookCalled.get())
@@ -194,7 +199,10 @@ class WidgetResizeAsyncTest {
                 val gate = CountDownLatch(1)
                 val finished = CountDownLatch(1)
                 executor.submit { gate.await(5, TimeUnit.SECONDS) }
-                WidgetKit.onAsyncBroadcastFinishedForTest = { finished.countDown() }
+                val provider = NextWidgetProvider()
+                WidgetKit.onAsyncBroadcastFinishedForTest = { receiver ->
+                    if (receiver === provider) finished.countDown()
+                }
 
                 // Start with wide multi-row options, then immediately mutate caller bundle to 1x1 ultra-compact.
                 val mutableOptions =
@@ -205,7 +213,6 @@ class WidgetResizeAsyncTest {
                         putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 240)
                     }
 
-                val provider = NextWidgetProvider()
                 provider.onAppWidgetOptionsChanged(app, mgr, id, mutableOptions)
 
                 // Mutate caller's bundle before background worker reads it.
@@ -239,12 +246,14 @@ class WidgetResizeAsyncTest {
             var pickCalls = 0
             NextWidgetProvider.onPickSummariesForTest = { pickCalls++ }
             val finished = CountDownLatch(1)
-            WidgetKit.onAsyncBroadcastFinishedForTest = { finished.countDown() }
+            val provider = NextWidgetProvider()
+            WidgetKit.onAsyncBroadcastFinishedForTest = { receiver ->
+                if (receiver === provider) finished.countDown()
+            }
 
             val ready = readyFlow()
             ready.value = false
 
-            val provider = NextWidgetProvider()
             provider.onAppWidgetOptionsChanged(app, mgr, id, miniOptions())
 
             assertTrue("onAppWidgetOptionsChanged must call goAsync() on cold start", shadowOf(provider).wentAsync())
@@ -269,11 +278,12 @@ class WidgetResizeAsyncTest {
             val id = shadowMgr.createWidget(WeeklyTimetableWidgetProvider::class.java, R.layout.widget_weekly_timetable)
 
             val finished = CountDownLatch(1)
-            WidgetKit.onAsyncBroadcastFinishedForTest = { finished.countDown() }
+            val provider = WeeklyTimetableWidgetProvider()
+            WidgetKit.onAsyncBroadcastFinishedForTest = { receiver ->
+                if (receiver === provider) finished.countDown()
+            }
             WidgetKit.coldStartHydrationTimeoutMs = 80L
             readyFlow().value = false
-
-            val provider = WeeklyTimetableWidgetProvider()
             provider.onAppWidgetOptionsChanged(app, mgr, id, miniOptions())
 
             assertTrue("onAppWidgetOptionsChanged must call goAsync() on cold start", shadowOf(provider).wentAsync())
@@ -290,9 +300,11 @@ class WidgetResizeAsyncTest {
             readyFlow().value = true
 
             val finished = CountDownLatch(1)
-            WidgetKit.onAsyncBroadcastFinishedForTest = { finished.countDown() }
-
             val provider = NextWidgetProvider()
+            WidgetKit.onAsyncBroadcastFinishedForTest = { receiver ->
+                if (receiver === provider) finished.countDown()
+            }
+
             WidgetKit.runAsyncAfterRepoReady(provider, app) { _, _, _ ->
                 error("simulated render failure")
             }
@@ -342,7 +354,7 @@ class WidgetResizeAsyncTest {
             // Warmup both paths
             runSynchronousBefore()
             val warmupLatch = CountDownLatch(1)
-            WidgetKit.onAsyncBroadcastFinishedForTest = { warmupLatch.countDown() }
+            WidgetKit.onAsyncBroadcastFinishedForTest = { _ -> warmupLatch.countDown() }
             WeeklyTimetableWidgetProvider().onAppWidgetOptionsChanged(app, mgr, widgetId, multiBucketSizes)
             assertTrue(warmupLatch.await(5, TimeUnit.SECONDS))
 
@@ -352,7 +364,7 @@ class WidgetResizeAsyncTest {
             val syncMainThreadNanos = System.nanoTime() - syncStart
 
             val asyncDone = CountDownLatch(iterations)
-            WidgetKit.onAsyncBroadcastFinishedForTest = { asyncDone.countDown() }
+            WidgetKit.onAsyncBroadcastFinishedForTest = { _ -> asyncDone.countDown() }
             val asyncMainThreadStart = System.nanoTime()
             repeat(iterations) {
                 WeeklyTimetableWidgetProvider().onAppWidgetOptionsChanged(app, mgr, widgetId, multiBucketSizes)

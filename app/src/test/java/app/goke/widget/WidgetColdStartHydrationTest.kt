@@ -298,7 +298,10 @@ class WidgetColdStartHydrationTest {
             val id = shadowMgr.createWidget(ExamWidgetProvider::class.java, R.layout.widget_exam_wide)
 
             val finished = CountDownLatch(1)
-            WidgetKit.onAsyncBroadcastFinishedForTest = { finished.countDown() }
+            val provider = ExamWidgetProvider()
+            WidgetKit.onAsyncBroadcastFinishedForTest = { receiver ->
+                if (receiver === provider) finished.countDown()
+            }
 
             val ready = readyFlow()
             ready.value = false
@@ -311,7 +314,6 @@ class WidgetColdStartHydrationTest {
                     putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 180)
                 }
 
-            val provider = ExamWidgetProvider()
             provider.onAppWidgetOptionsChanged(app, mgr, id, wideOptions)
 
             assertTrue("ExamWidgetProvider.onAppWidgetOptionsChanged must call goAsync() on cold start", shadowOf(provider).wentAsync())
@@ -361,11 +363,12 @@ class WidgetColdStartHydrationTest {
             )
 
             val finished = CountDownLatch(1)
-            WidgetKit.onAsyncBroadcastFinishedForTest = { finished.countDown() }
+            val provider = ExamWidgetProvider()
+            WidgetKit.onAsyncBroadcastFinishedForTest = { receiver ->
+                if (receiver === provider) finished.countDown()
+            }
             WidgetKit.coldStartHydrationTimeoutMs = 80L
             readyFlow().value = false
-
-            val provider = ExamWidgetProvider()
             provider.onAppWidgetOptionsChanged(app, mgr, id, wideOptions)
 
             assertTrue("ExamWidgetProvider.onAppWidgetOptionsChanged must call goAsync() on cold start", shadowOf(provider).wentAsync())
@@ -465,7 +468,7 @@ class WidgetColdStartHydrationTest {
 
     private fun awaitAsyncBroadcast(action: () -> Unit) {
         val latch = CountDownLatch(1)
-        WidgetKit.onAsyncBroadcastFinishedForTest = { latch.countDown() }
+        WidgetKit.onAsyncBroadcastFinishedForTest = { _ -> latch.countDown() }
         try {
             action()
             assertTrue("Async widget broadcast did not finish in time", latch.await(5, TimeUnit.SECONDS))

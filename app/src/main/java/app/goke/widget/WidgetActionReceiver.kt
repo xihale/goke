@@ -139,7 +139,7 @@ class WidgetActionReceiver : BroadcastReceiver() {
                     try {
                         pending?.finish()
                     } finally {
-                        WidgetKit.onAsyncBroadcastFinishedForTest?.invoke()
+                        WidgetKit.onAsyncBroadcastFinishedForTest?.invoke(this@WidgetActionReceiver)
                     }
                 }
             }
@@ -147,7 +147,7 @@ class WidgetActionReceiver : BroadcastReceiver() {
             try {
                 pending?.finish()
             } finally {
-                WidgetKit.onAsyncBroadcastFinishedForTest?.invoke()
+                WidgetKit.onAsyncBroadcastFinishedForTest?.invoke(this@WidgetActionReceiver)
             }
             throw t
         }

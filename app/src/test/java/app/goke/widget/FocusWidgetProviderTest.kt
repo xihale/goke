@@ -301,7 +301,7 @@ class FocusWidgetProviderTest {
 
         fun sendAction(action: String) {
             val latch = CountDownLatch(1)
-            WidgetKit.onAsyncBroadcastFinishedForTest = { latch.countDown() }
+            WidgetKit.onAsyncBroadcastFinishedForTest = { _ -> latch.countDown() }
             receiver.onReceive(app, Intent(app, WidgetActionReceiver::class.java).setAction(action))
             assertTrue("Broadcast $action timed out", latch.await(5, TimeUnit.SECONDS))
             WidgetKit.onAsyncBroadcastFinishedForTest = null
@@ -480,12 +480,14 @@ class FocusWidgetProviderTest {
             executor.submit { gate.await(5, TimeUnit.SECONDS) }
 
             FocusWidgetProvider.onComputeTodayTotalsForTest = { totalsCalls.incrementAndGet() }
-            WidgetKit.onAsyncBroadcastFinishedForTest = {
-                finishedOnMain.set(Looper.getMainLooper().isCurrentThread)
-                finished.countDown()
-            }
 
             val provider = FocusWidgetProvider()
+            WidgetKit.onAsyncBroadcastFinishedForTest = { receiver ->
+                if (receiver === provider) {
+                    finishedOnMain.set(Looper.getMainLooper().isCurrentThread)
+                    finished.countDown()
+                }
+            }
             provider.onUpdate(app, mgr, intArrayOf(id1, id2))
 
             assertTrue("onUpdate must call goAsync() on warm start", shadowOf(provider).wentAsync())
@@ -533,7 +535,7 @@ class FocusWidgetProviderTest {
         fun sendAndAssertSingleRefresh(action: String) {
             synchronized(refreshFlags) { refreshFlags.clear() }
             val latch = CountDownLatch(1)
-            WidgetKit.onAsyncBroadcastFinishedForTest = { latch.countDown() }
+            WidgetKit.onAsyncBroadcastFinishedForTest = { _ -> latch.countDown() }
             receiver.onReceive(app, Intent(app, WidgetActionReceiver::class.java).setAction(action))
             assertTrue("Broadcast $action timed out", latch.await(5, TimeUnit.SECONDS))
             WidgetKit.onAsyncBroadcastFinishedForTest = null

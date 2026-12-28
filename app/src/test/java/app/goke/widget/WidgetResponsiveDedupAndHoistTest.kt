@@ -56,7 +56,7 @@ class WidgetResponsiveDedupAndHoistTest {
         action: () -> Unit,
     ) {
         val latch = CountDownLatch(count)
-        WidgetKit.onAsyncBroadcastFinishedForTest = { latch.countDown() }
+        WidgetKit.onAsyncBroadcastFinishedForTest = { _ -> latch.countDown() }
         try {
             action()
             assertTrue("Async widget broadcast did not finish in time", latch.await(5, TimeUnit.SECONDS))

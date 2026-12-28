@@ -76,7 +76,9 @@ internal object WidgetKit {
     internal var coldStartHydrationTimeoutMs: Long = COLD_START_HYDRATION_TIMEOUT_MS
     internal var onColdStartHydrationFinishedForTest: (() -> Unit)? = null
     internal var asyncBroadcastDispatcher: CoroutineDispatcher = Dispatchers.IO
-    internal var onAsyncBroadcastFinishedForTest: (() -> Unit)? = null
+
+    /** 测试钩子：携带完成广播的 receiver，供测试归属「本次」广播（陈旧的后台广播可能晚到）。 */
+    internal var onAsyncBroadcastFinishedForTest: ((BroadcastReceiver) -> Unit)? = null
     internal var onComputeStateSignatureForTest: (() -> Unit)? = null
 
     /** 等待仓库首启水合完成，受超时约束以避免超过 BroadcastReceiver 10s ANR 上限。 */
@@ -269,7 +271,7 @@ internal object WidgetKit {
                     try {
                         pending?.finish()
                     } finally {
-                        onAsyncBroadcastFinishedForTest?.invoke()
+                        onAsyncBroadcastFinishedForTest?.invoke(receiver)
                     }
                 }
             }
@@ -277,7 +279,7 @@ internal object WidgetKit {
             try {
                 pending?.finish()
             } finally {
-                onAsyncBroadcastFinishedForTest?.invoke()
+                onAsyncBroadcastFinishedForTest?.invoke(receiver)
             }
             throw t
         }

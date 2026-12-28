@@ -425,8 +425,6 @@ class PeriodicSyncTest {
             val nowMs = AtomicLong(System.currentTimeMillis())
             val prefsName = "cal_worker_prefilter_${UUID.randomUUID()}"
             val testScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
-            val originalCalendarSync = app.calendarSync
-            val calSyncField = GokeApp::class.java.getDeclaredField("calendarSync").apply { isAccessible = true }
 
             try {
                 val startMillis = nowMs.get() + TimeUnit.HOURS.toMillis(3)
@@ -453,7 +451,7 @@ class PeriodicSyncTest {
                     ),
                 )
                 val sync = SystemCalendarSync(app, app.repo, app.settings, store, testScope, clock = { nowMs.get() })
-                calSyncField.set(app, sync)
+                app.setCalendarSyncForTest(sync)
 
                 // Initial sync pulls watched event and persists baseline watermark
                 assertEquals(1, sync.syncNow())
@@ -568,7 +566,7 @@ class PeriodicSyncTest {
                 assertTrue("Expected fallback worker to query reminders", provider.reminderQueryCalls.get() > 0)
                 assertTrue(workManager.getWorkInfosForUniqueWork(PeriodicSync.CAL_CONTENT_WORK_NAME).get().isEmpty())
             } finally {
-                calSyncField.set(app, originalCalendarSync)
+                app.setCalendarSyncForTest(null)
                 testScope.cancel()
             }
         }
