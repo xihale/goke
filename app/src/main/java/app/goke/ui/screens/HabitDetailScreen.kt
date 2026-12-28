@@ -43,7 +43,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -79,7 +79,7 @@ fun HabitDetailScreen(
     id: String,
     onBack: () -> Unit,
 ) {
-    val ctx = LocalContext.current
+    val resources = LocalResources.current
     val nav = LocalNav.current
     val actions = LocalActions.current
     val snap = liveSnapshot()
@@ -143,7 +143,7 @@ fun HabitDetailScreen(
                                     s = snap,
                                     habit = habit,
                                     date = today,
-                                    description = ctx.getString(R.string.habit_checkin_desc, habit.name),
+                                    description = resources.getString(R.string.habit_checkin_desc, habit.name),
                                     now = System.currentTimeMillis(),
                                 ),
                             )
@@ -387,7 +387,7 @@ fun HabitDetailScreen(
                         status = status,
                         amount = amount,
                         note = note,
-                        description = ctx.getString(R.string.habit_checkin_desc, habit.name),
+                        description = resources.getString(R.string.habit_checkin_desc, habit.name),
                         now = System.currentTimeMillis(),
                     ),
                 )

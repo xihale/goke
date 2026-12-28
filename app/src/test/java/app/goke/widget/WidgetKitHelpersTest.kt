@@ -512,7 +512,11 @@ class WidgetKitHelpersTest {
                 baseSettings.copy(themeScopeWidgets = !baseSettings.themeScopeWidgets),
             )
         assertEquals(
-            expectedCourseTargets + WidgetKit.WidgetTarget.COUNTDOWN + WidgetKit.WidgetTarget.FOCUS,
+            expectedCourseTargets +
+                WidgetKit.WidgetTarget.COUNTDOWN +
+                WidgetKit.WidgetTarget.FOCUS +
+                WidgetKit.WidgetTarget.HABIT_TODAY +
+                WidgetKit.WidgetTarget.HABIT_HEATMAP,
             themeScopePlan.targets,
         )
         assertFalse(themeScopePlan.rescheduleTick)

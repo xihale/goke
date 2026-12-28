@@ -614,7 +614,7 @@ fun TodoScreen() {
                                     s = snap,
                                     habit = habit,
                                     date = today,
-                                    description = ctx.getString(R.string.habit_checkin_desc, habit.name),
+                                    description = resources.getString(R.string.habit_checkin_desc, habit.name),
                                     now = System.currentTimeMillis(),
                                 ),
                             )

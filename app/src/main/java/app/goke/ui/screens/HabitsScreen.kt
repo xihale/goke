@@ -39,7 +39,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -74,7 +74,7 @@ import java.time.LocalDate
  */
 @Composable
 fun HabitsScreen(onBack: () -> Unit) {
-    val ctx = LocalContext.current
+    val resources = LocalResources.current
     val nav = LocalNav.current
     val actions = LocalActions.current
     val snap = liveSnapshot()
@@ -165,7 +165,7 @@ fun HabitsScreen(onBack: () -> Unit) {
                                         s = snap,
                                         habit = habit,
                                         date = today,
-                                        description = ctx.getString(R.string.habit_checkin_desc, habit.name),
+                                        description = resources.getString(R.string.habit_checkin_desc, habit.name),
                                         now = System.currentTimeMillis(),
                                     ),
                                 )
@@ -226,7 +226,7 @@ fun HabitsScreen(onBack: () -> Unit) {
                                                 Edits.save(
                                                     s = snap,
                                                     r = habit.copy(archived = false, updatedAt = System.currentTimeMillis()),
-                                                    description = ctx.getString(R.string.habit_unarchive_desc, habit.name),
+                                                    description = resources.getString(R.string.habit_unarchive_desc, habit.name),
                                                     now = System.currentTimeMillis(),
                                                 ),
                                             )
@@ -263,7 +263,7 @@ fun HabitsScreen(onBack: () -> Unit) {
                         status = status,
                         amount = amount,
                         note = note,
-                        description = ctx.getString(R.string.habit_checkin_desc, target.name),
+                        description = resources.getString(R.string.habit_checkin_desc, target.name),
                         now = System.currentTimeMillis(),
                     ),
                 )

@@ -40,6 +40,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -70,6 +71,7 @@ fun HabitEditScreen(
     onBack: () -> Unit,
 ) {
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val actions = LocalActions.current
     val snap = liveSnapshot()
     val existing = remember(snap.habits, id) { id?.let { target -> snap.habits.firstOrNull { it.id == target } } }
@@ -118,9 +120,9 @@ fun HabitEditScreen(
             )
         val desc =
             if (existing == null) {
-                ctx.getString(R.string.habit_created_desc, trimmedName)
+                resources.getString(R.string.habit_created_desc, trimmedName)
             } else {
-                ctx.getString(R.string.habit_updated_desc, trimmedName)
+                resources.getString(R.string.habit_updated_desc, trimmedName)
             }
         actions.commit(Edits.save(snap, habit, desc, now))
         onBack()
@@ -458,7 +460,7 @@ fun HabitEditScreen(
                             Edits.delete(
                                 s = snap,
                                 r = existing,
-                                description = ctx.getString(R.string.habit_deleted_desc, existing.name),
+                                description = resources.getString(R.string.habit_deleted_desc, existing.name),
                                 now = System.currentTimeMillis(),
                             ),
                         )
