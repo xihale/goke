@@ -2,6 +2,8 @@ package app.goke.core.change
 
 import app.goke.core.model.Course
 import app.goke.core.model.Record
+import app.goke.core.model.Recurrence
+import app.goke.core.model.Reminders
 import app.goke.core.model.Semester
 import app.goke.core.model.Snapshot
 import app.goke.core.model.Source
@@ -13,6 +15,24 @@ import app.goke.core.util.IdGenerator
 import app.goke.core.util.Ids
 import java.time.LocalDate
 import java.time.LocalDateTime
+
+/** 从模板实例化时的草稿覆盖值（用于 QuickAdd 有草稿时保留已输入的标题、时间、重复、提醒、标签、优先级、清单与课程）。 */
+data class TemplateDraftOverride(
+    val title: String? = null,
+    val startDate: LocalDate? = null,
+    val due: LocalDateTime? = null,
+    val dueHasTime: Boolean = false,
+    val blockStart: LocalDateTime? = null,
+    val blockMinutes: Int? = null,
+    val repeat: Recurrence? = null,
+    val remindMinutesList: List<Int> = emptyList(),
+    val remindPersistent: Boolean? = null,
+    val tags: List<String> = emptyList(),
+    val priority: Int? = null,
+    val listId: String? = null,
+    val courseId: String? = null,
+    val dueBeforeNextClass: Boolean? = null,
+)
 
 /** 手动编辑也走变更集：保存 / 删除（带级联）/ 完成待办 / 复制学期，统一可撤销、可记录。 */
 object Edits {
@@ -245,6 +265,7 @@ object Edits {
     /**
      * 从模板原子实例化父待办及其全部一层子任务（全新 ID、未完成、无固定日期与附件），支持单步撤销。
      * 若模板引用的清单或课程已不存在，自动清空该引用以避免悬空外键。
+     * 传入 [draftOverride] 时，优先采用草稿中的标题、时间、重复、提醒、标签、优先级、清单与课程，未填项回退到模板默认值。
      */
     fun instantiateTemplate(
         s: Snapshot,
@@ -253,40 +274,83 @@ object Edits {
         now: Long,
         ids: IdGenerator = Ids,
         listIdOverride: String? = null,
+        draftOverride: TemplateDraftOverride? = null,
     ): ChangeSet {
         val live = s.live()
         val resolvedListId =
             when {
+                draftOverride?.listId != null -> draftOverride.listId.takeIf { id -> live.lists.any { it.id == id } }
                 listIdOverride != null -> listIdOverride.takeIf { id -> live.lists.any { it.id == id } }
                 template.listId != null -> template.listId.takeIf { id -> live.lists.any { it.id == id } }
                 else -> null
             }
-        val resolvedCourseId = template.courseId?.takeIf { id -> live.courses.any { it.id == id } }
-        val reminders = template.effectiveRemindMinutes
+        val draftCourseId = draftOverride?.courseId?.takeIf { id -> live.courses.any { it.id == id } }
+        val resolvedCourseId = draftCourseId ?: template.courseId?.takeIf { id -> live.courses.any { it.id == id } }
+        val hasDraftSchedule =
+            draftOverride != null &&
+                draftCourseId == null &&
+                (draftOverride.due != null || draftOverride.blockStart != null || draftOverride.startDate != null)
+        val resolvedDueBeforeNextClass =
+            when {
+                resolvedCourseId == null -> false
+                draftOverride?.dueBeforeNextClass != null -> draftOverride.dueBeforeNextClass
+                draftCourseId != null -> true
+                hasDraftSchedule -> false
+                else -> template.dueBeforeNextClass
+            }
+        val resolvedStartDate = if (draftCourseId != null) null else draftOverride?.startDate
+        val resolvedDue = if (draftCourseId != null) null else draftOverride?.due
+        val resolvedDueHasTime = resolvedDue != null && draftOverride?.dueHasTime == true
+        val resolvedBlockMinutes =
+            if (draftCourseId != null || draftOverride?.blockStart == null) {
+                null
+            } else {
+                draftOverride.blockMinutes?.takeIf { it > 0 }
+            }
+        val resolvedBlockStart = if (resolvedBlockMinutes != null) draftOverride?.blockStart else null
+        val draftReminders =
+            draftOverride
+                ?.remindMinutesList
+                ?.takeIf { it.isNotEmpty() }
+                ?.let { Reminders.normalize(null, it) }
+                ?.takeIf { it.isNotEmpty() }
+        val reminders = draftReminders ?: template.effectiveRemindMinutes
+        val resolvedRemindPersistent =
+            (if (draftReminders != null) draftOverride.remindPersistent == true else template.remindPersistent) &&
+                reminders.isNotEmpty()
+        val resolvedTags =
+            (template.tags + draftOverride?.tags.orEmpty())
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .distinct()
+        val resolvedPriority = (draftOverride?.priority?.takeIf { it > 0 } ?: template.priority).coerceIn(0, 3)
+        val resolvedTitle =
+            draftOverride?.title?.trim()?.takeIf { it.isNotEmpty() }
+                ?: template.title.trim().ifEmpty { template.name.trim() }
         val parentId = ids.next()
         val parent =
             Task(
                 id = parentId,
-                title = template.title.trim().ifEmpty { template.name.trim() },
+                title = resolvedTitle,
                 note = template.note,
                 listId = resolvedListId,
-                tags = template.tags,
-                priority = template.priority.coerceIn(0, 3),
-                startDate = null,
-                due = null,
-                dueHasTime = false,
+                tags = resolvedTags,
+                priority = resolvedPriority,
+                startDate = resolvedStartDate,
+                due = resolvedDue,
+                dueHasTime = resolvedDueHasTime,
                 estimateMinutes = template.estimateMinutes,
                 done = false,
                 doneAt = null,
                 dropped = false,
                 parentId = null,
-                repeat = null,
+                repeat = draftOverride?.repeat,
                 remindMinutes = reminders.firstOrNull(),
-                remindPersistent = template.remindPersistent && reminders.isNotEmpty(),
+                remindPersistent = resolvedRemindPersistent,
                 courseId = resolvedCourseId,
-                dueBeforeNextClass = resolvedCourseId != null && template.dueBeforeNextClass,
-                blockStart = null,
-                blockMinutes = null,
+                dueBeforeNextClass = resolvedDueBeforeNextClass,
+                blockStart = resolvedBlockStart,
+                blockMinutes = resolvedBlockMinutes,
                 source = Source.MANUAL,
                 attachments = emptyList(),
                 updatedAt = now,

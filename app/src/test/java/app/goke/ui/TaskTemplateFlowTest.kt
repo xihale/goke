@@ -11,18 +11,22 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.test.core.app.ApplicationProvider
 import app.goke.GokeApp
 import app.goke.SmokeTestApp
 import app.goke.core.change.Edits
+import app.goke.core.model.Freq
+import app.goke.core.model.Recurrence
 import app.goke.core.model.Snapshot
 import app.goke.core.model.Task
 import app.goke.core.model.TaskList
@@ -272,10 +276,14 @@ class TaskTemplateFlowTest {
             app.repo.replaceAll(Snapshot(taskTemplates = listOf(savedTpl)))
         }
 
+        lateinit var capturedNav: Nav
+        lateinit var capturedActions: Actions
         rule.setContent {
             val nav = rememberNav()
+            capturedNav = nav
             val scope = rememberCoroutineScope()
             val actions = remember { Actions(app, scope, nav) }
+            capturedActions = actions
             GokeTheme(settings = testSettings) {
                 CompositionLocalProvider(
                     LocalApp provides app,
@@ -298,7 +306,7 @@ class TaskTemplateFlowTest {
         rule.onNodeWithText("实验报告").assertIsDisplayed()
         saveShot("/tmp/todo_template_library.png")
 
-        // Rename saved template
+        // Rename saved template -> syncs both name and title
         rule.onAllNodesWithContentDescription("重命名")[0].performClick()
         rule.waitForIdle()
         rule.onNode(hasSetTextAction()).performTextReplacement("高数周作业")
@@ -308,18 +316,54 @@ class TaskTemplateFlowTest {
                 .live()
                 .taskTemplates
                 .firstOrNull()
-                ?.name == "高数周作业"
+                ?.let { it.name == "高数周作业" && it.title == "高数周作业" } == true
         }
 
-        // Soft-delete saved template into Trash
+        // Instantiating renamed template creates task with updated title
         rule.waitForIdle()
+        rule.onNodeWithText("高数周作业").performClick()
+        waitForRepo {
+            app.repo.snapshot.value
+                .live()
+                .tasks
+                .any { it.parentId == null && it.title == "高数周作业" }
+        }
+
+        // Reopen template library to test delete confirmation
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("更多选项").assertIsDisplayed().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("任务模板").assertIsDisplayed().performClick()
+        rule.waitForIdle()
+
+        // Tap delete -> opens ConfirmDialog; canceling keeps template intact
         rule.onAllNodesWithContentDescription("删除")[0].performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("删除模板？").assertIsDisplayed()
+        saveShot("/tmp/todo_template_delete_confirm.png")
+        rule.onNodeWithText("取消").performClick()
+        rule.waitForIdle()
+        assertEquals(
+            1,
+            app.repo.snapshot.value
+                .live()
+                .taskTemplates.size,
+        )
+
+        // Tap delete again -> confirm soft-deletes template and closes sheet so UndoButton can show
+        rule.onAllNodesWithContentDescription("删除")[0].performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("删除模板？").assertIsDisplayed()
+        rule.onNodeWithText("删除").performClick()
         waitForRepo {
             app.repo.snapshot.value
                 .live()
                 .taskTemplates
                 .isEmpty()
         }
+        rule.waitForIdle()
+        assertFalse("Template library sheet should close so UndoButton is visible", capturedNav.sheetOpen)
+        assertNotNull("Undo prompt should be active for 3-second UndoButton", capturedActions.undo)
 
         val trashed =
             app.repo.snapshot.value
@@ -335,9 +379,14 @@ class TaskTemplateFlowTest {
                 .taskTemplates
                 .single()
         assertEquals("高数周作业", restored.name)
+        assertEquals("高数周作业", restored.title)
         assertNull(restored.deletedAt)
 
-        // Instantiate starter template directly from library sheet
+        // Reopen library sheet and instantiate starter template directly
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("更多选项").assertIsDisplayed().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("任务模板").assertIsDisplayed().performClick()
         rule.waitForIdle()
         rule.onNodeWithText("实验报告").performClick()
         waitForRepo {
@@ -378,5 +427,155 @@ class TaskTemplateFlowTest {
                 .single()
                 .name,
         )
+    }
+
+    @Test
+    fun quickAddTemplatePickerMergesActiveDraftFieldsAndSupportsSingleStepUndo() {
+        val app = ApplicationProvider.getApplicationContext<GokeApp>()
+        val tpl =
+            TaskTemplate(
+                id = "tpl-physics-merge",
+                name = "物理实验周报",
+                title = "物理实验周报",
+                note = "附原始数据",
+                tags = listOf("物理"),
+                priority = 1,
+                estimateMinutes = 60,
+                subtaskTitles = listOf("整理数据", "绘制图表", "提交PDF"),
+                updatedAt = 2_000L,
+            )
+        runBlocking {
+            app.repo.load()
+            app.repo.replaceAll(Snapshot(taskTemplates = listOf(tpl)))
+        }
+
+        val visible = mutableStateOf(true)
+        rule.setContent {
+            val nav = rememberNav()
+            val scope = rememberCoroutineScope()
+            val actions = remember { Actions(app, scope, nav) }
+            val snap by app.repo.snapshot.collectAsStateWithLifecycle()
+            val nowState = remember { mutableStateOf(LocalDateTime.of(2026, 11, 2, 10, 0)) }
+            GokeTheme(settings = testSettings) {
+                CompositionLocalProvider(
+                    LocalApp provides app,
+                    LocalActions provides actions,
+                    LocalNav provides nav,
+                    LocalTabVisible provides remember { mutableStateOf(true) },
+                ) {
+                    QuickAddSheet(
+                        snap = snap.live(),
+                        nowState = nowState,
+                        listFilter = null,
+                        defaultBucket = null,
+                        focusSignal = 0,
+                        visible = visible.value,
+                        onDismiss = { visible.value = false },
+                    )
+                }
+            }
+        }
+
+        rule.waitForIdle()
+        rule.onNode(hasSetTextAction()).performTextInput("光学实验3 明天 14:00 @光学 !高 提前15分钟提醒")
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("从模板添加").assertIsDisplayed().performClick()
+        rule.waitForIdle()
+
+        rule.onNodeWithText("物理实验周报").assertIsDisplayed().performClick()
+        waitForRepo {
+            app.repo.snapshot.value
+                .live()
+                .tasks.size == 4
+        }
+
+        val live =
+            app.repo.snapshot.value
+                .live()
+        val createdParent = live.tasks.first { it.parentId == null }
+        assertEquals("光学实验3", createdParent.title)
+        assertEquals("附原始数据", createdParent.note)
+        assertEquals(LocalDateTime.of(2026, 11, 3, 14, 0), createdParent.due)
+        assertTrue(createdParent.dueHasTime)
+        assertEquals(3, createdParent.priority)
+        assertEquals(listOf("物理", "光学"), createdParent.tags)
+        assertEquals(listOf(15), createdParent.effectiveRemindMinutes)
+        assertEquals(60, createdParent.estimateMinutes)
+        assertEquals(listOf("整理数据", "绘制图表", "提交PDF"), TaskLogic.subtasks(live.tasks, createdParent.id).map { it.title })
+
+        val undone = runBlocking { app.repo.undo() }
+        assertTrue(undone)
+        assertTrue(
+            app.repo.snapshot.value
+                .live()
+                .tasks
+                .isEmpty(),
+        )
+    }
+
+    @Test
+    fun todoEditDuplicatePreservesUnsavedScheduleRecurrenceAndExtraFields() {
+        val app = ApplicationProvider.getApplicationContext<GokeApp>()
+        val parent =
+            Task(
+                id = "task-dup-live",
+                title = "电动力学习题",
+                due = LocalDateTime.of(2026, 11, 2, 18, 0),
+                dueHasTime = true,
+                repeat = Recurrence(freq = Freq.WEEKLY, interval = 1),
+                extra = mapOf("location" to "旧教室", Task.EXTRA_COURSE_WEEK to "5"),
+            )
+        runBlocking {
+            app.repo.load()
+            app.repo.replaceAll(Snapshot(tasks = listOf(parent)))
+        }
+
+        var navigatedBack = false
+        rule.setContent {
+            val nav = rememberNav()
+            val scope = rememberCoroutineScope()
+            val actions = remember { Actions(app, scope, nav) }
+            GokeTheme(settings = testSettings) {
+                CompositionLocalProvider(
+                    LocalApp provides app,
+                    LocalActions provides actions,
+                    LocalNav provides nav,
+                ) {
+                    TodoEditScreen(
+                        id = parent.id,
+                        onBack = { navigatedBack = true },
+                    )
+                }
+            }
+        }
+
+        rule.waitForIdle()
+        // Modify location without saving first
+        rule.onNode(hasSetTextAction() and hasText("旧教室")).performTextReplacement("理教 305")
+        rule.waitForIdle()
+
+        // Duplicate directly from overflow menu without prior save
+        rule.onNodeWithContentDescription("更多选项").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("复制任务").assertIsDisplayed().performClick()
+        waitForRepo {
+            app.repo.snapshot.value
+                .live()
+                .tasks
+                .count { it.parentId == null } == 2
+        }
+
+        assertTrue(navigatedBack)
+        val live =
+            app.repo.snapshot.value
+                .live()
+        val copyParent = live.tasks.first { it.parentId == null && it.id != parent.id }
+        assertEquals(LocalDateTime.of(2026, 11, 2, 18, 0), copyParent.due)
+        assertTrue(copyParent.dueHasTime)
+        assertEquals(Recurrence(freq = Freq.WEEKLY, interval = 1), copyParent.repeat)
+        assertEquals("理教 305", copyParent.extra["location"])
+        // Original task was not saved, so its location remains unchanged
+        val original = live.tasks.first { it.id == parent.id }
+        assertEquals("旧教室", original.extra["location"])
     }
 }

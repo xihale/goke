@@ -3041,6 +3041,8 @@
     <string name="template_save_confirm">保存</string>
     <string name="template_rename_action">重命名</string>
     <string name="template_delete_action">删除</string>
+    <string name="template_delete_confirm_title">删除模板？</string>
+    <string name="template_delete_confirm_message">将模板「%1$s」移入回收站，可在底部提示中撤销。</string>
     <string name="template_saved_desc">保存模板「%1$s」</string>
     <string name="template_saved_toast">已保存模板「%1$s」</string>
     <string name="template_renamed_desc">重命名模板为「%1$s」</string>

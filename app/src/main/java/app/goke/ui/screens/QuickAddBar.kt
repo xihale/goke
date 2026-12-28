@@ -536,14 +536,98 @@ internal fun QuickAddSheet(
                         submitted = true
                         val ms = System.currentTimeMillis()
                         val desc = resources.getString(R.string.template_instantiated_desc, tpl.name)
-                        val cs =
+                        val ov = draft.toQuickOverride()
+                        val parsedListName = if (hasDraft) parsed?.listName?.trim()?.takeIf { it.isNotEmpty() } else null
+                        val matchedList = parsedListName?.let { name -> snap.lists.firstOrNull { it.name == name } }
+                        val newList =
+                            if (parsedListName != null && matchedList == null) {
+                                TaskList(
+                                    id = Ids.next(),
+                                    name = parsedListName,
+                                    colorIndex = snap.lists.size % 8,
+                                    sort = snap.lists.size,
+                                    updatedAt = ms,
+                                )
+                            } else {
+                                null
+                            }
+                        val targetSnap = if (newList != null) snap.put(newList) else snap
+                        val draftOverride =
+                            if (hasDraft) {
+                                val course = matchCourse(snap, parsed?.courseName)
+                                val panelSchedule = if (course == null) ov?.whenPick?.toTaskSchedule() else null
+                                val parsedBlockStart = if (course == null && panelSchedule == null) parsed?.blockStart else null
+                                val parsedBlockMinutes =
+                                    if (course == null && panelSchedule == null && parsedBlockStart != null) {
+                                        parsed?.blockMinutes?.takeIf { it > 0 }
+                                    } else {
+                                        null
+                                    }
+                                val resolvedDue =
+                                    when {
+                                        course != null -> null
+                                        panelSchedule != null -> panelSchedule.due
+                                        else -> parsed?.due
+                                    }
+                                val resolvedDueHasTime =
+                                    when {
+                                        course != null -> false
+                                        panelSchedule != null -> panelSchedule.dueHasTime
+                                        else -> parsed?.dueHasTime == true
+                                    }
+                                val resolvedBlockStart =
+                                    when {
+                                        course != null -> null
+                                        panelSchedule != null -> panelSchedule.blockStart
+                                        parsedBlockMinutes != null -> parsedBlockStart
+                                        else -> null
+                                    }
+                                val resolvedBlockMinutes =
+                                    when {
+                                        course != null -> null
+                                        panelSchedule != null -> panelSchedule.blockMinutes
+                                        else -> parsedBlockMinutes
+                                    }
+                                val effectiveRemindList = ov?.remindList?.takeIf { it.isNotEmpty() } ?: parsed?.remindMinutesList.orEmpty()
+                                val effectivePersistent =
+                                    if (ov?.remindList?.isNotEmpty() == true) {
+                                        ov.persistent
+                                    } else {
+                                        parsed?.remindPersistent == true
+                                    }
+                                app.goke.core.change.TemplateDraftOverride(
+                                    title = if (hasBodyText) parsed.title.trim().takeIf { it.isNotEmpty() } else null,
+                                    due = resolvedDue,
+                                    dueHasTime = resolvedDueHasTime,
+                                    blockStart = resolvedBlockStart,
+                                    blockMinutes = resolvedBlockMinutes,
+                                    repeat = ov?.repeat ?: parsed?.repeat,
+                                    remindMinutesList = effectiveRemindList,
+                                    remindPersistent = if (effectiveRemindList.isNotEmpty()) effectivePersistent else null,
+                                    tags = parsed?.tags.orEmpty(),
+                                    priority = parsed?.priority?.takeIf { it > 0 },
+                                    listId = matchedList?.id ?: newList?.id,
+                                    courseId = course?.id,
+                                    dueBeforeNextClass = if (course != null) true else null,
+                                )
+                            } else {
+                                null
+                            }
+                        val baseCs =
                             app.goke.core.change.Edits.instantiateTemplate(
-                                s = snap,
+                                s = targetSnap,
                                 template = tpl,
                                 description = desc,
                                 now = ms,
                                 listIdOverride = effectiveDefaultListId,
+                                draftOverride = draftOverride,
                             )
+                        val cs =
+                            if (newList != null) {
+                                baseCs.copy(changes = listOf(Change.Add(newList)) + baseCs.changes)
+                            } else {
+                                baseCs
+                            }
                         actions.feedback(FeedbackEvent.SUCCESS)
                         actions.commit(
                             cs,
