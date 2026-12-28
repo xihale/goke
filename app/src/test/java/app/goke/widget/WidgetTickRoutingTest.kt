@@ -100,15 +100,21 @@ class WidgetTickRoutingTest {
 
     private fun pinAllSevenWidgets(mgr: AppWidgetManager): IntArray {
         val shadowMgr = Shadows.shadowOf(mgr)
-        val todayId = shadowMgr.createWidget(TodayWidgetProvider::class.java, R.layout.widget_today)
-        val nextId = shadowMgr.createWidget(NextWidgetProvider::class.java, R.layout.widget_next)
-        val schedId = shadowMgr.createWidget(ScheduleWidgetProvider::class.java, R.layout.widget_schedule)
-        val weeklyId = shadowMgr.createWidget(WeeklyTimetableWidgetProvider::class.java, R.layout.widget_weekly_timetable)
-        val todoId = shadowMgr.createWidget(TodoWidgetProvider::class.java, R.layout.widget_todo)
-        val parcelId = shadowMgr.createWidget(ParcelWidgetProvider::class.java, R.layout.widget_parcel)
-        val examId = shadowMgr.createWidget(ExamWidgetProvider::class.java, R.layout.widget_exam_wide)
-        val countdownId = shadowMgr.createWidget(CountdownWidgetProvider::class.java, R.layout.widget_countdown_wide)
-        val focusId = shadowMgr.createWidget(FocusWidgetProvider::class.java, R.layout.widget_focus)
+        val ids =
+            awaitAsyncBroadcast(count = 7) {
+                val todayId = shadowMgr.createWidget(TodayWidgetProvider::class.java, R.layout.widget_today)
+                val nextId = shadowMgr.createWidget(NextWidgetProvider::class.java, R.layout.widget_next)
+                val schedId = shadowMgr.createWidget(ScheduleWidgetProvider::class.java, R.layout.widget_schedule)
+                val weeklyId = shadowMgr.createWidget(WeeklyTimetableWidgetProvider::class.java, R.layout.widget_weekly_timetable)
+                val todoId = shadowMgr.createWidget(TodoWidgetProvider::class.java, R.layout.widget_todo)
+                val parcelId = shadowMgr.createWidget(ParcelWidgetProvider::class.java, R.layout.widget_parcel)
+                val examId = shadowMgr.createWidget(ExamWidgetProvider::class.java, R.layout.widget_exam_wide)
+                val countdownId = shadowMgr.createWidget(CountdownWidgetProvider::class.java, R.layout.widget_countdown_wide)
+                val focusId = shadowMgr.createWidget(FocusWidgetProvider::class.java, R.layout.widget_focus)
+                intArrayOf(todayId, nextId, schedId, weeklyId, todoId, parcelId, examId, countdownId, focusId)
+            }
+        val todayId = ids[0]
+        val schedId = ids[2]
 
         // Configure mini options on Today and Schedule so onBuildRowsForTest fires on every refresh
         val miniOpts =
@@ -120,18 +126,19 @@ class WidgetTickRoutingTest {
             mgr.updateAppWidgetOptions(todayId, miniOpts)
             mgr.updateAppWidgetOptions(schedId, miniOpts)
         }
-        return intArrayOf(todayId, nextId, schedId, weeklyId, todoId, parcelId, examId, countdownId, focusId)
+        return ids
     }
 
-    private fun awaitAsyncBroadcast(
+    private fun <T> awaitAsyncBroadcast(
         count: Int = 1,
-        action: () -> Unit,
-    ) {
+        action: () -> T,
+    ): T {
         val latch = CountDownLatch(count)
         WidgetKit.onAsyncBroadcastFinishedForTest = { _ -> latch.countDown() }
-        try {
-            action()
-            assertTrue("Async widget broadcast did not finish in time", latch.await(5, TimeUnit.SECONDS))
+        return try {
+            action().also {
+                assertTrue("Async widget broadcast did not finish in time", latch.await(5, TimeUnit.SECONDS))
+            }
         } finally {
             WidgetKit.onAsyncBroadcastFinishedForTest = null
         }
@@ -310,7 +317,9 @@ class WidgetTickRoutingTest {
                     arrayOf(WidgetKit.WidgetTarget.TODAY.name, WidgetKit.WidgetTarget.NEXT.name),
                 ).putExtra(WidgetTickReceiver.EXTRA_IS_ROLLOVER, false)
                 .putExtra(WidgetTickReceiver.EXTRA_SCHEDULED_EPOCH_DAY, today.toEpochDay())
-        receiver.onReceive(app, eventTickIntent)
+        awaitAsyncBroadcast {
+            receiver.onReceive(app, eventTickIntent)
+        }
         assertEquals(1, todayCount)
         assertEquals(1, nextCount)
         assertEquals(0, schedCount)
@@ -326,7 +335,9 @@ class WidgetTickRoutingTest {
                 .putExtra(WidgetTickReceiver.EXTRA_TARGETS, arrayOf(WidgetKit.WidgetTarget.EXAM.name))
                 .putExtra(WidgetTickReceiver.EXTRA_IS_ROLLOVER, false)
                 .putExtra(WidgetTickReceiver.EXTRA_SCHEDULED_EPOCH_DAY, today.toEpochDay())
-        receiver.onReceive(app, examTickIntent)
+        awaitAsyncBroadcast {
+            receiver.onReceive(app, examTickIntent)
+        }
         assertEquals(0, todayCount)
         assertEquals(0, nextCount)
         assertEquals(0, schedCount)
@@ -337,7 +348,9 @@ class WidgetTickRoutingTest {
 
         // 3. Missing extras -> falls back to full rollover across all 7 providers
         resetCounts()
-        receiver.onReceive(app, Intent(WidgetTickReceiver.ACTION_TICK))
+        awaitAsyncBroadcast {
+            receiver.onReceive(app, Intent(WidgetTickReceiver.ACTION_TICK))
+        }
         assertEquals(1, todayCount)
         assertEquals(1, nextCount)
         assertEquals(1, schedCount)
@@ -355,7 +368,9 @@ class WidgetTickRoutingTest {
                     arrayOf(WidgetKit.WidgetTarget.TODAY.name, WidgetKit.WidgetTarget.NEXT.name),
                 ).putExtra(WidgetTickReceiver.EXTRA_IS_ROLLOVER, false)
                 .putExtra(WidgetTickReceiver.EXTRA_SCHEDULED_EPOCH_DAY, today.minusDays(1).toEpochDay())
-        receiver.onReceive(app, delayedIntent)
+        awaitAsyncBroadcast {
+            receiver.onReceive(app, delayedIntent)
+        }
         assertEquals(1, todayCount)
         assertEquals(1, nextCount)
         assertEquals(1, schedCount)
@@ -378,8 +393,11 @@ class WidgetTickRoutingTest {
 
         val mgr = AppWidgetManager.getInstance(app)
         val shadowMgr = Shadows.shadowOf(mgr)
-        val currentWeekId = shadowMgr.createWidget(WeeklyTimetableWidgetProvider::class.java, R.layout.widget_weekly_timetable)
-        val nextWeekId = shadowMgr.createWidget(WeeklyTimetableWidgetProvider::class.java, R.layout.widget_weekly_timetable)
+        val (currentWeekId, nextWeekId) =
+            awaitAsyncBroadcast(count = 2) {
+                shadowMgr.createWidget(WeeklyTimetableWidgetProvider::class.java, R.layout.widget_weekly_timetable) to
+                    shadowMgr.createWidget(WeeklyTimetableWidgetProvider::class.java, R.layout.widget_weekly_timetable)
+            }
         WeeklyTimetableWidgetProvider.writeWeekOffset(app, currentWeekId, 0)
         WeeklyTimetableWidgetProvider.writeWeekOffset(app, nextWeekId, 1)
 
@@ -452,7 +470,9 @@ class WidgetTickRoutingTest {
                     arrayOf(WidgetKit.WidgetTarget.TODAY.name, WidgetKit.WidgetTarget.NEXT.name),
                 ).putExtra(WidgetTickReceiver.EXTRA_IS_ROLLOVER, false)
                 .putExtra(WidgetTickReceiver.EXTRA_SCHEDULED_EPOCH_DAY, today.toEpochDay())
-        receiver.onReceive(app, intradayIntent)
+        awaitAsyncBroadcast {
+            receiver.onReceive(app, intradayIntent)
+        }
         assertEquals(0, computeCalls)
         assertEquals(sentinel, sigPrefs.getString(WidgetKit.KEY_STATE_SIGNATURE, null))
 
@@ -466,7 +486,9 @@ class WidgetTickRoutingTest {
                         .toTypedArray(),
                 ).putExtra(WidgetTickReceiver.EXTRA_IS_ROLLOVER, true)
                 .putExtra(WidgetTickReceiver.EXTRA_SCHEDULED_EPOCH_DAY, today.toEpochDay())
-        receiver.onReceive(app, rolloverIntent)
+        awaitAsyncBroadcast {
+            receiver.onReceive(app, rolloverIntent)
+        }
         assertEquals(1, computeCalls)
         val rolloverSig = sigPrefs.getString(WidgetKit.KEY_STATE_SIGNATURE, null)
         assertNotNull(rolloverSig)

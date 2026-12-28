@@ -72,7 +72,9 @@ class WidgetColdStartHydrationTest {
         val shadowAm = shadowOf(am)
         val shadowMgr = shadowOf(AppWidgetManager.getInstance(app))
 
-        shadowMgr.createWidget(ScheduleWidgetProvider::class.java, R.layout.widget_schedule)
+        awaitAsyncBroadcast {
+            shadowMgr.createWidget(ScheduleWidgetProvider::class.java, R.layout.widget_schedule)
+        }
         val expectedBoundary = day.atTime(9, 0)
         val scheduled = WidgetKit.syncTickAlarm(app, snap, Settings(), now)
         assertEquals(expectedBoundary, scheduled)
@@ -96,18 +98,20 @@ class WidgetColdStartHydrationTest {
 
             val mgr = AppWidgetManager.getInstance(app)
             val shadowMgr = shadowOf(mgr)
-            val nextId = shadowMgr.createWidget(NextWidgetProvider::class.java, R.layout.widget_next)
+            val nextId = awaitAsyncBroadcast { shadowMgr.createWidget(NextWidgetProvider::class.java, R.layout.widget_next) }
             val am = app.getSystemService(Context.ALARM_SERVICE) as AlarmManager
             val shadowAm = shadowOf(am)
             am.cancelAll()
 
+            val receiver = WidgetTickReceiver()
             val finished = AtomicBoolean(false)
-            WidgetKit.onColdStartHydrationFinishedForTest = { finished.set(true) }
+            WidgetKit.onAsyncBroadcastFinishedForTest = { finishedReceiver ->
+                if (finishedReceiver === receiver) finished.set(true)
+            }
 
             val ready = readyFlow()
             ready.value = false
 
-            val receiver = WidgetTickReceiver()
             receiver.onReceive(app, Intent(WidgetTickReceiver.ACTION_TICK))
 
             assertTrue("WidgetTickReceiver.onReceive must call goAsync() on cold start", shadowOf(receiver).wentAsync())
@@ -138,17 +142,21 @@ class WidgetColdStartHydrationTest {
         runBlocking {
             app.repo.load()
             val shadowMgr = shadowOf(AppWidgetManager.getInstance(app))
-            shadowMgr.createWidget(ScheduleWidgetProvider::class.java, R.layout.widget_schedule)
+            awaitAsyncBroadcast {
+                shadowMgr.createWidget(ScheduleWidgetProvider::class.java, R.layout.widget_schedule)
+            }
             val am = app.getSystemService(Context.ALARM_SERVICE) as AlarmManager
             val shadowAm = shadowOf(am)
             am.cancelAll()
 
+            val receiver = WidgetTickReceiver()
             val finished = AtomicBoolean(false)
-            WidgetKit.onColdStartHydrationFinishedForTest = { finished.set(true) }
+            WidgetKit.onAsyncBroadcastFinishedForTest = { finishedReceiver ->
+                if (finishedReceiver === receiver) finished.set(true)
+            }
             WidgetKit.coldStartHydrationTimeoutMs = 80L
             readyFlow().value = false
 
-            val receiver = WidgetTickReceiver()
             receiver.onReceive(app, Intent(WidgetTickReceiver.ACTION_TICK))
 
             assertTrue("WidgetTickReceiver.onReceive must call goAsync() on cold start", shadowOf(receiver).wentAsync())
@@ -166,7 +174,7 @@ class WidgetColdStartHydrationTest {
 
             val mgr = AppWidgetManager.getInstance(app)
             val shadowMgr = shadowOf(mgr)
-            val id = shadowMgr.createWidget(ScheduleWidgetProvider::class.java, R.layout.widget_schedule_mini)
+            val id = awaitAsyncBroadcast { shadowMgr.createWidget(ScheduleWidgetProvider::class.java, R.layout.widget_schedule_mini) }
             awaitAsyncBroadcast {
                 mgr.updateAppWidgetOptions(id, miniOptions())
             }
@@ -175,15 +183,17 @@ class WidgetColdStartHydrationTest {
             val shadowAm = shadowOf(am)
             am.cancelAll()
 
+            val provider = ScheduleWidgetProvider()
             var buildCalls = 0
             ScheduleWidgetProvider.onBuildRowsForTest = { buildCalls++ }
             val finished = AtomicBoolean(false)
-            WidgetKit.onColdStartHydrationFinishedForTest = { finished.set(true) }
+            WidgetKit.onAsyncBroadcastFinishedForTest = { finishedReceiver ->
+                if (finishedReceiver === provider) finished.set(true)
+            }
 
             val ready = readyFlow()
             ready.value = false
 
-            val provider = ScheduleWidgetProvider()
             provider.onUpdate(app, mgr, intArrayOf(id))
 
             assertTrue("ScheduleWidgetProvider.onUpdate must call goAsync() on cold start", shadowOf(provider).wentAsync())
@@ -211,20 +221,22 @@ class WidgetColdStartHydrationTest {
 
             val mgr = AppWidgetManager.getInstance(app)
             val shadowMgr = shadowOf(mgr)
-            val id = shadowMgr.createWidget(NextWidgetProvider::class.java, R.layout.widget_next)
+            val id = awaitAsyncBroadcast { shadowMgr.createWidget(NextWidgetProvider::class.java, R.layout.widget_next) }
             val am = app.getSystemService(Context.ALARM_SERVICE) as AlarmManager
             val shadowAm = shadowOf(am)
             am.cancelAll()
 
+            val provider = NextWidgetProvider()
             var pickCalls = 0
             NextWidgetProvider.onPickSummariesForTest = { pickCalls++ }
             val finished = AtomicBoolean(false)
-            WidgetKit.onColdStartHydrationFinishedForTest = { finished.set(true) }
+            WidgetKit.onAsyncBroadcastFinishedForTest = { finishedReceiver ->
+                if (finishedReceiver === provider) finished.set(true)
+            }
 
             val ready = readyFlow()
             ready.value = false
 
-            val provider = NextWidgetProvider()
             provider.onUpdate(app, mgr, intArrayOf(id))
 
             assertTrue("NextWidgetProvider.onUpdate must call goAsync() on cold start", shadowOf(provider).wentAsync())
@@ -252,7 +264,7 @@ class WidgetColdStartHydrationTest {
 
             val mgr = AppWidgetManager.getInstance(app)
             val shadowMgr = shadowOf(mgr)
-            val id = shadowMgr.createWidget(TodayWidgetProvider::class.java, R.layout.widget_today_mini)
+            val id = awaitAsyncBroadcast { shadowMgr.createWidget(TodayWidgetProvider::class.java, R.layout.widget_today_mini) }
             awaitAsyncBroadcast {
                 mgr.updateAppWidgetOptions(id, miniOptions())
             }
@@ -261,15 +273,17 @@ class WidgetColdStartHydrationTest {
             val shadowAm = shadowOf(am)
             am.cancelAll()
 
+            val provider = TodayWidgetProvider()
             var buildCalls = 0
             TodayWidgetProvider.onBuildRowsForTest = { buildCalls++ }
             val finished = AtomicBoolean(false)
-            WidgetKit.onColdStartHydrationFinishedForTest = { finished.set(true) }
+            WidgetKit.onAsyncBroadcastFinishedForTest = { finishedReceiver ->
+                if (finishedReceiver === provider) finished.set(true)
+            }
 
             val ready = readyFlow()
             ready.value = false
 
-            val provider = TodayWidgetProvider()
             provider.onUpdate(app, mgr, intArrayOf(id))
 
             assertTrue("TodayWidgetProvider.onUpdate must call goAsync() on cold start", shadowOf(provider).wentAsync())
@@ -295,7 +309,7 @@ class WidgetColdStartHydrationTest {
 
             val mgr = AppWidgetManager.getInstance(app)
             val shadowMgr = shadowOf(mgr)
-            val id = shadowMgr.createWidget(ExamWidgetProvider::class.java, R.layout.widget_exam_wide)
+            val id = awaitAsyncBroadcast { shadowMgr.createWidget(ExamWidgetProvider::class.java, R.layout.widget_exam_wide) }
 
             val finished = CountDownLatch(1)
             val provider = ExamWidgetProvider()
@@ -339,7 +353,7 @@ class WidgetColdStartHydrationTest {
 
             val mgr = AppWidgetManager.getInstance(app)
             val shadowMgr = shadowOf(mgr)
-            val id = shadowMgr.createWidget(ExamWidgetProvider::class.java, R.layout.widget_exam_wide)
+            val id = awaitAsyncBroadcast { shadowMgr.createWidget(ExamWidgetProvider::class.java, R.layout.widget_exam_wide) }
 
             val wideOptions =
                 Bundle().apply {
@@ -466,12 +480,13 @@ class WidgetColdStartHydrationTest {
         return readyField.get(app.repo) as MutableStateFlow<Boolean>
     }
 
-    private fun awaitAsyncBroadcast(action: () -> Unit) {
+    private fun <T> awaitAsyncBroadcast(action: () -> T): T {
         val latch = CountDownLatch(1)
         WidgetKit.onAsyncBroadcastFinishedForTest = { _ -> latch.countDown() }
-        try {
-            action()
-            assertTrue("Async widget broadcast did not finish in time", latch.await(5, TimeUnit.SECONDS))
+        return try {
+            action().also {
+                assertTrue("Async widget broadcast did not finish in time", latch.await(5, TimeUnit.SECONDS))
+            }
         } finally {
             WidgetKit.onAsyncBroadcastFinishedForTest = null
         }
