@@ -412,4 +412,37 @@ class JxfwCourseSelectionTest {
         assertEquals(3, XkWishlistOps.nextNewTier(pool))
         assertEquals(1, XkWishlistOps.nextNewTier(emptyList()))
     }
+
+    @Test
+    fun timingPlannerComputesRttLeadAndEarliestWindowStart() {
+        assertEquals(60L, XkTimingPlanner.computeLeadTimeMs(rttMs = 0L, bufferMs = 60L))
+        assertEquals(80L, XkTimingPlanner.computeLeadTimeMs(rttMs = 40L, bufferMs = 60L))
+        assertEquals(1_500L, XkTimingPlanner.computeLeadTimeMs(rttMs = 5_000L, bufferMs = 60L))
+        assertEquals(920L, XkTimingPlanner.computeFireAtMs(openStartEpochMs = 1_000L, rttMs = 40L, bufferMs = 60L))
+        assertEquals(42L, XkTimingPlanner.medianRttMs(listOf(120L, 42L, 38L)))
+        assertEquals(45L, XkTimingPlanner.medianRttMs(listOf(30L, 40L, 50L, 120L)))
+
+        val t1 = XkTimingPlanner.parseDateTimeEpochMs("2026-12-28 12:00:00")!!
+        val t2 = XkTimingPlanner.parseDateTimeEpochMs("2026/12/28 12:30")!!
+        val win =
+            XkWindowStatus(
+                xkjd = "0",
+                xnxqdm = "202602",
+                openPlans =
+                    listOf(
+                        XkOpenPlan(jxjhdm = "2", planName = "晚轮", startTime = "2026/12/28 12:30"),
+                        XkOpenPlan(jxjhdm = "1", planName = "早轮", startTime = "2026-12-28 12:00:00"),
+                    ),
+            )
+        assertEquals(t1, XkTimingPlanner.parseWindowStartEpochMs(win, nowMs = t1 - 60_000L))
+        assertEquals(t2, XkTimingPlanner.parseWindowStartEpochMs(win, nowMs = t1 + 60_000L))
+
+        val noticeOnly =
+            XkWindowStatus(
+                xkjd = "0",
+                xnxqdm = "202602",
+                headerNotice = "下次选课时间：2026-12-28 12:00:00 至 2026-12-28 18:00:00",
+            )
+        assertEquals(t1, XkTimingPlanner.parseWindowStartEpochMs(noticeOnly, nowMs = t1 - 60_000L))
+    }
 }

@@ -912,9 +912,98 @@ data class XkGrabStatus(
     val items: List<XkGrabItemStatus> = emptyList(),
     val startedAt: Long? = null,
     val finishedAt: Long? = null,
+    /** 最近实测的请求往返时间（RTT，毫秒）。 */
+    val measuredRttMs: Long? = null,
+    /** 根据 RTT 计算出的提前发送偏移 `N`（毫秒）。 */
+    val leadTimeMs: Long? = null,
+    /** 预计开火时间戳（毫秒，仅在检测到未来选课开始时间时非空）。 */
+    val scheduledFireAtMs: Long? = null,
 ) {
     val isRunning: Boolean
         get() = phase == XkGrabRunPhase.RUNNING
+}
+
+/**
+ * 基于实测 RTT 的选课开火时间规划器（纯函数，无 Android 依赖）。
+ *
+ * 思路：先发轻量探测请求测出往返时间 `RTT`，单程传输约 `RTT / 2`，
+ * 再叠加少量安全余量 `bufferMs`（默认 `60ms`），在 `开选时间 - N` 精确开火，
+ * 让请求刚好在服务端放开窗口的瞬间抵达，既抢到首跳又避免关窗期狂刷触发 WAF。
+ */
+object XkTimingPlanner {
+    private val DATE_TIME_RE = Regex("""(\d{4})[-/](\d{1,2})[-/](\d{1,2})\s+(\d{1,2}):(\d{2})(?::(\d{2}))?""")
+
+    /** 从多条探测 RTT 中取中位数，过滤偶发毛刺。 */
+    fun medianRttMs(samples: List<Long>): Long? {
+        val valid = samples.filter { it >= 0L }.sorted()
+        if (valid.isEmpty()) return null
+        val mid = valid.size / 2
+        return if (valid.size % 2 == 1) {
+            valid[mid]
+        } else {
+            (valid[mid - 1] + valid[mid]) / 2L
+        }
+    }
+
+    /** 根据实测 RTT 计算提前量 `N = clamp(RTT / 2 + bufferMs, 60ms, 1500ms)`。 */
+    fun computeLeadTimeMs(
+        rttMs: Long,
+        bufferMs: Long = 60L,
+    ): Long {
+        val halfRtt = rttMs.coerceAtLeast(0L) / 2L
+        return (halfRtt + bufferMs.coerceAtLeast(0L)).coerceIn(60L, 1_500L)
+    }
+
+    /** 计算实际本地开火时间戳：`openStartEpochMs - computeLeadTimeMs(rttMs, bufferMs)`。 */
+    fun computeFireAtMs(
+        openStartEpochMs: Long,
+        rttMs: Long,
+        bufferMs: Long = 60L,
+    ): Long = openStartEpochMs - computeLeadTimeMs(rttMs = rttMs, bufferMs = bufferMs)
+
+    /**
+     * 从选课窗口状态中解析最近的未来开选时间戳（毫秒）：
+     * 1. 优先读取 `openPlans.startTime`；
+     * 2. 若计划列表为空，回退扫描 `headerNotice` 中的时间文本。
+     */
+    fun parseWindowStartEpochMs(
+        window: XkWindowStatus,
+        nowMs: Long,
+        zoneId: String = "Asia/Shanghai",
+    ): Long? {
+        val fromPlans =
+            window.openPlans
+                .mapNotNull { parseDateTimeEpochMs(it.startTime, zoneId) }
+                .filter { it > nowMs }
+                .minOrNull()
+        if (fromPlans != null) return fromPlans
+        return DATE_TIME_RE
+            .findAll(window.headerNotice)
+            .mapNotNull { parseDateTimeEpochMs(it.value, zoneId) }
+            .filter { it > nowMs }
+            .minOrNull()
+    }
+
+    /** 将 `yyyy-MM-dd HH:mm[:ss]` 或 `yyyy/MM/dd HH:mm[:ss]` 解析为 epoch 毫秒。 */
+    fun parseDateTimeEpochMs(
+        raw: String,
+        zoneId: String = "Asia/Shanghai",
+    ): Long? {
+        val m = DATE_TIME_RE.find(raw.trim()) ?: return null
+        return runCatching {
+            val year = m.groupValues[1].toInt()
+            val month = m.groupValues[2].toInt()
+            val day = m.groupValues[3].toInt()
+            val hour = m.groupValues[4].toInt()
+            val minute = m.groupValues[5].toInt()
+            val second = m.groupValues[6].takeIf { it.isNotEmpty() }?.toInt() ?: 0
+            java.time.LocalDateTime
+                .of(year, month, day, hour, minute, second)
+                .atZone(java.time.ZoneId.of(zoneId))
+                .toInstant()
+                .toEpochMilli()
+        }.getOrNull()
+    }
 }
 
 /** 预选志愿池排序与滑动窗口调度纯函数工具。 */

@@ -2086,6 +2086,31 @@ private fun XkGrabberControlCard(
                         style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                         color = scheme.onSurfaceVariant,
                     )
+                    val fireAt = status.scheduledFireAtMs
+                    val rtt = status.measuredRttMs
+                    val lead = status.leadTimeMs
+                    if (fireAt != null && lead != null) {
+                        val clockText =
+                            remember(fireAt) {
+                                java.time.Instant
+                                    .ofEpochMilli(fireAt)
+                                    .atZone(java.time.ZoneId.of("Asia/Shanghai"))
+                                    .toLocalTime()
+                                    .toString()
+                                    .take(8)
+                            }
+                        Text(
+                            stringResource(R.string.xk_grab_scheduled_hint, clockText, lead),
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                            color = scheme.primary,
+                        )
+                    } else if (rtt != null && lead != null) {
+                        Text(
+                            stringResource(R.string.xk_grab_rtt_hint, rtt, lead),
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                            color = scheme.onSurfaceVariant,
+                        )
+                    }
                     if (isRunning) {
                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(4.dp).clip(CircleShape))
                     } else if (status.targetCount > 0) {

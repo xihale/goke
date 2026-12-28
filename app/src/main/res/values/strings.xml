@@ -1681,6 +1681,8 @@
     <string name="xk_grab_completed_badge">已达标</string>
     <string name="xk_grab_stopped_badge">已停止</string>
     <string name="xk_grab_progress">%1$d/%2$d 门 · %3$d 次</string>
+    <string name="xk_grab_rtt_hint">RTT %1$dms · 提前 %2$dms</string>
+    <string name="xk_grab_scheduled_hint">定时 %1$s · 提前 %2$dms</string>
     <string name="xk_grab_done_toast">已选上 %1$d/%2$d 门</string>
     <string name="xk_grab_phase_queued">待发</string>
     <string name="xk_grab_phase_running">请求中</string>
