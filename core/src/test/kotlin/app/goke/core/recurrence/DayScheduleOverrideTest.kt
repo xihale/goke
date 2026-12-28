@@ -83,7 +83,7 @@ class DayScheduleOverrideTest {
         val satOccs = CourseExpander.occurrences(sem, listOf(c1, c2), emptyList(), satWeek5, satWeek5)
         assertEquals(2, satOccs.size)
         assertEquals(listOf("高等数学", "大学物理"), satOccs.map { it.course.name })
-        assertTrue(satOccs.all { it.date == satWeek5 && it.week == 5 && it.originalWeek == 5 && it.rescheduled })
+        assertTrue(satOccs.all { it.date == satWeek5 && it.week == 5 && it.originalWeek == 5 && it.rescheduled && it.dayOverrideId == ov.id })
 
         val agendaSat = Agenda.forDay(Snapshot(semesters = listOf(sem), courses = listOf(c1, c2)), satWeek5)
         assertEquals(2, agendaSat.filterIsInstance<CourseItem>().size)
@@ -129,9 +129,13 @@ class DayScheduleOverrideTest {
         assertEquals(4, sunOccs[0].week)
         assertEquals(5, sunOccs[0].originalWeek)
         assertTrue(sunOccs[0].rescheduled)
+        assertEquals(ov.id, sunOccs[0].dayOverrideId)
 
         val week4Occs = CourseExpander.occurrencesInWeek(sem, listOf(c1), emptyList(), 4)
         assertEquals(2, week4Occs.size) // Normal Week 4 Wed + Moved Week 5 Wed on Week 4 Sun
+        val normalWed = week4Occs.first { it.date != sunWeek4 }
+        assertFalse(normalWed.rescheduled)
+        assertNull(normalWed.dayOverrideId)
     }
 
     @Test
@@ -212,9 +216,12 @@ class DayScheduleOverrideTest {
 
         val satOccs = CourseExpander.occurrences(sem, listOf(c1, c2, c3), listOf(exReschedule, exCancel), satWeek5, satWeek5)
         assertEquals(listOf("普通课"), satOccs.map { it.course.name })
+        assertEquals("ov1", satOccs.single().dayOverrideId)
 
         val friOccs = CourseExpander.occurrences(sem, listOf(c1, c2, c3), listOf(exReschedule, exCancel), friWeek5, friWeek5)
         assertEquals(listOf("实验课"), friOccs.map { it.course.name })
+        assertTrue(friOccs.single().rescheduled)
+        assertNull(friOccs.single().dayOverrideId)
 
         val idx = CourseOccurrenceIndex(sem, listOf(c1, c2, c3), listOf(exReschedule, exCancel))
         assertEquals(satWeek5, idx.occurrence("c1", 5)?.date)

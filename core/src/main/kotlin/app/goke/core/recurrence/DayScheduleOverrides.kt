@@ -187,6 +187,7 @@ object DayScheduleOverrides {
                     start = movedStart,
                     end = movedEnd,
                     rescheduled = true,
+                    dayOverrideId = candidate.id,
                 )
             for (existingOcc in targetExisting) {
                 if (overlaps(movedOcc, existingOcc)) {

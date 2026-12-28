@@ -216,6 +216,61 @@ class DayOverrideSheetTest {
         assertEquals(activeOverride, reverted)
     }
 
+    @Test
+    fun weekendTargetShowsAutoExpandNoticeOnlyWhenWeekendsHiddenAndMoveMode() {
+        val sem =
+            Semester(
+                id = "sem-1",
+                name = "2026秋",
+                week1Monday = week1Monday,
+                totalWeeks = 18,
+                periods = GdutPeriods.default,
+            )
+        val snap =
+            Snapshot(
+                semesters = listOf(sem),
+                courses = listOf(baseCourse("c-wed", "高等数学", dayOfWeek = 3)),
+            )
+
+        // wedWeek1 + 3 days = satWeek1 (Saturday), so default targetDate falls on a weekend.
+        rule.setContent {
+            GokeTheme(settings = lightSettings) {
+                DayOverrideSheet(
+                    visible = true,
+                    semester = sem,
+                    snapshot = snap,
+                    initialDate = wedWeek1,
+                    weekendsHidden = true,
+                    onApply = {},
+                    onRevert = {},
+                    onDismiss = {},
+                )
+            }
+        }
+        rule.waitForIdle()
+
+        val noticeNode = rule.onNodeWithTag("day_override_weekend_notice")
+        noticeNode.performScrollTo()
+        noticeNode.assertIsDisplayed()
+        rule.onNodeWithText(ctx.getString(R.string.day_override_weekend_auto_expand_notice)).assertIsDisplayed()
+        saveShot("day_override_sheet_weekend_notice_light.png")
+
+        // Switching to CANCEL mode hides the weekend auto-expand notice.
+        val cancelTab = rule.onNodeWithText(ctx.getString(R.string.day_override_mode_cancel))
+        cancelTab.performScrollTo()
+        cancelTab.performClick()
+        rule.waitForIdle()
+
+        assertTrue(
+            rule
+                .onAllNodes(
+                    androidx.compose.ui.test
+                        .hasTestTag("day_override_weekend_notice"),
+                ).fetchSemanticsNodes()
+                .isEmpty(),
+        )
+    }
+
     private fun saveShot(name: String) {
         val bmp = rule.onRoot().captureToImage().asAndroidBitmap()
         val dir = File("build/shots").apply { mkdirs() }
