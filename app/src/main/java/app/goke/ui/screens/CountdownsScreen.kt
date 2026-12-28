@@ -169,6 +169,9 @@ fun CountdownsScreen(
             message = toastMessage,
             undoable = false,
         )
+        if (isCreate && saved.kind == EventKind.COUNTDOWN && filter == CountdownFilter.EXAM) {
+            filter = CountdownFilter.ALL
+        }
         showEditSheet = false
         editingEvent = null
     }
@@ -233,17 +236,28 @@ fun CountdownsScreen(
                     Box(
                         modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
                     ) {
-                        EmptyState(
-                            title = stringResource(R.string.countdowns_empty_title),
-                            hint = stringResource(R.string.countdowns_empty_hint),
-                            icon = Icons.Rounded.Flag,
-                            actionLabel = stringResource(R.string.countdowns_add_action),
-                            onAction = {
-                                editingEvent = null
-                                showEditSheet = true
-                            },
-                            modifier = Modifier.padding(top = 8.dp),
-                        )
+                        if (filter == CountdownFilter.EXAM) {
+                            EmptyState(
+                                title = stringResource(R.string.countdowns_exam_empty_title),
+                                hint = stringResource(R.string.countdowns_exam_empty_hint),
+                                icon = Icons.Rounded.Flag,
+                                actionLabel = stringResource(R.string.countdowns_exam_empty_action),
+                                onAction = { filter = CountdownFilter.ALL },
+                                modifier = Modifier.padding(top = 8.dp),
+                            )
+                        } else {
+                            EmptyState(
+                                title = stringResource(R.string.countdowns_empty_title),
+                                hint = stringResource(R.string.countdowns_empty_hint),
+                                icon = Icons.Rounded.Flag,
+                                actionLabel = stringResource(R.string.countdowns_add_action),
+                                onAction = {
+                                    editingEvent = null
+                                    showEditSheet = true
+                                },
+                                modifier = Modifier.padding(top = 8.dp),
+                            )
+                        }
                     }
                 } else {
                     LazyColumn(
@@ -444,7 +458,7 @@ fun CountdownsScreen(
                                             editingEvent = entry.event
                                             showEditSheet = true
                                         },
-                                        onTogglePin = { togglePin(entry) },
+                                        onTogglePin = null,
                                         modifier =
                                             Modifier.animateItem(
                                                 fadeInSpec = MintTheme.effects(),
@@ -481,7 +495,7 @@ private fun CountdownCard(
     count: Int,
     dimmed: Boolean = false,
     onClick: () -> Unit,
-    onTogglePin: () -> Unit,
+    onTogglePin: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val ctx = LocalContext.current
@@ -601,24 +615,26 @@ private fun CountdownCard(
                     color = displayTone,
                     maxLines = 1,
                 )
-                val starTint by animateColorAsState(
-                    targetValue = if (entry.isPinned) scheme.primary else scheme.onSurfaceVariant.copy(alpha = 0.35f),
-                    animationSpec = MintTheme.fastEffects(),
-                    label = "countdown-pin-tint",
-                )
-                IconButton(
-                    onClick = onTogglePin,
-                    modifier = Modifier.size(48.dp).testTag("countdown_pin_${entry.id}"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Star,
-                        contentDescription =
-                            stringResource(
-                                if (entry.isPinned) R.string.countdowns_unpin_action else R.string.countdowns_pin_action,
-                            ),
-                        tint = starTint,
-                        modifier = Modifier.size(18.dp),
+                if (onTogglePin != null) {
+                    val starTint by animateColorAsState(
+                        targetValue = if (entry.isPinned) scheme.primary else scheme.onSurfaceVariant.copy(alpha = 0.35f),
+                        animationSpec = MintTheme.fastEffects(),
+                        label = "countdown-pin-tint",
                     )
+                    IconButton(
+                        onClick = onTogglePin,
+                        modifier = Modifier.size(48.dp).testTag("countdown_pin_${entry.id}"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Star,
+                            contentDescription =
+                                stringResource(
+                                    if (entry.isPinned) R.string.countdowns_unpin_action else R.string.countdowns_pin_action,
+                                ),
+                            tint = starTint,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                 }
             }
         }

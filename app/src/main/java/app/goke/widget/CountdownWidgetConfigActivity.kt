@@ -7,15 +7,19 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -23,9 +27,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.R
@@ -35,6 +42,7 @@ import app.goke.gokeApp
 import app.goke.ui.components.EmptyState
 import app.goke.ui.components.ExpressiveGroupItem
 import app.goke.ui.components.FlatOptionRow
+import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SectionLabel
 import app.goke.ui.icons.Flag
@@ -55,15 +63,18 @@ class CountdownWidgetConfigActivity : ComponentActivity() {
         setContent {
             val settings by app.settings.flow.collectAsStateWithLifecycle()
             val snap by app.repo.snapshot.collectAsStateWithLifecycle()
+            val repoReady by app.repo.ready.collectAsStateWithLifecycle()
             SyncSystemBarsEffect(settings.darkMode)
-            val upcoming =
+            val schedule =
                 remember(snap) {
-                    CountdownSchedule.build(snap = snap, today = LocalDate.now()).upcoming
+                    CountdownSchedule.build(snap = snap, today = LocalDate.now())
                 }
             GokeTheme(settings) {
                 CountdownWidgetConfigScreen(
                     initialEventId = initialEventId,
-                    upcoming = upcoming,
+                    upcoming = schedule.upcoming,
+                    completed = schedule.completed,
+                    isReady = repoReady,
                     onBack = { finish() },
                     onSave = { selectedEventId ->
                         saveSelection(appWidgetId, selectedEventId)
@@ -83,15 +94,33 @@ class CountdownWidgetConfigActivity : ComponentActivity() {
     }
 }
 
+private enum class StaleSelectionReason {
+    DELETED,
+    COMPLETED,
+}
+
 @Composable
 internal fun CountdownWidgetConfigScreen(
     initialEventId: String?,
     upcoming: List<CountdownEntry>,
+    completed: List<CountdownEntry> = emptyList(),
+    isReady: Boolean = true,
     onBack: () -> Unit,
     onSave: (String?) -> Unit,
 ) {
     val ctx = LocalContext.current
-    var selectedEventId by remember(initialEventId) { mutableStateOf(initialEventId) }
+    val cleanedInitialId = initialEventId?.takeIf { it.isNotBlank() }
+    val normalizedInitialId =
+        cleanedInitialId?.takeIf { id -> upcoming.any { it.id == id } }
+    val staleReason =
+        if (!isReady || cleanedInitialId == null || normalizedInitialId != null) {
+            null
+        } else if (completed.any { it.id == cleanedInitialId }) {
+            StaleSelectionReason.COMPLETED
+        } else {
+            StaleSelectionReason.DELETED
+        }
+    var selectedEventId by remember(normalizedInitialId) { mutableStateOf(normalizedInitialId) }
 
     MintScreen(
         title = stringResource(R.string.widget_countdown_config_title),
@@ -108,6 +137,58 @@ internal fun CountdownWidgetConfigScreen(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
+                if (staleReason != null) {
+                    item(key = "stale_notice") {
+                        val titleRes =
+                            when (staleReason) {
+                                StaleSelectionReason.COMPLETED -> R.string.widget_countdown_config_stale_completed_title
+                                StaleSelectionReason.DELETED -> R.string.widget_countdown_config_stale_deleted_title
+                            }
+                        val descRes =
+                            when (staleReason) {
+                                StaleSelectionReason.COMPLETED -> R.string.widget_countdown_config_stale_completed_desc
+                                StaleSelectionReason.DELETED -> R.string.widget_countdown_config_stale_deleted_desc
+                            }
+                        val scheme = MaterialTheme.colorScheme
+                        MintCard(
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 10.dp)
+                                    .testTag("countdown_widget_stale_notice"),
+                            color = scheme.tertiaryContainer,
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.Top,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Info,
+                                    contentDescription = null,
+                                    tint = scheme.onTertiaryContainer,
+                                    modifier = Modifier.padding(top = 1.dp).size(18.dp),
+                                )
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        text = stringResource(titleRes),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = scheme.onTertiaryContainer,
+                                    )
+                                    Text(
+                                        text = stringResource(descRes),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = scheme.onTertiaryContainer,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
                 item(key = "mode_header") {
                     SectionLabel(
                         text = stringResource(R.string.widget_countdown_config_mode_label),
@@ -154,7 +235,10 @@ internal fun CountdownWidgetConfigScreen(
                 }
             }
             Button(
-                onClick = { onSave(selectedEventId) },
+                onClick = {
+                    val effectiveSelection = selectedEventId?.takeIf { id -> upcoming.any { it.id == id } }
+                    onSave(effectiveSelection)
+                },
                 modifier =
                     Modifier
                         .fillMaxWidth()

@@ -1,8 +1,11 @@
 package app.goke.widget
 
+import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.util.TypedValue
 import android.view.View
@@ -48,6 +51,7 @@ class CountdownWidgetProvider : AppWidgetProvider() {
                     size = size,
                     selectedEventId = pinnedEventId,
                     precomputedState = state,
+                    appWidgetId = appWidgetId,
                 )
             },
         )
@@ -75,6 +79,7 @@ class CountdownWidgetProvider : AppWidgetProvider() {
                         size = size,
                         selectedEventId = pinnedEventId,
                         precomputedState = state,
+                        appWidgetId = appWidgetId,
                     )
                 },
             )
@@ -97,6 +102,7 @@ class CountdownWidgetProvider : AppWidgetProvider() {
     companion object {
         private const val RC_OPEN_COUNTDOWNS = 611
         private const val RC_CREATE_COUNTDOWN = 612
+        private const val RC_CONFIGURE_BASE = 613_000
         private val SHORT_DATE = DateTimeFormatter.ofPattern("MM/dd")
         internal var onRefreshWidgetFinishedForTest: (() -> Unit)? = null
 
@@ -125,6 +131,7 @@ class CountdownWidgetProvider : AppWidgetProvider() {
                         size = size,
                         selectedEventId = pinnedEventId,
                         precomputedState = state,
+                        appWidgetId = appWidgetId,
                     )
                 },
             )
@@ -171,6 +178,7 @@ class CountdownWidgetProvider : AppWidgetProvider() {
                         size = size,
                         selectedEventId = pinnedEventId,
                         precomputedState = state,
+                        appWidgetId = appWidgetId,
                     )
                 },
             )
@@ -221,6 +229,24 @@ class CountdownWidgetProvider : AppWidgetProvider() {
             return "$date · $tag"
         }
 
+        internal fun configActivityIntent(
+            ctx: Context,
+            appWidgetId: Int,
+        ): PendingIntent {
+            val intent =
+                Intent(ctx, CountdownWidgetConfigActivity::class.java)
+                    .setAction(AppWidgetManager.ACTION_APPWIDGET_CONFIGURE)
+                    .setData(Uri.parse("goke://widget/countdown/config/$appWidgetId"))
+                    .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            return PendingIntent.getActivity(
+                ctx,
+                RC_CONFIGURE_BASE + appWidgetId,
+                intent,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+        }
+
         internal fun build(
             ctx: Context,
             snap: Snapshot?,
@@ -229,6 +255,7 @@ class CountdownWidgetProvider : AppWidgetProvider() {
             size: WidgetKit.SizeClass = WidgetKit.SizeClass(),
             selectedEventId: String? = null,
             precomputedState: CountdownScheduleState? = null,
+            appWidgetId: Int = AppWidgetManager.INVALID_APPWIDGET_ID,
         ): RemoteViews {
             val state = precomputedState ?: pickState(snap, now.toLocalDate())
             val resolution = state.resolveWidgetTarget(selectedEventId)
@@ -248,10 +275,18 @@ class CountdownWidgetProvider : AppWidgetProvider() {
                     )
                 }
             val clickIntent =
-                if (resolution.entry == null) {
-                    WidgetKit.mainActivityIntent(ctx, RC_CREATE_COUNTDOWN, DeepLinks.countdownsUri(openCreate = true))
-                } else {
-                    WidgetKit.mainActivityIntent(ctx, RC_OPEN_COUNTDOWNS, DeepLinks.countdownsUri(openCreate = false))
+                when {
+                    resolution.entry == null -> {
+                        WidgetKit.mainActivityIntent(ctx, RC_CREATE_COUNTDOWN, DeepLinks.countdownsUri(openCreate = true))
+                    }
+
+                    resolution.fellBackFromMissingSelection && appWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID -> {
+                        configActivityIntent(ctx, appWidgetId)
+                    }
+
+                    else -> {
+                        WidgetKit.mainActivityIntent(ctx, RC_OPEN_COUNTDOWNS, DeepLinks.countdownsUri(openCreate = false))
+                    }
                 }
             views.setOnClickPendingIntent(R.id.widget_root, clickIntent)
             return views
@@ -303,13 +338,19 @@ class CountdownWidgetProvider : AppWidgetProvider() {
             } else {
                 views.setViewVisibility(R.id.countdown_fallback_hint, View.GONE)
             }
+            val compactDaysText =
+                if (target.isPast) {
+                    ctx.getString(R.string.countdowns_days_left, abs(target.daysRemaining).toInt())
+                } else {
+                    countdownLabel(ctx, target)
+                }
             views.setTextViewText(
                 R.id.countdown_caption,
                 ctx.getString(
                     if (target.isPast) R.string.widget_countdown_label_passed else R.string.widget_countdown_label_remaining,
                 ),
             )
-            views.setTextViewText(R.id.countdown_days, countdownLabel(ctx, target))
+            views.setTextViewText(R.id.countdown_days, compactDaysText)
             views.setTextColor(R.id.countdown_days, tone)
             views.setTextViewTextSize(
                 R.id.countdown_days,
