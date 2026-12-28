@@ -796,7 +796,7 @@ private fun TodayDayPage(
                                 s = snap,
                                 habit = habit,
                                 date = date,
-                                description = ctx.getString(R.string.habit_checkin_desc, habit.name),
+                                description = resources.getString(R.string.habit_checkin_desc, habit.name),
                                 now = System.currentTimeMillis(),
                             ),
                         )
