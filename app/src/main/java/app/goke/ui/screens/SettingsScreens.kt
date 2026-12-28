@@ -1578,7 +1578,6 @@ fun AppearanceScreen(onBack: () -> Unit) {
     val typography = MaterialTheme.typography
     val onSurfaceColor = scheme.onSurface
     val onSurfaceVariantColor = scheme.onSurfaceVariant
-    val labelSmallStyle = typography.labelSmall
 
     MintScreen(title = stringResource(R.string.appearance), onBack = onBack) {
         Column(

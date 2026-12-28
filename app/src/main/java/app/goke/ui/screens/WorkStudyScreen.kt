@@ -1316,7 +1316,6 @@ private fun WorkStudyPushSheet(
                 .distinct()
                 .sorted()
         }
-    val skippedLocalDays = remember(localDates, existingDates) { localDates.count { it.toString() in existingDates } }
     val allMissingDays =
         remember(localDates, existingDates, entries) {
             localDates.count { it.toString() !in existingDates } + entries.count { e -> localDates.none { it.toString() == e.workDate } }

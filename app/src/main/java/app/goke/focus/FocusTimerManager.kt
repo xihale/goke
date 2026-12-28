@@ -151,14 +151,6 @@ class FocusTimerManager(
         }
     }
 
-    val activeTaskId: String?
-        get() = _state.value.active?.taskId
-
-    fun hasActiveTimerForOtherTask(taskId: String): Boolean {
-        val active = _state.value.active ?: return false
-        return active.taskId != taskId
-    }
-
     fun start(
         taskId: String,
         taskTitle: String,

@@ -36,7 +36,6 @@ data class FaqBundle(
 object FaqCatalog {
     const val ARTICLE_VPN_GUIDE = "vpn_guide"
     const val ARTICLE_PORTAL_TIMEOUT_TLS = "portal_timeout_tls"
-    const val ARTICLE_EAS_JXFW_IMPORT = "eas_jxfw_import"
 
     private val json = Json { ignoreUnknownKeys = true }
     private val whitespaceRegex = Regex("\\s+")

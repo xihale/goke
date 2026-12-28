@@ -105,7 +105,6 @@ import app.goke.ui.components.Tag
 import app.goke.ui.components.mintClickable
 import app.goke.ui.icons.Checklist
 import app.goke.ui.icons.History
-import app.goke.ui.icons.Schedule
 import app.goke.ui.icons.VolumeOff
 import app.goke.ui.icons.VolumeUp
 import app.goke.ui.theme.MintTheme
