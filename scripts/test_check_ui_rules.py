@@ -468,7 +468,7 @@ class CheckUiRulesTonalHierarchyTest(unittest.TestCase):
                 TextButton(onClick = {}) {
                     Text("Cancel")
                 }
-                Box(Modifier.border(1.dp, MaterialTheme.colorScheme.primary))
+                Box(Modifier.border(1.dp, MaterialTheme.colorScheme.primary, CircleShape))
                 // ui-lint-ok: tracked separately
                 OutlinedButton(onClick = {}) {
                     Text("Exempt")
@@ -569,6 +569,86 @@ class CheckUiRulesTouchTargetTest(unittest.TestCase):
                         .size(36.dp) // ui-lint-ok: test modifier-level exemption
                         .mintClickable { },
                 ) {}
+            }
+            """
+        )
+        self.assertEqual(violations, [])
+
+    def test_flags_undersized_button_text_button_outlined_button_and_clickable_text(self) -> None:
+        violations = self._check_snippet(
+            """
+            @Composable
+            fun Demo() {
+                Button(onClick = {}, modifier = Modifier.heightIn(min = 44.dp)) {
+                    Text("Apply")
+                }
+                TextButton(onClick = {}, modifier = Modifier.height(28.dp)) {
+                    Text("Clear")
+                }
+                OutlinedButton(onClick = {}, modifier = Modifier.heightIn(min = 40.dp)) {
+                    Text("Outline")
+                }
+                Text(
+                    "Jump",
+                    modifier = Modifier.height(24.dp).mintClickable { },
+                )
+            }
+            """
+        )
+        rules = [v[0] for v in violations]
+        self.assertEqual(rules.count("no-undersized-touch-target"), 4)
+
+    def test_flags_two_argument_size_and_size_in_below_48dp(self) -> None:
+        violations = self._check_snippet(
+            """
+            @Composable
+            fun Demo() {
+                Box(Modifier.size(width = 36.dp, height = 48.dp).mintClickable { }) {}
+                Box(Modifier.size(48.dp, 36.dp).mintClickable { }) {}
+                Row(Modifier.sizeIn(minWidth = 36.dp, minHeight = 48.dp).mintClickable { }) {}
+                Text(
+                    "Link",
+                    modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 32.dp).mintClickable { },
+                )
+            }
+            """
+        )
+        rules = [v[0] for v in violations]
+        self.assertEqual(rules.count("no-undersized-touch-target"), 4)
+
+    def test_enforces_rule_on_countdowns_screen(self) -> None:
+        violations = self._check_snippet(
+            """
+            @Composable
+            fun CountdownsDemo() {
+                Button(onClick = {}, modifier = Modifier.heightIn(min = 44.dp)) {
+                    Text("Add")
+                }
+            }
+            """,
+            filename="CountdownsScreen.kt",
+        )
+        rules = [v[0] for v in violations]
+        self.assertEqual(rules.count("no-undersized-touch-target"), 1)
+
+    def test_allows_valid_48dp_buttons_text_two_arg_size_and_non_clickable_text(self) -> None:
+        violations = self._check_snippet(
+            """
+            @Composable
+            fun Demo() {
+                Button(onClick = {}, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text("Save")
+                }
+                TextButton(onClick = {}, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text("Clear")
+                }
+                Box(Modifier.size(width = 48.dp, height = 48.dp).mintClickable { }) {}
+                Box(Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).mintClickable { }) {}
+                Text(
+                    "Preset",
+                    modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).mintClickable { },
+                )
+                Text("Static label", modifier = Modifier.height(20.dp))
             }
             """
         )
@@ -1033,6 +1113,124 @@ class CheckUiRulesMotionTokensTest(unittest.TestCase):
             """
         )
         self.assertEqual(allowed, [])
+
+
+class CheckUiRulesTonalSurfaceAndCardNestingTest(unittest.TestCase):
+    def _check_snippet(
+        self, content: str, filename: str = "SampleScreen.kt"
+    ) -> list[tuple[str, str, int, str]]:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            ui_dir = root / "app" / "src" / "main" / "java" / "app" / "goke" / "ui"
+            screen_path = ui_dir / "screens" / filename
+            screen_path.parent.mkdir(parents=True, exist_ok=True)
+            screen_path.write_text(content, encoding="utf-8")
+
+            violations: list[tuple[str, str, int, str]] = []
+            with (
+                mock.patch.object(check_ui_rules, "ROOT", root),
+                mock.patch.object(check_ui_rules, "UI_DIR", ui_dir),
+            ):
+                check_ui_rules.check_kotlin_file(screen_path, violations)
+            return violations
+
+    def test_flags_modifier_border_on_non_swatch_surface(self) -> None:
+        violations = self._check_snippet(
+            """
+            @Composable
+            fun PreviewCard() {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, scheme.outlineVariant, RoundedCornerShape(12.dp)),
+                ) {}
+                Box(
+                    Modifier.border(
+                        width = 0.8.dp,
+                        color = scheme.outline,
+                        shape = RoundedCornerShape(10.dp),
+                    ),
+                )
+            }
+            """
+        )
+        rules = [v[0] for v in violations]
+        self.assertEqual(rules.count("no-modifier-border-surface"), 2)
+
+    def test_allows_circle_shape_swatches_and_modifier_border_opt_out(self) -> None:
+        violations = self._check_snippet(
+            """
+            @Composable
+            fun SwatchesAndFocusRing(focused: Boolean) {
+                Box(Modifier.size(24.dp).border(2.dp, scheme.onSurface, CircleShape))
+                Box(
+                    Modifier
+                        .size(28.dp)
+                        .border(
+                            1.dp,
+                            scheme.outlineVariant,
+                            CircleShape,
+                        ),
+                )
+                // ui-lint-ok: focus ring
+                Box(Modifier.border(1.5.dp, scheme.primary, RoundedCornerShape(12.dp)))
+                Box(Modifier.border(2.dp, scheme.primary, RoundedCornerShape(14.dp))) // ui-lint-ok: drag outline
+            }
+            """
+        )
+        self.assertEqual(violations, [])
+
+    def test_flags_nested_mint_card(self) -> None:
+        violations = self._check_snippet(
+            """
+            @Composable
+            fun NestedCards() {
+                MintCard(color = scheme.errorContainer) {
+                    Column {
+                        MintCard(color = scheme.surfaceContainerLowest) {
+                            Text("inner")
+                        }
+                    }
+                }
+                MintCard {
+                    MintCard {
+                        Text("nested no-parens")
+                    }
+                }
+            }
+            """
+        )
+        rules = [v[0] for v in violations]
+        self.assertEqual(rules.count("no-nested-mint-card"), 2)
+
+    def test_allows_sibling_mint_cards_comments_and_opt_out(self) -> None:
+        violations = self._check_snippet(
+            """
+            @Composable
+            fun FlatCards() {
+                MintCard {
+                    // MintCard { Text("commented out") }
+                    Text("first")
+                }
+                MintCard {
+                    Text("second")
+                }
+                MintCard {
+                    // ui-lint-ok: intentional nested card
+                    MintCard {
+                        Text("exempt inner")
+                    }
+                }
+                // ui-lint-ok: intentional nested card
+                MintCard {
+                    MintCard {
+                        Text("exempt outer")
+                    }
+                }
+            }
+            """
+        )
+        self.assertEqual(violations, [])
 
 
 if __name__ == "__main__":

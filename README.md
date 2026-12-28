@@ -44,14 +44,15 @@
 
 版本号由 `v*` Git Tag 通过 `git describe` 自动派生（支持 `v0.0.1-beta.1` 等 SemVer 预发布标签）。推送 `v*` 标签会自动触发 Release 工作流（`.github/workflows/release.yml`），通过 `ADAPTERS_SSH_KEY`（只读 Deploy Key）从私有仓库拉取 `adapters/` 模块并构建正式签名 APK 后创建 GitHub Release（含 `-` 后缀的标签自动标记为 Pre-release）。
 
-GitHub Actions 需配置以下 Secrets（缺一不可，构建脚本不会回退 Debug 签名，缺失私有适配器时工作流也会直接中止）：
+GitHub Actions 需在受保护的 GitHub Environments 中配置以下 Secrets（不再作为 Repository Secret 暴露；缺一不可，构建脚本不会回退 Debug 签名，缺失私有适配器时工作流也会直接中止）：
 
-- **Repository Secret（供 `release.yml` 的 `verify`/`build` 以及 `adapters-verify.yml` / `adapters-sync.yml` 共用，`verify` 故意不绑定 `environment: release` 以隔离签名与遥测凭据）**：
-  - `ADAPTERS_SSH_KEY`：私有 `adapters` 仓库只读 Deploy Key 私钥
-- **`release` Environment Secrets（仅 `build` 与 `publish` 绑定；环境策略限制为仅允许 `main` 分支与 `v*` 标签，规则定义见 `.github/environments/release.json`）**：
+- **`adapters-ci` Environment Secret（仅 `release.yml` 的 `verify`、`adapters-verify.yml` 的 `verify-adapters` 与 `adapters-sync.yml` 的 `verify-sync` 绑定；环境策略限制为仅允许 `main` 分支与 `v*` 标签，无人工审批与等待计时，规则定义见 `.github/environments/adapters-ci.json`）**：
+  - `ADAPTERS_SSH_KEY`：私有 `adapters` 仓库只读 Deploy Key 私钥（与签名及 PostHog 凭据完全隔离）
+- **`release` Environment Secrets（仅 `release.yml` 的 `build` 与 `publish` 绑定；环境策略限制为仅允许 `main` 分支与 `v*` 标签，规则定义见 `.github/environments/release.json`。因 GitHub Actions 每个 Job 只能绑定一个 Environment，`build` 所需的 `ADAPTERS_SSH_KEY` 也须同时配置在 `release` 环境中）**：
 
 | Secret | 说明 |
 | --- | --- |
+| `ADAPTERS_SSH_KEY` | 私有 `adapters` 仓库只读 Deploy Key 私钥（供 `build` 检出 `adapters/`） |
 | `SIGNING_KEYSTORE_BASE64` | Keystore 文件的 Base64 编码 |
 | `SIGNING_KEYSTORE_PASSWORD` | Keystore 密码 |
 | `SIGNING_KEY_ALIAS` | Key 别名 |
@@ -60,7 +61,22 @@ GitHub Actions 需配置以下 Secrets（缺一不可，构建脚本不会回退
 | `POSTHOG_CLI_PROJECT_ID` | PostHog CLI 项目 ID（mapping 上传） |
 | `POSTHOG_CLI_API_KEY` | PostHog CLI API Key（mapping 上传） |
 
-另外，私有适配器校验工作流（`.github/workflows/adapters-verify.yml` 的 `verify-adapters`）与定期同步工作流（`.github/workflows/adapters-sync.yml` 的 `verify-sync`）绑定在仅限 `main` 分支部署的 `adapters-ci` 环境中，该环境**仅**配置只读 `ADAPTERS_SSH_KEY`（不包含签名密钥或 PostHog 凭据，且不在 `pull_request` 上触发；`open-sync-pr` 不读取该密钥并保持在 `adapters-ci` 之外）。在 `xihale/goke` 上若缺失 `ADAPTERS_SSH_KEY` 将直接失败；Fork 仓库则自动跳过私有适配器步骤。修改 `.adapters-ref` 或适配工作流时，可在本地运行 `python3 scripts/check_adapters_ref.py` 与 `python3 -m unittest discover -s scripts -p "test_check_*.py" -v` 进行快速校验。
+私有适配器校验工作流（`.github/workflows/adapters-verify.yml` 的 `verify-adapters`）与定期同步工作流（`.github/workflows/adapters-sync.yml` 的 `verify-sync`）不在 `pull_request` 上触发，`open-sync-pr` 不读取 `ADAPTERS_SSH_KEY` 并保持在 `adapters-ci` 之外。在 `xihale/goke` 上若缺失 `ADAPTERS_SSH_KEY` 将直接失败；Fork 仓库则自动跳过私有适配器步骤。修改 `.adapters-ref`、环境策略或适配/发布工作流后，可在本地运行：
+
+```bash
+python3 scripts/check_adapters_ref.py
+python3 scripts/check_release_environment.py --validate-only
+python3 -m unittest discover -s scripts -p "test_check_*.py" -v
+```
+
+维护者首次在 `xihale/goke` 上初始化或修复 GitHub Environments 时，执行以下一次性配置步骤：
+
+1. 使用具备 `Environments: Read and write` / `Administration: Read and write` 权限的 Token 应用受保护环境策略（同步 `.github/environments/release.json` 与 `.github/environments/adapters-ci.json`）：
+   ```bash
+   GH_TOKEN=<maintainer-token> python3 scripts/check_release_environment.py --repo xihale/goke --apply
+   ```
+2. 在 GitHub 仓库 `Settings -> Environments -> adapters-ci` 中配置只读 Deploy Key `ADAPTERS_SSH_KEY`，并确认 `Settings -> Environments -> release` 中同样已配置 `ADAPTERS_SSH_KEY`（供 `release.yml` 的 `build` 使用）。
+3. 运行 `python3 scripts/check_release_environment.py --repo xihale/goke` 校验远端策略一致，并在 `main` 上手动触发一次 `adapters-verify.yml` 验证通过。
 
 本地构建 `./gradlew :app:assembleRelease` 时，可在仓库根目录放置未入库的 `keystore.properties`，或设置环境变量 `SIGNING_KEYSTORE_FILE`、`SIGNING_KEYSTORE_PASSWORD`、`SIGNING_KEY_ALIAS`、`SIGNING_KEY_PASSWORD`。
 

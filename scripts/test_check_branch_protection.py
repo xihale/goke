@@ -404,5 +404,55 @@ class CheckBranchProtectionCliAndApiTest(unittest.TestCase):
         self.assertNotIn("GitHub plan limitation", err_text)
 
 
+def _parse_top_level_concurrency(workflow_path: Path) -> dict[str, str]:
+    lines = workflow_path.read_text(encoding="utf-8").splitlines()
+    in_concurrency = False
+    result: dict[str, str] = {}
+    for line in lines:
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if not in_concurrency:
+            if line.rstrip() == "concurrency:":
+                in_concurrency = True
+            continue
+        if not line[0].isspace():
+            break
+        key, sep, value = stripped.partition(":")
+        if sep:
+            result[key.strip()] = value.strip()
+    return result
+
+
+class WorkflowConcurrencyTest(unittest.TestCase):
+    REPO_ROOT = Path(__file__).resolve().parent.parent
+
+    def test_ci_workflow_cancels_only_pull_requests(self) -> None:
+        concurrency = _parse_top_level_concurrency(
+            self.REPO_ROOT / ".github" / "workflows" / "ci.yml"
+        )
+        self.assertEqual(
+            concurrency.get("group"),
+            "ci-${{ github.workflow }}-${{ github.ref }}",
+        )
+        self.assertEqual(
+            concurrency.get("cancel-in-progress"),
+            "${{ github.event_name == 'pull_request' }}",
+        )
+
+    def test_branch_protection_audit_guards_workflow_dispatch(self) -> None:
+        concurrency = _parse_top_level_concurrency(
+            self.REPO_ROOT / ".github" / "workflows" / "branch-protection-audit.yml"
+        )
+        self.assertEqual(
+            concurrency.get("group"),
+            "branch-protection-audit-${{ github.ref }}",
+        )
+        self.assertEqual(
+            concurrency.get("cancel-in-progress"),
+            "${{ github.event_name != 'workflow_dispatch' }}",
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -42,6 +42,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -52,6 +53,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -85,6 +87,7 @@ import app.goke.sync.AttachmentDownloadResult
 import app.goke.ui.Actions
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
+import app.goke.ui.LocalRecompositionCounter
 import app.goke.ui.icons.DeleteOutline
 import app.goke.ui.icons.Download
 import app.goke.ui.icons.IosShare
@@ -93,11 +96,13 @@ import app.goke.ui.theme.MintTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * 全屏图片附件查看器：支持左右翻页、双指缩放/平移、双击放大、显隐控制栏，以及保存到相册、分享与删除。
@@ -109,6 +114,7 @@ internal fun ImageViewerDialog(
     onDismiss: () -> Unit,
     onDelete: ((Attachment) -> Unit)? = null,
 ) {
+    LocalRecompositionCounter.current?.invoke("ImageViewerDialog")
     var dismissing by remember { mutableStateOf(false) }
     var lastImages by remember { mutableStateOf(images) }
     if (images.isNotEmpty()) lastImages = images
@@ -146,9 +152,6 @@ internal fun ImageViewerDialog(
     val currentImageExists by produceState(false, currentImage.file, attachmentRevision) {
         value = withContext(Dispatchers.IO) { Attachments.exists(ctx, currentImage.file) }
     }
-    val currentScale = pageScales[currentImage.file] ?: 1f
-    var lastZoomLabelScale by remember { mutableFloatStateOf(currentScale) }
-    if (currentScale > 1.05f) lastZoomLabelScale = currentScale
 
     val scope = rememberCoroutineScope()
     val reduce = LocalReduceMotion.current
@@ -204,6 +207,19 @@ internal fun ImageViewerDialog(
         onDismissRequest = { requestDismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
+        LocalRecompositionCounter.current?.invoke("ImageViewerDialogContent")
+        val canVerticalDrag by
+            remember(currentImage.file, dismissing) {
+                derivedStateOf {
+                    !dismissing && (pageScales[currentImage.file] ?: 1f) <= 1.02f
+                }
+            }
+        val canPagerScroll by
+            remember(currentImage.file, dismissing) {
+                derivedStateOf {
+                    !dismissing && (pageScales[currentImage.file] ?: 1f) <= 1.01f && abs(dragDismissY.value) < 4f
+                }
+            }
         PredictiveBackHandler(enabled = !dismissing) { backProgress ->
             try {
                 backProgress.collect { event ->
@@ -244,8 +260,8 @@ internal fun ImageViewerDialog(
                 modifier =
                     Modifier
                         .fillMaxSize()
-                        .pointerInput(currentScale <= 1.02f && !dismissing) {
-                            if (currentScale > 1.02f || dismissing) return@pointerInput
+                        .pointerInput(canVerticalDrag) {
+                            if (!canVerticalDrag) return@pointerInput
                             detectVerticalDragGestures(
                                 onDragCancel = {
                                     if (dismissing) return@detectVerticalDragGestures
@@ -287,7 +303,7 @@ internal fun ImageViewerDialog(
                             translationY = dragDismissY.value + 12.dp.toPx() * pred
                             alpha = (p * 1.4f).coerceIn(0f, 1f) * (1f - pred * 0.2f)
                         },
-                userScrollEnabled = currentScale <= 1.01f && abs(dragDismissY.value) < 4f && !dismissing,
+                userScrollEnabled = canPagerScroll,
                 key = { idx -> displayImages[idx].file },
             ) { page ->
                 val item = displayImages[page]
@@ -348,35 +364,12 @@ internal fun ImageViewerDialog(
                                 .padding(horizontal = 72.dp),
                     )
 
-                    AnimatedVisibility(
-                        visible = currentScale > 1.05f,
-                        enter = fadeIn(MintTheme.fastEffects()),
-                        exit = fadeOut(MintTheme.fastEffects()),
+                    ZoomResetBadge(
+                        imageKey = currentImage.file,
+                        scaleProvider = { pageScales[currentImage.file] ?: 1f },
+                        onReset = { resetTrigger++ },
                         modifier = Modifier.align(Alignment.CenterEnd),
-                    ) {
-                        val resetZoomDesc = stringResource(R.string.attachment_zoom_reset)
-                        Surface(
-                            color = Color.Black.copy(alpha = 0.55f),
-                            shape = RoundedCornerShape(999.dp),
-                            modifier =
-                                Modifier
-                                    .padding(end = 8.dp)
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .mintClickable(
-                                        pressedScale = 0.94f,
-                                        role = Role.Button,
-                                    ) {
-                                        resetTrigger++
-                                    }.semantics { contentDescription = resetZoomDesc },
-                        ) {
-                            Text(
-                                text = String.format(Locale.US, "%.1f×", lastZoomLabelScale),
-                                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                                color = Color.White,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                            )
-                        }
-                    }
+                    )
                 }
             }
 
@@ -441,6 +434,70 @@ internal fun ImageViewerDialog(
 }
 
 @Composable
+private fun ZoomResetBadge(
+    imageKey: String,
+    scaleProvider: () -> Float,
+    onReset: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    LocalRecompositionCounter.current?.invoke("ImageViewerZoomBadge")
+    val zoomLabelScale by
+        remember(imageKey, scaleProvider) {
+            derivedStateOf {
+                scaleProvider().takeIf { it > 1.05f }
+            }
+        }
+    var lastZoomLabelScale by remember { mutableFloatStateOf(1f) }
+    if (zoomLabelScale != null) lastZoomLabelScale = zoomLabelScale!!
+
+    AnimatedVisibility(
+        visible = zoomLabelScale != null,
+        enter = fadeIn(MintTheme.fastEffects()),
+        exit = fadeOut(MintTheme.fastEffects()),
+        modifier = modifier,
+    ) {
+        val resetZoomDesc = stringResource(R.string.attachment_zoom_reset)
+        Surface(
+            color = Color.Black.copy(alpha = 0.55f),
+            shape = RoundedCornerShape(999.dp),
+            modifier =
+                Modifier
+                    .padding(end = 8.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .mintClickable(
+                        pressedScale = 0.94f,
+                        role = Role.Button,
+                        onClick = onReset,
+                    ).semantics { contentDescription = resetZoomDesc },
+        ) {
+            Text(
+                text = String.format(Locale.US, "%.1f×", lastZoomLabelScale),
+                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                color = Color.White,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            )
+        }
+    }
+}
+
+internal data class ScaleDispatchKey(
+    val canPagerScroll: Boolean,
+    val canVerticalDrag: Boolean,
+    val showZoomBadge: Boolean,
+    val labelTenths: Int,
+)
+
+internal fun scaleDispatchKey(scale: Float): ScaleDispatchKey {
+    val showZoomBadge = scale > 1.05f
+    return ScaleDispatchKey(
+        canPagerScroll = scale <= 1.01f,
+        canVerticalDrag = scale <= 1.02f,
+        showZoomBadge = showZoomBadge,
+        labelTenths = if (showZoomBadge) (scale * 10f).roundToInt() else 0,
+    )
+}
+
+@Composable
 private fun ZoomableImagePage(
     file: File?,
     name: String,
@@ -491,8 +548,10 @@ private fun ZoomableImagePage(
     val scaleSpec by rememberUpdatedState(MintTheme.spec<Float>())
     val offsetSpec by rememberUpdatedState(MintTheme.spec<Offset>())
 
-    LaunchedEffect(scaleAnim.value) {
-        onScaleChangedRef(scaleAnim.value)
+    LaunchedEffect(scaleAnim) {
+        snapshotFlow { scaleAnim.value }
+            .distinctUntilChanged { old, new -> scaleDispatchKey(old) == scaleDispatchKey(new) }
+            .collect { scale -> onScaleChangedRef(scale) }
     }
 
     LaunchedEffect(resetTrigger) {

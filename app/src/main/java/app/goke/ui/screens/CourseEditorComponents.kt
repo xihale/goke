@@ -61,6 +61,7 @@ import app.goke.data.Settings
 import app.goke.ui.LocalActions
 import app.goke.ui.components.ConflictCard
 import app.goke.ui.components.ExpressiveGroup
+import app.goke.ui.components.InlineTabItem
 import app.goke.ui.components.SegmentedPill
 import app.goke.ui.components.WeekRangeTrack
 import app.goke.ui.components.mintClickable
@@ -366,23 +367,10 @@ internal fun CourseWeekPicker(
                     presetEven to stringResource(R.string.quick_slot_week_even),
                 )
             presets.forEach { (wkSet, label) ->
-                val active = selectedWeeks == wkSet
-                val presetColor by animateColorAsState(
-                    if (active) scheme.primary else scheme.onSurfaceVariant,
-                    MintTheme.fastEffects(),
-                    label = "course-edit-week-preset",
-                )
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = presetColor,
-                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                    modifier =
-                        Modifier
-                            .clip(CircleShape)
-                            .mintClickable(pressedScale = 0.96f, role = Role.Button, selected = active) {
-                                onChange(wkSet)
-                            }.padding(horizontal = 8.dp, vertical = 6.dp),
+                InlineTabItem(
+                    label = label,
+                    selected = selectedWeeks == wkSet,
+                    onClick = { onChange(wkSet) },
                 )
             }
             AnimatedVisibility(
@@ -390,16 +378,10 @@ internal fun CourseWeekPicker(
                 enter = fadeIn(MintTheme.fastEffects()) + expandHorizontally(MintTheme.spec()),
                 exit = fadeOut(MintTheme.fastEffects()) + shrinkHorizontally(MintTheme.tuckExit()),
             ) {
-                Text(
-                    text = stringResource(R.string.course_weeks_clear),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = scheme.onSurfaceVariant,
-                    modifier =
-                        Modifier
-                            .clip(CircleShape)
-                            .mintClickable(pressedScale = 0.96f, role = Role.Button) {
-                                onChange(emptySet())
-                            }.padding(horizontal = 8.dp, vertical = 6.dp),
+                InlineTabItem(
+                    label = stringResource(R.string.course_weeks_clear),
+                    selected = null,
+                    onClick = { onChange(emptySet()) },
                 )
             }
         }

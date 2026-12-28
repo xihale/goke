@@ -32,7 +32,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -107,7 +109,19 @@ fun JxfwScreen(
     val app = LocalApp.current
     val state by app.jxfw.state.collectAsStateWithLifecycle()
     val noticesState by app.jxfw.noticesState.collectAsStateWithLifecycle()
-    MintScreen(title = stringResource(R.string.jxfw_title), onBack = onBack) {
+    var weeklyRefreshTrigger by remember { mutableIntStateOf(0) }
+    MintScreen(
+        title = stringResource(R.string.jxfw_title),
+        onBack = onBack,
+        onRefresh =
+            if (state.loggedIn && !returnToCaller && app.jxfw.isSupported) {
+                { weeklyRefreshTrigger++ }
+            } else {
+                null
+            },
+        isRefreshing = state.busy,
+        refreshContentDescription = stringResource(R.string.jxfw_sync_week),
+    ) {
         Column(
             Modifier
                 .fillMaxSize()
@@ -128,7 +142,11 @@ fun JxfwScreen(
                 }
             }
             if (state.loggedIn && !returnToCaller) {
-                AccountPanel(state, noticesState)
+                AccountPanel(
+                    state = state,
+                    noticesState = noticesState,
+                    weeklyRefreshTrigger = weeklyRefreshTrigger,
+                )
             } else {
                 LoginPanel(
                     state = state,
@@ -484,6 +502,7 @@ private data class LastSyncDiff(
 private fun AccountPanel(
     state: JxfwState,
     noticesState: JxfwNoticesState,
+    weeklyRefreshTrigger: Int,
 ) {
     val ctx = LocalContext.current
     val resources = LocalResources.current
@@ -546,6 +565,16 @@ private fun AccountPanel(
             scope = scope,
             onRetry = { scope.launch { runSync(pendingFullSync, pendingForceReset) } },
         )
+
+    var handledWeeklyRefreshTrigger by remember { mutableIntStateOf(weeklyRefreshTrigger) }
+    LaunchedEffect(weeklyRefreshTrigger) {
+        if (weeklyRefreshTrigger > handledWeeklyRefreshTrigger) {
+            handledWeeklyRefreshTrigger = weeklyRefreshTrigger
+            pendingFullSync = false
+            pendingForceReset = false
+            runSync(false)
+        }
+    }
 
     val scheme = MaterialTheme.colorScheme
     val campusTheme = LocalThemeScope.current.campus

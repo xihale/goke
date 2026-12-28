@@ -159,7 +159,13 @@ fun PhysicalTestScreen(onBack: () -> Unit) {
         }
     val prefillReport = activeReport ?: tzcsState.latestSummaryReport
 
-    MintScreen(title = stringResource(R.string.tzcs_title), onBack = onBack) {
+    MintScreen(
+        title = stringResource(R.string.tzcs_title),
+        onBack = onBack,
+        onRefresh = if (mode == TzcsScreenMode.SCORES && tzcsState.loggedIn && app.tzcs.isSupported) onRefresh else null,
+        isRefreshing = tzcsState.busy,
+        refreshContentDescription = stringResource(R.string.tzcs_refresh),
+    ) {
         Column(Modifier.fillMaxSize()) {
             SegmentedPill(
                 options =

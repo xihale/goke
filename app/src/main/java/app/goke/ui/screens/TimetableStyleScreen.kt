@@ -12,7 +12,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -698,8 +697,7 @@ private fun BackgroundTabContent(
                         modifier =
                             Modifier
                                 .size(40.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .border(1.dp, scheme.outlineVariant, RoundedCornerShape(10.dp)),
+                                .clip(RoundedCornerShape(10.dp)),
                     )
                 } else {
                     Box(
