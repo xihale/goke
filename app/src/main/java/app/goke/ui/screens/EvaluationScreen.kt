@@ -80,6 +80,7 @@ import app.goke.ui.components.JxfwErrorBanner
 import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
+import app.goke.ui.components.MintContentSwap
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SectionLabel
 import app.goke.ui.components.Tag
@@ -306,6 +307,12 @@ internal fun EvaluationContent(
 ) {
     val pendingItems = remember(evalState.items) { evalState.items.filter { !it.evaluated } }
     val doneItems = remember(evalState.items) { evalState.items.filter { it.evaluated } }
+    val screenBodyState =
+        when {
+            !loggedIn -> EvalScreenBodyState.NOT_LOGGED_IN
+            evalState.loading && evalState.items.isEmpty() -> EvalScreenBodyState.LOADING
+            else -> EvalScreenBodyState.CONTENT
+        }
 
     MintScreen(
         title = stringResource(R.string.eval_title),
@@ -324,121 +331,141 @@ internal fun EvaluationContent(
             }
         },
     ) {
-        if (!loggedIn) {
-            EmptyState(
-                title = stringResource(R.string.eval_not_logged_in_title),
-                hint = null,
-                icon = Icons.Rounded.School,
-                actionLabel = stringResource(R.string.jxfw_card_bind_action),
-                onAction = onOpenJxfw,
-                modifier = Modifier.padding(top = 48.dp, start = 24.dp, end = 24.dp),
-            )
-            return@MintScreen
-        }
-
-        if (evalState.loading && evalState.items.isEmpty()) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.5.dp)
-                    Text(
-                        stringResource(R.string.eval_loading),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-            return@MintScreen
-        }
-
-        val hasError = evalState.lastError != null
-
-        LazyColumn(
-            modifier = Modifier.fillMaxSize().navigationBarsPadding(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            if (evalState.items.isNotEmpty()) {
-                item(key = "summary") {
-                    EvalSummaryCard(
-                        evalState = evalState,
-                        preset = preset,
-                        onPresetChange = onPresetChange,
-                        onRequestBatch = onRequestBatch,
-                    )
-                }
-            }
-
-            if (hasError) {
-                item(key = "error") {
-                    Box(Modifier.padding(top = 8.dp)) {
-                        EvalErrorBanner(
-                            evalState = evalState,
-                            showTitle = evalState.items.isEmpty(),
-                            onOpenJxfw = onOpenJxfw,
-                            onRefresh = onRefresh,
-                            onStartCaptcha = onStartCaptcha,
-                            onPortalSelfCheck = onPortalSelfCheck,
-                        )
-                    }
-                }
-            }
-
-            if (evalState.items.isEmpty() && !evalState.loading && !hasError) {
-                item(key = "empty") {
+        MintContentSwap(
+            targetState = screenBodyState,
+            modifier = Modifier.fillMaxSize(),
+            label = "eval-screen-body",
+        ) { targetBody ->
+            when (targetBody) {
+                EvalScreenBodyState.NOT_LOGGED_IN -> {
                     EmptyState(
-                        title = stringResource(R.string.eval_empty_title),
+                        title = stringResource(R.string.eval_not_logged_in_title),
                         hint = null,
-                        icon = Icons.Rounded.CheckCircle,
-                        actionLabel = stringResource(R.string.eval_refresh_cd),
-                        onAction = onRefresh,
-                        modifier = Modifier.padding(top = 40.dp, start = 24.dp, end = 24.dp),
+                        icon = Icons.Rounded.School,
+                        actionLabel = stringResource(R.string.jxfw_card_bind_action),
+                        onAction = onOpenJxfw,
+                        modifier = Modifier.padding(top = 48.dp, start = 24.dp, end = 24.dp),
                     )
                 }
-            }
 
-            if (pendingItems.isNotEmpty() && doneItems.isNotEmpty()) {
-                item(key = "pending-header") {
-                    SectionLabel(
-                        stringResource(R.string.eval_section_pending),
-                        modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
-                    )
-                }
-            } else if (pendingItems.isNotEmpty() || doneItems.isNotEmpty()) {
-                item(key = "list-spacer") {
-                    Spacer(Modifier.height(8.dp))
-                }
-            }
-
-            itemsIndexed(pendingItems, key = { _, it -> it.pdm }) { idx, item ->
-                EvalItemRow(
-                    item = item,
-                    submitting = evalState.submittingPdm == item.pdm,
-                    enabled = !evalState.batchRunning && evalState.submittingPdm == null,
-                    shape = expressiveItemShape(idx, pendingItems.size),
-                    onClick = { onOpenItem(item) },
-                )
-            }
-
-            if (doneItems.isNotEmpty()) {
-                if (pendingItems.isNotEmpty()) {
-                    item(key = "done-header") {
-                        SectionLabel(
-                            stringResource(R.string.eval_section_done),
-                            modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
-                        )
+                EvalScreenBodyState.LOADING -> {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.5.dp)
+                            Text(
+                                stringResource(R.string.eval_loading),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
-                itemsIndexed(doneItems, key = { _, it -> it.pdm }) { idx, item ->
-                    EvalItemRow(
-                        item = item,
-                        submitting = false,
-                        enabled = !evalState.batchRunning && evalState.submittingPdm == null,
-                        shape = expressiveItemShape(idx, doneItems.size),
-                        onClick = { onOpenItem(item) },
-                    )
+
+                EvalScreenBodyState.CONTENT -> {
+                    val hasError = evalState.lastError != null
+
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize().navigationBarsPadding(),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        if (evalState.items.isNotEmpty()) {
+                            item(key = "summary") {
+                                EvalSummaryCard(
+                                    evalState = evalState,
+                                    preset = preset,
+                                    onPresetChange = onPresetChange,
+                                    onRequestBatch = onRequestBatch,
+                                )
+                            }
+                        }
+
+                        if (hasError) {
+                            item(key = "error") {
+                                Box(Modifier.padding(top = 8.dp)) {
+                                    EvalErrorBanner(
+                                        evalState = evalState,
+                                        showTitle = evalState.items.isEmpty(),
+                                        onOpenJxfw = onOpenJxfw,
+                                        onRefresh = onRefresh,
+                                        onStartCaptcha = onStartCaptcha,
+                                        onPortalSelfCheck = onPortalSelfCheck,
+                                    )
+                                }
+                            }
+                        }
+
+                        if (evalState.items.isEmpty() && !evalState.loading && !hasError) {
+                            item(key = "empty") {
+                                EmptyState(
+                                    title = stringResource(R.string.eval_empty_title),
+                                    hint = null,
+                                    icon = Icons.Rounded.CheckCircle,
+                                    actionLabel = stringResource(R.string.eval_refresh_cd),
+                                    onAction = onRefresh,
+                                    modifier = Modifier.padding(top = 40.dp, start = 24.dp, end = 24.dp),
+                                )
+                            }
+                        }
+
+                        if (pendingItems.isNotEmpty() && doneItems.isNotEmpty()) {
+                            item(key = "pending-header") {
+                                SectionLabel(
+                                    stringResource(R.string.eval_section_pending),
+                                    modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
+                                )
+                            }
+                        } else if (pendingItems.isNotEmpty() || doneItems.isNotEmpty()) {
+                            item(key = "list-spacer") {
+                                Spacer(Modifier.height(8.dp))
+                            }
+                        }
+
+                        itemsIndexed(pendingItems, key = { _, it -> it.pdm }) { idx, item ->
+                            EvalItemRow(
+                                item = item,
+                                submitting = evalState.submittingPdm == item.pdm,
+                                enabled = !evalState.batchRunning && evalState.submittingPdm == null,
+                                shape = expressiveItemShape(idx, pendingItems.size),
+                                modifier =
+                                    Modifier.animateItem(
+                                        fadeInSpec = MintTheme.effects(),
+                                        placementSpec = MintTheme.spec(),
+                                        fadeOutSpec = MintTheme.fastEffects(),
+                                    ),
+                                onClick = { onOpenItem(item) },
+                            )
+                        }
+
+                        if (doneItems.isNotEmpty()) {
+                            if (pendingItems.isNotEmpty()) {
+                                item(key = "done-header") {
+                                    SectionLabel(
+                                        stringResource(R.string.eval_section_done),
+                                        modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
+                                    )
+                                }
+                            }
+                            itemsIndexed(doneItems, key = { _, it -> it.pdm }) { idx, item ->
+                                EvalItemRow(
+                                    item = item,
+                                    submitting = false,
+                                    enabled = !evalState.batchRunning && evalState.submittingPdm == null,
+                                    shape = expressiveItemShape(idx, doneItems.size),
+                                    modifier =
+                                        Modifier.animateItem(
+                                            fadeInSpec = MintTheme.effects(),
+                                            placementSpec = MintTheme.spec(),
+                                            fadeOutSpec = MintTheme.fastEffects(),
+                                        ),
+                                    onClick = { onOpenItem(item) },
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -560,6 +587,7 @@ private fun EvalItemRow(
     enabled: Boolean,
     shape: Shape = MaterialTheme.shapes.large,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val subtitle =
         listOf(item.teacherName, item.linkName)
@@ -567,6 +595,7 @@ private fun EvalItemRow(
             .joinToString(" · ")
 
     MintCard(
+        modifier = modifier,
         shape = shape,
         onClick = if (enabled) onClick else null,
     ) {
@@ -747,168 +776,199 @@ private fun EvaluationDetailSheet(
                 }
             }
 
-            when {
-                loading -> {
-                    Box(
-                        Modifier.fillMaxWidth().padding(vertical = 36.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
-                            Text(
-                                stringResource(R.string.eval_form_loading),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
+            val detailBodyState =
+                when {
+                    loading -> EvalDetailBodyState.LOADING
+                    form == null -> EvalDetailBodyState.ERROR
+                    else -> EvalDetailBodyState.FORM
                 }
-
-                form == null -> {
-                    if (!error.isNullOrBlank()) {
-                        Text(
-                            error,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-                    FilledTonalButton(
-                        onClick = onRetry,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                    ) {
-                        Text(stringResource(R.string.xk_retry))
-                    }
-                }
-
-                else -> {
-                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        EvalPreset.entries.forEach { p ->
-                            InlineTabItem(
-                                label = presetLabel(p),
-                                selected = null,
-                                onClick = {
-                                    answers = EvalLogic.buildPresetAnswers(form, p)
-                                    impressionState.value = p.impressionDefault.toFloat()
-                                },
-                            )
-                        }
-                    }
-
-                    if (!error.isNullOrBlank()) {
-                        Text(
-                            error,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .weight(1f, fill = false)
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
-                    ) {
-                        if (item.requireImpression) {
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(
-                                    stringResource(R.string.eval_impression_label, impressionState.value.roundToInt()),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
-                                Slider(
-                                    state = impressionState,
-                                    onValueChange = { impressionState.value = it.roundToInt().toFloat() },
-                                )
-                            }
-                        }
-
-                        form.questions.forEachIndexed { idx, q ->
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(
-                                    "${idx + 1}. ${q.title}",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+            MintContentSwap(
+                targetState = detailBodyState,
+                modifier = Modifier.fillMaxWidth(),
+                animateSize = true,
+                label = "eval-detail-body",
+            ) { targetDetail ->
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    when (targetDetail) {
+                        EvalDetailBodyState.LOADING -> {
+                            Box(
+                                Modifier.fillMaxWidth().padding(vertical = 36.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
-                                    q.options.forEach { opt ->
-                                        InlineTabItem(
-                                            label = opt.label,
-                                            selected = answers[q.id] == opt.id,
-                                            onClick = { answers = answers + (q.id to opt.id) },
-                                        )
-                                    }
+                                    CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+                                    Text(
+                                        stringResource(R.string.eval_form_loading),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
                                 }
                             }
                         }
 
-                        if (item.hasComment) {
-                            TonalField(
-                                label = stringResource(R.string.eval_comment_label),
-                                value = comment,
-                                onChange = { comment = it },
-                                singleLine = false,
-                                minLines = 2,
-                                placeholder = stringResource(R.string.eval_comment_placeholder),
-                            )
+                        EvalDetailBodyState.ERROR -> {
+                            if (!error.isNullOrBlank()) {
+                                Text(
+                                    error,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                            FilledTonalButton(
+                                onClick = onRetry,
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                            ) {
+                                Text(stringResource(R.string.xk_retry))
+                            }
                         }
 
-                        if (needsReason) {
-                            TonalField(
-                                label = stringResource(R.string.eval_reason_label),
-                                value = scoreReason,
-                                onChange = { scoreReason = it },
-                                singleLine = false,
-                                minLines = 2,
-                                placeholder =
-                                    stringResource(
-                                        R.string.eval_reason_placeholder,
-                                        item.minScoreForReason ?: 60,
-                                    ),
-                            )
-                        }
-                    }
+                        EvalDetailBodyState.FORM -> {
+                            val activeForm = form ?: return@Column
+                            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                                EvalPreset.entries.forEach { p ->
+                                    InlineTabItem(
+                                        label = presetLabel(p),
+                                        selected = null,
+                                        onClick = {
+                                            answers = EvalLogic.buildPresetAnswers(activeForm, p)
+                                            impressionState.value = p.impressionDefault.toFloat()
+                                        },
+                                    )
+                                }
+                            }
 
-                    Button(
-                        onClick = {
-                            onSubmit(
-                                form,
-                                EvalSubmission(
-                                    item = item,
-                                    selectedOptionIds = answers,
-                                    impressionScore = if (item.requireImpression) impressionState.value.roundToInt() else null,
-                                    comment = comment,
-                                    scoreReason = scoreReason,
-                                ),
-                            )
-                        },
-                        enabled = canSubmit,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                    ) {
-                        if (submitting) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.onPrimary,
-                            )
-                            Spacer(Modifier.size(8.dp))
-                            Text(stringResource(R.string.eval_submitting))
-                        } else {
-                            Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.size(6.dp))
-                            Text(stringResource(if (item.evaluated) R.string.eval_resubmit else R.string.eval_submit))
+                            if (!error.isNullOrBlank()) {
+                                Text(
+                                    error,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
+
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f, fill = false)
+                                    .verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(14.dp),
+                            ) {
+                                if (item.requireImpression) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text(
+                                            stringResource(R.string.eval_impression_label, impressionState.value.roundToInt()),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        )
+                                        Slider(
+                                            state = impressionState,
+                                            onValueChange = { impressionState.value = it.roundToInt().toFloat() },
+                                        )
+                                    }
+                                }
+
+                                activeForm.questions.forEachIndexed { idx, q ->
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text(
+                                            "${idx + 1}. ${q.title}",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        )
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                                        ) {
+                                            q.options.forEach { opt ->
+                                                InlineTabItem(
+                                                    label = opt.label,
+                                                    selected = answers[q.id] == opt.id,
+                                                    onClick = { answers = answers + (q.id to opt.id) },
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if (item.hasComment) {
+                                    TonalField(
+                                        label = stringResource(R.string.eval_comment_label),
+                                        value = comment,
+                                        onChange = { comment = it },
+                                        singleLine = false,
+                                        minLines = 2,
+                                        placeholder = stringResource(R.string.eval_comment_placeholder),
+                                    )
+                                }
+
+                                if (needsReason) {
+                                    TonalField(
+                                        label = stringResource(R.string.eval_reason_label),
+                                        value = scoreReason,
+                                        onChange = { scoreReason = it },
+                                        singleLine = false,
+                                        minLines = 2,
+                                        placeholder =
+                                            stringResource(
+                                                R.string.eval_reason_placeholder,
+                                                item.minScoreForReason ?: 60,
+                                            ),
+                                    )
+                                }
+                            }
+
+                            Button(
+                                onClick = {
+                                    onSubmit(
+                                        activeForm,
+                                        EvalSubmission(
+                                            item = item,
+                                            selectedOptionIds = answers,
+                                            impressionScore = if (item.requireImpression) impressionState.value.roundToInt() else null,
+                                            comment = comment,
+                                            scoreReason = scoreReason,
+                                        ),
+                                    )
+                                },
+                                enabled = canSubmit,
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                            ) {
+                                if (submitting) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                    )
+                                    Spacer(Modifier.size(8.dp))
+                                    Text(stringResource(R.string.eval_submitting))
+                                } else {
+                                    Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.size(6.dp))
+                                    Text(stringResource(if (item.evaluated) R.string.eval_resubmit else R.string.eval_submit))
+                                }
+                            }
                         }
                     }
                 }
             }
         }
     }
+}
+
+private enum class EvalScreenBodyState {
+    NOT_LOGGED_IN,
+    LOADING,
+    CONTENT,
+}
+
+private enum class EvalDetailBodyState {
+    LOADING,
+    ERROR,
+    FORM,
 }
 
 @Composable

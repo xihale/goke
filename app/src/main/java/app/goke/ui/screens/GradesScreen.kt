@@ -358,6 +358,18 @@ internal fun GradesContent(
         remember(termGrades, activeExcludedCategories) {
             JxfwParse.filterGrades(termGrades, excludedCategories = activeExcludedCategories)
         }
+    val keyedVisibleGrades =
+        remember(visibleGrades) {
+            assignStableGradeKeys(visibleGrades, "grade")
+        }
+    val keyedPreTransferVisible =
+        remember(preTransferVisible) {
+            assignStableGradeKeys(preTransferVisible, "pre")
+        }
+    val keyedOtherExcludedVisible =
+        remember(otherExcludedVisible) {
+            assignStableGradeKeys(otherExcludedVisible, "excluded")
+        }
     val officialSummary =
         remember(termGrades, officialSupersededKeys, activeScale) {
             JxfwParse.summarizeGrades(
@@ -646,14 +658,20 @@ internal fun GradesContent(
                             item = hyp,
                             scale = activeScale,
                             shape = expressiveItemShape(idx, totalListedCount),
+                            modifier =
+                                Modifier.animateItem(
+                                    fadeInSpec = MintTheme.effects(),
+                                    placementSpec = MintTheme.spec(),
+                                    fadeOutSpec = MintTheme.fastEffects(),
+                                ),
                             onClick = { editingHypothetical = hyp },
                         )
                     }
                 }
                 itemsIndexed(
-                    visibleGrades,
-                    key = { index, g -> "$index|${g.filterKey}" },
-                ) { idx, grade ->
+                    keyedVisibleGrades,
+                    key = { _, (rowKey, _) -> rowKey },
+                ) { idx, (_, grade) ->
                     val excluded = grade.filterKey in activeExcludedKeys
                     val overriddenScore = activeScoreOverrides[grade.filterKey]
                     val superseded = grade.filterKey in effectiveSupersededKeys
@@ -665,6 +683,12 @@ internal fun GradesContent(
                         excluded = excluded,
                         superseded = superseded,
                         shape = expressiveItemShape(idx + activeHypotheticals.size, totalListedCount),
+                        modifier =
+                            Modifier.animateItem(
+                                fadeInSpec = MintTheme.effects(),
+                                placementSpec = MintTheme.spec(),
+                                fadeOutSpec = MintTheme.fastEffects(),
+                            ),
                         onOpenEval = { onOpenEval(grade) },
                         onClick = { inspectedGrade = grade },
                     )
@@ -680,9 +704,9 @@ internal fun GradesContent(
                             )
                         }
                         itemsIndexed(
-                            preTransferVisible,
-                            key = { index, g -> "pre|$index|${g.filterKey}" },
-                        ) { idx, grade ->
+                            keyedPreTransferVisible,
+                            key = { _, (rowKey, _) -> rowKey },
+                        ) { idx, (_, grade) ->
                             GradeRow(
                                 grade = grade,
                                 scale = activeScale,
@@ -691,6 +715,12 @@ internal fun GradesContent(
                                 excluded = grade.filterKey in excludedKeys,
                                 superseded = grade.filterKey in effectiveSupersededKeys,
                                 shape = expressiveItemShape(idx, preTransferVisible.size),
+                                modifier =
+                                    Modifier.animateItem(
+                                        fadeInSpec = MintTheme.effects(),
+                                        placementSpec = MintTheme.spec(),
+                                        fadeOutSpec = MintTheme.fastEffects(),
+                                    ),
                                 onOpenEval = { onOpenEval(grade) },
                                 onClick = { inspectedGrade = grade },
                             )
@@ -702,9 +732,9 @@ internal fun GradesContent(
                         }
                     }
                     itemsIndexed(
-                        otherExcludedVisible,
-                        key = { index, g -> "excluded|$index|${g.filterKey}" },
-                    ) { idx, grade ->
+                        keyedOtherExcludedVisible,
+                        key = { _, (rowKey, _) -> rowKey },
+                    ) { idx, (_, grade) ->
                         GradeRow(
                             grade = grade,
                             scale = activeScale,
@@ -713,6 +743,12 @@ internal fun GradesContent(
                             excluded = grade.filterKey in excludedKeys,
                             superseded = grade.filterKey in effectiveSupersededKeys,
                             shape = expressiveItemShape(idx, otherExcludedVisible.size),
+                            modifier =
+                                Modifier.animateItem(
+                                    fadeInSpec = MintTheme.effects(),
+                                    placementSpec = MintTheme.spec(),
+                                    fadeOutSpec = MintTheme.fastEffects(),
+                                ),
                             onOpenEval = { onOpenEval(grade) },
                             onClick = { inspectedGrade = grade },
                         )
@@ -993,12 +1029,26 @@ internal fun GradesErrorBanner(
     )
 }
 
+internal fun assignStableGradeKeys(
+    grades: List<JxfwGrade>,
+    sectionPrefix: String,
+): List<Pair<String, JxfwGrade>> {
+    val seen = HashMap<String, Int>(grades.size)
+    return grades.map { g ->
+        val base = "$sectionPrefix|${g.filterKey}|${g.examType}|${g.studyMode}|${g.score}|${g.status}"
+        val occurrence = seen.getOrDefault(base, 0)
+        seen[base] = occurrence + 1
+        "$base|$occurrence" to g
+    }
+}
+
 @Composable
 private fun HypotheticalGradeRow(
     item: JxfwHypotheticalGrade,
     scale: GpaScale,
     shape: Shape,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
     val scaledGpa = remember(item, scale) { JxfwParse.deriveGpaFromScore(item.score, scale) }
@@ -1006,7 +1056,7 @@ private fun HypotheticalGradeRow(
         shape = shape,
         color = scheme.surfaceContainerLow,
         modifier =
-            Modifier
+            modifier
                 .fillMaxWidth()
                 .mintClickable(pressedScale = 0.98f, role = Role.Button, onClick = onClick),
     ) {
@@ -1069,6 +1119,7 @@ private fun GradeRow(
     shape: Shape = MaterialTheme.shapes.large,
     onOpenEval: () -> Unit,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val resources = LocalResources.current
     val dash = stringResource(R.string.grades_dash)
@@ -1120,7 +1171,7 @@ private fun GradeRow(
         shape = shape,
         color = if (excluded || superseded) MaterialTheme.colorScheme.surfaceContainerLow else MintTheme.card,
         modifier =
-            Modifier
+            modifier
                 .fillMaxWidth()
                 .mintClickable(pressedScale = 0.98f, role = Role.Button, onClick = onClick),
     ) {

@@ -142,6 +142,7 @@ import app.goke.ui.components.FlatOptionGroup
 import app.goke.ui.components.InlineTabStrip
 import app.goke.ui.components.LiquidGlassStyle
 import app.goke.ui.components.MintAlertDialog
+import app.goke.ui.components.MintContentSwap
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.MinutesDialSheet
 import app.goke.ui.components.NavListInset
@@ -1717,97 +1718,107 @@ fun AppearanceScreen(onBack: () -> Unit) {
                 item {
                     Column(Modifier.fillMaxWidth().padding(16.dp)) {
                         SegmentedPill(sources, source, { v -> app.settings.update { it.copy(themeSource = v) } })
-                        if (source == ThemeSource.DYNAMIC && st.timetableCardStyle.hasWallpaper) {
-                            Text(
-                                stringResource(R.string.theme_dynamic_wallpaper_hint),
-                                style = typography.bodySmall,
-                                color = onSurfaceVariantColor,
-                                modifier = Modifier.padding(top = 8.dp),
-                            )
-                        } else if (!dynamicOk && source == ThemeSource.DYNAMIC) {
-                            Text(
-                                stringResource(R.string.theme_dynamic_unavailable),
-                                style = typography.bodySmall,
-                                color = onSurfaceVariantColor,
-                                modifier = Modifier.padding(top = 8.dp),
-                            )
-                        }
-                        when (source) {
-                            ThemeSource.DYNAMIC -> {}
-
-                            ThemeSource.CUSTOM -> {
-                                Spacer(Modifier.height(12.dp))
-                                val seed = st.seedColor
-                                val hsvInit = remember(seed) { FloatArray(3).also { android.graphics.Color.colorToHSV(seed, it) } }
-                                val hueState = remember(seed) { SliderState(value = hsvInit[0], trackRange = 0f..360f) }
-                                val satState = remember(seed) { SliderState(value = hsvInit[1], trackRange = 0f..1f) }
-                                val valueState = remember(seed) { SliderState(value = hsvInit[2], trackRange = 0f..1f) }
-
-                                fun persist(
-                                    h: Float,
-                                    s: Float,
-                                    v: Float,
-                                ) {
-                                    app.settings.update { it.copy(seedColor = android.graphics.Color.HSVToColor(floatArrayOf(h, s, v))) }
-                                }
-
-                                Text(stringResource(R.string.theme_hue), style = typography.bodyMedium)
-                                Slider(
-                                    state = hueState,
-                                    onValueChange = { hueState.value = it },
-                                    onValueChangeFinished = { persist(hueState.value, satState.value, valueState.value) },
-                                )
-                                Text(stringResource(R.string.theme_saturation), style = typography.bodyMedium)
-                                Slider(
-                                    state = satState,
-                                    onValueChange = { satState.value = it },
-                                    onValueChangeFinished = { persist(hueState.value, satState.value, valueState.value) },
-                                )
-                                Text(stringResource(R.string.theme_lightness), style = typography.bodyMedium)
-                                Slider(
-                                    state = valueState,
-                                    onValueChange = { valueState.value = it },
-                                    onValueChangeFinished = { persist(hueState.value, satState.value, valueState.value) },
-                                )
-
-                                // 拖动中的即时预览（当前主题真实生效色）
-                                Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    val preview = Color(android.graphics.Color.HSVToColor(floatArrayOf(hueState.value, satState.value, valueState.value)))
-                                    listOf(
-                                        preview,
-                                        scheme.primary,
-                                        scheme.primaryContainer,
-                                        scheme.secondaryContainer,
-                                    ).forEach { c ->
-                                        Box(
-                                            Modifier
-                                                .weight(1f)
-                                                .height(28.dp)
-                                                .clip(RoundedCornerShape(14.dp))
-                                                .background(c),
-                                        )
+                        MintContentSwap(
+                            targetState = source,
+                            modifier = Modifier.fillMaxWidth(),
+                            animateSize = true,
+                            label = "appearance-theme-source",
+                        ) { targetSource ->
+                            Column(Modifier.fillMaxWidth()) {
+                                when (targetSource) {
+                                    ThemeSource.DYNAMIC -> {
+                                        if (st.timetableCardStyle.hasWallpaper) {
+                                            Text(
+                                                stringResource(R.string.theme_dynamic_wallpaper_hint),
+                                                style = typography.bodySmall,
+                                                color = onSurfaceVariantColor,
+                                                modifier = Modifier.padding(top = 8.dp),
+                                            )
+                                        } else if (!dynamicOk) {
+                                            Text(
+                                                stringResource(R.string.theme_dynamic_unavailable),
+                                                style = typography.bodySmall,
+                                                color = onSurfaceVariantColor,
+                                                modifier = Modifier.padding(top = 8.dp),
+                                            )
+                                        }
                                     }
-                                }
 
-                                // HEX 精确输入：行显示当前值，点开对话框编辑，确定才持久化
-                                var editHex by remember(seed) { mutableStateOf(false) }
-                                ValueRow(
-                                    stringResource(R.string.theme_hex),
-                                    String.format("#%06X", 0xFFFFFF and seed),
-                                    onClick = { editHex = true },
-                                )
-                                if (editHex) {
-                                    HexColorDialog(
-                                        current = seed,
-                                        onDismiss = { editHex = false },
-                                        onConfirm = { rgb ->
-                                            val parts = FloatArray(3).also { android.graphics.Color.RGBToHSV((rgb shr 16) and 0xFF, (rgb shr 8) and 0xFF, rgb and 0xFF, it) }
-                                            hueState.value = parts[0]
-                                            satState.value = parts[1]
-                                            valueState.value = parts[2]
-                                            persist(hueState.value, satState.value, valueState.value)
-                                        },
-                                    )
+                                    ThemeSource.CUSTOM -> {
+                                        Spacer(Modifier.height(12.dp))
+                                        val seed = st.seedColor
+                                        val hsvInit = remember(seed) { FloatArray(3).also { android.graphics.Color.colorToHSV(seed, it) } }
+                                        val hueState = remember(seed) { SliderState(value = hsvInit[0], trackRange = 0f..360f) }
+                                        val satState = remember(seed) { SliderState(value = hsvInit[1], trackRange = 0f..1f) }
+                                        val valueState = remember(seed) { SliderState(value = hsvInit[2], trackRange = 0f..1f) }
+
+                                        fun persist(
+                                            h: Float,
+                                            s: Float,
+                                            v: Float,
+                                        ) {
+                                            app.settings.update { it.copy(seedColor = android.graphics.Color.HSVToColor(floatArrayOf(h, s, v))) }
+                                        }
+
+                                        Text(stringResource(R.string.theme_hue), style = typography.bodyMedium)
+                                        Slider(
+                                            state = hueState,
+                                            onValueChange = { hueState.value = it },
+                                            onValueChangeFinished = { persist(hueState.value, satState.value, valueState.value) },
+                                        )
+                                        Text(stringResource(R.string.theme_saturation), style = typography.bodyMedium)
+                                        Slider(
+                                            state = satState,
+                                            onValueChange = { satState.value = it },
+                                            onValueChangeFinished = { persist(hueState.value, satState.value, valueState.value) },
+                                        )
+                                        Text(stringResource(R.string.theme_lightness), style = typography.bodyMedium)
+                                        Slider(
+                                            state = valueState,
+                                            onValueChange = { valueState.value = it },
+                                            onValueChangeFinished = { persist(hueState.value, satState.value, valueState.value) },
+                                        )
+
+                                        // 拖动中的即时预览（当前主题真实生效色）
+                                        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            val preview = Color(android.graphics.Color.HSVToColor(floatArrayOf(hueState.value, satState.value, valueState.value)))
+                                            listOf(
+                                                preview,
+                                                scheme.primary,
+                                                scheme.primaryContainer,
+                                                scheme.secondaryContainer,
+                                            ).forEach { c ->
+                                                Box(
+                                                    Modifier
+                                                        .weight(1f)
+                                                        .height(28.dp)
+                                                        .clip(RoundedCornerShape(14.dp))
+                                                        .background(c),
+                                                )
+                                            }
+                                        }
+
+                                        // HEX 精确输入：行显示当前值，点开对话框编辑，确定才持久化
+                                        var editHex by remember(seed) { mutableStateOf(false) }
+                                        ValueRow(
+                                            stringResource(R.string.theme_hex),
+                                            String.format("#%06X", 0xFFFFFF and seed),
+                                            onClick = { editHex = true },
+                                        )
+                                        if (editHex) {
+                                            HexColorDialog(
+                                                current = seed,
+                                                onDismiss = { editHex = false },
+                                                onConfirm = { rgb ->
+                                                    val parts = FloatArray(3).also { android.graphics.Color.RGBToHSV((rgb shr 16) and 0xFF, (rgb shr 8) and 0xFF, rgb and 0xFF, it) }
+                                                    hueState.value = parts[0]
+                                                    satState.value = parts[1]
+                                                    valueState.value = parts[2]
+                                                    persist(hueState.value, satState.value, valueState.value)
+                                                },
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1903,12 +1914,228 @@ fun AppearanceScreen(onBack: () -> Unit) {
                     }
                 }
                 item {
-                    SwitchRow(
-                        title = stringResource(R.string.theme_wallpaper_all_screens),
-                        subtitle = stringResource(R.string.theme_wallpaper_all_screens_desc),
-                        checked = st.wallpaperAllScreens,
-                        onChange = { v -> app.settings.update { it.copy(wallpaperAllScreens = v) } },
-                    )
+                    Column(Modifier.fillMaxWidth()) {
+                        SwitchRow(
+                            title = stringResource(R.string.theme_wallpaper_all_screens),
+                            subtitle = stringResource(R.string.theme_wallpaper_all_screens_desc),
+                            checked = st.wallpaperAllScreens,
+                            onChange = { v -> app.settings.update { it.copy(wallpaperAllScreens = v) } },
+                        )
+                        AnimatedVisibility(
+                            visible = st.wallpaperAllScreens && st.timetableCardStyle.hasWallpaper,
+                            enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                            exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
+                        ) {
+                            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
+                                val timetableBlurState =
+                                    remember(st.timetableWallpaperBlurDp) {
+                                        SliderState(
+                                            value =
+                                                st.timetableWallpaperBlurDp.coerceIn(
+                                                    Settings.MIN_TIMETABLE_WALLPAPER_BLUR_DP,
+                                                    Settings.MAX_TIMETABLE_WALLPAPER_BLUR_DP,
+                                                ),
+                                            trackRange = Settings.MIN_TIMETABLE_WALLPAPER_BLUR_DP..Settings.MAX_TIMETABLE_WALLPAPER_BLUR_DP,
+                                        )
+                                    }
+                                val otherBlurState =
+                                    remember(st.otherWallpaperBlurDp) {
+                                        SliderState(
+                                            value =
+                                                st.otherWallpaperBlurDp.coerceIn(
+                                                    Settings.MIN_OTHER_WALLPAPER_BLUR_DP,
+                                                    Settings.MAX_OTHER_WALLPAPER_BLUR_DP,
+                                                ),
+                                            trackRange = Settings.MIN_OTHER_WALLPAPER_BLUR_DP..Settings.MAX_OTHER_WALLPAPER_BLUR_DP,
+                                        )
+                                    }
+                                val otherDimState =
+                                    remember(st.otherWallpaperDim) {
+                                        SliderState(
+                                            value =
+                                                st.otherWallpaperDim.coerceIn(
+                                                    Settings.MIN_OTHER_WALLPAPER_DIM,
+                                                    Settings.MAX_OTHER_WALLPAPER_DIM,
+                                                ),
+                                            trackRange = Settings.MIN_OTHER_WALLPAPER_DIM..Settings.MAX_OTHER_WALLPAPER_DIM,
+                                        )
+                                    }
+                                val otherCardOpacityState =
+                                    remember(st.otherCardOpacity) {
+                                        SliderState(
+                                            value =
+                                                st.otherCardOpacity.coerceIn(
+                                                    Settings.MIN_OTHER_CARD_OPACITY,
+                                                    Settings.MAX_OTHER_CARD_OPACITY,
+                                                ),
+                                            trackRange = Settings.MIN_OTHER_CARD_OPACITY..Settings.MAX_OTHER_CARD_OPACITY,
+                                        )
+                                    }
+
+                                // 实时预览框：直接在自定义壁纸上反映模糊、遮罩、前景不透明度与前景磨砂度
+                                val previewBackdrop = rememberLiquidGlassBackdrop()
+                                val darkPreview = scheme.background.luminance() < 0.5f
+                                val previewNeutral =
+                                    if (darkPreview) {
+                                        lerp(scheme.surfaceContainerHigh, scheme.onSurface, 0.14f)
+                                    } else {
+                                        scheme.surfaceContainerLowest
+                                    }
+                                Box(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .height(148.dp)
+                                        .clip(RoundedCornerShape(20.dp)),
+                                ) {
+                                    Box(Modifier.matchParentSize().liquidGlassSource(previewBackdrop)) {
+                                        TimetableWallpaperLayer(
+                                            style = st.timetableCardStyle,
+                                            blurDp = otherBlurState.value.dp,
+                                            scrimAlphaOverride = otherDimState.value,
+                                        )
+                                    }
+                                    Column(
+                                        Modifier
+                                            .fillMaxSize()
+                                            .padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Box(
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(16.dp))
+                                                .background(
+                                                    scheme.primaryContainer.copy(
+                                                        alpha = (otherCardOpacityState.value + 0.14f).coerceAtMost(0.92f),
+                                                    ),
+                                                ).padding(horizontal = 12.dp, vertical = 8.dp),
+                                        ) {
+                                            Text(
+                                                stringResource(R.string.theme_frosted_preview_hero),
+                                                style = typography.titleSmall,
+                                                color = scheme.onPrimaryContainer,
+                                            )
+                                        }
+                                        Box(
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .background(previewNeutral.copy(alpha = otherCardOpacityState.value))
+                                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        ) {
+                                            Column {
+                                                Text(
+                                                    stringResource(R.string.theme_frosted_preview_row),
+                                                    style = typography.bodyMedium,
+                                                    color = scheme.onSurface,
+                                                )
+                                                Text(
+                                                    stringResource(R.string.theme_frosted_preview_sub),
+                                                    style = typography.bodySmall,
+                                                    color = scheme.onSurfaceVariant,
+                                                )
+                                            }
+                                        }
+                                        Spacer(Modifier.weight(1f))
+                                        CompositionLocalProvider(LocalForegroundBlurDp provides st.foregroundBlurDp) {
+                                            Box(
+                                                Modifier
+                                                    .fillMaxWidth()
+                                                    .height(26.dp)
+                                                    .let { mod ->
+                                                        if (LocalLiquidGlassEnabled.current) {
+                                                            mod.liquidGlass(
+                                                                shape = CircleShape,
+                                                                style = LiquidGlassStyle.Regular,
+                                                                backdropOverride = previewBackdrop,
+                                                            )
+                                                        } else {
+                                                            mod.clip(CircleShape).background(scheme.surfaceContainerHigh)
+                                                        }
+                                                    },
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Text(
+                                                    stringResource(R.string.theme_blur_dp_value, st.foregroundBlurDp.toInt()),
+                                                    style = typography.labelSmall,
+                                                    color = scheme.primary,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Spacer(Modifier.height(14.dp))
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text(stringResource(R.string.theme_timetable_blur), style = typography.bodyMedium, color = onSurfaceVariantColor)
+                                    Text(stringResource(R.string.theme_blur_dp_value, timetableBlurState.value.toInt()), style = typography.bodySmall, color = onSurfaceVariantColor)
+                                }
+                                Slider(
+                                    state = timetableBlurState,
+                                    onValueChange = { timetableBlurState.value = it },
+                                    onValueChangeFinished = { app.settings.update { it.copy(timetableWallpaperBlurDp = timetableBlurState.value) } },
+                                )
+
+                                Spacer(Modifier.height(6.dp))
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text(stringResource(R.string.theme_other_blur), style = typography.bodyMedium, color = onSurfaceVariantColor)
+                                    Text(stringResource(R.string.theme_blur_dp_value, otherBlurState.value.toInt()), style = typography.bodySmall, color = onSurfaceVariantColor)
+                                }
+                                Slider(
+                                    state = otherBlurState,
+                                    onValueChange = { otherBlurState.value = it },
+                                    onValueChangeFinished = { app.settings.update { it.copy(otherWallpaperBlurDp = otherBlurState.value) } },
+                                )
+
+                                Spacer(Modifier.height(6.dp))
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text(stringResource(R.string.theme_other_dim), style = typography.bodyMedium, color = onSurfaceVariantColor)
+                                    Text(stringResource(R.string.theme_percent_value, (otherDimState.value * 100f).toInt()), style = typography.bodySmall, color = onSurfaceVariantColor)
+                                }
+                                Slider(
+                                    state = otherDimState,
+                                    onValueChange = { otherDimState.value = it },
+                                    onValueChangeFinished = { app.settings.update { it.copy(otherWallpaperDim = otherDimState.value) } },
+                                )
+
+                                Spacer(Modifier.height(6.dp))
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text(stringResource(R.string.theme_other_card_opacity), style = typography.bodyMedium, color = onSurfaceVariantColor)
+                                    Text(stringResource(R.string.theme_percent_value, (otherCardOpacityState.value * 100f).toInt()), style = typography.bodySmall, color = onSurfaceVariantColor)
+                                }
+                                Slider(
+                                    state = otherCardOpacityState,
+                                    onValueChange = { otherCardOpacityState.value = it },
+                                    onValueChangeFinished = { app.settings.update { it.copy(otherCardOpacity = otherCardOpacityState.value) } },
+                                )
+
+                                Spacer(Modifier.height(4.dp))
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .mintClickable(pressedScale = 0.98f, role = Role.Button) {
+                                            app.settings.update { it.resetFrostedDefaults() }
+                                        }.padding(vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.RestartAlt,
+                                        contentDescription = null,
+                                        tint = scheme.primary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Text(
+                                        stringResource(R.string.reset_default),
+                                        style = typography.bodyMedium,
+                                        color = scheme.primary,
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
                 if (!st.timetableCardStyle.hasWallpaper) {
                     item {
@@ -1918,218 +2145,6 @@ fun AppearanceScreen(onBack: () -> Unit) {
                             trailing = stringResource(R.string.theme_wallpaper_all_screens_empty_action),
                             onClick = { nav.push(Route.TimetableStyle) },
                         )
-                    }
-                }
-                if (st.wallpaperAllScreens && st.timetableCardStyle.hasWallpaper) {
-                    item {
-                        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
-                            val timetableBlurState =
-                                remember(st.timetableWallpaperBlurDp) {
-                                    SliderState(
-                                        value =
-                                            st.timetableWallpaperBlurDp.coerceIn(
-                                                Settings.MIN_TIMETABLE_WALLPAPER_BLUR_DP,
-                                                Settings.MAX_TIMETABLE_WALLPAPER_BLUR_DP,
-                                            ),
-                                        trackRange = Settings.MIN_TIMETABLE_WALLPAPER_BLUR_DP..Settings.MAX_TIMETABLE_WALLPAPER_BLUR_DP,
-                                    )
-                                }
-                            val otherBlurState =
-                                remember(st.otherWallpaperBlurDp) {
-                                    SliderState(
-                                        value =
-                                            st.otherWallpaperBlurDp.coerceIn(
-                                                Settings.MIN_OTHER_WALLPAPER_BLUR_DP,
-                                                Settings.MAX_OTHER_WALLPAPER_BLUR_DP,
-                                            ),
-                                        trackRange = Settings.MIN_OTHER_WALLPAPER_BLUR_DP..Settings.MAX_OTHER_WALLPAPER_BLUR_DP,
-                                    )
-                                }
-                            val otherDimState =
-                                remember(st.otherWallpaperDim) {
-                                    SliderState(
-                                        value =
-                                            st.otherWallpaperDim.coerceIn(
-                                                Settings.MIN_OTHER_WALLPAPER_DIM,
-                                                Settings.MAX_OTHER_WALLPAPER_DIM,
-                                            ),
-                                        trackRange = Settings.MIN_OTHER_WALLPAPER_DIM..Settings.MAX_OTHER_WALLPAPER_DIM,
-                                    )
-                                }
-                            val otherCardOpacityState =
-                                remember(st.otherCardOpacity) {
-                                    SliderState(
-                                        value =
-                                            st.otherCardOpacity.coerceIn(
-                                                Settings.MIN_OTHER_CARD_OPACITY,
-                                                Settings.MAX_OTHER_CARD_OPACITY,
-                                            ),
-                                        trackRange = Settings.MIN_OTHER_CARD_OPACITY..Settings.MAX_OTHER_CARD_OPACITY,
-                                    )
-                                }
-
-                            // 实时预览框：直接在自定义壁纸上反映模糊、遮罩、前景不透明度与前景磨砂度
-                            val previewBackdrop = rememberLiquidGlassBackdrop()
-                            val darkPreview = scheme.background.luminance() < 0.5f
-                            val previewNeutral =
-                                if (darkPreview) {
-                                    lerp(scheme.surfaceContainerHigh, scheme.onSurface, 0.14f)
-                                } else {
-                                    scheme.surfaceContainerLowest
-                                }
-                            Box(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .height(148.dp)
-                                    .clip(RoundedCornerShape(20.dp)),
-                            ) {
-                                Box(Modifier.matchParentSize().liquidGlassSource(previewBackdrop)) {
-                                    TimetableWallpaperLayer(
-                                        style = st.timetableCardStyle,
-                                        blurDp = otherBlurState.value.dp,
-                                        scrimAlphaOverride = otherDimState.value,
-                                    )
-                                }
-                                Column(
-                                    Modifier
-                                        .fillMaxSize()
-                                        .padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    Box(
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(16.dp))
-                                            .background(
-                                                scheme.primaryContainer.copy(
-                                                    alpha = (otherCardOpacityState.value + 0.14f).coerceAtMost(0.92f),
-                                                ),
-                                            ).padding(horizontal = 12.dp, vertical = 8.dp),
-                                    ) {
-                                        Text(
-                                            stringResource(R.string.theme_frosted_preview_hero),
-                                            style = typography.titleSmall,
-                                            color = scheme.onPrimaryContainer,
-                                        )
-                                    }
-                                    Box(
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(14.dp))
-                                            .background(previewNeutral.copy(alpha = otherCardOpacityState.value))
-                                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                                    ) {
-                                        Column {
-                                            Text(
-                                                stringResource(R.string.theme_frosted_preview_row),
-                                                style = typography.bodyMedium,
-                                                color = scheme.onSurface,
-                                            )
-                                            Text(
-                                                stringResource(R.string.theme_frosted_preview_sub),
-                                                style = typography.bodySmall,
-                                                color = scheme.onSurfaceVariant,
-                                            )
-                                        }
-                                    }
-                                    Spacer(Modifier.weight(1f))
-                                    CompositionLocalProvider(LocalForegroundBlurDp provides st.foregroundBlurDp) {
-                                        Box(
-                                            Modifier
-                                                .fillMaxWidth()
-                                                .height(26.dp)
-                                                .let { mod ->
-                                                    if (LocalLiquidGlassEnabled.current) {
-                                                        mod.liquidGlass(
-                                                            shape = CircleShape,
-                                                            style = LiquidGlassStyle.Regular,
-                                                            backdropOverride = previewBackdrop,
-                                                        )
-                                                    } else {
-                                                        mod.clip(CircleShape).background(scheme.surfaceContainerHigh)
-                                                    }
-                                                },
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Text(
-                                                stringResource(R.string.theme_blur_dp_value, st.foregroundBlurDp.toInt()),
-                                                style = typography.labelSmall,
-                                                color = scheme.primary,
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-
-                            Spacer(Modifier.height(14.dp))
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text(stringResource(R.string.theme_timetable_blur), style = typography.bodyMedium, color = onSurfaceVariantColor)
-                                Text(stringResource(R.string.theme_blur_dp_value, timetableBlurState.value.toInt()), style = typography.bodySmall, color = onSurfaceVariantColor)
-                            }
-                            Slider(
-                                state = timetableBlurState,
-                                onValueChange = { timetableBlurState.value = it },
-                                onValueChangeFinished = { app.settings.update { it.copy(timetableWallpaperBlurDp = timetableBlurState.value) } },
-                            )
-
-                            Spacer(Modifier.height(6.dp))
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text(stringResource(R.string.theme_other_blur), style = typography.bodyMedium, color = onSurfaceVariantColor)
-                                Text(stringResource(R.string.theme_blur_dp_value, otherBlurState.value.toInt()), style = typography.bodySmall, color = onSurfaceVariantColor)
-                            }
-                            Slider(
-                                state = otherBlurState,
-                                onValueChange = { otherBlurState.value = it },
-                                onValueChangeFinished = { app.settings.update { it.copy(otherWallpaperBlurDp = otherBlurState.value) } },
-                            )
-
-                            Spacer(Modifier.height(6.dp))
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text(stringResource(R.string.theme_other_dim), style = typography.bodyMedium, color = onSurfaceVariantColor)
-                                Text(stringResource(R.string.theme_percent_value, (otherDimState.value * 100f).toInt()), style = typography.bodySmall, color = onSurfaceVariantColor)
-                            }
-                            Slider(
-                                state = otherDimState,
-                                onValueChange = { otherDimState.value = it },
-                                onValueChangeFinished = { app.settings.update { it.copy(otherWallpaperDim = otherDimState.value) } },
-                            )
-
-                            Spacer(Modifier.height(6.dp))
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text(stringResource(R.string.theme_other_card_opacity), style = typography.bodyMedium, color = onSurfaceVariantColor)
-                                Text(stringResource(R.string.theme_percent_value, (otherCardOpacityState.value * 100f).toInt()), style = typography.bodySmall, color = onSurfaceVariantColor)
-                            }
-                            Slider(
-                                state = otherCardOpacityState,
-                                onValueChange = { otherCardOpacityState.value = it },
-                                onValueChangeFinished = { app.settings.update { it.copy(otherCardOpacity = otherCardOpacityState.value) } },
-                            )
-
-                            Spacer(Modifier.height(4.dp))
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .mintClickable(pressedScale = 0.98f, role = Role.Button) {
-                                        app.settings.update { it.resetFrostedDefaults() }
-                                    }.padding(vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Icon(
-                                    Icons.Rounded.RestartAlt,
-                                    contentDescription = null,
-                                    tint = scheme.primary,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Text(
-                                    stringResource(R.string.reset_default),
-                                    style = typography.bodyMedium,
-                                    color = scheme.primary,
-                                )
-                            }
-                        }
                     }
                 }
             }

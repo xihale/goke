@@ -66,6 +66,7 @@ import app.goke.ui.components.EmptyState
 import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.ExpressiveGroupItem
 import app.goke.ui.components.MintCard
+import app.goke.ui.components.MintContentSwap
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.NavRow
 import app.goke.ui.components.ParcelCodeHeadline
@@ -123,39 +124,54 @@ fun TrashScreen(onBack: () -> Unit) {
         onBack = onBack,
         actions = { if (trashed.isNotEmpty()) TextButton(onClick = { confirmEmpty = true }) { Text(stringResource(R.string.trash_empty_action)) } },
     ) {
-        if (trashed.isEmpty()) {
-            EmptyState(stringResource(R.string.trash_empty), Modifier.padding(top = 48.dp), icon = Icons.Rounded.DeleteOutline)
-        } else {
-            LazyColumn(
-                Modifier.fillMaxSize().navigationBarsPadding(),
-                contentPadding =
-                    androidx.compose.foundation.layout
-                        .PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                itemsIndexed(trashed, key = { _, r -> r.id }) { idx, r ->
-                    ExpressiveGroupItem(index = idx, count = trashed.size) {
-                        Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 14.dp, bottom = 6.dp)) {
-                            Text(r.displayTitle, style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                "${entityName(ctx, r)} · ${stamp(r.deletedAt ?: 0)}",
-                                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                                TextButton(onClick = {
-                                    scope.launch {
-                                        val deps: List<Record> =
-                                            when (r) {
-                                                is Course -> snap.exceptions.filter { it.courseId == r.id && it.deletedAt != null }
-                                                is Task -> snap.tasks.filter { it.parentId == r.id && it.deletedAt != null }
-                                                else -> emptyList()
-                                            }
-                                        app.repo.restoreFromTrash(listOf(r) + deps)
-                                        actions.feedback(FeedbackEvent.UNDO)
-                                    }
-                                }) { Text(stringResource(R.string.restore)) }
-                                TextButton(onClick = { purgeTarget = r }) { Text(stringResource(R.string.delete_forever), color = MaterialTheme.colorScheme.error) }
+        MintContentSwap(
+            targetState = trashed.isEmpty(),
+            modifier = Modifier.fillMaxSize(),
+            label = "trash-content",
+        ) { isEmpty ->
+            if (isEmpty) {
+                EmptyState(stringResource(R.string.trash_empty), Modifier.padding(top = 48.dp), icon = Icons.Rounded.DeleteOutline)
+            } else {
+                LazyColumn(
+                    Modifier.fillMaxSize().navigationBarsPadding(),
+                    contentPadding =
+                        androidx.compose.foundation.layout
+                            .PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    itemsIndexed(trashed, key = { _, r -> r.id }) { idx, r ->
+                        ExpressiveGroupItem(
+                            index = idx,
+                            count = trashed.size,
+                            modifier =
+                                Modifier.animateItem(
+                                    fadeInSpec = MintTheme.effects(),
+                                    placementSpec = MintTheme.spec(),
+                                    fadeOutSpec = MintTheme.fastEffects(),
+                                ),
+                        ) {
+                            Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 14.dp, bottom = 6.dp)) {
+                                Text(r.displayTitle, style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    "${entityName(ctx, r)} · ${stamp(r.deletedAt ?: 0)}",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                    TextButton(onClick = {
+                                        scope.launch {
+                                            val deps: List<Record> =
+                                                when (r) {
+                                                    is Course -> snap.exceptions.filter { it.courseId == r.id && it.deletedAt != null }
+                                                    is Task -> snap.tasks.filter { it.parentId == r.id && it.deletedAt != null }
+                                                    else -> emptyList()
+                                                }
+                                            app.repo.restoreFromTrash(listOf(r) + deps)
+                                            actions.feedback(FeedbackEvent.UNDO)
+                                        }
+                                    }) { Text(stringResource(R.string.restore)) }
+                                    TextButton(onClick = { purgeTarget = r }) { Text(stringResource(R.string.delete_forever), color = MaterialTheme.colorScheme.error) }
+                                }
                             }
                         }
                     }

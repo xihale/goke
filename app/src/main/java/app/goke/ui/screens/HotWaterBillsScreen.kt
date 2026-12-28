@@ -1,5 +1,10 @@
 package app.goke.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +22,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
@@ -47,16 +54,25 @@ import app.goke.hotwater.HotWaterShowerRecord
 import app.goke.notify.Notifications
 import app.goke.ui.LocalApp
 import app.goke.ui.components.MintCard
+import app.goke.ui.components.MintContentSwap
 import app.goke.ui.components.MintErrorBanner
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SegmentedPill
 import app.goke.ui.components.Tag
 import app.goke.ui.components.expressiveItemShape
+import app.goke.ui.theme.MintTheme
 import kotlinx.coroutines.launch
 
 private enum class HotWaterBillTab {
     CURRENT,
     ALL,
+}
+
+private enum class HotWaterBillsBodyState {
+    LOADING,
+    ERROR,
+    EMPTY,
+    LIST,
 }
 
 private data class BillRetryRequest(
@@ -224,184 +240,229 @@ fun HotWaterBillsScreen(onBack: () -> Unit) {
             },
             modifier = Modifier.fillMaxSize(),
         ) {
-            LazyColumn(
+            val showSummary = active.loaded && active.orders.isNotEmpty() && tab == HotWaterBillTab.CURRENT
+            val bodyState =
+                when {
+                    active.initialLoading && active.orders.isEmpty() -> HotWaterBillsBodyState.LOADING
+                    active.error != null && active.orders.isEmpty() -> HotWaterBillsBodyState.ERROR
+                    active.loaded && active.orders.isEmpty() -> HotWaterBillsBodyState.EMPTY
+                    else -> HotWaterBillsBodyState.LIST
+                }
+            Column(
                 modifier = Modifier.fillMaxSize().widthIn(max = 680.dp),
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                item(key = "bill_tabs") {
-                    Column(
-                        modifier = Modifier.padding(bottom = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                Column(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                            .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    SegmentedPill(
+                        options = tabOptions,
+                        selected = tab,
+                        onSelect = { tab = it },
+                    )
+                    AnimatedVisibility(
+                        visible = showSummary,
+                        enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                        exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
                     ) {
-                        SegmentedPill(
-                            options = tabOptions,
-                            selected = tab,
-                            onSelect = { tab = it },
+                        val total =
+                            active.totalAmount
+                                ?: active.orders.sumOf { it.usePrice.toDoubleOrNull() ?: 0.0 }
+                        val summaryText =
+                            if (active.totalCount != null || !active.hasMore) {
+                                stringResource(
+                                    R.string.hotwater_bills_summary,
+                                    active.totalCount ?: active.orders.size,
+                                    total,
+                                )
+                            } else {
+                                stringResource(
+                                    R.string.hotwater_bills_summary_partial,
+                                    active.orders.size,
+                                    total,
+                                )
+                            }
+                        Text(
+                            text = summaryText,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
-                        if (active.loaded && active.orders.isNotEmpty() && tab == HotWaterBillTab.CURRENT) {
-                            val total =
-                                active.totalAmount
-                                    ?: active.orders.sumOf { it.usePrice.toDoubleOrNull() ?: 0.0 }
-                            val summaryText =
-                                if (active.totalCount != null || !active.hasMore) {
-                                    stringResource(
-                                        R.string.hotwater_bills_summary,
-                                        active.totalCount ?: active.orders.size,
-                                        total,
-                                    )
-                                } else {
-                                    stringResource(
-                                        R.string.hotwater_bills_summary_partial,
-                                        active.orders.size,
-                                        total,
-                                    )
-                                }
-                            Text(
-                                text = summaryText,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
                     }
                 }
 
-                when {
-                    active.initialLoading && active.orders.isEmpty() -> {
-                        item(key = "loading") {
-                            Box(
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 36.dp),
-                                contentAlignment = Alignment.Center,
+                MintContentSwap(
+                    targetState = tab to bodyState,
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    label = "hotwater-bills-body",
+                ) { (targetTab, targetBodyState) ->
+                    when (targetBodyState) {
+                        HotWaterBillsBodyState.LOADING -> {
+                            Column(
+                                modifier =
+                                    Modifier
+                                        .fillMaxSize()
+                                        .verticalScroll(rememberScrollState())
+                                        .padding(horizontal = 16.dp)
+                                        .navigationBarsPadding(),
                             ) {
-                                CircularProgressIndicator()
+                                Box(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 36.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    CircularProgressIndicator()
+                                }
                             }
                         }
-                    }
 
-                    active.error != null && active.orders.isEmpty() -> {
-                        item(key = "error") {
-                            MintCard {
-                                Column(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                                    horizontalAlignment = Alignment.Start,
+                        HotWaterBillsBodyState.ERROR -> {
+                            Column(
+                                modifier =
+                                    Modifier
+                                        .fillMaxSize()
+                                        .verticalScroll(rememberScrollState())
+                                        .padding(horizontal = 16.dp)
+                                        .navigationBarsPadding(),
+                            ) {
+                                val err = active.error
+                                if (err != null) {
+                                    MintCard {
+                                        Column(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                                            horizontalAlignment = Alignment.Start,
+                                        ) {
+                                            Text(
+                                                text = stringResource(err.errorStringRes()),
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.error,
+                                            )
+                                            FilledTonalButton(
+                                                onClick = {
+                                                    if (!active.isBusy) {
+                                                        localRecords = app.hotWater.cachedShowerRecords()
+                                                        scope.launch {
+                                                            loadPage(targetTab, pageIndex = 1, append = false)
+                                                        }
+                                                    }
+                                                },
+                                                enabled = !active.isBusy,
+                                            ) {
+                                                Text(
+                                                    stringResource(R.string.hotwater_bills_retry),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        HotWaterBillsBodyState.EMPTY -> {
+                            Column(
+                                modifier =
+                                    Modifier
+                                        .fillMaxSize()
+                                        .verticalScroll(rememberScrollState())
+                                        .padding(horizontal = 16.dp)
+                                        .navigationBarsPadding(),
+                            ) {
+                                Box(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 36.dp),
+                                    contentAlignment = Alignment.Center,
                                 ) {
                                     Text(
-                                        text = stringResource(active.error.errorStringRes()),
+                                        text = stringResource(R.string.hotwater_bills_empty),
                                         style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.error,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
-                                    FilledTonalButton(
-                                        onClick = {
-                                            if (!active.isBusy) {
-                                                val targetTab = tab
-                                                localRecords = app.hotWater.cachedShowerRecords()
-                                                scope.launch {
-                                                    loadPage(targetTab, pageIndex = 1, append = false)
-                                                }
-                                            }
-                                        },
-                                        enabled = !active.isBusy,
-                                    ) {
-                                        Text(
-                                            stringResource(R.string.hotwater_bills_retry),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
                                 }
                             }
                         }
-                    }
 
-                    active.loaded && active.orders.isEmpty() -> {
-                        item(key = "empty") {
-                            Box(
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 36.dp),
-                                contentAlignment = Alignment.Center,
+                        HotWaterBillsBodyState.LIST -> {
+                            LazyColumn(
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
-                                Text(
-                                    text = stringResource(R.string.hotwater_bills_empty),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
-
-                    else -> {
-                        itemsIndexed(items = active.orders, key = { _, it -> it.orderId }) { idx, order ->
-                            BillRow(
-                                order = order,
-                                showStatus = tab == HotWaterBillTab.ALL,
-                                localRecords = localRecords,
-                                shape = expressiveItemShape(idx, active.orders.size),
-                            )
-                        }
-                        if (active.error != null) {
-                            item(key = "load_more_error") {
-                                MintErrorBanner(
-                                    message = stringResource(active.error.errorStringRes()),
-                                    modifier = Modifier.padding(top = 10.dp),
-                                    primaryActionLabel = stringResource(R.string.hotwater_bills_retry),
-                                    onPrimaryAction = {
-                                        if (!active.isBusy) {
-                                            val targetTab = tab
-                                            val retry = active.failedRequest ?: BillRetryRequest(pageIndex = 1, append = false)
-                                            scope.launch {
-                                                if (!retry.append) {
-                                                    localRecords = app.hotWater.cachedShowerRecords()
+                                itemsIndexed(items = active.orders, key = { _, it -> it.orderId }) { idx, order ->
+                                    BillRow(
+                                        order = order,
+                                        showStatus = targetTab == HotWaterBillTab.ALL,
+                                        localRecords = localRecords,
+                                        shape = expressiveItemShape(idx, active.orders.size),
+                                    )
+                                }
+                                if (active.error != null) {
+                                    item(key = "load_more_error") {
+                                        MintErrorBanner(
+                                            message = stringResource(active.error.errorStringRes()),
+                                            modifier = Modifier.padding(top = 10.dp),
+                                            primaryActionLabel = stringResource(R.string.hotwater_bills_retry),
+                                            onPrimaryAction = {
+                                                if (!active.isBusy) {
+                                                    val retry = active.failedRequest ?: BillRetryRequest(pageIndex = 1, append = false)
+                                                    scope.launch {
+                                                        if (!retry.append) {
+                                                            localRecords = app.hotWater.cachedShowerRecords()
+                                                        }
+                                                        loadPage(targetTab, pageIndex = retry.pageIndex, append = retry.append)
+                                                    }
                                                 }
-                                                loadPage(targetTab, pageIndex = retry.pageIndex, append = retry.append)
-                                            }
-                                        }
-                                    },
-                                    primaryActionEnabled = !active.isBusy,
-                                )
-                            }
-                        } else if (active.hasMore) {
-                            item(key = "load_more") {
-                                FilledTonalButton(
-                                    onClick = {
-                                        if (!active.isBusy) {
-                                            val targetTab = tab
-                                            val nextPage = active.pageIndex + 1
-                                            scope.launch {
-                                                loadPage(targetTab, pageIndex = nextPage, append = true)
-                                            }
-                                        }
-                                    },
-                                    enabled = !active.isBusy,
-                                    modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
-                                ) {
-                                    if (active.loadingMore) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(16.dp),
-                                            strokeWidth = 2.dp,
-                                        )
-                                        Spacer(Modifier.width(8.dp))
-                                        Text(
-                                            stringResource(R.string.hotwater_bills_loading_more),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    } else {
-                                        Text(
-                                            stringResource(R.string.hotwater_bills_load_more),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
+                                            },
+                                            primaryActionEnabled = !active.isBusy,
                                         )
                                     }
+                                } else if (active.hasMore) {
+                                    item(key = "load_more") {
+                                        FilledTonalButton(
+                                            onClick = {
+                                                if (!active.isBusy) {
+                                                    val nextPage = active.pageIndex + 1
+                                                    scope.launch {
+                                                        loadPage(targetTab, pageIndex = nextPage, append = true)
+                                                    }
+                                                }
+                                            },
+                                            enabled = !active.isBusy,
+                                            modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                                        ) {
+                                            if (active.loadingMore) {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(16.dp),
+                                                    strokeWidth = 2.dp,
+                                                )
+                                                Spacer(Modifier.width(8.dp))
+                                                Text(
+                                                    stringResource(R.string.hotwater_bills_loading_more),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            } else {
+                                                Text(
+                                                    stringResource(R.string.hotwater_bills_load_more),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                item(key = "bottom_spacer") {
+                                    Spacer(Modifier.navigationBarsPadding().height(16.dp))
                                 }
                             }
                         }
                     }
-                }
-
-                item(key = "bottom_spacer") {
-                    Spacer(Modifier.navigationBarsPadding().height(16.dp))
                 }
             }
         }

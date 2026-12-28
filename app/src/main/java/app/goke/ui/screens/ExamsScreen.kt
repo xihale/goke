@@ -1,5 +1,6 @@
 package app.goke.ui.screens
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -474,6 +475,12 @@ internal fun ExamsContent(
                             entry = entry,
                             now = now,
                             shape = expressiveItemShape(idx, schedule.upcoming.size),
+                            modifier =
+                                Modifier.animateItem(
+                                    fadeInSpec = MintTheme.effects(),
+                                    placementSpec = MintTheme.spec(),
+                                    fadeOutSpec = MintTheme.fastEffects(),
+                                ),
                             onClick = { inspecting = entry },
                         )
                     }
@@ -491,6 +498,12 @@ internal fun ExamsContent(
                             entry = entry,
                             now = now,
                             shape = expressiveItemShape(idx, schedule.deferred.size),
+                            modifier =
+                                Modifier.animateItem(
+                                    fadeInSpec = MintTheme.effects(),
+                                    placementSpec = MintTheme.spec(),
+                                    fadeOutSpec = MintTheme.fastEffects(),
+                                ),
                             onClick = { inspecting = entry },
                         )
                     }
@@ -512,6 +525,12 @@ internal fun ExamsContent(
                                 now = now,
                                 shape = expressiveItemShape(idx, schedule.finished.size),
                                 checkingGrade = entry.key in pendingGradeExamKeys,
+                                modifier =
+                                    Modifier.animateItem(
+                                        fadeInSpec = MintTheme.effects(),
+                                        placementSpec = MintTheme.spec(),
+                                        fadeOutSpec = MintTheme.fastEffects(),
+                                    ),
                                 onClick = { inspecting = entry },
                             )
                         }
@@ -678,6 +697,11 @@ private fun FinishedSectionHeader(
     val onSurfaceVariant = scheme.onSurfaceVariant
     val smallShape = MaterialTheme.shapes.small
     val stateDesc = stringResource(if (expanded) R.string.state_expanded else R.string.state_collapsed)
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 0f else -90f,
+        animationSpec = MintTheme.spec(),
+        label = "exams-finished-chevron",
+    )
 
     Row(
         modifier
@@ -692,7 +716,7 @@ private fun FinishedSectionHeader(
         Icon(
             Icons.Rounded.ExpandMore,
             contentDescription = null,
-            modifier = Modifier.size(20.dp).rotate(if (expanded) 0f else -90f),
+            modifier = Modifier.size(20.dp).rotate(chevronRotation),
             tint = onSurfaceVariant,
         )
         Text(
@@ -720,6 +744,7 @@ private fun ExamRow(
     shape: Shape = MaterialTheme.shapes.large,
     onClick: () -> Unit,
     checkingGrade: Boolean = false,
+    modifier: Modifier = Modifier,
 ) {
     val ctx = LocalContext.current
     val defaultBadge = stringResource(R.string.kind_exam)
@@ -777,7 +802,7 @@ private fun ExamRow(
         shape = shape,
         color = if (dimmed) MaterialTheme.colorScheme.surfaceContainerLow else MintTheme.card,
         modifier =
-            Modifier
+            modifier
                 .fillMaxWidth()
                 .mintClickable(pressedScale = 0.98f, onClick = onClick),
     ) {

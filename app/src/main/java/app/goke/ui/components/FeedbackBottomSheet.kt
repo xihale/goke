@@ -69,133 +69,145 @@ internal fun FeedbackBottomSheet(
                 color = MaterialTheme.colorScheme.onSurface,
             )
 
-            val code = submittedCode
-            if (code != null) {
-                Surface(
+            MintContentSwap(
+                targetState = submittedCode,
+                modifier = Modifier.fillMaxWidth(),
+                animateSize = true,
+                contentKey = { it != null },
+                label = "feedback-sheet-body",
+            ) { code ->
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.feedback_short_code_label),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        )
-                        Row(
+                    if (code != null) {
+                        Surface(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer,
                         ) {
-                            Text(
-                                text = code,
-                                style = MaterialTheme.typography.titleLarge,
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            )
-                            TextButton(
-                                onClick = {
-                                    copyPlainText(ctx, "goke_feedback_code", code, copiedToast)
-                                    codeCopied = true
-                                },
-                                modifier = Modifier.heightIn(min = 48.dp),
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 Text(
-                                    stringResource(
-                                        if (codeCopied) R.string.error_modal_copy_done else R.string.feedback_copy_code,
-                                    ),
+                                    text = stringResource(R.string.feedback_short_code_label),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = code,
+                                        style = MaterialTheme.typography.titleLarge,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    )
+                                    TextButton(
+                                        onClick = {
+                                            copyPlainText(ctx, "goke_feedback_code", code, copiedToast)
+                                            codeCopied = true
+                                        },
+                                        modifier = Modifier.heightIn(min = 48.dp),
+                                    ) {
+                                        Text(
+                                            stringResource(
+                                                if (codeCopied) R.string.error_modal_copy_done else R.string.feedback_copy_code,
+                                            ),
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = stringResource(R.string.feedback_short_code_hint),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
                                 )
                             }
                         }
-                        Text(
-                            text = stringResource(R.string.feedback_short_code_hint),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        )
-                    }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                ) {
-                    Button(
-                        onClick = onDismiss,
-                        modifier = Modifier.heightIn(min = 48.dp),
-                    ) {
-                        Text(stringResource(R.string.close))
-                    }
-                }
-            } else {
-                Text(
-                    text = stringResource(R.string.feedback_sheet_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (!telemetryEnabled) {
-                    MintErrorBanner(
-                        message = stringResource(R.string.feedback_disabled_hint),
-                    )
-                }
-                TonalField(
-                    label = "",
-                    value = note,
-                    onChange = { raw ->
-                        note = if (raw.length > MAX_FEEDBACK_NOTE_CHARS) raw.take(MAX_FEEDBACK_NOTE_CHARS) else raw
-                        errorRes = null
-                    },
-                    singleLine = false,
-                    minLines = 3,
-                    maxLines = 6,
-                    enabled = telemetryEnabled,
-                    placeholder = stringResource(R.string.feedback_note_placeholder),
-                    isError = errorRes != null,
-                    supporting = stringResource(R.string.feedback_note_count, note.length),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                errorRes?.let { res ->
-                    Text(
-                        text = stringResource(res),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-                Spacer(Modifier.height(2.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End),
-                ) {
-                    TextButton(
-                        onClick = onDismiss,
-                        modifier = Modifier.heightIn(min = 48.dp),
-                    ) {
-                        Text(stringResource(R.string.cancel))
-                    }
-                    Button(
-                        onClick = {
-                            when (val result = Telemetry.feedback(note)) {
-                                is FeedbackResult.Success -> {
-                                    submittedCode = result.shortCode
-                                    codeCopied = false
-                                    errorRes = null
-                                }
-
-                                FeedbackResult.Disabled -> {
-                                    errorRes = R.string.feedback_disabled_hint
-                                }
-
-                                FeedbackResult.EmptyNote -> {
-                                    errorRes = R.string.feedback_empty_hint
-                                }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End,
+                        ) {
+                            Button(
+                                onClick = onDismiss,
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) {
+                                Text(stringResource(R.string.close))
                             }
-                        },
-                        enabled = telemetryEnabled && note.isNotBlank(),
-                        modifier = Modifier.heightIn(min = 48.dp),
-                    ) {
-                        Text(stringResource(R.string.feedback_submit))
+                        }
+                    } else {
+                        Text(
+                            text = stringResource(R.string.feedback_sheet_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (!telemetryEnabled) {
+                            MintErrorBanner(
+                                message = stringResource(R.string.feedback_disabled_hint),
+                            )
+                        }
+                        TonalField(
+                            label = "",
+                            value = note,
+                            onChange = { raw ->
+                                note = if (raw.length > MAX_FEEDBACK_NOTE_CHARS) raw.take(MAX_FEEDBACK_NOTE_CHARS) else raw
+                                errorRes = null
+                            },
+                            singleLine = false,
+                            minLines = 3,
+                            maxLines = 6,
+                            enabled = telemetryEnabled,
+                            placeholder = stringResource(R.string.feedback_note_placeholder),
+                            isError = errorRes != null,
+                            supporting = stringResource(R.string.feedback_note_count, note.length),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        errorRes?.let { res ->
+                            Text(
+                                text = stringResource(res),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                        Spacer(Modifier.height(2.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End),
+                        ) {
+                            TextButton(
+                                onClick = onDismiss,
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) {
+                                Text(stringResource(R.string.cancel))
+                            }
+                            Button(
+                                onClick = {
+                                    when (val result = Telemetry.feedback(note)) {
+                                        is FeedbackResult.Success -> {
+                                            submittedCode = result.shortCode
+                                            codeCopied = false
+                                            errorRes = null
+                                        }
+
+                                        FeedbackResult.Disabled -> {
+                                            errorRes = R.string.feedback_disabled_hint
+                                        }
+
+                                        FeedbackResult.EmptyNote -> {
+                                            errorRes = R.string.feedback_empty_hint
+                                        }
+                                    }
+                                },
+                                enabled = telemetryEnabled && note.isNotBlank(),
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) {
+                                Text(stringResource(R.string.feedback_submit))
+                            }
+                        }
                     }
                 }
             }
