@@ -6,6 +6,7 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
 import androidx.core.graphics.ColorUtils
+import androidx.core.graphics.createBitmap
 import app.goke.R
 import app.goke.core.habit.HabitLogic
 import app.goke.core.habit.YearlyHabitHeatmap
@@ -43,7 +44,7 @@ internal object HabitHeatmapRenderer {
                 .coerceAtLeast(1f)
         val widthPx = ((if (size.widthDp > 0) size.widthDp else 320).coerceIn(140, 460) * density).toInt()
         val heightPx = ((if (size.heightDp > 0) size.heightDp - 44 else 112).coerceIn(72, 220) * density).toInt()
-        val bitmap = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
+        val bitmap = createBitmap(widthPx, heightPx)
         val canvas = Canvas(bitmap)
 
         val (accent, _) = WidgetKit.widgetAccentColors(ctx, settings)

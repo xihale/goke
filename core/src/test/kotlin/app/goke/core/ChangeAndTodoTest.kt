@@ -29,6 +29,9 @@ import app.goke.core.model.FocusSession
 import app.goke.core.model.FocusSessionStatus
 import app.goke.core.model.Freq
 import app.goke.core.model.GdutPeriods
+import app.goke.core.model.Habit
+import app.goke.core.model.HabitCheckIn
+import app.goke.core.model.HabitCheckInStatus
 import app.goke.core.model.PeriodTime
 import app.goke.core.model.Recurrence
 import app.goke.core.model.Semester
@@ -208,6 +211,14 @@ class ChangeAndTodoTest {
         val tplDel = TaskTemplate("tpl-del", name = "Del Tpl", title = "Del Tpl Title")
         val tplAdd = TaskTemplate("tpl-add", name = "Add Tpl", title = "Add Tpl Title", tags = listOf("lab"))
 
+        val habitKeep = Habit("habit-mod", name = "Old Habit")
+        val habitDel = Habit("habit-del", name = "Del Habit")
+        val habitAdd = Habit("habit-add", name = "Add Habit")
+
+        val checkInKeep = HabitCheckIn("ci-mod", habitId = "habit-mod", date = LocalDate.of(2026, 9, 1), amount = 1)
+        val checkInDel = HabitCheckIn("ci-del", habitId = "habit-mod", date = LocalDate.of(2026, 9, 2), amount = 1)
+        val checkInAdd = HabitCheckIn("ci-add", habitId = "habit-mod", date = LocalDate.of(2026, 9, 3), amount = 1)
+
         val before =
             Snapshot(
                 semesters = listOf(semKeep, semDel),
@@ -218,6 +229,8 @@ class ChangeAndTodoTest {
                 tasks = listOf(taskKeep, taskDel),
                 focusSessions = listOf(fsKeep, fsDel),
                 taskTemplates = listOf(tplKeep, tplDel),
+                habits = listOf(habitKeep, habitDel),
+                habitCheckIns = listOf(checkInKeep, checkInDel),
             )
         val after =
             Snapshot(
@@ -229,6 +242,13 @@ class ChangeAndTodoTest {
                 tasks = listOf(taskKeep.copy(title = "New Task"), taskAdd),
                 focusSessions = listOf(fsKeep.copy(focusedMinutes = 40), fsAdd, fsDel.copy(id = "fs-tombstone", deletedAt = 9_999L)),
                 taskTemplates = listOf(tplKeep.copy(name = "New Tpl"), tplAdd, tplDel.copy(id = "tpl-tombstone", deletedAt = 9_999L)),
+                habits = listOf(habitKeep.copy(name = "New Habit"), habitAdd, habitDel.copy(id = "habit-tombstone", deletedAt = 9_999L)),
+                habitCheckIns =
+                    listOf(
+                        checkInKeep.copy(status = HabitCheckInStatus.SKIPPED),
+                        checkInAdd,
+                        checkInDel.copy(id = "ci-tombstone", deletedAt = 9_999L),
+                    ),
             )
 
         assertEquals(
@@ -241,6 +261,8 @@ class ChangeAndTodoTest {
                 EntityType.TASK,
                 EntityType.FOCUS_SESSION,
                 EntityType.TASK_TEMPLATE,
+                EntityType.HABIT,
+                EntityType.HABIT_CHECK_IN,
             ),
             EntityType.entries,
         )
@@ -252,6 +274,8 @@ class ChangeAndTodoTest {
         assertEquals(before.tasks, before.recordsOf(EntityType.TASK))
         assertEquals(before.focusSessions, before.recordsOf(EntityType.FOCUS_SESSION))
         assertEquals(before.taskTemplates, before.recordsOf(EntityType.TASK_TEMPLATE))
+        assertEquals(before.habits, before.recordsOf(EntityType.HABIT))
+        assertEquals(before.habitCheckIns, before.recordsOf(EntityType.HABIT_CHECK_IN))
 
         val diff = SnapshotDiff.diff(before, after)
         assertEquals(EntityType.entries.size * 3, diff.size)
@@ -265,7 +289,7 @@ class ChangeAndTodoTest {
             assertEquals(1, typeChanges.count { it is Change.Modify }, "Expected 1 Modify for $type")
             assertEquals(1, typeChanges.count { it is Change.Remove }, "Expected 1 Remove for $type")
         }
-        assertTrue(diff.none { it.record.id == "fs-tombstone" || it.record.id == "tpl-tombstone" })
+        assertTrue(diff.none { it.record.id == "fs-tombstone" || it.record.id == "tpl-tombstone" || it.record.id == "habit-tombstone" || it.record.id == "ci-tombstone" })
     }
 
     @Test fun `change set json round trip`() {

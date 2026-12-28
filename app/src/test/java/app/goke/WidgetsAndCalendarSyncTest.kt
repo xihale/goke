@@ -45,6 +45,7 @@ import app.goke.ui.screens.totalAddedWidgets
 import app.goke.widget.CountdownWidgetProvider
 import app.goke.widget.ExamWidgetProvider
 import app.goke.widget.FocusWidgetProvider
+import app.goke.widget.HabitHeatmapWidgetProvider
 import app.goke.widget.HotWaterWidgetProvider
 import app.goke.widget.NextWidgetProvider
 import app.goke.widget.OverlayTarget
@@ -52,6 +53,7 @@ import app.goke.widget.ParcelWidgetProvider
 import app.goke.widget.ParcelWidgetService
 import app.goke.widget.ScheduleWidgetProvider
 import app.goke.widget.ScheduleWidgetService
+import app.goke.widget.TodayHabitsWidgetProvider
 import app.goke.widget.TodayWidgetProvider
 import app.goke.widget.TodayWidgetService
 import app.goke.widget.TodoWidgetPrefs
@@ -679,6 +681,8 @@ class WidgetsAndCalendarSyncTest {
                     CountdownWidgetProvider::class.java,
                     HotWaterWidgetProvider::class.java,
                     FocusWidgetProvider::class.java,
+                    TodayHabitsWidgetProvider::class.java,
+                    HabitHeatmapWidgetProvider::class.java,
                 ),
                 WidgetSpec.entries.map { it.providerClass }.toSet(),
             )
