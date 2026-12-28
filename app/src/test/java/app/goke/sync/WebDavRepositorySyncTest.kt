@@ -1160,7 +1160,7 @@ class WebDavRepositorySyncTest {
             var snapshotBytes: ByteArray? = null
             var etagCounter = 0
             val remoteAttachments = linkedMapOf<String, ByteArray>()
-            val recordedRequests = mutableListOf<WebDavHttpRequest>()
+            val recordedRequests = CopyOnWriteArrayList<WebDavHttpRequest>()
 
             val transport =
                 object : WebDavTransport {
