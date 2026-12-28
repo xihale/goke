@@ -48,6 +48,7 @@
     <string name="restore">恢复</string>
     <string name="delete_forever">永久删除</string>
     <string name="more_options">更多选项</string>
+    <string name="refresh">刷新</string>
     <string name="undone_toast">已撤销</string>
     <string name="copied_toast">已复制到新学期</string>
     <string name="imported_toast">已导入</string>

@@ -6,9 +6,10 @@ name: Sync Private Adapters Ref
 # a single deduplicated pull request updating .adapters-ref.
 #
 # Secret scoping notes:
-# - `verify-sync` runs inside the `main`-restricted `adapters-ci` GitHub Environment (never
-#   `environment: release`), which stores only the read-only `ADAPTERS_SSH_KEY` deploy key so
-#   release signing keys and PostHog credentials remain isolated in `release`.
+# - `verify-sync` runs inside the `adapters-ci` GitHub Environment (restricted to `branch:main`
+#   and `tag:v*`, see .github/environments/adapters-ci.json; never `environment: release`), which
+#   stores only the read-only `ADAPTERS_SSH_KEY` deploy key so release signing keys and PostHog
+#   credentials remain isolated in `release`.
 # - `open-sync-pr` intentionally runs outside `adapters-ci` because it does not read
 #   `ADAPTERS_SSH_KEY`.
 # - On `xihale/goke`, a missing `ADAPTERS_SSH_KEY` fails `verify-sync` instead of silently

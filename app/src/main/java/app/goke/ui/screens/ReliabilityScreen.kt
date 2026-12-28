@@ -208,25 +208,12 @@ fun ReliabilityScreen(onBack: () -> Unit) {
     MintScreen(
         title = stringResource(R.string.reliability_title),
         onBack = onBack,
-        actions = {
-            IconButton(
-                onClick = {
-                    refreshPermissions()
-                    runPortalCheck()
-                },
-                enabled = !portalSnapshot.isChecking,
-            ) {
-                if (portalSnapshot.isChecking) {
-                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                } else {
-                    Icon(
-                        imageVector = Icons.Rounded.Refresh,
-                        contentDescription = stringResource(R.string.portal_refresh_cd),
-                        tint = MaterialTheme.colorScheme.primary,
-                    )
-                }
-            }
+        onRefresh = {
+            refreshPermissions()
+            runPortalCheck()
         },
+        isRefreshing = portalSnapshot.isChecking,
+        refreshContentDescription = stringResource(R.string.portal_refresh_cd),
     ) {
         Column(
             Modifier

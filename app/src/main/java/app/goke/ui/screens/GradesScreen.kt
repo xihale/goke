@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -450,28 +452,14 @@ internal fun GradesContent(
                     Text(stringResource(R.string.me_hub_transcript_title), maxLines = 1)
                 }
             }
-            if (loggedIn) {
-                IconButton(
-                    enabled = !isBusy,
-                    onClick = onRefresh,
-                ) {
-                    if (gradesState.busy) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Rounded.Refresh,
-                            contentDescription =
-                                stringResource(
-                                    if (gradesState.busy) R.string.grades_refreshing else R.string.grades_refresh,
-                                ),
-                        )
-                    }
-                }
-            }
         },
+        onRefresh = if (loggedIn) onRefresh else null,
+        isRefreshing = gradesState.busy,
+        refreshEnabled = !transcriptBusy,
+        refreshContentDescription =
+            stringResource(
+                if (gradesState.busy) R.string.grades_refreshing else R.string.grades_refresh,
+            ),
     ) {
         if (!loggedIn) {
             EmptyState(
@@ -1278,8 +1266,10 @@ private fun GradeRow(
                         maxLines = 1,
                         modifier =
                             Modifier
+                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                .mintClickable(pressedScale = 0.96f, role = Role.Button, onClick = onOpenEval)
                                 .padding(vertical = 4.dp)
-                                .mintClickable(pressedScale = 0.96f, role = Role.Button, onClick = onOpenEval),
+                                .wrapContentSize(Alignment.CenterEnd),
                     )
                 } else if (!isDeferred && !isUngraded) {
                     scaledGpa?.let { gpa ->
@@ -1456,7 +1446,7 @@ private fun GradeDetailSheet(
                                         onApplyScoreOverride(trimmed)
                                     }
                                 },
-                                modifier = Modifier.weight(1f).heightIn(min = 44.dp),
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                             ) {
                                 Text(stringResource(R.string.grades_sim_override_apply), maxLines = 1)
                             }

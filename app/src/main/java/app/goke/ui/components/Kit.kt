@@ -63,20 +63,24 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -168,7 +172,37 @@ import java.time.YearMonth
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/** 通用页面骨架：状态栏避让 + 顶栏（返回 / 标题 / 右侧操作）。 */
+/** 统一顶栏刷新按钮：空闲时展示 `Icons.Rounded.Refresh`，刷新中禁用并切换为 `18.dp` 环形进度条。 */
+@Composable
+fun MintRefreshAction(
+    onClick: () -> Unit,
+    isRefreshing: Boolean,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    contentDescription: String = stringResource(R.string.refresh),
+    tint: Color = LocalContentColor.current,
+) {
+    IconButton(
+        onClick = onClick,
+        enabled = enabled && !isRefreshing,
+        modifier = modifier.size(48.dp).semantics { this.contentDescription = contentDescription },
+    ) {
+        if (isRefreshing) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(18.dp),
+                strokeWidth = 2.dp,
+            )
+        } else {
+            Icon(
+                imageVector = Icons.Rounded.Refresh,
+                contentDescription = null,
+                tint = tint,
+            )
+        }
+    }
+}
+
+/** 通用页面骨架：状态栏避让 + 顶栏（返回 / 标题 / 右侧操作）+ 可选下拉刷新与顶栏刷新动作。 */
 @Composable
 fun MintScreen(
     title: String,
@@ -180,6 +214,10 @@ fun MintScreen(
     maxContentWidth: Dp = 680.dp,
     navigationIcon: ImageVector = Icons.AutoMirrored.Rounded.ArrowBack,
     navigationContentDescription: String = stringResource(R.string.back),
+    onRefresh: (() -> Unit)? = null,
+    isRefreshing: Boolean = false,
+    refreshEnabled: Boolean = true,
+    refreshContentDescription: String = stringResource(R.string.refresh),
     content: @Composable () -> Unit,
 ) {
     val existingScope = LocalMintModalScope.current
@@ -189,6 +227,11 @@ fun MintScreen(
         } else {
             containerColor
         }
+    val triggerRefresh: () -> Unit = {
+        if (refreshEnabled && !isRefreshing) {
+            onRefresh?.invoke()
+        }
+    }
     val body: @Composable () -> Unit = {
         Column(
             modifier
@@ -219,10 +262,30 @@ fun MintScreen(
                     }
                     Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     actions()
+                    if (onRefresh != null) {
+                        MintRefreshAction(
+                            onClick = triggerRefresh,
+                            isRefreshing = isRefreshing,
+                            enabled = refreshEnabled,
+                            contentDescription = refreshContentDescription,
+                        )
+                    }
                 }
             }
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
-                Box(Modifier.fillMaxHeight().widthIn(max = maxContentWidth).fillMaxWidth()) { content() }
+                Box(Modifier.fillMaxHeight().widthIn(max = maxContentWidth).fillMaxWidth()) {
+                    if (onRefresh != null) {
+                        PullToRefreshBox(
+                            isRefreshing = isRefreshing,
+                            onRefresh = triggerRefresh,
+                            modifier = Modifier.fillMaxSize(),
+                        ) {
+                            content()
+                        }
+                    } else {
+                        content()
+                    }
+                }
             }
         }
     }

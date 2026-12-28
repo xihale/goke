@@ -243,6 +243,7 @@ fun TonalField(
                         .heightIn(min = 48.dp)
                         .clip(shape)
                         .background(effectiveContainerColor)
+                        // ui-lint-ok: focus ring
                         .let { if (showFocusBorder) it.border(1.5.dp, borderColor, shape) else it }
                         .padding(
                             start = if (containerColor == Color.Transparent) 0.dp else 14.dp,
