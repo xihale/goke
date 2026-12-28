@@ -11,6 +11,8 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import android.view.HapticFeedbackConstants
 import android.view.View
+import androidx.annotation.RequiresApi
+import androidx.core.view.HapticFeedbackConstantsCompat
 import app.goke.R
 import app.goke.core.agenda.Agenda
 import app.goke.core.agenda.BlockItem
@@ -227,15 +229,15 @@ class FeedbackEngine(
         ): Int =
             when (event) {
                 FeedbackEvent.TASK_COMPLETE -> {
-                    if (sdkInt >= Build.VERSION_CODES.R) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.VIRTUAL_KEY
+                    if (sdkInt >= Build.VERSION_CODES.R) HapticFeedbackConstantsCompat.CONFIRM else HapticFeedbackConstants.VIRTUAL_KEY
                 }
 
                 FeedbackEvent.CELEBRATE -> {
-                    if (sdkInt >= Build.VERSION_CODES.R) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.LONG_PRESS
+                    if (sdkInt >= Build.VERSION_CODES.R) HapticFeedbackConstantsCompat.CONFIRM else HapticFeedbackConstants.LONG_PRESS
                 }
 
                 FeedbackEvent.SUCCESS -> {
-                    if (sdkInt >= Build.VERSION_CODES.R) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.CONTEXT_CLICK
+                    if (sdkInt >= Build.VERSION_CODES.R) HapticFeedbackConstantsCompat.CONFIRM else HapticFeedbackConstants.CONTEXT_CLICK
                 }
 
                 FeedbackEvent.UNDO -> {
@@ -247,10 +249,11 @@ class FeedbackEngine(
                 }
 
                 FeedbackEvent.DELETE -> {
-                    if (sdkInt >= Build.VERSION_CODES.R) HapticFeedbackConstants.REJECT else HapticFeedbackConstants.LONG_PRESS
+                    if (sdkInt >= Build.VERSION_CODES.R) HapticFeedbackConstantsCompat.REJECT else HapticFeedbackConstants.LONG_PRESS
                 }
             }
 
+        @RequiresApi(Build.VERSION_CODES.Q)
         internal fun predefinedEffectFor(event: FeedbackEvent): Int =
             when (event) {
                 FeedbackEvent.TASK_COMPLETE -> VibrationEffect.EFFECT_CLICK
