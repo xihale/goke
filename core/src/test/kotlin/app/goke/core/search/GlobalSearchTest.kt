@@ -487,4 +487,85 @@ class GlobalSearchTest {
                 "to be faster than unindexed (${unindexedElapsedNs / 1_000_000.0}ms)",
         )
     }
+
+    @Test
+    fun `course subtitles include trimmed semester name when multiple live semesters exist`() {
+        val semPast =
+            Semester(
+                id = "sem-past",
+                name = "  2025秋季学期  ",
+                week1Monday = LocalDate.of(2025, 9, 1),
+                isCurrent = false,
+            )
+        val semCurrent =
+            Semester(
+                id = "sem-current",
+                name = "2026春季学期",
+                week1Monday = LocalDate.of(2026, 3, 2),
+                isCurrent = true,
+            )
+        val snap =
+            Snapshot(
+                semesters = listOf(semPast, semCurrent),
+                courses =
+                    listOf(
+                        Course(
+                            id = "c-past",
+                            semesterId = semPast.id,
+                            name = "计算机网络",
+                            teacher = "王老师",
+                            room = "教二-204",
+                            dayOfWeek = 1,
+                            startPeriod = 1,
+                            endPeriod = 2,
+                            weeks = setOf(1, 2),
+                        ),
+                        Course(
+                            id = "c-current-no-meta",
+                            semesterId = semCurrent.id,
+                            name = "计算机网络实验",
+                            teacher = "",
+                            room = "",
+                            dayOfWeek = 2,
+                            startPeriod = 3,
+                            endPeriod = 4,
+                            weeks = setOf(1),
+                        ),
+                        Course(
+                            id = "c-past-exam",
+                            semesterId = semPast.id,
+                            name = "计算机网络期末考试",
+                            teacher = "王老师",
+                            room = "教一-101",
+                            dayOfWeek = 5,
+                            startPeriod = 1,
+                            endPeriod = 2,
+                            weeks = setOf(16),
+                            kind = EventKind.EXAM,
+                        ),
+                    ),
+            )
+
+        val result = GlobalSearch.buildIndex(snap).search("计算机网络")
+        val byId = result.allHits().associateBy { it.id }
+        assertEquals("王老师 · 教二-204 · 2025秋季学期", byId.getValue("c-past").subtitle)
+        assertEquals("2026春季学期", byId.getValue("c-current-no-meta").subtitle)
+        assertEquals("王老师 · 教一-101 · 2025秋季学期", byId.getValue("c-past-exam").subtitle)
+    }
+
+    @Test
+    fun `course subtitles omit semester name when only one live semester exists`() {
+        val semDeleted =
+            Semester(
+                id = "sem-deleted",
+                name = "已删除学期",
+                week1Monday = LocalDate.of(2025, 3, 3),
+                deletedAt = 999L,
+            )
+        val snap = baseSnapshot.copy(semesters = listOf(semester, semDeleted))
+
+        val result = GlobalSearch.buildIndex(snap).search("数据结构")
+        val courseHit = result.courses.single { it.id == "c-algo" }
+        assertEquals("张教授 · 教二-301", courseHit.subtitle)
+    }
 }

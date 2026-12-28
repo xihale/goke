@@ -156,7 +156,7 @@ fun GlobalSearchSheet(
         when (hit.entityKind) {
             GlobalSearchEntityKind.COURSE -> {
                 val targetSemId = hit.semesterId
-                if (targetSemId != null && targetSemId != snap.currentSemester?.id) {
+                if (targetSemId != null) {
                     nav.pendingSemesterId = targetSemId
                 }
                 nav.pendingCourseId = hit.id

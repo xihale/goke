@@ -29,10 +29,13 @@ import app.goke.data.DarkMode
 import app.goke.data.Settings
 import app.goke.data.ThemeSource
 import app.goke.ui.LocalNav
+import app.goke.ui.Nav
+import app.goke.ui.Tab
 import app.goke.ui.rememberNav
 import app.goke.ui.theme.GokeTheme
 import app.goke.ui.theme.LocalReduceMotion
 import app.goke.ui.theme.resolveCustomCourseColors
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -211,5 +214,93 @@ class GlobalSearchSheetTest {
         rule.waitForIdle()
         rule.onNodeWithText(hintText).assertIsDisplayed()
         assertTrue(rule.onAllNodesWithText(resetText).fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
+    fun tappingCurrentSemesterCourseStillSetsPendingSemesterIdAndMultiSemesterShowsSemesterSubtitle() {
+        val currentSem =
+            Semester(
+                id = "sem-current",
+                name = "2026秋",
+                week1Monday = LocalDate.of(2026, 9, 7),
+                totalWeeks = 20,
+                periods = GdutPeriods.default,
+                isCurrent = true,
+                updatedAt = 2L,
+            )
+        val pastSem =
+            Semester(
+                id = "sem-past",
+                name = "2026春",
+                week1Monday = LocalDate.of(2026, 3, 2),
+                totalWeeks = 20,
+                periods = GdutPeriods.default,
+                isCurrent = false,
+                updatedAt = 1L,
+            )
+        val currentCourse =
+            Course(
+                id = "course-current",
+                semesterId = currentSem.id,
+                name = "高等数学",
+                teacher = "陈老师",
+                room = "教1-101",
+                dayOfWeek = 1,
+                startPeriod = 1,
+                endPeriod = 2,
+                weeks = setOf(1, 2),
+                colorIndex = 0,
+                source = Source.MANUAL,
+                updatedAt = 2L,
+            )
+        val pastCourse =
+            Course(
+                id = "course-past",
+                semesterId = pastSem.id,
+                name = "高等数学",
+                teacher = "刘老师",
+                room = "教3-202",
+                dayOfWeek = 3,
+                startPeriod = 3,
+                endPeriod = 4,
+                weeks = setOf(1, 2),
+                colorIndex = 1,
+                source = Source.MANUAL,
+                updatedAt = 1L,
+            )
+        val snap = Snapshot(semesters = listOf(currentSem, pastSem), courses = listOf(currentCourse, pastCourse))
+        val nav = Nav(initialTab = Tab.TODO)
+        var dismissed = false
+
+        rule.setContent {
+            GokeTheme(settings = Settings(themeSource = ThemeSource.CUSTOM, darkMode = DarkMode.LIGHT)) {
+                CompositionLocalProvider(LocalNav provides nav, LocalReduceMotion provides true) {
+                    GlobalSearchSheet(snap = snap, onDismiss = { dismissed = true })
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        rule.onNode(hasSetTextAction()).performTextInput("高等数学")
+        rule.waitUntil(5_000) {
+            rule.onAllNodesWithText("陈老师 · 教1-101 · 2026秋").fetchSemanticsNodes().isNotEmpty() &&
+                rule.onAllNodesWithText("刘老师 · 教3-202 · 2026春").fetchSemanticsNodes().isNotEmpty()
+        }
+        rule.waitForIdle()
+
+        rule.onNodeWithText("陈老师 · 教1-101 · 2026秋").assertIsDisplayed()
+        rule.onNodeWithText("刘老师 · 教3-202 · 2026春").assertIsDisplayed()
+
+        val bmp = rule.onRoot().captureToImage().asAndroidBitmap()
+        val shot = File("/tmp/global_search_multi_semester.png")
+        shot.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+
+        rule.onNodeWithText("陈老师 · 教1-101 · 2026秋").performClick()
+        rule.waitForIdle()
+
+        assertTrue(dismissed)
+        assertEquals(currentSem.id, nav.pendingSemesterId)
+        assertEquals(currentCourse.id, nav.pendingCourseId)
+        assertEquals(Tab.TIMETABLE, nav.tab)
     }
 }
