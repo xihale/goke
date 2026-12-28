@@ -468,7 +468,7 @@ class CheckUiRulesTonalHierarchyTest(unittest.TestCase):
                 TextButton(onClick = {}) {
                     Text("Cancel")
                 }
-                Box(Modifier.border(1.dp, MaterialTheme.colorScheme.primary))
+                Box(Modifier.border(1.dp, MaterialTheme.colorScheme.primary, CircleShape))
                 // ui-lint-ok: tracked separately
                 OutlinedButton(onClick = {}) {
                     Text("Exempt")
@@ -1113,6 +1113,124 @@ class CheckUiRulesMotionTokensTest(unittest.TestCase):
             """
         )
         self.assertEqual(allowed, [])
+
+
+class CheckUiRulesTonalSurfaceAndCardNestingTest(unittest.TestCase):
+    def _check_snippet(
+        self, content: str, filename: str = "SampleScreen.kt"
+    ) -> list[tuple[str, str, int, str]]:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            ui_dir = root / "app" / "src" / "main" / "java" / "app" / "goke" / "ui"
+            screen_path = ui_dir / "screens" / filename
+            screen_path.parent.mkdir(parents=True, exist_ok=True)
+            screen_path.write_text(content, encoding="utf-8")
+
+            violations: list[tuple[str, str, int, str]] = []
+            with (
+                mock.patch.object(check_ui_rules, "ROOT", root),
+                mock.patch.object(check_ui_rules, "UI_DIR", ui_dir),
+            ):
+                check_ui_rules.check_kotlin_file(screen_path, violations)
+            return violations
+
+    def test_flags_modifier_border_on_non_swatch_surface(self) -> None:
+        violations = self._check_snippet(
+            """
+            @Composable
+            fun PreviewCard() {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, scheme.outlineVariant, RoundedCornerShape(12.dp)),
+                ) {}
+                Box(
+                    Modifier.border(
+                        width = 0.8.dp,
+                        color = scheme.outline,
+                        shape = RoundedCornerShape(10.dp),
+                    ),
+                )
+            }
+            """
+        )
+        rules = [v[0] for v in violations]
+        self.assertEqual(rules.count("no-modifier-border-surface"), 2)
+
+    def test_allows_circle_shape_swatches_and_modifier_border_opt_out(self) -> None:
+        violations = self._check_snippet(
+            """
+            @Composable
+            fun SwatchesAndFocusRing(focused: Boolean) {
+                Box(Modifier.size(24.dp).border(2.dp, scheme.onSurface, CircleShape))
+                Box(
+                    Modifier
+                        .size(28.dp)
+                        .border(
+                            1.dp,
+                            scheme.outlineVariant,
+                            CircleShape,
+                        ),
+                )
+                // ui-lint-ok: focus ring
+                Box(Modifier.border(1.5.dp, scheme.primary, RoundedCornerShape(12.dp)))
+                Box(Modifier.border(2.dp, scheme.primary, RoundedCornerShape(14.dp))) // ui-lint-ok: drag outline
+            }
+            """
+        )
+        self.assertEqual(violations, [])
+
+    def test_flags_nested_mint_card(self) -> None:
+        violations = self._check_snippet(
+            """
+            @Composable
+            fun NestedCards() {
+                MintCard(color = scheme.errorContainer) {
+                    Column {
+                        MintCard(color = scheme.surfaceContainerLowest) {
+                            Text("inner")
+                        }
+                    }
+                }
+                MintCard {
+                    MintCard {
+                        Text("nested no-parens")
+                    }
+                }
+            }
+            """
+        )
+        rules = [v[0] for v in violations]
+        self.assertEqual(rules.count("no-nested-mint-card"), 2)
+
+    def test_allows_sibling_mint_cards_comments_and_opt_out(self) -> None:
+        violations = self._check_snippet(
+            """
+            @Composable
+            fun FlatCards() {
+                MintCard {
+                    // MintCard { Text("commented out") }
+                    Text("first")
+                }
+                MintCard {
+                    Text("second")
+                }
+                MintCard {
+                    // ui-lint-ok: intentional nested card
+                    MintCard {
+                        Text("exempt inner")
+                    }
+                }
+                // ui-lint-ok: intentional nested card
+                MintCard {
+                    MintCard {
+                        Text("exempt outer")
+                    }
+                }
+            }
+            """
+        )
+        self.assertEqual(violations, [])
 
 
 if __name__ == "__main__":

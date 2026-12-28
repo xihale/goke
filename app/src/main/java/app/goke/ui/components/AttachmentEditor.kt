@@ -616,6 +616,7 @@ private fun ImageAttachmentGrid(
                             ).clip(shape)
                             .then(
                                 if (isActive) {
+                                    // ui-lint-ok: active selection ring
                                     Modifier.border(2.dp, primaryColor, shape)
                                 } else {
                                     Modifier

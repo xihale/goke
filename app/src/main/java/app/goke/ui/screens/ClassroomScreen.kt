@@ -2160,6 +2160,7 @@ private fun ClassroomRoomRow(
                         .background(barColor)
                         .then(
                             if (highlighted) {
+                                // ui-lint-ok: highlighted period indicator
                                 Modifier.border(1.dp, highlightColor, RoundedCornerShape(3.5.dp))
                             } else {
                                 Modifier
@@ -2622,8 +2623,7 @@ private fun ClassroomWeekGrid(
                                         .width(colW - 3.dp)
                                         .height(bottom - top)
                                         .clip(RoundedCornerShape(10.dp))
-                                        .background(scheme.surfaceContainerHighest.copy(alpha = 0.65f))
-                                        .border(0.8.dp, scheme.outline.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                                        .background(scheme.surfaceContainerHighest.copy(alpha = 0.88f))
                                         .padding(4.dp),
                                 ) {
                                     Text(
@@ -2773,6 +2773,7 @@ private fun ClassroomWeekGrid(
                                 scaleY = boxScale
                             }.clip(RoundedCornerShape(14.dp))
                             .background(scheme.primary.copy(alpha = 0.28f))
+                            // ui-lint-ok: drag selection outline
                             .border(2.dp, scheme.primary, RoundedCornerShape(14.dp)),
                     )
 

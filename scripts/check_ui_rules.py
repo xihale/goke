@@ -478,7 +478,7 @@ def check_kotlin_file(path: pathlib.Path, violations: list[tuple[str, str, int, 
                         )
                     )
 
-    # 8c. no-outlined-button & no-surface-border-stroke
+    # 8c. no-outlined-button, no-surface-border-stroke, no-modifier-border-surface, no-nested-mint-card
     tonal_hierarchy_rules = (
         (
             "no-outlined-button",
@@ -499,6 +499,96 @@ def check_kotlin_file(path: pathlib.Path, violations: list[tuple[str, str, int, 
         for rule_id, pattern, message in tonal_hierarchy_rules:
             if pattern.search(code_part) and not has_opt_out(lines, i, KT_OPT_OUT):
                 violations.append((rule_id, rel, i, message))
+
+    for m_border in re.finditer(r"\.border\s*\(", text):
+        open_idx = m_border.end() - 1
+        end_idx = find_balanced_parens(text, open_idx)
+        if end_idx is None:
+            continue
+        call_start_line = text[: m_border.start()].count("\n") + 1
+        line_text = lines[call_start_line - 1]
+        stripped = line_text.lstrip()
+        if stripped.startswith("//") or stripped.startswith("*") or stripped.startswith("import "):
+            continue
+        line_start_offset = text.rfind("\n", 0, m_border.start()) + 1
+        prefix_on_line = text[line_start_offset : m_border.start()]
+        if "//" in prefix_on_line:
+            continue
+        call = text[m_border.start() : end_idx]
+        code_call = re.sub(r"//[^\n]*", "", call)
+        if re.search(r"\bCircleShape\b", code_call):
+            continue
+        if not has_opt_out(lines, call_start_line, KT_OPT_OUT):
+            violations.append(
+                (
+                    "no-modifier-border-surface",
+                    rel,
+                    call_start_line,
+                    "禁止在非色块表面使用 Modifier.border(...) 描边，请改用 surfaceContainer* 色调分层（焦点/选区/课表样式等确需豁免请加 // ui-lint-ok:）",
+                )
+            )
+
+    seen_nested_mint_card_lines: set[int] = set()
+    for m_card in re.finditer(r"(?<![.\w])MintCard\s*(?:\(|\{)", text):
+        outer_start = m_card.start()
+        outer_line = text[:outer_start].count("\n") + 1
+        outer_line_text = lines[outer_line - 1]
+        outer_stripped = outer_line_text.lstrip()
+        if (
+            outer_stripped.startswith("//")
+            or outer_stripped.startswith("*")
+            or outer_stripped.startswith("import ")
+        ):
+            continue
+        line_start_offset = text.rfind("\n", 0, outer_start) + 1
+        prefix_on_line = text[line_start_offset:outer_start]
+        if "//" in prefix_on_line or re.search(r"\bfun\s+$", prefix_on_line):
+            continue
+
+        body_slices: list[tuple[int, int]] = []
+        if text[m_card.end() - 1] == "(":
+            call_end = find_balanced_parens(text, m_card.end() - 1)
+            if call_end is None:
+                continue
+            call_text = text[m_card.end() : call_end - 1]
+            m_content = re.search(r"\bcontent\s*=\s*\{", call_text)
+            if m_content:
+                c_open = m_card.end() + m_content.end() - 1
+                c_end = find_balanced_braces(text, c_open)
+                if c_end is not None:
+                    body_slices.append((c_open + 1, c_end - 1))
+            m_ws = re.match(r"\s*\{", text[call_end:])
+            if m_ws:
+                b_open = call_end + m_ws.end() - 1
+                b_end = find_balanced_braces(text, b_open)
+                if b_end is not None:
+                    body_slices.append((b_open + 1, b_end - 1))
+        else:
+            b_open = m_card.end() - 1
+            b_end = find_balanced_braces(text, b_open)
+            if b_end is not None:
+                body_slices.append((b_open + 1, b_end - 1))
+
+        for body_start, body_end in body_slices:
+            body_raw = text[body_start:body_end]
+            body_code = re.sub(r"//[^\n]*", lambda m: " " * len(m.group(0)), body_raw)
+            for m_inner in re.finditer(r"(?<![.\w])MintCard\s*(?:\(|\{)", body_code):
+                inner_line = text[: body_start + m_inner.start()].count("\n") + 1
+                if inner_line in seen_nested_mint_card_lines:
+                    continue
+                if has_opt_out(lines, outer_line, KT_OPT_OUT) or has_opt_out(
+                    lines, inner_line, KT_OPT_OUT
+                ):
+                    continue
+                seen_nested_mint_card_lines.add(inner_line)
+                violations.append(
+                    (
+                        "no-nested-mint-card",
+                        rel,
+                        inner_line,
+                        "禁止在 MintCard 内嵌套 MintCard（卡中卡），请改用 ExpressiveGroup / ExpressiveGroupItem 或扁平色调排版（确需豁免请加 // ui-lint-ok:）",
+                    )
+                )
 
     # 9. no-raw-exception-message & 10. no-internal-adapter-jargon
     if path.name != "ErrorMessageMapper.kt":

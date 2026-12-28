@@ -2074,6 +2074,7 @@ private fun XkTimetablePreview(preview: app.goke.core.jxfw.XkSchedulePreview) {
                         .size(10.dp)
                         .clip(RoundedCornerShape(3.dp))
                         .background(MintTheme.colors.conflictBg)
+                        // ui-lint-ok: legend swatch
                         .border(1.5.dp, MintTheme.colors.removed, RoundedCornerShape(3.dp)),
                 )
                 Icon(
@@ -2250,6 +2251,7 @@ private fun XkTimetablePreview(preview: app.goke.core.jxfw.XkSchedulePreview) {
                                                 height = (bottom - top - 2.dp).coerceAtLeast(1.dp),
                                             ).clip(RoundedCornerShape(6.dp))
                                             .background(scheme.primaryContainer)
+                                            // ui-lint-ok: selection ring
                                             .border(1.5.dp, scheme.primary, RoundedCornerShape(6.dp))
                                             .padding(horizontal = 2.dp, vertical = 1.dp),
                                     contentAlignment = Alignment.TopStart,
@@ -2281,6 +2283,7 @@ private fun XkTimetablePreview(preview: app.goke.core.jxfw.XkSchedulePreview) {
                                                 height = (bottom - top - 2.dp).coerceAtLeast(1.dp),
                                             ).clip(RoundedCornerShape(6.dp))
                                             .background(MintTheme.colors.conflictBg)
+                                            // ui-lint-ok: conflict highlight ring
                                             .border(2.dp, MintTheme.colors.removed, RoundedCornerShape(6.dp))
                                             .padding(horizontal = 2.dp, vertical = 1.dp),
                                     contentAlignment = Alignment.Center,
@@ -2329,6 +2332,7 @@ private fun XkLegendItem(
                 .size(10.dp)
                 .clip(RoundedCornerShape(3.dp))
                 .background(bg)
+        // ui-lint-ok: legend swatch
         Box(if (border != null) baseMod.border(1.dp, border, RoundedCornerShape(3.dp)) else baseMod)
         Text(
             label,
