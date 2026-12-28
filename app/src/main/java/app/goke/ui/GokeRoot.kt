@@ -414,6 +414,13 @@ fun GokeRoot(
                 // 撤销：左下角一个圆钮，3 秒后自己消失。放左边就不和右下角的添加键打架，
                 // 也不用一条通栏横条去盖列表内容。
                 val undoVisible = undoPrompt != null && !nav.composerOpen && !nav.sheetOpen
+                val undoAnchorBottom = 16.dp
+                val undoExtraLiftState =
+                    animateDpAsState(
+                        targetValue = if (!onRoute) NavClearance - undoAnchorBottom else 0.dp,
+                        animationSpec = MintTheme.spec(),
+                        label = "undo-lift",
+                    )
                 AnimatedVisibility(
                     visible = undoVisible,
                     enter = fadeIn(MintTheme.effects()) + scaleIn(initialScale = 0.8f, animationSpec = MintTheme.spec()),
@@ -424,8 +431,8 @@ fun GokeRoot(
                             .zIndex(3f)
                             .imePadding()
                             .navigationBarsPadding()
-                            .padding(start = 16.dp)
-                            .padding(bottom = if (!onRoute) NavClearance else 16.dp),
+                            .padding(start = 16.dp, bottom = undoAnchorBottom)
+                            .graphicsLayer { translationY = -undoExtraLiftState.value.toPx() },
                 ) {
                     val prompt = undoShown
                     if (prompt != null) {
