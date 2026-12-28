@@ -2,8 +2,10 @@ package app.goke.core.export
 
 import app.goke.core.change.Change
 import app.goke.core.change.ChangeSet
+import app.goke.core.importer.ImportError
 import app.goke.core.importer.ImportPlanner
 import app.goke.core.importer.ImportResult
+import app.goke.core.importer.ImportWarning
 import app.goke.core.importer.Palette
 import app.goke.core.model.Course
 import app.goke.core.model.CourseException
@@ -170,9 +172,9 @@ object SharedTimetable {
         ids: IdGenerator = Ids,
     ): ImportResult<SharedTimetableImport> {
         if (payload.schema != SharedTimetablePayload.SCHEMA_V1) {
-            return ImportResult.failure("unsupported_schema")
+            return ImportResult.failure(ImportError.UnsupportedSchema)
         }
-        val warnings = mutableListOf<String>()
+        val warnings = mutableListOf<ImportWarning>()
         val skipped = mutableListOf<String>()
         val courses = mutableListOf<Course>()
         val courseIdByIndex = HashMap<Int, String>()
@@ -182,18 +184,18 @@ object SharedTimetable {
             val name = sc.name.trim()
             if (name.isEmpty()) {
                 skipped += "#$idx"
-                warnings += "跳过无名称课程（#$idx）"
+                warnings += ImportWarning.SkippedUnnamedCourse
                 continue
             }
             if (sc.dayOfWeek !in 1..7 || sc.startPeriod < 1 || sc.endPeriod < sc.startPeriod) {
                 skipped += name
-                warnings += "跳过节次或星期无效的课程：$name"
+                warnings += ImportWarning.SkippedInvalidSchedule(name)
                 continue
             }
             val validWeeks = sc.weeks.filter { it >= 1 }.toSortedSet()
             if (validWeeks.isEmpty()) {
                 skipped += name
-                warnings += "跳过周次为空的课程：$name"
+                warnings += ImportWarning.SkippedEmptyWeeks(name)
                 continue
             }
             val kind = runCatching { EventKind.valueOf(sc.kind.uppercase()) }.getOrDefault(EventKind.NORMAL)
@@ -236,16 +238,16 @@ object SharedTimetable {
         for (ex in payload.exceptions) {
             val mappedCourseId = courseIdByIndex[ex.courseIndex]
             if (mappedCourseId == null) {
-                warnings += "跳过无法关联课程的调停课记录（courseIndex=${ex.courseIndex}）"
+                warnings += ImportWarning.SkippedUnlinkedException
                 continue
             }
             if (ex.week < 1) {
-                warnings += "跳过周次无效的调停课记录（week=${ex.week}）"
+                warnings += ImportWarning.SkippedInvalidExceptionWeek
                 continue
             }
             val type = runCatching { ExceptionType.valueOf(ex.type.uppercase()) }.getOrNull()
             if (type == null) {
-                warnings += "跳过未知调停课类型（${ex.type}）"
+                warnings += ImportWarning.SkippedUnknownExceptionType
                 continue
             }
             if (ex.newWeek != null) maxWeek = maxOf(maxWeek, ex.newWeek)

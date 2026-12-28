@@ -184,7 +184,7 @@ object EasHtmlTimetableImporter {
         now: Long,
         ids: IdGenerator = Ids,
     ): ImportResult<TimetableImport> {
-        if (bytes.isEmpty()) return ImportResult.failure("empty_html")
+        if (bytes.isEmpty()) return ImportResult.failure(ImportError.EmptyHtml)
         val html = decodeHtmlBytes(bytes)
         return importHtml(html, semester, now, ids)
     }
@@ -196,9 +196,9 @@ object EasHtmlTimetableImporter {
         now: Long,
         ids: IdGenerator = Ids,
     ): ImportResult<TimetableImport> {
-        if (html.isBlank()) return ImportResult.failure("empty_html")
+        if (html.isBlank()) return ImportResult.failure(ImportError.EmptyHtml)
 
-        val warnings = mutableListOf<String>()
+        val warnings = mutableListOf<ImportWarning>()
         val skipped = mutableListOf<String>()
         val items = mutableListOf<ParsedCourseItem>()
 
@@ -235,7 +235,7 @@ object EasHtmlTimetableImporter {
         }
 
         if (items.isEmpty()) {
-            return ImportResult(null, warnings, listOf("no_courses"))
+            return ImportResult(null, warnings, listOf(ImportError.NoCourses))
         }
 
         val accumulator = CourseSlotAccumulator()
@@ -357,7 +357,7 @@ object EasHtmlTimetableImporter {
 
     private fun parseGridTable(
         matrix: List<List<GridCell?>>,
-        warnings: MutableList<String>,
+        warnings: MutableList<ImportWarning>,
         skipped: MutableList<String>,
     ): List<ParsedCourseItem> {
         var headerRowIdx = -1
@@ -460,7 +460,7 @@ object EasHtmlTimetableImporter {
         rawHtml: String,
         defaultDow: Int,
         defaultPeriods: IntRange,
-        warnings: MutableList<String>,
+        warnings: MutableList<ImportWarning>,
         skipped: MutableList<String>,
     ): List<ParsedCourseItem> {
         // 强智系统同一单元格常包含 `kbcontent1`（简版）和 `kbcontent`（全量），优先取 `kbcontent` 避免重复
@@ -484,7 +484,7 @@ object EasHtmlTimetableImporter {
         contentHtml: String,
         defaultDow: Int,
         defaultPeriods: IntRange,
-        warnings: MutableList<String>,
+        warnings: MutableList<ImportWarning>,
         skipped: MutableList<String>,
     ): List<ParsedCourseItem> {
         val rawBlocks = contentHtml.split(Regex("""-{4,}"""))
@@ -514,7 +514,7 @@ object EasHtmlTimetableImporter {
                 extractWeeks(weekPeriodRaw)
                     .ifEmpty { extractWeeks(plainLines.joinToString(" ")) }
             if (weeks.isEmpty()) {
-                warnings += "未能解析周次：$name"
+                warnings += ImportWarning.UnparsedWeeks(name)
                 skipped += name
                 continue
             }
@@ -551,7 +551,7 @@ object EasHtmlTimetableImporter {
         lines: List<String>,
         defaultDow: Int,
         defaultPeriods: IntRange,
-        warnings: MutableList<String>,
+        warnings: MutableList<ImportWarning>,
         skipped: MutableList<String>,
     ): ParsedCourseItem? {
         val cleaned = lines.map { it.trim() }.filter { it.isNotEmpty() && !isNoiseLine(it) }
@@ -561,7 +561,7 @@ object EasHtmlTimetableImporter {
         val weeks = extractWeeks(joined)
         if (weeks.isEmpty()) {
             if (cleaned.size >= 2) {
-                warnings += "未能解析周次：${cleaned.first()}"
+                warnings += ImportWarning.UnparsedWeeks(cleaned.first())
                 skipped += cleaned.first()
             }
             return null
@@ -639,7 +639,7 @@ object EasHtmlTimetableImporter {
 
     private fun parseListTable(
         matrix: List<List<GridCell?>>,
-        warnings: MutableList<String>,
+        warnings: MutableList<ImportWarning>,
         skipped: MutableList<String>,
     ): List<ParsedCourseItem> {
         var headerRowIdx = -1
@@ -701,7 +701,7 @@ object EasHtmlTimetableImporter {
             val dayRaw = row.getOrNull(dayCol)?.let { htmlToPlainText(it.rawHtml).trim() }.orEmpty()
             val dow = CourseCsvImporter.parseDayOfWeek(dayRaw)
             if (dow == null) {
-                warnings += "未能解析星期：$name"
+                warnings += ImportWarning.UnparsedWeekday(name)
                 skipped += name
                 continue
             }
@@ -709,14 +709,14 @@ object EasHtmlTimetableImporter {
             val countRaw = countCol?.let { row.getOrNull(it)?.let { c -> htmlToPlainText(c.rawHtml).trim() } }.orEmpty()
             val periods = parseListPeriods(periodRaw, countRaw)
             if (periods == null) {
-                warnings += "未能解析节次：$name"
+                warnings += ImportWarning.UnparsedPeriod(name)
                 skipped += name
                 continue
             }
             val weeksRaw = row.getOrNull(weeksCol)?.let { htmlToPlainText(it.rawHtml).trim() }.orEmpty()
             val weeks = extractWeeks(weeksRaw).ifEmpty { CourseCsvImporter.parseWeeks(weeksRaw) }
             if (weeks.isEmpty()) {
-                warnings += "未能解析周次：$name"
+                warnings += ImportWarning.UnparsedWeeks(name)
                 skipped += name
                 continue
             }

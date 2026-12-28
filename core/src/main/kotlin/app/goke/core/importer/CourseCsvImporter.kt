@@ -82,10 +82,10 @@ object CourseCsvImporter {
         ids: IdGenerator = Ids,
     ): ImportResult<TimetableImport> {
         val rows = parseCsvRows(text)
-        if (rows.isEmpty()) return ImportResult.failure("empty_csv")
+        if (rows.isEmpty()) return ImportResult.failure(ImportError.EmptyCsv)
 
-        val cols = resolveColumns(rows.first()) ?: return ImportResult.failure("missing_course_csv_header")
-        val warnings = mutableListOf<String>()
+        val cols = resolveColumns(rows.first()) ?: return ImportResult.failure(ImportError.MissingCourseCsvHeader)
+        val warnings = mutableListOf<ImportWarning>()
         val skipped = mutableListOf<String>()
         val accumulator = CourseSlotAccumulator()
 
@@ -96,7 +96,7 @@ object CourseCsvImporter {
 
             val name = row.getOrNull(cols.name)?.trim().orEmpty()
             if (name.isEmpty()) {
-                warnings += "第 $rowNum 行：缺少课程名称，已跳过"
+                warnings += ImportWarning.CsvMissingCourseName(rowNum)
                 skipped += "第 $rowNum 行"
                 continue
             }
@@ -104,14 +104,14 @@ object CourseCsvImporter {
             val dayRaw = row.getOrNull(cols.day)?.trim().orEmpty()
             val dayOfWeek = parseDayOfWeek(dayRaw)
             if (dayOfWeek == null) {
-                warnings += "第 $rowNum 行（$name）：星期「$dayRaw」无法识别，已跳过"
+                warnings += ImportWarning.CsvInvalidWeekday(rowNum, name, dayRaw)
                 skipped += name
                 continue
             }
 
             val periodPair = parsePeriods(row, cols)
             if (periodPair == null) {
-                warnings += "第 $rowNum 行（$name）：节次范围无效，已跳过"
+                warnings += ImportWarning.CsvInvalidPeriod(rowNum, name)
                 skipped += name
                 continue
             }
@@ -120,7 +120,7 @@ object CourseCsvImporter {
             val weeksRaw = row.getOrNull(cols.weeks)?.trim().orEmpty()
             val weeks = parseWeeks(weeksRaw)
             if (weeks.isEmpty()) {
-                warnings += "第 $rowNum 行（$name）：周数「$weeksRaw」无效，已跳过"
+                warnings += ImportWarning.CsvInvalidWeeks(rowNum, name, weeksRaw)
                 skipped += name
                 continue
             }
@@ -142,7 +142,7 @@ object CourseCsvImporter {
         }
 
         if (accumulator.isEmpty()) {
-            return ImportResult(null, warnings, listOf("no_courses"))
+            return ImportResult(null, warnings, listOf(ImportError.NoCourses))
         }
 
         return ImportResult(accumulator.build(semester, now, ids, skipped), warnings)

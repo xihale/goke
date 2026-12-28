@@ -2,6 +2,7 @@ package app.goke.core.subscription
 
 import app.goke.core.importer.IcsImporter
 import app.goke.core.importer.IcsParser
+import app.goke.core.importer.ImportError
 import app.goke.core.importer.ImportResult
 import app.goke.core.importer.Palette
 import app.goke.core.model.Event
@@ -184,7 +185,7 @@ object IcsSubscriptionParser {
                 ?: return ImportResult(
                     value = null,
                     warnings = parsed.warnings,
-                    errors = parsed.errors.ifEmpty { listOf("not_ics") },
+                    errors = parsed.errors.ifEmpty { listOf(ImportError.NotIcs) },
                 )
         val safeColor = ((colorIndex % Palette.SIZE) + Palette.SIZE) % Palette.SIZE
         val converted = IcsImporter.toEvents(cal, nowMillis, zone = targetZone).value.orEmpty()

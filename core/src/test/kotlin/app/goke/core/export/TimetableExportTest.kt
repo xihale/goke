@@ -3,6 +3,7 @@ package app.goke.core.export
 import app.goke.core.importer.CellRange
 import app.goke.core.importer.IcsParser
 import app.goke.core.importer.IcsWriter
+import app.goke.core.importer.ImportError
 import app.goke.core.importer.ImportTargetMode
 import app.goke.core.importer.XlsxReader
 import app.goke.core.importer.XlsxTimetableImporter
@@ -503,7 +504,7 @@ class TimetableExportTest {
         val result = XlsxReader.read(zipBytes)
         assertFalse(result.ok)
         assertNull(result.value)
-        assertEquals(listOf("xlsx_too_large"), result.errors)
+        assertEquals(listOf(ImportError.XlsxTooLarge), result.errors)
     }
 
     @Test
@@ -520,7 +521,7 @@ class TimetableExportTest {
         val result = XlsxReader.read(zipBytes)
         assertFalse(result.ok)
         assertNull(result.value)
-        assertEquals(listOf("xlsx_too_large"), result.errors)
+        assertEquals(listOf(ImportError.XlsxTooLarge), result.errors)
     }
 
     @Test
@@ -530,7 +531,7 @@ class TimetableExportTest {
         val result = XlsxReader.read(zipBytes)
         assertFalse(result.ok)
         assertNull(result.value)
-        assertEquals(listOf("xlsx_too_large"), result.errors)
+        assertEquals(listOf(ImportError.XlsxTooLarge), result.errors)
     }
 
     @Test
@@ -556,7 +557,7 @@ class TimetableExportTest {
             val result = XlsxReader.read(out.toByteArray())
             assertFalse(result.ok, "Expected failure for oversized $entryName")
             assertNull(result.value)
-            assertEquals(listOf("xlsx_too_large"), result.errors, "Entry: $entryName")
+            assertEquals(listOf(ImportError.XlsxTooLarge), result.errors, "Entry: $entryName")
         }
     }
 
@@ -679,7 +680,7 @@ class TimetableExportTest {
 
         val imported = XlsxTimetableImporter.import(bytes, fallSem, 0L, SequentialIds())
         assertNull(imported.value)
-        assertEquals(listOf("no_courses"), imported.errors)
+        assertEquals(listOf(ImportError.NoCourses), imported.errors)
     }
 
     @Test
@@ -889,7 +890,7 @@ class TimetableExportTest {
         val v2Payload = payload.copy(schema = "goke.timetable.v2")
         val v2Res = SharedTimetable.toImport(v2Payload, fallSem, now = 1000L, ids = SequentialIds())
         assertFalse(v2Res.ok)
-        assertEquals(listOf("unsupported_schema"), v2Res.errors)
+        assertEquals(listOf(ImportError.UnsupportedSchema), v2Res.errors)
 
         // Empty course list yields empty courses list cleanly
         val emptyPayload = payload.copy(courses = emptyList(), exceptions = emptyList())

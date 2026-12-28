@@ -67,7 +67,7 @@ object IcsImporter {
         zone: ZoneId = ZoneId.of("Asia/Shanghai"),
     ): ImportResult<TimetableImport> {
         val sc = SemesterCalendar(semester)
-        val warnings = mutableListOf<String>()
+        val warnings = mutableListOf<ImportWarning>()
         val skipped = mutableListOf<String>()
 
         val accumulator = CourseSlotAccumulator()
@@ -107,7 +107,7 @@ object IcsImporter {
             )
         }
         val timetable = accumulator.build(semester, now, ids, skipped)
-        if (timetable.maxWeek > semester.totalWeeks) warnings += "weeks_exceed:${timetable.maxWeek}"
+        if (timetable.maxWeek > semester.totalWeeks) warnings += ImportWarning.WeeksExceedSemester(timetable.maxWeek)
         return ImportResult(timetable, warnings)
     }
 

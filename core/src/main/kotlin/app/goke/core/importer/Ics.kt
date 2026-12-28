@@ -42,8 +42,8 @@ object IcsParser {
         text: String,
         targetZone: ZoneId = ZoneId.of("Asia/Shanghai"),
     ): ImportResult<IcsCalendar> {
-        if (!text.contains("BEGIN:VCALENDAR")) return ImportResult.failure("not_ics")
-        val warnings = mutableListOf<String>()
+        if (!text.contains("BEGIN:VCALENDAR")) return ImportResult.failure(ImportError.NotIcs)
+        val warnings = mutableListOf<ImportWarning>()
         val lines = unfold(text)
         var prodId = ""
         var tz: String? = null
@@ -85,7 +85,7 @@ object IcsParser {
         type: String,
         body: List<String>,
         zone: ZoneId,
-        warnings: MutableList<String>,
+        warnings: MutableList<ImportWarning>,
     ): IcsComponent? {
         var uid = ""
         var summary = ""
@@ -102,6 +102,7 @@ object IcsParser {
         var completed = false
         val ex = mutableSetOf<LocalDate>()
         var inAlarm = false
+        var invalidStartCount = 0
         for (l in body) {
             if (l == "BEGIN:VALARM") {
                 inAlarm = true
@@ -153,7 +154,7 @@ object IcsParser {
                     parseDt(l, zone)?.let { (dt, ad) ->
                         start = dt
                         allDay = ad
-                    } ?: warnings.add("bad DTSTART: $l")
+                    } ?: run { invalidStartCount++ }
                 }
 
                 "DTEND" -> {
@@ -169,6 +170,11 @@ object IcsParser {
                         parseDt("EXDATE" + l.substringAfter("EXDATE").substringBefore(':') + ":" + v, zone)?.let { ex += it.first.toLocalDate() }
                     }
                 }
+            }
+        }
+        if (invalidStartCount > 0) {
+            repeat(invalidStartCount) {
+                warnings += ImportWarning.InvalidEventStartTime(summary = summary.trim())
             }
         }
         if (summary.isBlank() && start == null && due == null) return null
