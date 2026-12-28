@@ -944,4 +944,138 @@ class FocusFlowTest {
         rule.waitForIdle()
         assertFalse(app.settings.value.focusAmbientMuteOnBreak)
     }
+
+    @Test
+    fun focusStatsDeleteLastSessionCrossfadesToEmptyState() {
+        val course =
+            Course(
+                id = "c-motion-stats",
+                semesterId = "sem-1",
+                name = "数据结构",
+                dayOfWeek = 1,
+                startPeriod = 1,
+                endPeriod = 2,
+                weeks = setOf(1, 2),
+                colorIndex = 0,
+            )
+        val task = Task(id = "t-motion-stats", title = "红黑树实现", courseId = course.id, estimateMinutes = 60)
+        val nowMs = System.currentTimeMillis()
+        val s1 =
+            FocusSession(
+                id = "s-motion-1",
+                taskId = task.id,
+                courseId = course.id,
+                mode = FocusMode.POMODORO,
+                startedAt = nowMs - 90 * 60_000L,
+                endedAt = nowMs - 65 * 60_000L,
+                focusedMinutes = 25,
+                status = FocusSessionStatus.COMPLETED,
+            )
+        val s2 =
+            FocusSession(
+                id = "s-motion-2",
+                taskId = task.id,
+                courseId = course.id,
+                mode = FocusMode.STOPWATCH,
+                startedAt = nowMs - 40 * 60_000L,
+                endedAt = nowMs - 20 * 60_000L,
+                focusedMinutes = 20,
+                status = FocusSessionStatus.COMPLETED,
+            )
+        seedFocusHistory(listOf(course), listOf(task), listOf(s1, s2))
+
+        rule.setContent {
+            val nav = rememberNav(initialTab = Tab.TODO)
+            val scope = rememberCoroutineScope()
+            val actions = remember { Actions(app, scope, nav) }
+            GokeTheme(settings = Settings(themeSource = ThemeSource.DYNAMIC, darkMode = DarkMode.LIGHT)) {
+                CompositionLocalProvider(LocalApp provides app, LocalActions provides actions, LocalNav provides nav) {
+                    FocusStatsScreen(onBack = {})
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        rule.onNodeWithText(app.getString(R.string.focus_stats_sessions_count, 2)).assertIsDisplayed()
+        rule.onNodeWithTag("focus_timeline_row_${s2.id}").assertIsDisplayed()
+        saveShot("focus_stats_motion_populated")
+
+        // Delete first session -> remaining session row slides into place and totals update
+        rule.onNodeWithTag("focus_timeline_delete_${s2.id}").performClick()
+        rule.waitUntil(5_000) {
+            app.repo.snapshot.value
+                .live()
+                .focusSessions.size == 1
+        }
+        rule.waitForIdle()
+        rule.onNodeWithTag("focus_timeline_row_${s2.id}").assertDoesNotExist()
+        rule.onNodeWithTag("focus_timeline_row_${s1.id}").assertIsDisplayed()
+        rule.onNodeWithText(app.getString(R.string.focus_stats_sessions_count, 1)).assertIsDisplayed()
+
+        // Delete last session -> MintContentSwap crossfades cleanly to EmptyState
+        rule.onNodeWithTag("focus_timeline_delete_${s1.id}").performClick()
+        rule.waitUntil(5_000) {
+            app.repo.snapshot.value
+                .live()
+                .focusSessions
+                .isEmpty()
+        }
+        rule.waitForIdle()
+        rule.onNodeWithTag("focus_stats_pick_task_btn").assertIsDisplayed()
+        rule.onNodeWithTag("focus_stats_go_todo_btn").assertIsDisplayed()
+        saveShot("focus_stats_motion_empty")
+    }
+
+    @Test
+    fun focusStatsReduceMotionSnapsSessionDeleteAndEmptyTransitionImmediately() {
+        val task = Task(id = "t-stats-rm", title = "操作系统实验", estimateMinutes = 50)
+        val nowMs = System.currentTimeMillis()
+        val session =
+            FocusSession(
+                id = "s-stats-rm-1",
+                taskId = task.id,
+                courseId = null,
+                mode = FocusMode.POMODORO,
+                startedAt = nowMs - 30 * 60_000L,
+                endedAt = nowMs - 5 * 60_000L,
+                focusedMinutes = 25,
+                status = FocusSessionStatus.COMPLETED,
+            )
+        seedFocusHistory(emptyList(), listOf(task), listOf(session))
+
+        rule.mainClock.autoAdvance = false
+        rule.setContent {
+            val nav = rememberNav(initialTab = Tab.TODO)
+            val scope = rememberCoroutineScope()
+            val actions = remember { Actions(app, scope, nav) }
+            GokeTheme(settings = Settings(themeSource = ThemeSource.DYNAMIC, darkMode = DarkMode.LIGHT)) {
+                CompositionLocalProvider(
+                    LocalApp provides app,
+                    LocalActions provides actions,
+                    LocalNav provides nav,
+                    LocalReduceMotion provides true,
+                ) {
+                    FocusStatsScreen(onBack = {})
+                }
+            }
+        }
+        rule.mainClock.advanceTimeByFrame()
+
+        rule.onNodeWithText(app.getString(R.string.focus_stats_sessions_count, 1)).assertIsDisplayed()
+        rule.onNodeWithTag("focus_timeline_row_${session.id}").assertIsDisplayed()
+
+        // Delete the sole session under reduce motion -> snaps to EmptyState immediately
+        rule.onNodeWithTag("focus_timeline_delete_${session.id}").performClick()
+        rule.waitUntil(5_000) {
+            app.repo.snapshot.value
+                .live()
+                .focusSessions
+                .isEmpty()
+        }
+        rule.mainClock.advanceTimeByFrame()
+        rule.mainClock.advanceTimeByFrame()
+
+        rule.onNodeWithTag("focus_stats_pick_task_btn").assertIsDisplayed()
+        rule.onNodeWithTag("focus_timeline_row_${session.id}").assertDoesNotExist()
+    }
 }
