@@ -81,10 +81,13 @@ pre-commit run --all-files
 ruff check scripts/
 ruff format --check scripts/
 
-# main 分支规则集巡检与同步（规则定义见 .github/rulesets/main.json）
+# main 分支规则集与 release 环境策略巡检/同步（规则定义见 .github/rulesets/main.json 与 .github/environments/release.json）
 python3 scripts/check_branch_protection.py --repo xihale/goke                                    # 校验远端 ruleset 是否与 .github/rulesets/main.json 一致
 python3 -m unittest discover -s scripts -p "test_check_branch_protection.py" -v                  # 分支保护巡检脚本单测
 GH_TOKEN=<maintainer-token> python3 scripts/check_branch_protection.py --repo xihale/goke --apply # 手动应用规则集（需维护者 Administration 写权限 Token）
+python3 scripts/check_release_environment.py --validate-only                                     # 本地校验 release.json 与 release.yml verify 隔离
+python3 scripts/check_release_environment.py --repo xihale/goke                                  # 校验远端 release 环境策略（仅允许 main 分支与 v* 标签）
+GH_TOKEN=<maintainer-token> python3 scripts/check_release_environment.py --repo xihale/goke --apply # 应用 release 环境部署策略（需维护者 Environments/Administration 写权限 Token）
 
 # 官网 landing/ 静态资源检查（与 CI landing-check 保持一致）
 python3 -m json.tool landing/altstore.json >/dev/null

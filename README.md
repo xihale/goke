@@ -44,15 +44,21 @@
 
 版本号由 `v*` Git Tag 通过 `git describe` 自动派生（支持 `v0.0.1-beta.1` 等 SemVer 预发布标签）。推送 `v*` 标签会自动触发 Release 工作流（`.github/workflows/release.yml`），通过 `ADAPTERS_SSH_KEY`（只读 Deploy Key）从私有仓库拉取 `adapters/` 模块并构建正式签名 APK 后创建 GitHub Release（含 `-` 后缀的标签自动标记为 Pre-release）。
 
-GitHub Actions 的 `release` 环境需配置以下五个 Secrets（缺一不可，构建脚本不会回退 Debug 签名，缺失私有适配器时工作流也会直接中止）：
+GitHub Actions 需配置以下 Secrets（缺一不可，构建脚本不会回退 Debug 签名，缺失私有适配器时工作流也会直接中止）：
+
+- **Repository Secret（供 `release.yml` 的 `verify`/`build` 以及 `adapters-verify.yml` / `adapters-sync.yml` 共用，`verify` 故意不绑定 `environment: release` 以隔离签名与遥测凭据）**：
+  - `ADAPTERS_SSH_KEY`：私有 `adapters` 仓库只读 Deploy Key 私钥
+- **`release` Environment Secrets（仅 `build` 与 `publish` 绑定；环境策略限制为仅允许 `main` 分支与 `v*` 标签，规则定义见 `.github/environments/release.json`）**：
 
 | Secret | 说明 |
 | --- | --- |
-| `ADAPTERS_SSH_KEY` | 私有 `adapters` 仓库只读 Deploy Key 私钥 |
 | `SIGNING_KEYSTORE_BASE64` | Keystore 文件的 Base64 编码 |
 | `SIGNING_KEYSTORE_PASSWORD` | Keystore 密码 |
 | `SIGNING_KEY_ALIAS` | Key 别名 |
 | `SIGNING_KEY_PASSWORD` | Key 密码 |
+| `POSTHOG_PROJECT_TOKEN` | PostHog 项目 Token |
+| `POSTHOG_CLI_PROJECT_ID` | PostHog CLI 项目 ID（mapping 上传） |
+| `POSTHOG_CLI_API_KEY` | PostHog CLI API Key（mapping 上传） |
 
 本地构建 `./gradlew :app:assembleRelease` 时，可在仓库根目录放置未入库的 `keystore.properties`，或设置环境变量 `SIGNING_KEYSTORE_FILE`、`SIGNING_KEYSTORE_PASSWORD`、`SIGNING_KEY_ALIAS`、`SIGNING_KEY_PASSWORD`。
 
