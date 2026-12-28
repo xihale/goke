@@ -421,6 +421,7 @@ private fun RowShell(
                 axis = CourseProgressAxis.HORIZONTAL,
             ).then(
                 if (emphasizedBorder) {
+                    // ui-lint-ok: active course highlight ring
                     Modifier.border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f), shape)
                 } else {
                     Modifier

@@ -701,6 +701,7 @@ internal fun CourseSlotGridPicker(
                                             .height(h)
                                             .clip(RoundedCornerShape(8.dp))
                                             .background(activeBgColor)
+                                            // ui-lint-ok: selection ring
                                             .border(1.5.dp, borderColor, RoundedCornerShape(8.dp))
                                             .padding(horizontal = 3.dp, vertical = 2.dp),
                                 ) {
@@ -754,6 +755,7 @@ internal fun CourseSlotGridPicker(
                                             .height(h)
                                             .clip(RoundedCornerShape(8.dp))
                                             .background(scheme.primaryContainer.copy(alpha = 0.58f))
+                                            // ui-lint-ok: drag selection outline
                                             .border(2.dp, scheme.primary, RoundedCornerShape(8.dp)),
                                     contentAlignment = Alignment.Center,
                                 ) {

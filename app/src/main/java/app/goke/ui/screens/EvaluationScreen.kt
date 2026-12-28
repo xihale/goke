@@ -76,6 +76,7 @@ import app.goke.ui.Route
 import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.EmptyState
 import app.goke.ui.components.ErrorMessageMapper
+import app.goke.ui.components.ExpressiveGroupItem
 import app.goke.ui.components.ExpressiveHeroCard
 import app.goke.ui.components.InlineTabItem
 import app.goke.ui.components.InlineTabStrip
@@ -90,6 +91,7 @@ import app.goke.ui.components.SectionLabel
 import app.goke.ui.components.Tag
 import app.goke.ui.components.TonalField
 import app.goke.ui.components.expressiveItemShape
+import app.goke.ui.components.mintClickable
 import app.goke.ui.components.rememberJxfwCaptchaRecovery
 import app.goke.ui.icons.School
 import app.goke.ui.theme.LocalThemeScope
@@ -597,13 +599,20 @@ private fun EvalBatchFailuresCard(
     onDismiss: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    MintCard(
-        color = scheme.errorContainer,
-        contentPadding = PaddingValues(14.dp),
+    val totalCount = 1 + failures.size
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        ExpressiveGroupItem(
+            index = 0,
+            count = totalCount,
+            color = scheme.errorContainer,
+        ) {
             Row(
-                Modifier.fillMaxWidth(),
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -623,43 +632,52 @@ private fun EvalBatchFailuresCard(
                     Text(stringResource(R.string.eval_batch_failures_dismiss))
                 }
             }
-            failures.forEach { failure ->
-                val targetItem = itemsByPdm[failure.pdm]
-                MintCard(
-                    color = scheme.surfaceContainerLowest,
-                    shape = MaterialTheme.shapes.medium,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                    onClick = if (enabled && targetItem != null) ({ onOpenItem(targetItem) }) else null,
+        }
+        failures.forEachIndexed { idx, failure ->
+            val targetItem = itemsByPdm[failure.pdm]
+            val canOpen = enabled && targetItem != null
+            ExpressiveGroupItem(
+                index = idx + 1,
+                count = totalCount,
+                color = scheme.surfaceContainerLow,
+            ) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .then(
+                            if (canOpen) {
+                                Modifier.mintClickable(pressedScale = 0.98f) { onOpenItem(targetItem) }
+                            } else {
+                                Modifier
+                            },
+                        ).heightIn(min = 48.dp)
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                failure.courseName,
-                                style = MaterialTheme.typography.titleSmall,
-                                color = scheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                failure.message,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = scheme.error,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        if (targetItem != null) {
-                            Text(
-                                stringResource(R.string.eval_batch_failure_open),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = scheme.primary,
-                                maxLines = 1,
-                            )
-                        }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            failure.courseName,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = scheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            failure.message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.error,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (targetItem != null) {
+                        Text(
+                            stringResource(R.string.eval_batch_failure_open),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = scheme.primary,
+                            maxLines = 1,
+                        )
                     }
                 }
             }

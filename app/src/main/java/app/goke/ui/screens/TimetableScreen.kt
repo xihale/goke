@@ -2907,6 +2907,7 @@ internal fun WeekGrid(
                                     .height(blockH)
                                     .clip(ghostShape)
                                     .background(ghostBg)
+                                    // ui-lint-ok: timetable ghost block style
                                     .border(0.75.dp, ghostBorder, ghostShape)
                                     .padding(horizontal = if (isWide) 6.dp else 4.5.dp, vertical = 5.dp),
                             ) {
@@ -3110,7 +3111,7 @@ internal fun WeekGrid(
                                                         .graphicsLayer {
                                                             scaleX = highlightScale
                                                             scaleY = highlightScale
-                                                        }.border(
+                                                        }.border( // ui-lint-ok: focus highlight ring
                                                             width = 2.dp,
                                                             color = scheme.primary.copy(alpha = highlightRingAlpha),
                                                             shape = RoundedCornerShape(cardStyle.cornerRadiusDp.dp),
@@ -3250,6 +3251,7 @@ internal fun WeekGrid(
                                 .height(bottom - top)
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.3f))
+                                // ui-lint-ok: drag selection outline
                                 .border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(14.dp)),
                         )
                     }
@@ -3833,7 +3835,7 @@ internal fun TaskBlock(
                     progress = effectiveProgress,
                     axis = CourseProgressAxis.VERTICAL,
                     backgroundAlpha = palette.bgAlpha,
-                ).then(if (blockBorder != null) Modifier.border(blockBorder.first, blockBorder.second, blockShape) else Modifier)
+                ).then(if (blockBorder != null) Modifier.border(blockBorder.first, blockBorder.second, blockShape) else Modifier) // ui-lint-ok: timetable block style
                 .padding(horizontal = if (wide) 6.dp else 4.5.dp, vertical = 6.dp),
         ) {
             if (overlap > 1 && !active) {
@@ -4107,6 +4109,7 @@ private fun AfterHoursRow(
                         val pillShape = RoundedCornerShape(cardStyle.effectiveCornerRadius(44.dp, 46.dp))
                         val borderMod =
                             if (palette.borderWidth != null && palette.borderColor != null) {
+                                // ui-lint-ok: timetable block style
                                 Modifier.border(palette.borderWidth, palette.borderColor, pillShape)
                             } else {
                                 Modifier
@@ -4200,6 +4203,7 @@ private fun CourseStickyNoteTab(
                 shape = StickyTabShape
                 clip = false
             }.background(colors.stickyBg, StickyTabShape)
+            // ui-lint-ok: sticky note tab style
             .border(0.75.dp, colors.stickyBorder, StickyTabShape)
             .semantics { contentDescription = desc }
             .padding(horizontal = 4.dp, vertical = 1.5.dp),
@@ -4447,6 +4451,7 @@ private fun CourseBlock(
                 .then(if (isRemoved) Modifier.graphicsLayer { alpha = 0.72f } else Modifier)
                 .clip(blockShape)
                 .then(bgMod)
+                // ui-lint-ok: drag highlight ring
                 .then(if (dragActive) Modifier.border(2.dp, scheme.primary, blockShape) else Modifier)
                 .then(
                     if (isRemoved) {
@@ -4470,6 +4475,7 @@ private fun CourseBlock(
                         Modifier
                     },
                 ).then(if (stateDesc != null) Modifier.semantics { stateDescription = stateDesc } else Modifier)
+                // ui-lint-ok: timetable block style
                 .then(if (resolvedBorder != null) Modifier.border(resolvedBorder.first, resolvedBorder.second, blockShape) else Modifier),
         ) {
             val strike = if (isRemoved) TextDecoration.LineThrough else null

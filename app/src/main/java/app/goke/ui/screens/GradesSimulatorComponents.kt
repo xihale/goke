@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
@@ -591,19 +590,13 @@ internal fun GradesSimulatorCard(
                                 )
                             }
                         }
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = scheme.surfaceContainerLow,
+                    Text(
+                        text = statusText,
+                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.Medium,
+                        color = statusColor,
                         modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            text = statusText,
-                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                            fontWeight = FontWeight.Medium,
-                            color = statusColor,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        )
-                    }
+                    )
                 }
 
                 Row(
