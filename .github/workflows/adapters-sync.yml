@@ -6,9 +6,13 @@ name: Sync Private Adapters Ref
 # a single deduplicated pull request updating .adapters-ref.
 #
 # Secret scoping notes:
-# - ADAPTERS_SSH_KEY must be exposed via a repository secret or a dedicated non-release CI
-#   environment (never `environment: release`) so release signing keys and PostHog credentials
-#   are never accessible to this workflow.
+# - `verify-sync` runs inside the `main`-restricted `adapters-ci` GitHub Environment (never
+#   `environment: release`), which stores only the read-only `ADAPTERS_SSH_KEY` deploy key so
+#   release signing keys and PostHog credentials remain isolated in `release`.
+# - `open-sync-pr` intentionally runs outside `adapters-ci` because it does not read
+#   `ADAPTERS_SSH_KEY`.
+# - On `xihale/goke`, a missing `ADAPTERS_SSH_KEY` fails `verify-sync` instead of silently
+#   skipping; forks skip private adapter sync gracefully.
 # - Pull requests opened with the default GITHUB_TOKEN do not trigger ci.yml automatically.
 #   Configure a scoped PAT or GitHub App token as ADAPTERS_SYNC_TOKEN if sync PRs should
 #   trigger branch-protection checks automatically without manual intervention.
@@ -29,6 +33,7 @@ jobs:
   verify-sync:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    environment: adapters-ci
     permissions:
       contents: read
     outputs:
@@ -53,12 +58,17 @@ jobs:
         id: adapters_secret
         env:
           ADAPTERS_SSH_KEY: ${{ secrets.ADAPTERS_SSH_KEY }}
+          REPOSITORY: ${{ github.repository }}
         run: |
-          if [ -n "$ADAPTERS_SSH_KEY" ]; then
+          set -euo pipefail
+          if [ -n "${ADAPTERS_SSH_KEY:-}" ]; then
             echo "available=true" >> "$GITHUB_OUTPUT"
+          elif [ "${REPOSITORY:-}" = "xihale/goke" ]; then
+            echo "::error::ADAPTERS_SSH_KEY is missing in the adapters-ci environment for xihale/goke; refusing to skip private adapters sync."
+            exit 1
           else
             echo "available=false" >> "$GITHUB_OUTPUT"
-            echo "ADAPTERS_SSH_KEY is unavailable; skipping private adapters sync."
+            echo "ADAPTERS_SSH_KEY is unavailable on fork (${REPOSITORY:-unknown}); skipping private adapters sync."
           fi
 
       - name: Checkout private adapters at main
