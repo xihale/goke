@@ -33,7 +33,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -95,43 +94,29 @@ fun CalendarSyncScreen(onBack: () -> Unit) {
     val subState by app.calendarSubscriptions.state.collectAsStateWithLifecycle()
     val davState by app.webDavSync.state.collectAsStateWithLifecycle()
 
-    MintScreen(title = stringResource(R.string.cal_sync_title), onBack = onBack) {
-        PullToRefreshBox(
-            isRefreshing = calState.syncing || subState.isRefreshingAll || davState.syncing,
-            onRefresh = {
-                scope.launch {
-                    val subRes = runCatching { app.calendarSubscriptions.refreshAll(dueOnly = false) }.getOrNull()
-                    val subHasFailures = subRes?.hasFailures == true
-                    if (davState.prefs.isConfigured) {
-                        app.webDavSync.syncNow().onSuccess { outcome ->
-                            if (!subHasFailures) {
-                                actions.feedback(FeedbackEvent.SUCCESS)
-                            }
-                            actions.toast(
-                                resources.getString(
-                                    R.string.webdav_sync_done_toast,
-                                    outcome.mergeResult.pulledCount,
-                                    outcome.mergeResult.pushedCount,
-                                ),
-                            )
+    MintScreen(
+        title = stringResource(R.string.cal_sync_title),
+        onBack = onBack,
+        onRefresh = {
+            scope.launch {
+                val subRes = runCatching { app.calendarSubscriptions.refreshAll(dueOnly = false) }.getOrNull()
+                val subHasFailures = subRes?.hasFailures == true
+                if (davState.prefs.isConfigured) {
+                    app.webDavSync.syncNow().onSuccess { outcome ->
+                        if (!subHasFailures) {
+                            actions.feedback(FeedbackEvent.SUCCESS)
                         }
+                        actions.toast(
+                            resources.getString(
+                                R.string.webdav_sync_done_toast,
+                                outcome.mergeResult.pulledCount,
+                                outcome.mergeResult.pushedCount,
+                            ),
+                        )
                     }
-                    if (calState.prefs.enabled && app.calendarSync.hasPermissions()) {
-                        runCatching { app.calendarSync.syncNow() }.onSuccess { n ->
-                            if (subHasFailures) {
-                                actions.toast(
-                                    resources.getString(
-                                        R.string.cal_sub_refreshed_with_err_toast,
-                                        subRes.refreshedCount,
-                                        subRes.failedCount,
-                                    ),
-                                )
-                            } else {
-                                actions.feedback(FeedbackEvent.SUCCESS)
-                                actions.toast(resources.getString(R.string.cal_sync_done_toast, n))
-                            }
-                        }
-                    } else if (subRes != null) {
+                }
+                if (calState.prefs.enabled && app.calendarSync.hasPermissions()) {
+                    runCatching { app.calendarSync.syncNow() }.onSuccess { n ->
                         if (subHasFailures) {
                             actions.toast(
                                 resources.getString(
@@ -142,31 +127,45 @@ fun CalendarSyncScreen(onBack: () -> Unit) {
                             )
                         } else {
                             actions.feedback(FeedbackEvent.SUCCESS)
-                            actions.toast(
-                                resources.getString(
-                                    R.string.cal_sub_refreshed_toast,
-                                    subRes.refreshedCount,
-                                    subRes.notModifiedCount,
-                                ),
-                            )
+                            actions.toast(resources.getString(R.string.cal_sync_done_toast, n))
                         }
                     }
+                } else if (subRes != null) {
+                    if (subHasFailures) {
+                        actions.toast(
+                            resources.getString(
+                                R.string.cal_sub_refreshed_with_err_toast,
+                                subRes.refreshedCount,
+                                subRes.failedCount,
+                            ),
+                        )
+                    } else {
+                        actions.feedback(FeedbackEvent.SUCCESS)
+                        actions.toast(
+                            resources.getString(
+                                R.string.cal_sub_refreshed_toast,
+                                subRes.refreshedCount,
+                                subRes.notModifiedCount,
+                            ),
+                        )
+                    }
                 }
-            },
-        ) {
-            Column(
-                Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp)
-                    .navigationBarsPadding()
-                    .padding(bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(20.dp),
-            ) {
-                WebDavSyncSection()
-                CalendarSubscriptionSection()
-                SystemCalendarSection()
             }
+        },
+        isRefreshing = calState.syncing || subState.isRefreshingAll || davState.syncing,
+    ) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .navigationBarsPadding()
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
+        ) {
+            WebDavSyncSection()
+            CalendarSubscriptionSection()
+            SystemCalendarSection()
         }
     }
 }

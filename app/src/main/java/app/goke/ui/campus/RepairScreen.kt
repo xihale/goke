@@ -723,14 +723,16 @@ fun RepairScreen(onBack: () -> Unit) {
                 ) {
                     Icon(Icons.Rounded.Add, contentDescription = stringResource(R.string.repair_new_action))
                 }
-                IconButton(
-                    enabled = !isBusy,
-                    onClick = { requireCleartextSessionThen { refreshNow(showToast = true) } },
-                ) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = stringResource(R.string.repair_refresh_action))
-                }
             }
         },
+        onRefresh =
+            if (app.repair.isSupported && jxfwState.loggedIn) {
+                { requireCleartextSessionThen { refreshNow(showToast = true) } }
+            } else {
+                null
+            },
+        isRefreshing = isBusy,
+        refreshContentDescription = stringResource(R.string.repair_refresh_action),
     ) {
         Box(Modifier.fillMaxSize()) {
             LazyColumn(

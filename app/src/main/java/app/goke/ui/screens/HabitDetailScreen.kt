@@ -456,6 +456,7 @@ private fun MonthlyDayTile(
                 .background(bg)
                 .then(
                     if (isToday) {
+                        // ui-lint-ok: today indicator ring
                         Modifier.border(1.5.dp, accent, shape)
                     } else {
                         Modifier

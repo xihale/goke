@@ -393,6 +393,9 @@ internal fun ExamsContent(
                 )
             }
         },
+        onRefresh = if (loggedIn) onSync else null,
+        isRefreshing = busy,
+        refreshContentDescription = stringResource(R.string.exams_sync),
     ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize().navigationBarsPadding(),
