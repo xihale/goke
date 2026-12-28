@@ -627,7 +627,7 @@ fun SectionLabel(
             val fade = MintTheme.fastEffects<Float>()
             AnimatedContent(
                 trailing,
-                transitionSpec = { fadeIn(fade) togetherWith fadeOut(fade) },
+                transitionSpec = { (fadeIn(fade) togetherWith fadeOut(fade)).using(null) },
                 label = "section-trailing",
                 modifier = Modifier.padding(start = 8.dp),
             ) { t ->

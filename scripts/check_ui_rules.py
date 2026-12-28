@@ -34,10 +34,27 @@ TONAL_FIELD_SEARCH_ARG_RE = re.compile(
     r"\b(?:placeholder|label)\s*=\s*(?:[A-Za-z0-9_.]+\s*\(\s*)?R\.string\.[A-Za-z0-9_]*search[A-Za-z0-9_]*",
     re.IGNORECASE,
 )
-SPATIAL_TOKEN_RE = re.compile(r"\bMintTheme\.(?:spec|press|expressivePop|tuckExit)\b")
-FADE_ASSIGN_SPATIAL_RE = re.compile(
-    r"\bfade\s*=\s*MintTheme\.(?:spec|press|expressivePop|tuckExit)\b"
+SPATIAL_TOKEN_NAMES = (
+    "spec|press|expressivePop|tuckExit|layoutSettle|"
+    "layoutSettleSpec|gestureSettleSpec|liquidGlideSpec|"
+    "overlayEnterSpec|routeSettleSpec|pressSpec|expressivePopSpec|tuckExitSpec"
 )
+SPATIAL_TOKEN_RE = re.compile(rf"\bMintTheme\.(?:{SPATIAL_TOKEN_NAMES})\b")
+FADE_ASSIGN_SPATIAL_RE = re.compile(
+    rf"\b[A-Za-z0-9_]*fade[A-Za-z0-9_]*\s*=\s*MintTheme\.(?:{SPATIAL_TOKEN_NAMES})\b",
+    re.IGNORECASE,
+)
+EFFECTS_TOKEN_RE = re.compile(r"\bMintTheme\.(?:effects|fastEffects)\b")
+SLIDE_ASSIGN_EFFECTS_RE = re.compile(
+    r"\b[A-Za-z0-9_]*(?:slide|scale)[A-Za-z0-9_]*\s*=\s*MintTheme\.(?:effects|fastEffects)\b",
+    re.IGNORECASE,
+)
+SPATIAL_TYPE_EFFECTS_RE = re.compile(
+    r"\bMintTheme\.(?:effects|fastEffects)\s*<\s*(?:[A-Za-z0-9_.]+\.)?(?:IntOffset|IntSize|Dp)\s*>"
+)
+MINT_THEME_VAR_RE = re.compile(r"\b(?:val|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*MintTheme\.")
+USING_TRANSFORM_RE = re.compile(r"(?:\.\s*using\s*\(|\busing\b)")
+REDUCE_IF_RE = re.compile(r"\bif\s*\([^)]*reduce[^)]*\)\s*\{")
 ALPHA_IDENTIFIER_RE = re.compile(r"(?:alpha|opacity)", re.IGNORECASE)
 LABEL_ARG_RE = re.compile(r'\blabel\s*=\s*"([^"]*)"')
 ADHOC_MOTION_SPEC_RE = re.compile(r"(?<![.\w])(?:spring|tween)\s*(?:<[^>]+>\s*)?\(")
@@ -732,7 +749,159 @@ def check_motion_rules(path: pathlib.Path, violations: list[tuple[str, str, int,
                 )
             )
 
-    # 12. no-adhoc-motion-spec
+    # 12. no-effects-token-for-spatial
+    for name, start, call in iter_calls(
+        text,
+        (
+            "slideIn",
+            "slideInHorizontally",
+            "slideInVertically",
+            "slideOut",
+            "slideOutHorizontally",
+            "slideOutVertically",
+            "scaleIn",
+            "scaleOut",
+        ),
+    ):
+        call_start_line = text[:start].count("\n") + 1
+        code_call = re.sub(r"//[^\n]*", lambda m: " " * len(m.group(0)), call)
+        m_effects = EFFECTS_TOKEN_RE.search(code_call)
+        if not m_effects:
+            continue
+        match_line = text[: start + m_effects.start()].count("\n") + 1
+        if not has_opt_out(lines, call_start_line, KT_OPT_OUT) and not has_opt_out(
+            lines, match_line, KT_OPT_OUT
+        ):
+            violations.append(
+                (
+                    "no-effects-token-for-spatial",
+                    rel,
+                    match_line,
+                    f"{name} 属于位移/缩放空间过渡，禁止使用视觉令牌 {m_effects.group(0)}()，请改用 MintTheme.spec() / press() / expressivePop() / tuckExit()",
+                )
+            )
+
+    for i, line in enumerate(lines, 1):
+        stripped = line.lstrip()
+        if stripped.startswith("//") or stripped.startswith("*") or stripped.startswith("import "):
+            continue
+        code_part = line.split("//", 1)[0]
+        if (
+            SLIDE_ASSIGN_EFFECTS_RE.search(code_part) or SPATIAL_TYPE_EFFECTS_RE.search(code_part)
+        ) and not has_opt_out(lines, i, KT_OPT_OUT):
+            violations.append(
+                (
+                    "no-effects-token-for-spatial",
+                    rel,
+                    i,
+                    "位移/缩放或空间类型过渡禁止使用 MintTheme.effects() / fastEffects()，请改用空间弹簧令牌如 MintTheme.spec() 或 MintTheme.press()",
+                )
+            )
+
+    # 13. no-unguarded-animated-content-size-transform
+    mint_theme_vars = set(MINT_THEME_VAR_RE.findall(text))
+    for _name, start, call in iter_calls(text, ("AnimatedContent",)):
+        call_start_line = text[:start].count("\n") + 1
+        if has_opt_out(lines, call_start_line, KT_OPT_OUT):
+            continue
+        code_call = re.sub(r"//[^\n]*", lambda m: " " * len(m.group(0)), call)
+        m_spec = re.search(r"\btransitionSpec\s*=\s*\{", code_call)
+        if not m_spec:
+            violations.append(
+                (
+                    "no-unguarded-animated-content-size-transform",
+                    rel,
+                    call_start_line,
+                    "AnimatedContent 缺少显式 transitionSpec 与 .using(null) / SizeTransform 约束，会继承默认弹簧尺寸动画并绕过 LocalReduceMotion（如需豁免请加 // ui-lint-ok:）",
+                )
+            )
+            continue
+
+        spec_open_brace = m_spec.end() - 1
+        spec_end = find_balanced_braces(code_call, spec_open_brace)
+        if spec_end is None:
+            continue
+        spec_body = code_call[spec_open_brace:spec_end]
+        spec_start_line = text[: start + m_spec.start()].count("\n") + 1
+        if has_opt_out(lines, spec_start_line, KT_OPT_OUT):
+            continue
+
+        if not USING_TRANSFORM_RE.search(spec_body):
+            violations.append(
+                (
+                    "no-unguarded-animated-content-size-transform",
+                    rel,
+                    spec_start_line,
+                    "AnimatedContent 的 transitionSpec 缺少 .using(null) 或带 MintTheme 令牌的 SizeTransform，会继承默认 SizeTransform() 弹簧并绕过 LocalReduceMotion",
+                )
+            )
+            continue
+
+        # Check if an if (...reduce...) branch returns a ContentTransform without .using(...)
+        for m_red in REDUCE_IF_RE.finditer(spec_body):
+            prefix_before_if = spec_body[: m_red.start()].rstrip()
+            if prefix_before_if.endswith("="):
+                continue
+            red_open = m_red.end() - 1
+            red_end = find_balanced_braces(spec_body, red_open)
+            if red_end is None:
+                continue
+            red_body = spec_body[red_open:red_end]
+            red_line = text[: start + spec_open_brace + m_red.start()].count("\n") + 1
+            if (
+                "togetherWith" in red_body
+                and not USING_TRANSFORM_RE.search(red_body)
+                and not has_opt_out(lines, red_line, KT_OPT_OUT)
+            ):
+                violations.append(
+                    (
+                        "no-unguarded-animated-content-size-transform",
+                        rel,
+                        red_line,
+                        "AnimatedContent 的 reduce 分支缺少 .using(null)，会继承默认 SizeTransform() 尺寸弹簧动画",
+                    )
+                )
+
+        # Check SizeTransform(...) calls inside transitionSpec
+        for _st_name, st_start, st_call in iter_calls(spec_body, ("SizeTransform",)):
+            st_line = text[: start + spec_open_brace + st_start].count("\n") + 1
+            if has_opt_out(lines, st_line, KT_OPT_OUT):
+                continue
+            st_end = st_start + len(st_call)
+            rest = spec_body[st_end:]
+            trailing_match = re.match(r"\s*\{", rest)
+            size_spec_expr = ""
+            if "sizeAnimationSpec" in st_call:
+                size_spec_expr = st_call
+            elif trailing_match:
+                lam_open = st_end + trailing_match.end() - 1
+                lam_end = find_balanced_braces(spec_body, lam_open)
+                if lam_end is not None:
+                    size_spec_expr = spec_body[lam_open:lam_end]
+            if not size_spec_expr:
+                violations.append(
+                    (
+                        "no-unguarded-animated-content-size-transform",
+                        rel,
+                        st_line,
+                        "SizeTransform 禁止省略尺寸动画令牌，请传入 MintTheme.spec()（如 SizeTransform(clip = false) { _, _ -> sizeSpec }）或在 reduce 分支使用 .using(null)",
+                    )
+                )
+            else:
+                uses_mint = "MintTheme." in size_spec_expr or any(
+                    re.search(rf"\b{re.escape(v)}\b", size_spec_expr) for v in mint_theme_vars
+                )
+                if not uses_mint:
+                    violations.append(
+                        (
+                            "no-unguarded-animated-content-size-transform",
+                            rel,
+                            st_line,
+                            "SizeTransform 的尺寸动画须使用 MintTheme 令牌（如 MintTheme.spec()），禁止使用未受控的动画规格",
+                        )
+                    )
+
+    # 14. no-adhoc-motion-spec
     if path.name != "Theme.kt":
         for i, line in enumerate(lines, 1):
             stripped = line.lstrip()

@@ -256,9 +256,9 @@ fun CountdownsScreen(
                                 modifier =
                                     Modifier
                                         .animateItem(
-                                            fadeInSpec = MintTheme.spec(),
+                                            fadeInSpec = MintTheme.effects(),
                                             placementSpec = MintTheme.spec(),
-                                            fadeOutSpec = MintTheme.spec(),
+                                            fadeOutSpec = MintTheme.fastEffects(),
                                         ).padding(top = 6.dp),
                             ) {
                                 item {
@@ -280,9 +280,9 @@ fun CountdownsScreen(
                                     modifier =
                                         Modifier
                                             .animateItem(
-                                                fadeInSpec = MintTheme.spec(),
+                                                fadeInSpec = MintTheme.effects(),
                                                 placementSpec = MintTheme.spec(),
-                                                fadeOutSpec = MintTheme.spec(),
+                                                fadeOutSpec = MintTheme.fastEffects(),
                                             ).padding(top = 12.dp),
                                 )
                             }
@@ -298,9 +298,9 @@ fun CountdownsScreen(
                                     onTogglePin = { togglePin(entry) },
                                     modifier =
                                         Modifier.animateItem(
-                                            fadeInSpec = MintTheme.spec(),
+                                            fadeInSpec = MintTheme.effects(),
                                             placementSpec = MintTheme.spec(),
-                                            fadeOutSpec = MintTheme.spec(),
+                                            fadeOutSpec = MintTheme.fastEffects(),
                                         ),
                                 )
                             }
@@ -321,9 +321,9 @@ fun CountdownsScreen(
                                             modifier =
                                                 Modifier
                                                     .animateItem(
-                                                        fadeInSpec = MintTheme.spec(),
+                                                        fadeInSpec = MintTheme.effects(),
                                                         placementSpec = MintTheme.spec(),
-                                                        fadeOutSpec = MintTheme.spec(),
+                                                        fadeOutSpec = MintTheme.fastEffects(),
                                                     ).padding(top = 12.dp),
                                         )
                                     }
@@ -339,9 +339,9 @@ fun CountdownsScreen(
                                             onTogglePin = { togglePin(entry) },
                                             modifier =
                                                 Modifier.animateItem(
-                                                    fadeInSpec = MintTheme.spec(),
+                                                    fadeInSpec = MintTheme.effects(),
                                                     placementSpec = MintTheme.spec(),
-                                                    fadeOutSpec = MintTheme.spec(),
+                                                    fadeOutSpec = MintTheme.fastEffects(),
                                                 ),
                                         )
                                     }
@@ -353,9 +353,9 @@ fun CountdownsScreen(
                                         modifier =
                                             Modifier
                                                 .animateItem(
-                                                    fadeInSpec = MintTheme.spec(),
+                                                    fadeInSpec = MintTheme.effects(),
                                                     placementSpec = MintTheme.spec(),
-                                                    fadeOutSpec = MintTheme.spec(),
+                                                    fadeOutSpec = MintTheme.fastEffects(),
                                                 ).padding(top = 12.dp),
                                     )
                                 }
@@ -371,9 +371,9 @@ fun CountdownsScreen(
                                         onTogglePin = { togglePin(entry) },
                                         modifier =
                                             Modifier.animateItem(
-                                                fadeInSpec = MintTheme.spec(),
+                                                fadeInSpec = MintTheme.effects(),
                                                 placementSpec = MintTheme.spec(),
-                                                fadeOutSpec = MintTheme.spec(),
+                                                fadeOutSpec = MintTheme.fastEffects(),
                                             ),
                                     )
                                 }
@@ -391,9 +391,9 @@ fun CountdownsScreen(
                                     modifier =
                                         Modifier
                                             .animateItem(
-                                                fadeInSpec = MintTheme.spec(),
+                                                fadeInSpec = MintTheme.effects(),
                                                 placementSpec = MintTheme.spec(),
-                                                fadeOutSpec = MintTheme.spec(),
+                                                fadeOutSpec = MintTheme.fastEffects(),
                                             ).fillMaxWidth()
                                             .padding(top = 12.dp),
                                 ) {
@@ -447,9 +447,9 @@ fun CountdownsScreen(
                                         onTogglePin = { togglePin(entry) },
                                         modifier =
                                             Modifier.animateItem(
-                                                fadeInSpec = MintTheme.spec(),
+                                                fadeInSpec = MintTheme.effects(),
                                                 placementSpec = MintTheme.spec(),
-                                                fadeOutSpec = MintTheme.spec(),
+                                                fadeOutSpec = MintTheme.fastEffects(),
                                             ),
                                     )
                                 }

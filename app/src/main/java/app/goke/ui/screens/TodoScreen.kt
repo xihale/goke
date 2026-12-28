@@ -645,9 +645,9 @@ fun TodoScreen() {
                         modifier =
                             Modifier
                                 .animateItem(
-                                    fadeInSpec = MintTheme.spec(),
+                                    fadeInSpec = MintTheme.effects(),
                                     placementSpec = MintTheme.spec(),
-                                    fadeOutSpec = MintTheme.spec(),
+                                    fadeOutSpec = MintTheme.fastEffects(),
                                 ).padding(top = if (secIdx == 0) 4.dp else 14.dp, bottom = 2.dp),
                         // 逾期的批量整理挂在分区标题上，不再单独占一张红色提醒卡
                         action =
@@ -687,9 +687,9 @@ fun TodoScreen() {
                                 count = groupCount,
                                 modifier =
                                     Modifier.animateItem(
-                                        fadeInSpec = MintTheme.spec(),
+                                        fadeInSpec = MintTheme.effects(),
                                         placementSpec = MintTheme.spec(),
-                                        fadeOutSpec = MintTheme.spec(),
+                                        fadeOutSpec = MintTheme.fastEffects(),
                                     ),
                                 color = cardColor,
                             ) {
@@ -749,9 +749,9 @@ fun TodoScreen() {
                                 modifier =
                                     Modifier
                                         .animateItem(
-                                            fadeInSpec = MintTheme.spec(),
+                                            fadeInSpec = MintTheme.effects(),
                                             placementSpec = MintTheme.spec(),
-                                            fadeOutSpec = MintTheme.spec(),
+                                            fadeOutSpec = MintTheme.fastEffects(),
                                         ).fillMaxWidth()
                                         .padding(horizontal = 16.dp, vertical = 8.dp),
                             )

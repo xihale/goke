@@ -204,7 +204,7 @@ fun CourseSheet(
             val o = activeOcc
             val c = o.course
             val liveCourse = snap.courses.firstOrNull { it.id == c.id && it.deletedAt == null } ?: c
-            val fadeSpec = MintTheme.spec<Float>()
+            val fadeSpec = MintTheme.effects<Float>()
 
             fun openEdit(focusWeekPicker: Boolean = false) {
                 if (!visible || submitted) return
@@ -228,7 +228,7 @@ fun CourseSheet(
 
             AnimatedContent(
                 targetState = activePrefill != null,
-                transitionSpec = { fadeIn(fadeSpec) togetherWith fadeOut(fadeSpec) },
+                transitionSpec = { (fadeIn(fadeSpec) togetherWith fadeOut(fadeSpec)).using(null) },
                 label = "course-sheet-mode",
             ) { editing ->
                 if (!editing && activeCell != null) {
@@ -279,7 +279,7 @@ fun CourseSheet(
 
                     AnimatedContent(
                         targetState = bindingTodos,
-                        transitionSpec = { fadeIn(fadeSpec) togetherWith fadeOut(fadeSpec) },
+                        transitionSpec = { (fadeIn(fadeSpec) togetherWith fadeOut(fadeSpec)).using(null) },
                         label = "course-sheet-todos",
                     ) { isBinding ->
                         if (isBinding) {

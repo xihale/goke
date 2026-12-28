@@ -109,6 +109,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -695,7 +696,7 @@ fun ClassroomScreen(
         val isLoading = buildingsLoading || roomLoading
         val reduce = reduceMotion()
         val slideSpec = MintTheme.spec<IntOffset>()
-        val fadeSpec = MintTheme.spec<Float>()
+        val fadeSpec = MintTheme.effects<Float>()
 
         Box(
             Modifier
@@ -721,15 +722,17 @@ fun ClassroomScreen(
             AnimatedContent(
                 targetState = selectedRoom != null && activeBuilding != null,
                 transitionSpec = {
-                    if (reduce) {
-                        fadeIn(fadeSpec) togetherWith fadeOut(fadeSpec)
-                    } else if (targetState) {
-                        (slideInHorizontally(slideSpec) { it / 4 } + fadeIn(fadeSpec)) togetherWith
-                            (slideOutHorizontally(slideSpec) { -it / 4 } + fadeOut(fadeSpec))
-                    } else {
-                        (slideInHorizontally(slideSpec) { -it / 4 } + fadeIn(fadeSpec)) togetherWith
-                            (slideOutHorizontally(slideSpec) { it / 4 } + fadeOut(fadeSpec))
-                    }
+                    val transition =
+                        if (reduce) {
+                            fadeIn(fadeSpec) togetherWith fadeOut(fadeSpec)
+                        } else if (targetState) {
+                            (slideInHorizontally(slideSpec) { it / 4 } + fadeIn(fadeSpec)) togetherWith
+                                (slideOutHorizontally(slideSpec) { -it / 4 } + fadeOut(fadeSpec))
+                        } else {
+                            (slideInHorizontally(slideSpec) { -it / 4 } + fadeIn(fadeSpec)) togetherWith
+                                (slideOutHorizontally(slideSpec) { it / 4 } + fadeOut(fadeSpec))
+                        }
+                    transition.using(null)
                 },
                 label = "classroom-mode",
             ) { showingSchedule ->
@@ -1136,10 +1139,10 @@ internal fun ClassroomFinderView(
                         .padding(start = 4.dp, end = 4.dp, top = 6.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    val summaryFadeSpec = MintTheme.spec<Float>()
+                    val summaryFadeSpec = MintTheme.effects<Float>()
                     AnimatedContent(
                         targetState = Triple(totalRoomsCount, freeRoomsCount, hasOccupancyData to loading),
-                        transitionSpec = { fadeIn(summaryFadeSpec) togetherWith fadeOut(summaryFadeSpec) },
+                        transitionSpec = { (fadeIn(summaryFadeSpec) togetherWith fadeOut(summaryFadeSpec)).using(null) },
                         modifier = Modifier.weight(1f),
                         label = "classroom-summary-count",
                     ) { (total, free, dataState) ->
@@ -1209,9 +1212,9 @@ internal fun ClassroomFinderView(
             }
         } else {
             itemsIndexed(displayedRooms, key = { _, it -> it.code }) { idx, room ->
-                val roomFadeIn = MintTheme.spec<Float>()
+                val roomFadeIn = MintTheme.effects<Float>()
                 val roomPlacement = MintTheme.spec<IntOffset>()
-                val roomFadeOut = MintTheme.press<Float>()
+                val roomFadeOut = MintTheme.fastEffects<Float>()
                 ClassroomRoomRow(
                     room = room,
                     roomOccupancies = occupanciesByRoom[room.code].orEmpty(),
@@ -1260,7 +1263,8 @@ private fun CompactWeekCapsule(
     val scheme = MaterialTheme.colorScheme
     val reduce = reduceMotion()
     val slideSpec = MintTheme.press<IntOffset>()
-    val fadeSpec = MintTheme.press<Float>()
+    val fadeSpec = MintTheme.fastEffects<Float>()
+    val sizeSpec = MintTheme.spec<IntSize>()
     Surface(
         shape = CircleShape,
         color = scheme.surfaceContainerHighest,
@@ -1294,7 +1298,7 @@ private fun CompactWeekCapsule(
                             (slideInVertically(slideSpec) { -it / 2 } + fadeIn(fadeSpec)) togetherWith
                                 (slideOutVertically(slideSpec) { it / 2 } + fadeOut(fadeSpec))
                         }
-                    transition.using(SizeTransform(clip = true))
+                    transition.using(if (reduce) null else SizeTransform(clip = true) { _, _ -> sizeSpec })
                 },
                 contentAlignment = Alignment.Center,
                 label = "compact-week-label",
@@ -1470,7 +1474,7 @@ private fun ClassroomBuildingPickerSheet(
     val scheme = MaterialTheme.colorScheme
     val reduce = reduceMotion()
     val slideSpec = MintTheme.spec<IntOffset>()
-    val fadeSpec = MintTheme.spec<Float>()
+    val fadeSpec = MintTheme.effects<Float>()
 
     var query by remember { mutableStateOf("") }
     var pickedCampus by remember(activeCampus, campuses) {
@@ -1724,15 +1728,17 @@ private fun ClassroomBuildingPickerSheet(
                 AnimatedContent(
                     targetState = Triple(step, pickedCampus, pickedCategory),
                     transitionSpec = {
-                        if (reduce) {
-                            fadeIn(fadeSpec) togetherWith fadeOut(fadeSpec)
-                        } else if (targetState.first.ordinal >= initialState.first.ordinal) {
-                            (slideInHorizontally(slideSpec) { it / 5 } + fadeIn(fadeSpec)) togetherWith
-                                (slideOutHorizontally(slideSpec) { -it / 5 } + fadeOut(fadeSpec))
-                        } else {
-                            (slideInHorizontally(slideSpec) { -it / 5 } + fadeIn(fadeSpec)) togetherWith
-                                (slideOutHorizontally(slideSpec) { it / 5 } + fadeOut(fadeSpec))
-                        }
+                        val transition =
+                            if (reduce) {
+                                fadeIn(fadeSpec) togetherWith fadeOut(fadeSpec)
+                            } else if (targetState.first.ordinal >= initialState.first.ordinal) {
+                                (slideInHorizontally(slideSpec) { it / 5 } + fadeIn(fadeSpec)) togetherWith
+                                    (slideOutHorizontally(slideSpec) { -it / 5 } + fadeOut(fadeSpec))
+                            } else {
+                                (slideInHorizontally(slideSpec) { -it / 5 } + fadeIn(fadeSpec)) togetherWith
+                                    (slideOutHorizontally(slideSpec) { it / 5 } + fadeOut(fadeSpec))
+                            }
+                        transition.using(null)
                     },
                     label = "classroom-picker-step",
                 ) { (curStep, curCampus, _) ->
@@ -2584,9 +2590,9 @@ private fun ClassroomWeekGrid(
 
                 // Overlaid personal courses & tasks when room itself is free in those periods
                 val reduce = reduceMotion()
-                val overlayFadeInSpec = MintTheme.spec<Float>()
+                val overlayFadeInSpec = MintTheme.effects<Float>()
                 val overlayScaleInSpec = MintTheme.spec<Float>()
-                val overlayFadeOutSpec = MintTheme.press<Float>()
+                val overlayFadeOutSpec = MintTheme.fastEffects<Float>()
                 val overlayScaleOutSpec = MintTheme.press<Float>()
                 androidx.compose.animation.AnimatedVisibility(
                     visible = showPersonalOverlay && personalItems.isNotEmpty(),

@@ -349,7 +349,7 @@ fun WeekRangeTrack(
     val popSpec = MintTheme.expressivePop<Float>()
     val tuckSpec = MintTheme.tuckExit<Float>()
     val fastEffectsFloat = MintTheme.fastEffects<Float>()
-    val fastEffectsIntOffset = MintTheme.fastEffects<IntOffset>()
+    val pressIntOffset = MintTheme.press<IntOffset>()
 
     val currentSelected by rememberUpdatedState(selectedWeeks)
     val currentVisibleStart by rememberUpdatedState(visibleStart)
@@ -400,9 +400,9 @@ fun WeekRangeTrack(
                         targetState = toggleLabel,
                         transitionSpec = {
                             if (reduce) {
-                                EnterTransition.None togetherWith ExitTransition.None
+                                (EnterTransition.None togetherWith ExitTransition.None).using(null)
                             } else {
-                                fadeIn(fastEffectsFloat) togetherWith fadeOut(fastEffectsFloat)
+                                (fadeIn(fastEffectsFloat) togetherWith fadeOut(fastEffectsFloat)).using(null)
                             }
                         },
                         label = "week-range-toggle",
@@ -832,12 +832,12 @@ fun WeekRangeTrack(
                 targetState = resolvedStartBound,
                 transitionSpec = {
                     if (reduce) {
-                        EnterTransition.None togetherWith ExitTransition.None
+                        (EnterTransition.None togetherWith ExitTransition.None).using(null)
                     } else {
-                        (slideInHorizontally(fastEffectsIntOffset) { -it / 3 } + fadeIn(fastEffectsFloat))
+                        (slideInHorizontally(pressIntOffset) { -it / 3 } + fadeIn(fastEffectsFloat))
                             .togetherWith(
-                                slideOutHorizontally(fastEffectsIntOffset) { -it / 3 } + fadeOut(fastEffectsFloat),
-                            )
+                                slideOutHorizontally(pressIntOffset) { -it / 3 } + fadeOut(fastEffectsFloat),
+                            ).using(null)
                     }
                 },
                 label = "week-range-start-bound",
@@ -873,14 +873,14 @@ fun WeekRangeTrack(
                 targetState = summaryText,
                 transitionSpec = {
                     if (reduce) {
-                        EnterTransition.None togetherWith ExitTransition.None
+                        (EnterTransition.None togetherWith ExitTransition.None).using(null)
                     } else if (isDraggingTrack) {
-                        fadeIn(fastEffectsFloat) togetherWith fadeOut(fastEffectsFloat)
+                        (fadeIn(fastEffectsFloat) togetherWith fadeOut(fastEffectsFloat)).using(null)
                     } else {
-                        (slideInVertically(fastEffectsIntOffset) { it / 4 } + fadeIn(fastEffectsFloat))
+                        (slideInVertically(pressIntOffset) { it / 4 } + fadeIn(fastEffectsFloat))
                             .togetherWith(
-                                slideOutVertically(fastEffectsIntOffset) { -it / 4 } + fadeOut(fastEffectsFloat),
-                            )
+                                slideOutVertically(pressIntOffset) { -it / 4 } + fadeOut(fastEffectsFloat),
+                            ).using(null)
                     }
                 },
                 label = "week-range-summary",
@@ -982,14 +982,14 @@ fun WeekScrubberBar(
                         targetState = clampedSelected,
                         transitionSpec = {
                             if (dragging || reduce) {
-                                EnterTransition.None togetherWith ExitTransition.None
+                                (EnterTransition.None togetherWith ExitTransition.None).using(null)
                             } else {
                                 val dir = if (targetState > initialState) 1 else -1
                                 (slideInVertically(pressIntOffset) { dir * (it / 3) } + fadeIn(fastEffectsFloat))
                                     .togetherWith(
                                         slideOutVertically(pressIntOffset) { -dir * (it / 3) } +
                                             fadeOut(fastEffectsFloat),
-                                    )
+                                    ).using(null)
                             }
                         },
                         label = "week-scrubber-title",
