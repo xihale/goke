@@ -254,7 +254,6 @@ class ReminderAlertService : Service() {
         mainHandler.postDelayed(task, RAMP_STEP_MS)
     }
 
-    @Suppress("DEPRECATION")
     private fun startLoopingVibration() {
         val vibrator =
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -286,6 +285,7 @@ class ReminderAlertService : Service() {
                         .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                         .setUsage(AudioAttributes.USAGE_ALARM)
                         .build()
+                @Suppress("DEPRECATION")
                 vibrator.vibrate(effect, attrs)
             }
         }
@@ -414,7 +414,6 @@ class ReminderAlertService : Service() {
         audioFocusRequest = null
     }
 
-    @Suppress("DEPRECATION")
     private fun stopVibration() {
         val vibrator =
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
