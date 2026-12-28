@@ -294,4 +294,172 @@ class FocusAmbientAudioControllerTest {
 
         controller.release()
     }
+
+    @Test
+    fun playbackStateTransitionsCoverAllStatesAndInterruptionRecovery() {
+        val outputs = CopyOnWriteArrayList<FakeAudioOutput>()
+        val controller =
+            FocusAmbientAudioController(
+                context = app,
+                scope = newScope(),
+                initialConfig = FocusAmbientConfig(FocusAmbientSound.OFF, 0.6f, muteOnBreak = true),
+                dispatcher = Dispatchers.Default,
+                outputFactory = AmbientAudioOutputFactory { FakeAudioOutput().also { outputs += it } },
+                synthesizerFactory = { AmbientNoiseSynthesizer(random = Random(789)) },
+                fadeDurationMs = 20,
+            )
+        val runningWork =
+            FocusTimerState(
+                taskId = "t-state",
+                mode = FocusMode.POMODORO,
+                phase = FocusPhase.WORK,
+                startedAtMs = 100_000L,
+            )
+        val runningBreak = runningWork.copy(phase = FocusPhase.BREAK)
+
+        // Initial OFF
+        assertEquals(FocusAmbientPlaybackState.OFF, controller.playbackState.value)
+
+        // Select sound while idle -> IDLE_DEFERRED
+        controller.updateConfig(FocusAmbientConfig(FocusAmbientSound.WHITE_NOISE, 0.6f, muteOnBreak = true))
+        assertEquals(FocusAmbientPlaybackState.IDLE_DEFERRED, controller.playbackState.value)
+
+        // Start running work session -> PLAYING
+        controller.syncTimerState(runningWork)
+        waitUntil { outputs.isNotEmpty() && outputs[0].writeCalls.get() >= 2 }
+        assertEquals(FocusAmbientPlaybackState.PLAYING, controller.playbackState.value)
+
+        // Transient focus loss -> TRANSIENT_PAUSED -> AUDIOFOCUS_GAIN -> PLAYING
+        controller.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+        waitUntil { outputs[0].releaseCount.get() == 1 }
+        assertEquals(FocusAmbientPlaybackState.TRANSIENT_PAUSED, controller.playbackState.value)
+
+        controller.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN)
+        waitUntil { outputs.size >= 2 && outputs[1].writeCalls.get() >= 2 }
+        assertEquals(FocusAmbientPlaybackState.PLAYING, controller.playbackState.value)
+
+        // Permanent focus loss -> INTERRUPTED -> explicit resumeFromInterruption() -> PLAYING
+        controller.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS)
+        waitUntil { outputs[1].releaseCount.get() == 1 }
+        assertEquals(FocusAmbientPlaybackState.INTERRUPTED, controller.playbackState.value)
+        assertFalse(controller.isPlaying)
+
+        controller.resumeFromInterruption()
+        waitUntil { outputs.size >= 3 && outputs[2].writeCalls.get() >= 2 }
+        assertEquals(FocusAmbientPlaybackState.PLAYING, controller.playbackState.value)
+        assertTrue(controller.isPlaying)
+
+        // Becoming noisy -> INTERRUPTED -> volume adjustment -> PLAYING
+        controller.onBecomingNoisy()
+        waitUntil { outputs[2].releaseCount.get() == 1 }
+        assertEquals(FocusAmbientPlaybackState.INTERRUPTED, controller.playbackState.value)
+        assertFalse(controller.isPlaying)
+
+        controller.updateConfig(FocusAmbientConfig(FocusAmbientSound.WHITE_NOISE, 0.75f, muteOnBreak = true))
+        waitUntil { outputs.size >= 4 && outputs[3].writeCalls.get() >= 2 }
+        assertEquals(FocusAmbientPlaybackState.PLAYING, controller.playbackState.value)
+        assertTrue(controller.isPlaying)
+
+        // Break with muteOnBreak = true -> MUTED_ON_BREAK -> muteOnBreak = false -> PLAYING
+        controller.syncTimerState(runningBreak)
+        waitUntil { outputs[3].releaseCount.get() == 1 }
+        assertEquals(FocusAmbientPlaybackState.MUTED_ON_BREAK, controller.playbackState.value)
+
+        controller.updateConfig(FocusAmbientConfig(FocusAmbientSound.WHITE_NOISE, 0.75f, muteOnBreak = false))
+        waitUntil { outputs.size >= 5 && outputs[4].writeCalls.get() >= 2 }
+        assertEquals(FocusAmbientPlaybackState.PLAYING, controller.playbackState.value)
+
+        // Switch to OFF -> OFF
+        controller.updateConfig(FocusAmbientConfig(FocusAmbientSound.OFF, 0.75f, muteOnBreak = false))
+        waitUntil { outputs[4].releaseCount.get() == 1 }
+        assertEquals(FocusAmbientPlaybackState.OFF, controller.playbackState.value)
+
+        controller.release()
+    }
+
+    @Test
+    fun previewPlaysWhileIdleOrPausedAndStopsOnDismissOffOrInterruption() {
+        val outputs = CopyOnWriteArrayList<FakeAudioOutput>()
+        val controller =
+            FocusAmbientAudioController(
+                context = app,
+                scope = newScope(),
+                initialConfig = FocusAmbientConfig(FocusAmbientSound.OFF, 0.5f, muteOnBreak = true),
+                dispatcher = Dispatchers.Default,
+                outputFactory = AmbientAudioOutputFactory { FakeAudioOutput().also { outputs += it } },
+                synthesizerFactory = { AmbientNoiseSynthesizer(random = Random(321)) },
+                fadeDurationMs = 20,
+            )
+
+        // Preview while OFF stays OFF
+        controller.startPreview()
+        assertEquals(FocusAmbientPlaybackState.OFF, controller.playbackState.value)
+        assertFalse(controller.isPreviewActive.value)
+        assertTrue(outputs.isEmpty())
+
+        // Select sound while idle -> IDLE_DEFERRED, then startPreview -> PLAYING
+        controller.updateConfig(FocusAmbientConfig(FocusAmbientSound.SOFT_RAIN, 0.5f, muteOnBreak = true))
+        assertEquals(FocusAmbientPlaybackState.IDLE_DEFERRED, controller.playbackState.value)
+        assertFalse(controller.isPreviewActive.value)
+
+        controller.startPreview()
+        waitUntil { outputs.isNotEmpty() && outputs[0].nonZeroSamples.get() > 50L }
+        assertEquals(FocusAmbientPlaybackState.PLAYING, controller.playbackState.value)
+        assertTrue(controller.isPreviewActive.value)
+        assertTrue(controller.isPlaying)
+
+        // Switching sound and adjusting volume keeps preview active
+        controller.updateConfig(FocusAmbientConfig(FocusAmbientSound.WIND, 0.8f, muteOnBreak = true))
+        assertEquals(FocusAmbientPlaybackState.PLAYING, controller.playbackState.value)
+        assertTrue(controller.isPreviewActive.value)
+
+        // stopPreview (sheet dismissal) stops playback and releases output
+        controller.stopPreview()
+        waitUntil { outputs[0].releaseCount.get() == 1 }
+        assertEquals(FocusAmbientPlaybackState.IDLE_DEFERRED, controller.playbackState.value)
+        assertFalse(controller.isPreviewActive.value)
+        assertFalse(controller.isPlaying)
+
+        // Selecting OFF while previewing stops preview cleanly
+        controller.startPreview()
+        waitUntil { outputs.size >= 2 && outputs[1].writeCalls.get() >= 2 }
+        assertTrue(controller.isPreviewActive.value)
+
+        controller.updateConfig(FocusAmbientConfig(FocusAmbientSound.OFF, 0.8f, muteOnBreak = true))
+        waitUntil { outputs[1].releaseCount.get() == 1 }
+        assertEquals(FocusAmbientPlaybackState.OFF, controller.playbackState.value)
+        assertFalse(controller.isPreviewActive.value)
+
+        // Becoming noisy stops preview cleanly without auto-resuming
+        controller.updateConfig(FocusAmbientConfig(FocusAmbientSound.PINK_NOISE, 0.6f, muteOnBreak = true))
+        controller.startPreview()
+        waitUntil { outputs.size >= 3 && outputs[2].writeCalls.get() >= 2 }
+        assertTrue(controller.isPreviewActive.value)
+
+        controller.onBecomingNoisy()
+        waitUntil { outputs[2].releaseCount.get() == 1 }
+        assertEquals(FocusAmbientPlaybackState.IDLE_DEFERRED, controller.playbackState.value)
+        assertFalse(controller.isPreviewActive.value)
+        assertFalse(controller.isPlaying)
+
+        // AUDIOFOCUS_LOSS stops preview cleanly
+        controller.startPreview()
+        waitUntil { outputs.size >= 4 && outputs[3].writeCalls.get() >= 2 }
+        assertTrue(controller.isPreviewActive.value)
+
+        controller.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS)
+        waitUntil { outputs[3].releaseCount.get() == 1 }
+        assertEquals(FocusAmbientPlaybackState.IDLE_DEFERRED, controller.playbackState.value)
+        assertFalse(controller.isPreviewActive.value)
+
+        // release() stops preview cleanly
+        controller.startPreview()
+        waitUntil { outputs.size >= 5 && outputs[4].writeCalls.get() >= 2 }
+        assertTrue(controller.isPreviewActive.value)
+
+        controller.release()
+        waitUntil { outputs[4].releaseCount.get() == 1 }
+        assertFalse(controller.isPreviewActive.value)
+        assertFalse(controller.isPlaying)
+    }
 }

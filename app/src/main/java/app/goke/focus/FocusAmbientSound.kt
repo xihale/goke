@@ -17,6 +17,29 @@ enum class FocusAmbientSound {
 }
 
 /**
+ * Observable live playback state of [FocusAmbientAudio].
+ */
+enum class FocusAmbientPlaybackState {
+    /** Ambient sound is disabled ([FocusAmbientSound.OFF]). */
+    OFF,
+
+    /** A soundscape is selected, but the focus timer is idle or paused and preview is not active. */
+    IDLE_DEFERRED,
+
+    /** Ambient audio is actively playing (either for a running focus session or sheet preview). */
+    PLAYING,
+
+    /** Playback was stopped by permanent audio focus loss or becoming noisy and awaits user resume. */
+    INTERRUPTED,
+
+    /** Playback is temporarily paused due to transient audio focus loss and will auto-resume on gain. */
+    TRANSIENT_PAUSED,
+
+    /** Playback is muted because the Pomodoro timer is in a break phase with mute-on-break enabled. */
+    MUTED_ON_BREAK,
+}
+
+/**
  * Persisted user preferences for focus timer ambient audio playback.
  */
 data class FocusAmbientConfig(

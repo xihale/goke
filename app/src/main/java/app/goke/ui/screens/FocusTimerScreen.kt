@@ -84,6 +84,7 @@ import app.goke.core.model.FocusMode
 import app.goke.core.model.Snapshot
 import app.goke.core.model.Task
 import app.goke.focus.FocusAmbientConfig
+import app.goke.focus.FocusAmbientPlaybackState
 import app.goke.focus.FocusAmbientSound
 import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
@@ -134,6 +135,8 @@ fun FocusTimerScreen(
     val timerState by app.focusTimer.state.collectAsStateWithLifecycle()
     val settings by app.settings.flow.collectAsStateWithLifecycle()
     val ambientConfig = settings.focusAmbientConfig
+    val ambientPlaybackState by app.focusAmbientAudio.playbackState.collectAsStateWithLifecycle()
+    val ambientPreviewActive by app.focusAmbientAudio.isPreviewActive.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
 
     // Recompute wall-clock time immediately on resume from background or screen lock.
@@ -207,11 +210,60 @@ fun FocusTimerScreen(
                 onClick = { soundPickerOpen = true },
                 modifier = Modifier.testTag("focus_sound_picker_btn"),
             ) {
-                val soundEnabled = ambientConfig.sound != FocusAmbientSound.OFF
+                val (icon, tint, cdRes) =
+                    when (ambientPlaybackState) {
+                        FocusAmbientPlaybackState.PLAYING -> {
+                            Triple(
+                                Icons.Rounded.VolumeUp,
+                                MaterialTheme.colorScheme.primary,
+                                R.string.focus_sound_button_cd_playing,
+                            )
+                        }
+
+                        FocusAmbientPlaybackState.INTERRUPTED -> {
+                            Triple(
+                                Icons.Rounded.VolumeOff,
+                                MaterialTheme.colorScheme.error,
+                                R.string.focus_sound_button_cd_interrupted,
+                            )
+                        }
+
+                        FocusAmbientPlaybackState.TRANSIENT_PAUSED -> {
+                            Triple(
+                                Icons.Rounded.VolumeOff,
+                                MaterialTheme.colorScheme.onSurfaceVariant,
+                                R.string.focus_sound_button_cd_paused,
+                            )
+                        }
+
+                        FocusAmbientPlaybackState.MUTED_ON_BREAK -> {
+                            Triple(
+                                Icons.Rounded.VolumeOff,
+                                MaterialTheme.colorScheme.onSurfaceVariant,
+                                R.string.focus_sound_button_cd_muted_break,
+                            )
+                        }
+
+                        FocusAmbientPlaybackState.IDLE_DEFERRED -> {
+                            Triple(
+                                Icons.Rounded.VolumeUp,
+                                MaterialTheme.colorScheme.onSurfaceVariant,
+                                R.string.focus_sound_button_cd_standby,
+                            )
+                        }
+
+                        FocusAmbientPlaybackState.OFF -> {
+                            Triple(
+                                Icons.Rounded.VolumeOff,
+                                MaterialTheme.colorScheme.onSurfaceVariant,
+                                R.string.focus_sound_button_cd,
+                            )
+                        }
+                    }
                 Icon(
-                    imageVector = if (soundEnabled) Icons.Rounded.VolumeUp else Icons.Rounded.VolumeOff,
-                    contentDescription = stringResource(R.string.focus_sound_button_cd),
-                    tint = if (soundEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    imageVector = icon,
+                    contentDescription = stringResource(cdRes),
+                    tint = tint,
                 )
             }
             IconButton(onClick = { nav.push(Route.FocusStats) }) {
@@ -594,15 +646,31 @@ fun FocusTimerScreen(
     if (soundPickerOpen) {
         FocusAmbientSoundSheet(
             config = ambientConfig,
+            playbackState = ambientPlaybackState,
+            isPreviewActive = ambientPreviewActive,
             onDismiss = { soundPickerOpen = false },
             onSelectSound = { sound ->
+                val sameSound = sound == ambientConfig.sound
                 app.settings.update { it.copy(focusAmbientSound = sound) }
+                if (sameSound && sound != FocusAmbientSound.OFF) {
+                    app.focusAmbientAudio.resumeFromInterruption()
+                }
             },
             onVolumeChange = { volume ->
                 app.settings.update { it.copy(focusAmbientVolume = volume) }
             },
             onMuteOnBreakChange = { muteOnBreak ->
                 app.settings.update { it.copy(focusAmbientMuteOnBreak = muteOnBreak) }
+            },
+            onResumeFromInterruption = {
+                app.focusAmbientAudio.resumeFromInterruption()
+            },
+            onTogglePreview = { activePreview ->
+                if (activePreview) {
+                    app.focusAmbientAudio.startPreview()
+                } else {
+                    app.focusAmbientAudio.stopPreview()
+                }
             },
         )
     }
@@ -895,16 +963,26 @@ internal fun FocusTaskPickerSheet(
 @Composable
 internal fun FocusAmbientSoundSheet(
     config: FocusAmbientConfig,
+    playbackState: FocusAmbientPlaybackState,
+    isPreviewActive: Boolean,
     onDismiss: () -> Unit,
     onSelectSound: (FocusAmbientSound) -> Unit,
     onVolumeChange: (Float) -> Unit,
     onMuteOnBreakChange: (Boolean) -> Unit,
+    onResumeFromInterruption: () -> Unit,
+    onTogglePreview: (Boolean) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     val options = FocusAmbientSound.entries
     val volumePercent = (config.volume * 100f).roundToInt().coerceIn(0, 100)
     val volumeState = remember { SliderState(value = config.volume, trackRange = 0f..1f) }
     LaunchedEffect(config.volume) { volumeState.value = config.volume }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            onTogglePreview(false)
+        }
+    }
 
     MintBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -921,6 +999,15 @@ internal fun FocusAmbientSoundSheet(
                 fontWeight = FontWeight.SemiBold,
                 color = scheme.onSurface,
             )
+
+            if (config.sound != FocusAmbientSound.OFF) {
+                FocusAmbientStatusBanner(
+                    playbackState = playbackState,
+                    isPreviewActive = isPreviewActive,
+                    onResumeFromInterruption = onResumeFromInterruption,
+                    onTogglePreview = onTogglePreview,
+                )
+            }
 
             Column(
                 modifier = Modifier.fillMaxWidth(),
@@ -1018,6 +1105,124 @@ internal fun FocusAmbientSoundSheet(
                 enabled = config.sound != FocusAmbientSound.OFF,
                 onChange = onMuteOnBreakChange,
             )
+        }
+    }
+}
+
+@Composable
+private fun FocusAmbientStatusBanner(
+    playbackState: FocusAmbientPlaybackState,
+    isPreviewActive: Boolean,
+    onResumeFromInterruption: () -> Unit,
+    onTogglePreview: (Boolean) -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val bannerStyle =
+        when {
+            playbackState == FocusAmbientPlaybackState.INTERRUPTED -> {
+                Triple(
+                    scheme.errorContainer,
+                    scheme.onErrorContainer,
+                    R.string.focus_sound_status_interrupted,
+                )
+            }
+
+            playbackState == FocusAmbientPlaybackState.TRANSIENT_PAUSED -> {
+                Triple(
+                    scheme.surfaceContainerHigh,
+                    scheme.onSurfaceVariant,
+                    R.string.focus_sound_status_transient_paused,
+                )
+            }
+
+            playbackState == FocusAmbientPlaybackState.MUTED_ON_BREAK -> {
+                Triple(
+                    scheme.tertiaryContainer,
+                    scheme.onTertiaryContainer,
+                    R.string.focus_sound_status_muted_on_break,
+                )
+            }
+
+            isPreviewActive -> {
+                Triple(
+                    scheme.primaryContainer,
+                    scheme.onPrimaryContainer,
+                    R.string.focus_sound_status_previewing,
+                )
+            }
+
+            playbackState == FocusAmbientPlaybackState.IDLE_DEFERRED -> {
+                Triple(
+                    scheme.surfaceContainerHigh,
+                    scheme.onSurfaceVariant,
+                    R.string.focus_sound_status_idle,
+                )
+            }
+
+            else -> {
+                null
+            }
+        } ?: return
+
+    val (containerColor, contentColor, messageRes) = bannerStyle
+    ExpressiveHeroCard(
+        containerColor = containerColor,
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+        modifier = Modifier.fillMaxWidth().testTag("focus_sound_status_banner"),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = stringResource(messageRes),
+                style = MaterialTheme.typography.bodySmall,
+                color = contentColor,
+                modifier = Modifier.weight(1f),
+            )
+            when {
+                playbackState == FocusAmbientPlaybackState.INTERRUPTED -> {
+                    Button(
+                        onClick = onResumeFromInterruption,
+                        colors =
+                            ButtonDefaults.buttonColors(
+                                containerColor = scheme.error,
+                                contentColor = scheme.onError,
+                            ),
+                        modifier = Modifier.testTag("focus_sound_resume_btn"),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.focus_sound_resume),
+                            maxLines = 1,
+                        )
+                    }
+                }
+
+                isPreviewActive -> {
+                    Button(
+                        onClick = { onTogglePreview(false) },
+                        modifier = Modifier.testTag("focus_sound_preview_btn"),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.focus_sound_preview_stop),
+                            maxLines = 1,
+                        )
+                    }
+                }
+
+                playbackState == FocusAmbientPlaybackState.IDLE_DEFERRED -> {
+                    FilledTonalButton(
+                        onClick = { onTogglePreview(true) },
+                        modifier = Modifier.testTag("focus_sound_preview_btn"),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.focus_sound_preview_start),
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
         }
     }
 }
