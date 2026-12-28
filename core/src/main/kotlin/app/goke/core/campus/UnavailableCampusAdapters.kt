@@ -304,6 +304,10 @@ private class UnavailableJxfwAdapter(
         comment: String,
     ): Result<EvalBatchResult> = Result.failure(unsupported())
 
+    override fun clearEvalBatchFailures() {
+        _evalState.update { if (it.batchFailures.isEmpty()) it else it.copy(batchFailures = emptyList()) }
+    }
+
     override suspend fun fetchClassroomBuildings(forceRefresh: Boolean): List<ClassroomBuilding> {
         if (!forceRefresh && cachedBuildings.isNotEmpty()) return cachedBuildings
         throw unsupported()
