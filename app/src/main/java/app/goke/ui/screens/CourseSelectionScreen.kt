@@ -347,25 +347,15 @@ internal fun CourseSelectionContent(
         title = stringResource(R.string.xk_title),
         onBack = onBack,
         actions = {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Tag(
-                    text = stringResource(R.string.xk_exp_badge),
-                    bg = MaterialTheme.colorScheme.tertiaryContainer,
-                    fg = MaterialTheme.colorScheme.onTertiaryContainer,
-                )
-                if (loggedIn) {
-                    IconButton(
-                        onClick = onRefresh,
-                        enabled = !xkState.loading,
-                    ) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = stringResource(R.string.xk_refresh_cd))
-                    }
-                }
-            }
+            Tag(
+                text = stringResource(R.string.xk_exp_badge),
+                bg = MaterialTheme.colorScheme.tertiaryContainer,
+                fg = MaterialTheme.colorScheme.onTertiaryContainer,
+            )
         },
+        onRefresh = if (loggedIn) onRefresh else null,
+        isRefreshing = xkState.loading,
+        refreshContentDescription = stringResource(R.string.xk_refresh_cd),
     ) {
         if (!loggedIn) {
             EmptyState(

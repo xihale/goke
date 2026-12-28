@@ -326,19 +326,10 @@ internal fun EvaluationContent(
     MintScreen(
         title = stringResource(R.string.eval_title),
         onBack = onBack,
-        actions = {
-            if (loggedIn) {
-                IconButton(
-                    onClick = onRefresh,
-                    enabled = !evalState.loading && !evalState.batchRunning,
-                ) {
-                    Icon(
-                        Icons.Rounded.Refresh,
-                        contentDescription = stringResource(R.string.eval_refresh_cd),
-                    )
-                }
-            }
-        },
+        onRefresh = if (loggedIn) onRefresh else null,
+        isRefreshing = evalState.loading,
+        refreshEnabled = !evalState.batchRunning,
+        refreshContentDescription = stringResource(R.string.eval_refresh_cd),
     ) {
         MintContentSwap(
             targetState = screenBodyState,

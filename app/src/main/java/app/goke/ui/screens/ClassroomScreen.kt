@@ -664,22 +664,21 @@ fun ClassroomScreen(
             stringResource(R.string.classroom_title)
         }
 
+    val isLoading = buildingsLoading || roomLoading
+
     MintScreen(
         title = screenTitle,
         onBack = {
             if (selectedRoom != null) selectedRoomCode = null else onBack()
         },
-        actions = {
+        onRefresh =
             if (jxfwState.loggedIn) {
-                IconButton(
-                    onClick = {
-                        reloadToken++
-                    },
-                ) {
-                    Icon(Icons.Rounded.Refresh, stringResource(R.string.classroom_refresh_cd))
-                }
-            }
-        },
+                { reloadToken++ }
+            } else {
+                null
+            },
+        isRefreshing = isLoading,
+        refreshContentDescription = stringResource(R.string.classroom_refresh_cd),
     ) {
         if (!jxfwState.loggedIn) {
             EmptyState(
@@ -693,7 +692,6 @@ fun ClassroomScreen(
             return@MintScreen
         }
 
-        val isLoading = buildingsLoading || roomLoading
         val reduce = reduceMotion()
         val slideSpec = MintTheme.spec<IntOffset>()
         val fadeSpec = MintTheme.effects<Float>()
