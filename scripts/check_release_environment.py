@@ -1,0 +1,788 @@
+#!/usr/bin/env python3
+"""Audit and apply GitHub release environment deployment policies and verify workflow isolation.
+
+Compares live GitHub Environments API state against .github/environments/release.json and checks
+that .github/workflows/release.yml keeps the ``verify`` job outside ``environment: release`` while
+retaining ``environment: release`` on ``build`` and ``publish``.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_SPEC_PATH = ROOT / ".github" / "environments" / "release.json"
+DEFAULT_WORKFLOW_PATH = ROOT / ".github" / "workflows" / "release.yml"
+DEFAULT_API_URL = "https://api.github.com"
+GITHUB_API_VERSION = "2022-11-28"
+ALLOWED_POLICY_TYPES = frozenset({"branch", "tag"})
+EXPECTED_POLICIES = frozenset({("branch", "main"), ("tag", "v*")})
+REPO_SLUG_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+GIT_REMOTE_RE = re.compile(
+    r"^(?:https?://[^/]+/|ssh://git@[^/]+/|git@[^:]+:)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?$"
+)
+RELEASE_ONLY_SECRET_RE = re.compile(r"secrets\.(?:SIGNING_KEYSTORE_[A-Z0-9_]+|POSTHOG_[A-Z0-9_]+)")
+
+
+class EnvironmentAuditError(RuntimeError):
+    """Base error for release environment validation or GitHub API failures."""
+
+
+class GitHubApiError(EnvironmentAuditError):
+    """Error raised when a GitHub Environments API request fails."""
+
+    def __init__(self, status: int | None, message: str) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+def _normalize_policies(raw: Any, *, source: str) -> set[tuple[str, str]]:
+    if not isinstance(raw, list) or not raw:
+        raise EnvironmentAuditError(f"{source}: 'custom_branch_policies' must be a non-empty list.")
+    policies: set[tuple[str, str]] = set()
+    for entry in raw:
+        if not isinstance(entry, dict):
+            raise EnvironmentAuditError(
+                f"{source}: each entry in 'custom_branch_policies' must be an object."
+            )
+        policy_type = entry.get("type")
+        policy_name = entry.get("name")
+        if policy_type not in ALLOWED_POLICY_TYPES:
+            raise EnvironmentAuditError(
+                f"{source}: invalid policy type {policy_type!r}; expected 'branch' or 'tag'."
+            )
+        if not isinstance(policy_name, str) or not policy_name.strip():
+            raise EnvironmentAuditError(
+                f"{source}: policy 'name' must be a non-empty string, got {policy_name!r}."
+            )
+        pair = (policy_type, policy_name.strip())
+        if pair in policies:
+            raise EnvironmentAuditError(
+                f"{source}: duplicate deployment branch policy {policy_type}:{policy_name!r}."
+            )
+        policies.add(pair)
+    return policies
+
+
+def load_environment_spec(path: Path = DEFAULT_SPEC_PATH) -> dict[str, Any]:
+    """Load and validate the checked-in release environment JSON specification."""
+    if not path.is_file():
+        raise EnvironmentAuditError(f"Missing release environment specification at {path}.")
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise EnvironmentAuditError(
+            f"Unable to read release environment specification {path}: {exc}"
+        ) from exc
+    try:
+        spec = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise EnvironmentAuditError(
+            f"Invalid JSON in release environment specification {path}: {exc}"
+        ) from exc
+    validate_environment_spec(spec, source=str(path))
+    return spec
+
+
+def validate_environment_spec(spec: Any, *, source: str = "environment spec") -> None:
+    """Validate that a local environment spec restricts release refs without manual gates."""
+    if not isinstance(spec, dict):
+        raise EnvironmentAuditError(f"{source}: environment specification must be a JSON object.")
+
+    name = spec.get("name")
+    if name != "release":
+        raise EnvironmentAuditError(f"{source}: 'name' must be 'release', got {name!r}.")
+
+    wait_timer = spec.get("wait_timer", 0)
+    if not isinstance(wait_timer, int) or isinstance(wait_timer, bool) or wait_timer != 0:
+        raise EnvironmentAuditError(
+            f"{source}: 'wait_timer' must be 0 so tag releases stay automated, got {wait_timer!r}."
+        )
+
+    reviewers = spec.get("reviewers", [])
+    if reviewers != []:
+        raise EnvironmentAuditError(
+            f"{source}: 'reviewers' must be empty (no manual reviewer gates), got {reviewers!r}."
+        )
+
+    dbp = spec.get("deployment_branch_policy")
+    if not isinstance(dbp, dict):
+        raise EnvironmentAuditError(f"{source}: 'deployment_branch_policy' must be an object.")
+    if dbp.get("protected_branches") is not False:
+        raise EnvironmentAuditError(
+            f"{source}: 'deployment_branch_policy.protected_branches' must be false."
+        )
+    if dbp.get("custom_branch_policies") is not True:
+        raise EnvironmentAuditError(
+            f"{source}: 'deployment_branch_policy.custom_branch_policies' must be true."
+        )
+
+    policies = _normalize_policies(spec.get("custom_branch_policies"), source=source)
+    if policies != EXPECTED_POLICIES:
+        formatted = sorted(f"{t}:{n}" for t, n in policies)
+        expected = sorted(f"{t}:{n}" for t, n in EXPECTED_POLICIES)
+        raise EnvironmentAuditError(
+            f"{source}: 'custom_branch_policies' must allow only {expected}, got {formatted}."
+        )
+
+
+def _strip_yaml_comment(line: str) -> str:
+    in_single = False
+    in_double = False
+    for idx, ch in enumerate(line):
+        if ch == "'" and not in_double:
+            in_single = not in_single
+        elif ch == '"' and not in_single:
+            in_double = not in_double
+        elif (
+            ch == "#" and not in_single and not in_double and (idx == 0 or line[idx - 1].isspace())
+        ):
+            return line[:idx]
+    return line
+
+
+def _extract_top_level_block(lines: list[str], key: str) -> list[str]:
+    prefix = f"{key}:"
+    start_idx: int | None = None
+    for idx, raw_line in enumerate(lines):
+        cleaned = _strip_yaml_comment(raw_line).rstrip()
+        if cleaned == prefix or cleaned.startswith(f"{prefix} "):
+            start_idx = idx
+            break
+    if start_idx is None:
+        return []
+    block = [lines[start_idx]]
+    for raw_line in lines[start_idx + 1 :]:
+        if raw_line.strip() and not raw_line[0].isspace():
+            break
+        block.append(raw_line)
+    return block
+
+
+def _extract_jobs(workflow_text: str) -> dict[str, list[str]]:
+    lines = workflow_text.splitlines()
+    jobs_block = _extract_top_level_block(lines, "jobs")
+    if not jobs_block:
+        return {}
+
+    jobs: dict[str, list[str]] = {}
+    current_job: str | None = None
+    job_indent: int | None = None
+
+    for raw_line in jobs_block[1:]:
+        cleaned = _strip_yaml_comment(raw_line).rstrip()
+        if not cleaned.strip():
+            if current_job is not None:
+                jobs[current_job].append(raw_line)
+            continue
+        indent = len(raw_line) - len(raw_line.lstrip(" "))
+        if job_indent is None:
+            job_indent = indent
+        if indent == job_indent and cleaned.lstrip(" ").endswith(":"):
+            current_job = cleaned.strip()[:-1].strip().strip("\"'")
+            jobs[current_job] = []
+        elif current_job is not None:
+            jobs[current_job].append(raw_line)
+
+    return jobs
+
+
+def _extract_job_environment(job_lines: list[str]) -> str | None:
+    if not job_lines:
+        return None
+    prop_indent: int | None = None
+    for idx, raw_line in enumerate(job_lines):
+        cleaned = _strip_yaml_comment(raw_line).rstrip()
+        if not cleaned.strip():
+            continue
+        indent = len(raw_line) - len(raw_line.lstrip(" "))
+        if prop_indent is None:
+            prop_indent = indent
+        if indent != prop_indent:
+            continue
+        stripped = cleaned.strip()
+        if stripped.startswith("environment:"):
+            inline = stripped[len("environment:") :].strip()
+            if inline:
+                return inline.strip("\"'")
+            for sub_line in job_lines[idx + 1 :]:
+                sub_clean = _strip_yaml_comment(sub_line).rstrip()
+                if not sub_clean.strip():
+                    continue
+                sub_indent = len(sub_line) - len(sub_line.lstrip(" "))
+                if sub_indent <= prop_indent:
+                    break
+                sub_stripped = sub_clean.strip()
+                if sub_stripped.startswith("name:"):
+                    return sub_stripped[len("name:") :].strip().strip("\"'")
+            return ""
+    return None
+
+
+def validate_release_workflow(
+    workflow_text: str,
+    *,
+    source: str = ".github/workflows/release.yml",
+) -> list[str]:
+    """Verify release.yml keeps verify isolated from environment: release and protects build/publish."""
+    issues: list[str] = []
+    lines = workflow_text.splitlines()
+
+    on_block = _extract_top_level_block(lines, "on")
+    on_text = "\n".join(_strip_yaml_comment(line) for line in on_block)
+    if re.search(r"\bpull_request(?:_target)?\b", on_text):
+        issues.append(
+            f"{source}: release workflow must not trigger on pull_request or pull_request_target."
+        )
+
+    jobs = _extract_jobs(workflow_text)
+    if not jobs:
+        return [f"{source}: no jobs found in workflow."]
+
+    if "verify" not in jobs:
+        issues.append(f"{source}: missing 'verify' job.")
+    else:
+        verify_lines = jobs["verify"]
+        verify_env = _extract_job_environment(verify_lines)
+        if verify_env == "release":
+            issues.append(
+                f"{source}: job 'verify' must not bind 'environment: release' "
+                "(unit tests must stay isolated from signing and PostHog secrets)."
+            )
+        verify_body = "\n".join(_strip_yaml_comment(line) for line in verify_lines)
+        leaked = sorted(set(RELEASE_ONLY_SECRET_RE.findall(verify_body)))
+        if leaked:
+            issues.append(
+                f"{source}: job 'verify' must not reference release-only secrets: {', '.join(leaked)}."
+            )
+        for required_cmd in (
+            "scripts/check_strings.py",
+            "scripts/check_ui_rules.py",
+            "spotlessCheck",
+            ":core:test",
+            ":adapters:testDebugUnitTest",
+            ":app:testDebugUnitTest",
+        ):
+            if required_cmd not in verify_body:
+                issues.append(f"{source}: job 'verify' is missing required check {required_cmd!r}.")
+
+    for release_job in ("build", "publish"):
+        if release_job not in jobs:
+            issues.append(f"{source}: missing {release_job!r} job.")
+            continue
+        env_name = _extract_job_environment(jobs[release_job])
+        if env_name != "release":
+            issues.append(
+                f"{source}: job {release_job!r} must bind 'environment: release', got {env_name!r}."
+            )
+
+    return issues
+
+
+def load_and_validate_workflow(path: Path = DEFAULT_WORKFLOW_PATH) -> list[str]:
+    """Read a workflow file and run release isolation validation checks."""
+    if not path.is_file():
+        raise EnvironmentAuditError(f"Missing release workflow at {path}.")
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise EnvironmentAuditError(f"Unable to read release workflow {path}: {exc}") from exc
+    return validate_release_workflow(text, source=str(path))
+
+
+def parse_repo_from_remote_url(url: str) -> str | None:
+    """Extract 'owner/repo' from a GitHub HTTPS or SSH remote URL."""
+    match = GIT_REMOTE_RE.match(url.strip())
+    return match.group(1) if match else None
+
+
+def resolve_repo(explicit_repo: str | None = None, *, cwd: Path = ROOT) -> str:
+    """Resolve the target GitHub 'owner/repo' from CLI arg, env, or git origin remote."""
+    candidate = explicit_repo or os.environ.get("GITHUB_REPOSITORY")
+    if candidate:
+        candidate = candidate.strip()
+        if REPO_SLUG_RE.fullmatch(candidate):
+            return candidate
+        raise EnvironmentAuditError(
+            f"Invalid repository slug {candidate!r}; expected 'owner/repo'."
+        )
+
+    try:
+        proc = subprocess.run(
+            ["git", "remote", "get-url", "origin"],
+            cwd=cwd,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+    except (OSError, subprocess.CalledProcessError) as exc:
+        raise EnvironmentAuditError(
+            "Unable to infer repository from git remote 'origin'. Pass --repo owner/repo."
+        ) from exc
+
+    parsed = parse_repo_from_remote_url(proc.stdout)
+    if not parsed:
+        raise EnvironmentAuditError(
+            f"Unsupported git origin URL {proc.stdout.strip()!r}. Pass --repo owner/repo."
+        )
+    return parsed
+
+
+def resolve_token(explicit_token: str | None = None) -> str | None:
+    """Resolve an optional GitHub API token from CLI flag or standard environment variables."""
+    for value in (explicit_token, os.environ.get("GH_TOKEN"), os.environ.get("GITHUB_TOKEN")):
+        if value and value.strip():
+            return value.strip()
+    return None
+
+
+def _format_api_error(
+    status: int | None,
+    body_text: str,
+    *,
+    repo: str,
+    method: str,
+    endpoint: str,
+    is_apply: bool,
+) -> GitHubApiError:
+    api_message = body_text.strip()
+    try:
+        parsed = json.loads(body_text)
+    except json.JSONDecodeError:
+        parsed = None
+    if isinstance(parsed, dict) and isinstance(parsed.get("message"), str):
+        api_message = parsed["message"]
+
+    if status in (401, 403):
+        guidance = (
+            "Pass a maintainer token with 'Environments: Read and write' / "
+            "'Administration: Read and write' permission via --token or GH_TOKEN."
+            if is_apply
+            else "Ensure GH_TOKEN/GITHUB_TOKEN has read access to repository environments."
+        )
+        return GitHubApiError(
+            status,
+            f"GitHub API authorization error ({status}) for {repo} ({method} {endpoint}): "
+            f"{api_message or 'Forbidden'}. {guidance}",
+        )
+
+    if status == 404:
+        return GitHubApiError(
+            status,
+            f"GitHub API returned 404 for {repo} ({method} {endpoint}): "
+            f"{api_message or 'Not Found'}.",
+        )
+
+    status_label = f"HTTP {status}" if status is not None else "network error"
+    return GitHubApiError(
+        status,
+        f"GitHub API request failed ({status_label}) for {repo} ({method} {endpoint}): "
+        f"{api_message or 'unknown error'}",
+    )
+
+
+class GitHubEnvironmentsClient:
+    """Minimal stdlib HTTP client for the GitHub Environments REST API."""
+
+    def __init__(
+        self,
+        *,
+        api_url: str = DEFAULT_API_URL,
+        token: str | None = None,
+        timeout: int = 20,
+    ) -> None:
+        self.api_url = api_url.rstrip("/")
+        self.token = token
+        self.timeout = timeout
+
+    def _request(
+        self,
+        method: str,
+        endpoint: str,
+        *,
+        repo: str,
+        payload: dict[str, Any] | None = None,
+        is_apply: bool = False,
+    ) -> Any:
+        url = f"{self.api_url}{endpoint}"
+        headers = {
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": GITHUB_API_VERSION,
+            "User-Agent": "goke-release-environment-audit",
+        }
+        if self.token:
+            headers["Authorization"] = f"Bearer {self.token}"
+
+        data: bytes | None = None
+        if payload is not None:
+            data = json.dumps(payload).encode("utf-8")
+            headers["Content-Type"] = "application/json"
+
+        request = urllib.request.Request(url, data=data, headers=headers, method=method)
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+                raw = response.read().decode("utf-8")
+                return json.loads(raw) if raw.strip() else None
+        except urllib.error.HTTPError as exc:
+            body_text = exc.read().decode("utf-8", errors="replace")
+            raise _format_api_error(
+                exc.code,
+                body_text,
+                repo=repo,
+                method=method,
+                endpoint=endpoint,
+                is_apply=is_apply,
+            ) from exc
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            raise _format_api_error(
+                None,
+                str(exc),
+                repo=repo,
+                method=method,
+                endpoint=endpoint,
+                is_apply=is_apply,
+            ) from exc
+
+    def _env_endpoint(self, repo: str, environment_name: str) -> str:
+        owner, name = repo.split("/", 1)
+        return (
+            f"/repos/{urllib.parse.quote(owner)}/{urllib.parse.quote(name)}"
+            f"/environments/{urllib.parse.quote(environment_name, safe='')}"
+        )
+
+    def get_environment(self, repo: str, environment_name: str) -> dict[str, Any]:
+        endpoint = self._env_endpoint(repo, environment_name)
+        response = self._request("GET", endpoint, repo=repo)
+        if not isinstance(response, dict):
+            raise EnvironmentAuditError(
+                f"Unexpected environment response for {repo} environment {environment_name!r}."
+            )
+        return response
+
+    def upsert_environment(
+        self,
+        repo: str,
+        environment_name: str,
+        payload: dict[str, Any],
+    ) -> dict[str, Any]:
+        endpoint = self._env_endpoint(repo, environment_name)
+        response = self._request("PUT", endpoint, repo=repo, payload=payload, is_apply=True)
+        if not isinstance(response, dict):
+            raise EnvironmentAuditError(
+                f"Unexpected response when updating {repo} environment {environment_name!r}."
+            )
+        return response
+
+    def list_deployment_branch_policies(
+        self,
+        repo: str,
+        environment_name: str,
+    ) -> list[dict[str, Any]]:
+        endpoint = f"{self._env_endpoint(repo, environment_name)}/deployment-branch-policies"
+        response = self._request("GET", endpoint, repo=repo)
+        if not isinstance(response, dict) or not isinstance(response.get("branch_policies"), list):
+            raise EnvironmentAuditError(
+                f"Unexpected deployment branch policies response for {repo} "
+                f"environment {environment_name!r}."
+            )
+        return [item for item in response["branch_policies"] if isinstance(item, dict)]
+
+    def create_deployment_branch_policy(
+        self,
+        repo: str,
+        environment_name: str,
+        *,
+        name: str,
+        policy_type: str,
+    ) -> dict[str, Any]:
+        endpoint = f"{self._env_endpoint(repo, environment_name)}/deployment-branch-policies"
+        response = self._request(
+            "POST",
+            endpoint,
+            repo=repo,
+            payload={"name": name, "type": policy_type},
+            is_apply=True,
+        )
+        if not isinstance(response, dict):
+            raise EnvironmentAuditError(
+                f"Unexpected response creating policy {policy_type}:{name!r} on {repo}."
+            )
+        return response
+
+    def delete_deployment_branch_policy(
+        self,
+        repo: str,
+        environment_name: str,
+        policy_id: int,
+    ) -> None:
+        endpoint = (
+            f"{self._env_endpoint(repo, environment_name)}/deployment-branch-policies/{policy_id}"
+        )
+        self._request("DELETE", endpoint, repo=repo, is_apply=True)
+
+
+def audit_environment(
+    spec: dict[str, Any],
+    live_env: dict[str, Any],
+    live_policies: list[dict[str, Any]] | None,
+) -> list[str]:
+    """Compare live GitHub Environment and deployment branch policies against spec."""
+    issues: list[str] = []
+    env_name = spec["name"]
+
+    dbp = live_env.get("deployment_branch_policy")
+    if not isinstance(dbp, dict):
+        issues.append(
+            f"environment {env_name!r}: deployment_branch_policy is {dbp!r}, "
+            "expected custom_branch_policies: true."
+        )
+    else:
+        if dbp.get("custom_branch_policies") is not True:
+            issues.append(
+                f"environment {env_name!r}: deployment_branch_policy.custom_branch_policies is "
+                f"{dbp.get('custom_branch_policies')!r}, expected true."
+            )
+        if dbp.get("protected_branches") is not False:
+            issues.append(
+                f"environment {env_name!r}: deployment_branch_policy.protected_branches is "
+                f"{dbp.get('protected_branches')!r}, expected false."
+            )
+
+    protection_rules = live_env.get("protection_rules")
+    if isinstance(protection_rules, list):
+        for rule in protection_rules:
+            if not isinstance(rule, dict):
+                continue
+            rule_type = rule.get("type")
+            if rule_type == "required_reviewers" and rule.get("reviewers"):
+                issues.append(
+                    f"environment {env_name!r}: unexpected required_reviewers protection rule "
+                    "(tag-triggered releases must stay automated without manual reviewer gates)."
+                )
+            elif rule_type == "wait_timer" and int(rule.get("wait_timer") or 0) > 0:
+                issues.append(
+                    f"environment {env_name!r}: wait_timer is {rule.get('wait_timer')!r}, expected 0."
+                )
+
+    expected_set = _normalize_policies(spec["custom_branch_policies"], source="spec")
+    if live_policies is None:
+        issues.append(
+            f"environment {env_name!r}: deployment-branch-policies endpoint returned 404 "
+            "(custom deployment branch policies are not enabled)."
+        )
+        return issues
+
+    actual_set: set[tuple[str, str]] = set()
+    for policy in live_policies:
+        p_type = policy.get("type")
+        p_name = policy.get("name")
+        if isinstance(p_type, str) and isinstance(p_name, str):
+            actual_set.add((p_type, p_name))
+
+    missing = sorted(expected_set - actual_set)
+    extra = sorted(actual_set - expected_set)
+    if missing:
+        formatted = ", ".join(f"{t}:{n}" for t, n in missing)
+        issues.append(
+            f"environment {env_name!r}: missing required deployment branch policies: {formatted}."
+        )
+    if extra:
+        formatted = ", ".join(f"{t}:{n}" for t, n in extra)
+        issues.append(
+            f"environment {env_name!r}: unexpected extra deployment branch policies: {formatted}."
+        )
+
+    return issues
+
+
+def apply_environment(
+    client: GitHubEnvironmentsClient,
+    repo: str,
+    spec: dict[str, Any],
+) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+    """Reconcile the GitHub Environment and its custom deployment branch/tag policies."""
+    env_name = spec["name"]
+    env_payload = {
+        "wait_timer": spec.get("wait_timer", 0),
+        "prevent_self_review": spec.get("prevent_self_review", False),
+        "reviewers": spec.get("reviewers", []),
+        "deployment_branch_policy": spec["deployment_branch_policy"],
+    }
+    client.upsert_environment(repo, env_name, env_payload)
+
+    existing = client.list_deployment_branch_policies(repo, env_name)
+    desired = _normalize_policies(spec["custom_branch_policies"], source="spec")
+
+    existing_pairs: set[tuple[str, str]] = set()
+    deleted: list[tuple[str, str]] = []
+    for item in existing:
+        p_type = item.get("type")
+        p_name = item.get("name")
+        p_id = item.get("id")
+        if isinstance(p_type, str) and isinstance(p_name, str):
+            pair = (p_type, p_name)
+            if pair in desired and pair not in existing_pairs:
+                existing_pairs.add(pair)
+            elif isinstance(p_id, int):
+                client.delete_deployment_branch_policy(repo, env_name, p_id)
+                deleted.append(pair)
+
+    created: list[tuple[str, str]] = []
+    for p_type, p_name in sorted(desired - existing_pairs):
+        client.create_deployment_branch_policy(
+            repo,
+            env_name,
+            name=p_name,
+            policy_type=p_type,
+        )
+        created.append((p_type, p_name))
+
+    return created, deleted
+
+
+def build_remediation_command(repo: str, spec_path: Path) -> str:
+    """Format the manual maintainer command to reconcile the release environment on GitHub."""
+    try:
+        display_path = spec_path.relative_to(ROOT)
+    except ValueError:
+        display_path = spec_path
+    return (
+        f"GH_TOKEN=<maintainer-token> python3 scripts/check_release_environment.py "
+        f"--repo {repo} --spec {display_path} --apply"
+    )
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description=(
+            "Audit or apply GitHub release environment deployment policies against "
+            ".github/environments/release.json and validate .github/workflows/release.yml."
+        )
+    )
+    parser.add_argument(
+        "--repo",
+        default=None,
+        help="GitHub repository in 'owner/repo' format (default: GITHUB_REPOSITORY or git origin).",
+    )
+    parser.add_argument(
+        "--spec",
+        type=Path,
+        default=DEFAULT_SPEC_PATH,
+        help="Path to the checked-in environment spec JSON (default: .github/environments/release.json).",
+    )
+    parser.add_argument(
+        "--workflow",
+        type=Path,
+        default=DEFAULT_WORKFLOW_PATH,
+        help="Path to the release workflow YAML (default: .github/workflows/release.yml).",
+    )
+    parser.add_argument(
+        "--api-url",
+        default=os.environ.get("GITHUB_API_URL", DEFAULT_API_URL),
+        help="GitHub REST API base URL (default: GITHUB_API_URL or https://api.github.com).",
+    )
+    parser.add_argument(
+        "--token",
+        default=None,
+        help="GitHub API token (default: GH_TOKEN or GITHUB_TOKEN). Required for --apply.",
+    )
+    parser.add_argument(
+        "--apply",
+        action="store_true",
+        help="Reconcile the live GitHub release environment from --spec (requires maintainer token).",
+    )
+    parser.add_argument(
+        "--validate-only",
+        action="store_true",
+        help="Validate local environment spec and release.yml isolation without calling GitHub API.",
+    )
+    args = parser.parse_args(argv)
+
+    try:
+        spec = load_environment_spec(args.spec)
+        workflow_issues = load_and_validate_workflow(args.workflow)
+    except EnvironmentAuditError as exc:
+        print(f"::error::{exc}", file=sys.stderr)
+        return 1
+
+    if workflow_issues:
+        for issue in workflow_issues:
+            print(f"::error::{issue}", file=sys.stderr)
+        return 1
+
+    if args.validate_only:
+        print(
+            f"Release environment spec {args.spec} and workflow {args.workflow} are valid "
+            f"(environment={spec['name']!r})."
+        )
+        return 0
+
+    try:
+        repo = resolve_repo(args.repo)
+    except EnvironmentAuditError as exc:
+        print(f"::error::{exc}", file=sys.stderr)
+        return 1
+
+    token = resolve_token(args.token)
+    if args.apply and not token:
+        print(
+            "::error::Applying release environment policies requires an explicit maintainer token "
+            "with 'Environments: Read and write' / 'Administration: Read and write' permission. "
+            "Pass --token or set GH_TOKEN.",
+            file=sys.stderr,
+        )
+        return 1
+
+    client = GitHubEnvironmentsClient(api_url=args.api_url, token=token)
+    env_name = spec["name"]
+
+    try:
+        if args.apply:
+            created, deleted = apply_environment(client, repo, spec)
+            print(
+                f"Successfully reconciled environment {env_name!r} on {repo} "
+                f"(created={len(created)}, deleted={len(deleted)})."
+            )
+            return 0
+
+        live_env = client.get_environment(repo, env_name)
+        try:
+            live_policies: list[dict[str, Any]] | None = client.list_deployment_branch_policies(
+                repo, env_name
+            )
+        except GitHubApiError as exc:
+            if exc.status == 404:
+                live_policies = None
+            else:
+                raise
+    except EnvironmentAuditError as exc:
+        print(f"::error::{exc}", file=sys.stderr)
+        return 1
+
+    issues = audit_environment(spec, live_env, live_policies)
+    if issues:
+        for issue in issues:
+            print(f"::error::{repo}: {issue}", file=sys.stderr)
+        remediation = build_remediation_command(repo, args.spec)
+        print(f"Remediation: {remediation}", file=sys.stderr)
+        return 1
+
+    print(
+        f"Release environment audit passed for {repo}: environment {env_name!r} matches "
+        f"{args.spec} and {args.workflow} isolates verify."
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

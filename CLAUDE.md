@@ -82,13 +82,16 @@ pre-commit run --all-files
 ruff check scripts/
 ruff format --check scripts/
 
-# main 分支规则集巡检与同步（规则定义见 .github/rulesets/main.json）
+# main 分支规则集与 release 环境策略巡检/同步（规则定义见 .github/rulesets/main.json 与 .github/environments/release.json）
 # - GitHub Actions 手动应用：在 Branch Protection Audit 工作流触发 workflow_dispatch 并勾选 apply=true（或 `gh workflow run branch-protection-audit.yml -f apply=true`），需先配置仓库 Secret `BRANCH_PROTECTION_ADMIN_TOKEN`（细粒度 PAT，授予目标仓库 `Administration: Read and write` 权限）；应用成功后会自动串联只读巡检校验一致性。
 # - 每日定时巡检与默认 workflow_dispatch（apply=false）严格保持 `permissions: contents: read`（仅使用 `github.token`，绝不读取管理员写权限 Secret）。
 # - 私有个人仓库（如 `xihale/goke-adapters`）强制规则集需 GitHub Pro 及以上套餐；若 API 返回含 `PLAN_LIMITATION_MARKERS` 的 HTTP 403，脚本会将其与缺失规则集漂移区分，输出明确的 plan-gate 摘要与升级指引，并仍以非零退出码暴露治理缺口。
 python3 scripts/check_branch_protection.py --repo xihale/goke                                    # 校验远端 ruleset 是否与 .github/rulesets/main.json 一致
 python3 -m unittest discover -s scripts -p "test_check_branch_protection.py" -v                  # 分支保护巡检脚本单测
 GH_TOKEN=<maintainer-token> python3 scripts/check_branch_protection.py --repo xihale/goke --apply # 本地手动应用规则集（需维护者 Administration: Read and write 权限 Token）
+python3 scripts/check_release_environment.py --validate-only                                     # 本地校验 release.json 与 release.yml verify 隔离
+python3 scripts/check_release_environment.py --repo xihale/goke                                  # 校验远端 release 环境策略（仅允许 main 分支与 v* 标签）
+GH_TOKEN=<maintainer-token> python3 scripts/check_release_environment.py --repo xihale/goke --apply # 应用 release 环境部署策略（需维护者 Environments/Administration 写权限 Token）
 
 # 官网 landing/ 静态资源检查（与 CI landing-check 保持一致）
 python3 -m json.tool landing/altstore.json >/dev/null
