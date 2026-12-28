@@ -62,7 +62,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -132,9 +131,11 @@ import app.goke.ui.reduceMotion
 import app.goke.ui.settingsState
 import app.goke.ui.theme.MintTheme
 import app.goke.ui.theme.priorityColor
+import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
+import java.time.temporal.TemporalAdjusters
 
 /** 工具栏就地展开的选择面板（不弹浮层，键盘不动）。 */
 internal enum class QuickPanel { LIST, TAG, COURSE, TEMPLATE }
@@ -521,6 +522,7 @@ internal fun QuickAddSheet(
                 canSubmit = hasBodyText && !submitted,
                 onSubmit = { finish() },
                 onOpenWhenPanel = { draft.whenPanel = true },
+                onSetPanelWhen = { draft.panelWhen = it },
                 onSetPanelRemind = draft::setPanelRemind,
                 onClearPanelRemind = draft::clearPanelRemind,
                 onRewriteToken = { kinds, add ->
@@ -725,6 +727,7 @@ internal fun QuickAddComposer(
     linkedCourse: Course? = null,
     panelPersistent: Boolean = false,
     quickAddConfig: QuickAddConfig = QuickAddConfig.DEFAULT,
+    onSetPanelWhen: ((WhenPick?) -> Unit)? = null,
     onSetPanelRemind: ((List<Int>, Boolean) -> Unit)? = null,
     onClearPanelRemind: (() -> Unit)? = null,
     onDismissToken: ((QuickToken) -> Unit)? = null,
@@ -1181,43 +1184,101 @@ internal fun QuickAddComposer(
             horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             val pickDateDesc = stringResource(R.string.detail_editor_pick_date)
-            val whenTint by animateColorAsState(
-                if (whenActive) scheme.primary else scheme.onSurfaceVariant,
-                MintTheme.fastEffects(),
-                label = "quick-when-tint",
-            )
-            Row(
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .mintClickable(pressedScale = 0.96f, role = Role.Button) { onOpenWhenPanel() }
-                        .semantics { if (whenLabel == null) contentDescription = pickDateDesc }
-                        .padding(horizontal = 6.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                Icon(
-                    Icons.Rounded.Event,
-                    null,
-                    tint = whenTint,
-                    modifier = Modifier.size(19.dp),
+            val quickDueClearLabel = stringResource(R.string.quick_add_due_clear)
+            val quickDueOptions =
+                buildList {
+                    add(HoldDragOption("15m", stringResource(R.string.quick_add_due_15m)))
+                    add(HoldDragOption("1h", stringResource(R.string.quick_add_due_1h)))
+                    add(HoldDragOption("3h", stringResource(R.string.quick_add_due_3h)))
+                    add(HoldDragOption("1d", stringResource(R.string.quick_add_due_1d)))
+                    add(HoldDragOption("3d", stringResource(R.string.quick_add_due_3d)))
+                    add(HoldDragOption("next_mon", stringResource(R.string.date_next_monday)))
+                    if (panelWhen != null || parsed?.due != null) {
+                        add(HoldDragOption("clear", quickDueClearLabel, dotColor = scheme.error))
+                    }
+                }
+            HoldDragMenu(
+                options = quickDueOptions,
+                selected = null,
+                onSelect = { key ->
+                    val nextPick: WhenPick? =
+                        when (key) {
+                            "15m" -> {
+                                val dt = now.plusMinutes(15).withSecond(0).withNano(0)
+                                WhenPick(dt.toLocalDate(), dt.toLocalTime())
+                            }
+
+                            "1h" -> {
+                                val dt = now.plusHours(1).withSecond(0).withNano(0)
+                                WhenPick(dt.toLocalDate(), dt.toLocalTime())
+                            }
+
+                            "3h" -> {
+                                val dt = now.plusHours(3).withSecond(0).withNano(0)
+                                WhenPick(dt.toLocalDate(), dt.toLocalTime())
+                            }
+
+                            "1d" -> {
+                                val dt = now.plusDays(1).withSecond(0).withNano(0)
+                                WhenPick(dt.toLocalDate(), dt.toLocalTime())
+                            }
+
+                            "3d" -> {
+                                val dt = now.plusDays(3).withSecond(0).withNano(0)
+                                WhenPick(dt.toLocalDate(), dt.toLocalTime())
+                            }
+
+                            "next_mon" -> {
+                                WhenPick(today.with(TemporalAdjusters.next(DayOfWeek.MONDAY)), null)
+                            }
+
+                            else -> {
+                                null
+                            }
+                        }
+                    onRewriteToken(setOf(QuickTokenKind.DATE, QuickTokenKind.TIME), null)
+                    onSetPanelWhen?.invoke(nextPick)
+                },
+                onOpenChange = { if (it) onToolPanelChange(null) },
+                onTap = { onOpenWhenPanel() },
+            ) { expanded ->
+                val whenTint by animateColorAsState(
+                    if (expanded || whenActive) scheme.primary else scheme.onSurfaceVariant,
+                    MintTheme.fastEffects(),
+                    label = "quick-when-tint",
                 )
-                if (whenLabel != null) {
-                    Text(
-                        whenLabel,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = whenTint,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = if (panelWhen?.end != null) 156.dp else 96.dp),
+                Row(
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .semantics { if (whenLabel == null) contentDescription = pickDateDesc }
+                            .padding(horizontal = 6.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Icon(
+                        Icons.Rounded.Event,
+                        null,
+                        tint = whenTint,
+                        modifier = Modifier.size(19.dp),
                     )
-                }
-                if (panelFreq != null && panelWhen != null) {
-                    Icon(Icons.Rounded.Repeat, null, tint = scheme.primary, modifier = Modifier.size(14.dp))
-                }
-                if (panelRemindList.isNotEmpty() && (panelWhen != null || panelFreq != null)) {
-                    Icon(Icons.Rounded.NotificationsNone, null, tint = scheme.primary, modifier = Modifier.size(14.dp))
+                    if (whenLabel != null) {
+                        Text(
+                            whenLabel,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = whenTint,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = if (panelWhen?.end != null) 156.dp else 96.dp),
+                        )
+                    }
+                    if (panelFreq != null && panelWhen != null) {
+                        Icon(Icons.Rounded.Repeat, null, tint = scheme.primary, modifier = Modifier.size(14.dp))
+                    }
+                    if (panelRemindList.isNotEmpty() && (panelWhen != null || panelFreq != null)) {
+                        Icon(Icons.Rounded.NotificationsNone, null, tint = scheme.primary, modifier = Modifier.size(14.dp))
+                    }
                 }
             }
 
@@ -1429,16 +1490,35 @@ internal fun QuickAddComposer(
                 }
             }
 
-            val tagTint by animateColorAsState(
-                if (tagActive) scheme.secondary else scheme.onSurfaceVariant,
-                MintTheme.fastEffects(),
-                label = "quick-tag-tint",
-            )
-            QuickComposerIconBtn(
-                icon = Icons.Outlined.LocalOffer,
-                contentDescription = stringResource(R.string.field_tags),
-                tint = tagTint,
-                onClick = {
+            val tagDesc = stringResource(R.string.field_tags)
+            val newTagLabel = stringResource(R.string.quick_add_new_tag)
+            val quickTagOptions =
+                buildList {
+                    existingTags.take(6).forEach { tag ->
+                        add(HoldDragOption("tag:$tag", "@$tag"))
+                    }
+                    add(HoldDragOption("new", newTagLabel))
+                }
+            val selectedTagKey = parsed?.tags?.singleOrNull()?.let { "tag:$it" }
+            HoldDragMenu(
+                options = quickTagOptions,
+                selected = selectedTagKey,
+                onSelect = { key ->
+                    if (key == "new") {
+                        onRewriteToken(emptySet(), "@")
+                    } else {
+                        val tag = key.removePrefix("tag:")
+                        if (tag in parsed?.tags.orEmpty()) {
+                            val cleaned = text.replace(Regex("@${Regex.escape(tag)}\\s*"), "").replace(Regex("\\s+"), " ").trimStart()
+                            onFieldChange(TextFieldValue(cleaned, TextRange(cleaned.length)))
+                        } else {
+                            onRewriteToken(emptySet(), "@$tag")
+                        }
+                    }
+                    onToolPanelChange(null)
+                },
+                onOpenChange = { if (it) onToolPanelChange(null) },
+                onTap = {
                     if (existingTags.isEmpty()) {
                         onRewriteToken(emptySet(), "@")
                         onToolPanelChange(null)
@@ -1446,74 +1526,212 @@ internal fun QuickAddComposer(
                         onToolPanelChange(if (toolPanel == QuickPanel.TAG) null else QuickPanel.TAG)
                     }
                 },
-            )
+            ) { expanded ->
+                val tagTint by animateColorAsState(
+                    if (expanded || tagActive) scheme.secondary else scheme.onSurfaceVariant,
+                    MintTheme.fastEffects(),
+                    label = "quick-tag-tint",
+                )
+                Box(
+                    Modifier
+                        .size(44.dp)
+                        .semantics { contentDescription = tagDesc },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Outlined.LocalOffer, null, tint = tagTint, modifier = Modifier.size(19.dp))
+                }
+            }
 
             val listDesc = stringResource(R.string.label_list)
-            val listTint by animateColorAsState(
-                if (listActive) scheme.primary else scheme.onSurfaceVariant,
-                MintTheme.fastEffects(),
-                label = "quick-list-tint",
-            )
-            Row(
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .mintClickable(pressedScale = 0.96f, role = Role.Button) {
-                            if (snap.lists.isEmpty() && onCreateList == null) {
+            val inboxLabel = stringResource(R.string.bucket_inbox)
+            val newListLabel = stringResource(R.string.quick_add_new_list)
+            val sortedLists = remember(snap.lists) { snap.lists.sortedBy { it.sort } }
+            val quickListOptions =
+                buildList {
+                    add(HoldDragOption("inbox", inboxLabel))
+                    sortedLists.take(6).forEach { l ->
+                        add(HoldDragOption("list:${l.id}", "#${l.name}", dotColor = colors.resolveFg(l.colorIndex, null)))
+                    }
+                    add(HoldDragOption("new", newListLabel))
+                }
+            val selectedListKey =
+                when {
+                    parsed?.listName != null -> sortedLists.firstOrNull { it.name == parsed.listName }?.let { "list:${it.id}" }
+                    defaultListLabel == null -> "inbox"
+                    else -> null
+                }
+            HoldDragMenu(
+                options = quickListOptions,
+                selected = selectedListKey,
+                onSelect = { key ->
+                    when {
+                        key == "inbox" -> {
+                            onRewriteToken(setOf(QuickTokenKind.LIST), null)
+                            onToolPanelChange(null)
+                        }
+
+                        key == "new" -> {
+                            if (onCreateList != null) {
+                                onToolPanelChange(null)
+                                onCreateList()
+                            } else {
                                 onRewriteToken(setOf(QuickTokenKind.LIST), "#")
                                 onToolPanelChange(null)
-                            } else {
-                                onToolPanelChange(if (toolPanel == QuickPanel.LIST) null else QuickPanel.LIST)
                             }
-                        }.semantics { contentDescription = listDesc }
-                        .padding(horizontal = 6.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                Icon(
-                    Icons.Rounded.Inbox,
-                    null,
-                    tint = listTint,
-                    modifier = Modifier.size(19.dp),
+                        }
+
+                        else -> {
+                            val list = sortedLists.firstOrNull { "list:${it.id}" == key }
+                            if (list != null) {
+                                onRewriteToken(setOf(QuickTokenKind.LIST), "#${list.name}")
+                                onToolPanelChange(null)
+                            }
+                        }
+                    }
+                },
+                onOpenChange = { if (it) onToolPanelChange(null) },
+                onTap = {
+                    if (snap.lists.isEmpty() && onCreateList == null) {
+                        onRewriteToken(setOf(QuickTokenKind.LIST), "#")
+                        onToolPanelChange(null)
+                    } else {
+                        onToolPanelChange(if (toolPanel == QuickPanel.LIST) null else QuickPanel.LIST)
+                    }
+                },
+            ) { expanded ->
+                val listTint by animateColorAsState(
+                    if (expanded || listActive) scheme.primary else scheme.onSurfaceVariant,
+                    MintTheme.fastEffects(),
+                    label = "quick-list-tint",
                 )
-                Text(
-                    listLabel,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = listTint,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.widthIn(max = 76.dp),
-                )
+                Row(
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .semantics { contentDescription = listDesc }
+                            .padding(horizontal = 6.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Icon(
+                        Icons.Rounded.Inbox,
+                        null,
+                        tint = listTint,
+                        modifier = Modifier.size(19.dp),
+                    )
+                    Text(
+                        listLabel,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = listTint,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.widthIn(max = 76.dp),
+                    )
+                }
             }
 
             if (linkedCourse == null && activeCourses.isNotEmpty()) {
-                val courseTint by animateColorAsState(
-                    if (courseActive) scheme.primary else scheme.onSurfaceVariant,
-                    MintTheme.fastEffects(),
-                    label = "quick-course-tint",
-                )
-                QuickComposerIconBtn(
-                    icon = Icons.Rounded.School,
-                    contentDescription = stringResource(R.string.quick_add_link_course),
-                    tint = courseTint,
-                    onClick = { onToolPanelChange(if (toolPanel == QuickPanel.COURSE) null else QuickPanel.COURSE) },
-                )
+                val courseDesc = stringResource(R.string.quick_add_link_course)
+                val unlinkCourseLabel = stringResource(R.string.quick_add_unlink_course)
+                val quickCourseOptions =
+                    buildList {
+                        activeCourses.take(7).forEach { c ->
+                            val shortName = c.name.replace(" ", "")
+                            add(
+                                HoldDragOption(
+                                    value = "course:$shortName",
+                                    label = c.name,
+                                    dotColor = colors.resolveFg(c.colorIndex, c.customColor),
+                                ),
+                            )
+                        }
+                        if (parsed?.courseName != null) {
+                            add(HoldDragOption("unlink", unlinkCourseLabel, dotColor = scheme.error))
+                        }
+                    }
+                val selectedCourseKey =
+                    parsed?.courseName?.let { name ->
+                        activeCourses
+                            .firstOrNull { it.name.replace(" ", "").equals(name, ignoreCase = true) }
+                            ?.let { "course:${it.name.replace(" ", "")}" }
+                    }
+                HoldDragMenu(
+                    options = quickCourseOptions,
+                    selected = selectedCourseKey,
+                    onSelect = { key ->
+                        if (key == "unlink") {
+                            onRewriteToken(setOf(QuickTokenKind.COURSE), null)
+                        } else {
+                            val shortName = key.removePrefix("course:")
+                            val isSame = parsed?.courseName?.equals(shortName, ignoreCase = true) == true
+                            onRewriteToken(setOf(QuickTokenKind.COURSE), if (isSame) null else "/$shortName")
+                        }
+                        onToolPanelChange(null)
+                    },
+                    onOpenChange = { if (it) onToolPanelChange(null) },
+                    onTap = { onToolPanelChange(if (toolPanel == QuickPanel.COURSE) null else QuickPanel.COURSE) },
+                ) { expanded ->
+                    val courseTint by animateColorAsState(
+                        if (expanded || courseActive) scheme.primary else scheme.onSurfaceVariant,
+                        MintTheme.fastEffects(),
+                        label = "quick-course-tint",
+                    )
+                    Box(
+                        Modifier
+                            .size(44.dp)
+                            .semantics { contentDescription = courseDesc },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Rounded.School, null, tint = courseTint, modifier = Modifier.size(19.dp))
+                    }
+                }
             }
 
             if (onInstantiateTemplate != null) {
                 val templateActive = toolPanel == QuickPanel.TEMPLATE
-                val templateTint by animateColorAsState(
-                    if (templateActive) scheme.primary else scheme.onSurfaceVariant,
-                    MintTheme.fastEffects(),
-                    label = "quick-template-tint",
-                )
-                QuickComposerIconBtn(
-                    icon = Icons.Rounded.Widgets,
-                    contentDescription = stringResource(R.string.template_pick_action),
-                    tint = templateTint,
-                    onClick = { onToolPanelChange(if (toolPanel == QuickPanel.TEMPLATE) null else QuickPanel.TEMPLATE) },
-                )
+                val templateDesc = stringResource(R.string.template_pick_action)
+                val quickTemplates =
+                    remember(snap.taskTemplates, resources) {
+                        val saved = snap.taskTemplates.sortedByDescending { it.updatedAt }
+                        val starters = starterTaskTemplates(resources)
+                        (saved + starters).take(6)
+                    }
+                val quickTemplateOptions =
+                    quickTemplates.map { tpl ->
+                        HoldDragOption(
+                            value = tpl,
+                            label = tpl.name,
+                            subtitle =
+                                tpl.subtaskTitles
+                                    .takeIf { it.isNotEmpty() }
+                                    ?.let { stringResource(R.string.template_subtask_count, it.size) },
+                        )
+                    }
+                HoldDragMenu(
+                    options = quickTemplateOptions,
+                    selected = null,
+                    onSelect = { tpl ->
+                        onToolPanelChange(null)
+                        onInstantiateTemplate(tpl)
+                    },
+                    onOpenChange = { if (it) onToolPanelChange(null) },
+                    onTap = { onToolPanelChange(if (toolPanel == QuickPanel.TEMPLATE) null else QuickPanel.TEMPLATE) },
+                ) { expanded ->
+                    val templateTint by animateColorAsState(
+                        if (expanded || templateActive) scheme.primary else scheme.onSurfaceVariant,
+                        MintTheme.fastEffects(),
+                        label = "quick-template-tint",
+                    )
+                    Box(
+                        Modifier
+                            .size(44.dp)
+                            .semantics { contentDescription = templateDesc },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Rounded.Widgets, null, tint = templateTint, modifier = Modifier.size(19.dp))
+                    }
+                }
             }
         }
 
@@ -1584,26 +1802,6 @@ private fun QuickTemplateOptionRow(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-    }
-}
-
-@Composable
-private fun QuickComposerIconBtn(
-    icon: ImageVector,
-    contentDescription: String,
-    tint: Color,
-    onClick: () -> Unit,
-) {
-    Box(
-        modifier =
-            Modifier
-                .size(48.dp)
-                .clip(CircleShape)
-                .mintClickable(pressedScale = 0.96f, role = Role.Button, onClick = onClick)
-                .semantics { this.contentDescription = contentDescription },
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(icon, null, tint = tint, modifier = Modifier.size(19.dp))
     }
 }
 

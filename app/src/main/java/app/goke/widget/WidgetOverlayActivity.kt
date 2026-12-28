@@ -1135,6 +1135,7 @@ private fun OverlayQuickAddCard(
         canSubmit = hasBodyText,
         onSubmit = { submit() },
         onOpenWhenPanel = { draft.whenPanel = true },
+        onSetPanelWhen = { draft.panelWhen = it },
         onSetPanelRemind = draft::setPanelRemind,
         onClearPanelRemind = draft::clearPanelRemind,
         onRewriteToken = ::rewriteToken,
