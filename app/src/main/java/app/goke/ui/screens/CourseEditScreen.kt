@@ -779,6 +779,7 @@ fun CourseEditScreen(
             courseName = name,
             kind = kind,
             colorIndex = color,
+            customColor = customColor,
             sem = sem,
             currentWeek = currentWeek,
             initialFocusWeek = initialWeek ?: currentWeek,

@@ -91,4 +91,55 @@ class CustomCourseColorTest {
         assertEquals(customWidget.second, WidgetKit.courseFg(ctx, 0, customColor = customArgb))
         assertTrue(ColorUtils.calculateContrast(customWidget.second, customWidget.first) >= 4.5)
     }
+
+    @Test
+    fun widgetRowsResolveCustomColorInLightAndDarkModes() {
+        val customArgb = 0xFF9354C9.toInt()
+        val todayRow =
+            app.goke.widget.TodayWidgetProvider.Row(
+                key = "c1",
+                time = "08:00",
+                endTime = "09:35",
+                title = "高等数学",
+                sub = "教A-101",
+                code = null,
+                colorIndex = 2,
+                customColor = customArgb,
+                priority = 0,
+                overdue = false,
+                ongoing = false,
+                finished = false,
+                taskId = null,
+                targetUri = "goke://timetable",
+                courseId = "c1",
+            )
+        val scheduleRow =
+            app.goke.widget.ScheduleWidgetProvider.Row(
+                key = "c1",
+                courseId = "c1",
+                courseDate = "2026-09-01",
+                startPeriod = 1,
+                endPeriod = 2,
+                startTime = "08:00",
+                endTime = "09:35",
+                name = "高等数学",
+                room = "教A-101",
+                colorIndex = 2,
+                customColor = customArgb,
+                phase = WidgetKit.TimePhase.UPCOMING,
+                progress = 0f,
+            )
+
+        for (dark in listOf(false, true)) {
+            val colors = mintColors(dark)
+            assertNotEquals(colors.bg(todayRow.colorIndex), colors.resolveBg(todayRow.colorIndex, todayRow.customColor))
+            assertNotEquals(colors.fg(todayRow.colorIndex), colors.resolveFg(todayRow.colorIndex, todayRow.customColor))
+            assertEquals(
+                colors.resolveFg(todayRow.colorIndex, todayRow.customColor),
+                colors.resolveFg(scheduleRow.colorIndex, scheduleRow.customColor),
+            )
+            assertEquals(colors.bg(todayRow.colorIndex), colors.resolveBg(todayRow.colorIndex, null))
+            assertEquals(colors.fg(todayRow.colorIndex), colors.resolveFg(todayRow.colorIndex, null))
+        }
+    }
 }

@@ -118,4 +118,19 @@ class TimetableStackLayoutTest {
         assertTrue(isAfterLastPeriod(periods, LocalTime.of(20, 55)))
         assertTrue(isAfterLastPeriod(periods, LocalTime.of(23, 30)))
     }
+
+    @Test
+    fun stackedPeeksPreserveCustomColorAndNullFallback() {
+        val colW = 46.dp
+        val customArgb = 0xFFE55353.toInt()
+        val front = LaneBox(day = 1, top = 2.dp, bottom = 238.dp, colorIndex = 0, course = true, customColor = 0xFF2B8CBE.toInt())
+        val customBack = LaneBox(day = 1, top = 2.dp, bottom = 118.dp, colorIndex = 1, course = true, customColor = customArgb)
+        val defaultBack = LaneBox(day = 1, top = 122.dp, bottom = 238.dp, colorIndex = 3, course = false)
+
+        val layout = layoutSlots(listOf(front, customBack, defaultBack), colW)
+
+        assertEquals(2, layout.peeks.size)
+        assertEquals(customArgb, layout.peeks[0].customColor)
+        assertEquals(null, layout.peeks[1].customColor)
+    }
 }
