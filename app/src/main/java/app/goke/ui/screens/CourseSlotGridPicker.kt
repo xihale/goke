@@ -66,6 +66,7 @@ import app.goke.core.model.EventKind
 import app.goke.core.model.Semester
 import app.goke.core.time.WeekSets
 import app.goke.core.util.Ids
+import app.goke.ui.components.InlineTabItem
 import app.goke.ui.components.MintEditorScreen
 import app.goke.ui.components.WeekRangeTrack
 import app.goke.ui.components.mintClickable
@@ -332,25 +333,10 @@ internal fun CourseSlotGridPicker(
                             presetEven to stringResource(R.string.quick_slot_week_even),
                         )
                     presets.forEach { (wkSet, label) ->
-                        val selected = activeWeeks == wkSet
-                        val presetColor by animateColorAsState(
-                            if (selected) scheme.primary else scheme.onSurfaceVariant,
-                            MintTheme.fastEffects(),
-                            label = "slot-grid-week-preset",
-                        )
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = presetColor,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier =
-                                Modifier
-                                    .clip(CircleShape)
-                                    .mintClickable(pressedScale = 0.96f, role = Role.RadioButton, selected = selected) {
-                                        activeWeeks = wkSet
-                                    }.padding(horizontal = 8.dp, vertical = 6.dp),
+                        InlineTabItem(
+                            label = label,
+                            selected = activeWeeks == wkSet,
+                            onClick = { activeWeeks = wkSet },
                         )
                     }
                     AnimatedVisibility(
@@ -358,18 +344,10 @@ internal fun CourseSlotGridPicker(
                         enter = fadeIn(MintTheme.fastEffects()) + expandHorizontally(MintTheme.spec()),
                         exit = fadeOut(MintTheme.fastEffects()) + shrinkHorizontally(MintTheme.tuckExit()),
                     ) {
-                        Text(
-                            text = stringResource(R.string.course_weeks_clear),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = scheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier =
-                                Modifier
-                                    .clip(CircleShape)
-                                    .mintClickable(pressedScale = 0.96f, role = Role.Button) {
-                                        activeWeeks = emptySet()
-                                    }.padding(horizontal = 8.dp, vertical = 6.dp),
+                        InlineTabItem(
+                            label = stringResource(R.string.course_weeks_clear),
+                            selected = null,
+                            onClick = { activeWeeks = emptySet() },
                         )
                     }
                 }

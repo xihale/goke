@@ -24,6 +24,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -133,7 +134,9 @@ import app.goke.ui.OnJxfwAuthReturn
 import app.goke.ui.Route
 import app.goke.ui.components.EmptyState
 import app.goke.ui.components.ExpressiveGroup
+import app.goke.ui.components.FlatOptionRow
 import app.goke.ui.components.InlineTabItem
+import app.goke.ui.components.InlineTabStrip
 import app.goke.ui.components.JxfwCaptchaRecoveryHost
 import app.goke.ui.components.JxfwErrorBanner
 import app.goke.ui.components.MintAlertDialog
@@ -1462,7 +1465,7 @@ private fun BuildingCategory.label(): String =
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ClassroomBuildingPickerSheet(
+internal fun ClassroomBuildingPickerSheet(
     campuses: List<String>,
     activeCampus: String?,
     allBuildings: List<ClassroomBuilding>,
@@ -1573,45 +1576,21 @@ private fun ClassroomBuildingPickerSheet(
 
             if (query.isBlank()) {
                 if (topHotspots.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             stringResource(R.string.classroom_picker_hotspots),
                             style = MaterialTheme.typography.labelMedium,
                             color = scheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 2.dp),
                         )
-                        LazyRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            items(topHotspots, key = { (h, _) -> h.buildingCode }) { (h, building) ->
-                                val isSelected = building.code == activeBuildingCode
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = if (isSelected) scheme.primaryContainer else scheme.surfaceContainerHigh,
-                                    modifier =
-                                        Modifier
-                                            .heightIn(min = 48.dp)
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .mintClickable(pressedScale = 0.96f, role = Role.Button) {
-                                                onSelect(building)
-                                            },
-                                ) {
-                                    Box(
-                                        Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Text(
-                                            building.name,
-                                            style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                            color = if (isSelected) scheme.onPrimaryContainer else scheme.onSurface,
-                                            maxLines = 1,
-                                        )
-                                    }
-                                }
-                            }
-                        }
+                        InlineTabStrip(
+                            options = topHotspots.map { (_, building) -> building.code to building.name },
+                            selected = activeBuildingCode,
+                            onSelect = { code ->
+                                topHotspots.firstOrNull { (_, b) -> b.code == code }?.second?.let(onSelect)
+                            },
+                            contentPadding = PaddingValues(horizontal = 2.dp),
+                        )
                     }
                 }
 
@@ -1619,46 +1598,18 @@ private fun ClassroomBuildingPickerSheet(
                 Row(
                     Modifier
                         .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
                         .padding(top = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     if (campuses.size > 1) {
                         val campusLabel = pickedCampus ?: stringResource(R.string.classroom_picker_step_campus)
-                        Box(
-                            Modifier
-                                .heightIn(min = 48.dp)
-                                .widthIn(min = 48.dp)
-                                .clip(CircleShape)
-                                .mintClickable(pressedScale = 0.96f, role = Role.Button) {
-                                    step = BuildingPickerStep.CAMPUS
-                                },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Surface(
-                                shape = CircleShape,
-                                color =
-                                    if (step == BuildingPickerStep.CAMPUS) {
-                                        scheme.primaryContainer
-                                    } else {
-                                        scheme.surfaceContainerHighest
-                                    },
-                            ) {
-                                Text(
-                                    campusLabel,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = if (step == BuildingPickerStep.CAMPUS) FontWeight.SemiBold else FontWeight.Medium,
-                                    color =
-                                        if (step == BuildingPickerStep.CAMPUS) {
-                                            scheme.onPrimaryContainer
-                                        } else {
-                                            scheme.onSurfaceVariant
-                                        },
-                                    maxLines = 1,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                )
-                            }
-                        }
+                        InlineTabItem(
+                            label = campusLabel,
+                            selected = step == BuildingPickerStep.CAMPUS,
+                            onClick = { step = BuildingPickerStep.CAMPUS },
+                        )
                         Icon(
                             Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                             contentDescription = null,
@@ -1669,40 +1620,11 @@ private fun ClassroomBuildingPickerSheet(
 
                     if (categoriesInCampus.size > 1) {
                         val catLabel = pickedCategory?.label() ?: stringResource(R.string.classroom_picker_step_category)
-                        Box(
-                            Modifier
-                                .heightIn(min = 48.dp)
-                                .widthIn(min = 48.dp)
-                                .clip(CircleShape)
-                                .mintClickable(pressedScale = 0.96f, role = Role.Button) {
-                                    step = BuildingPickerStep.CATEGORY
-                                },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Surface(
-                                shape = CircleShape,
-                                color =
-                                    if (step == BuildingPickerStep.CATEGORY) {
-                                        scheme.primaryContainer
-                                    } else {
-                                        scheme.surfaceContainerHighest
-                                    },
-                            ) {
-                                Text(
-                                    catLabel,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = if (step == BuildingPickerStep.CATEGORY) FontWeight.SemiBold else FontWeight.Medium,
-                                    color =
-                                        if (step == BuildingPickerStep.CATEGORY) {
-                                            scheme.onPrimaryContainer
-                                        } else {
-                                            scheme.onSurfaceVariant
-                                        },
-                                    maxLines = 1,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                )
-                            }
-                        }
+                        InlineTabItem(
+                            label = catLabel,
+                            selected = step == BuildingPickerStep.CATEGORY,
+                            onClick = { step = BuildingPickerStep.CATEGORY },
+                        )
                         if (step == BuildingPickerStep.BUILDING) {
                             Icon(
                                 Icons.AutoMirrored.Rounded.KeyboardArrowRight,
@@ -1714,13 +1636,10 @@ private fun ClassroomBuildingPickerSheet(
                     }
 
                     if (step == BuildingPickerStep.BUILDING) {
-                        Text(
-                            stepTitle,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = scheme.primary,
-                            maxLines = 1,
-                            modifier = Modifier.padding(horizontal = 4.dp),
+                        InlineTabItem(
+                            label = stepTitle,
+                            selected = true,
+                            onClick = {},
                         )
                     }
                 }
@@ -1879,46 +1798,12 @@ private fun ClassroomBuildingPickerSheet(
                             }
 
                             BuildingPickerStep.BUILDING -> {
-                                val rows = buildingsInStep.chunked(2)
-                                items(rows, key = { pair -> pair.joinToString(",") { it.code } }) { pair ->
-                                    Row(
-                                        Modifier.fillMaxWidth().padding(bottom = 4.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        pair.forEach { b ->
-                                            val isSelected = b.code == activeBuildingCode
-                                            Surface(
-                                                shape = RoundedCornerShape(14.dp),
-                                                color = if (isSelected) scheme.primaryContainer else scheme.surfaceContainerHighest,
-                                                modifier =
-                                                    Modifier
-                                                        .weight(1f)
-                                                        .heightIn(min = 48.dp)
-                                                        .clip(RoundedCornerShape(14.dp))
-                                                        .semantics {
-                                                            role = Role.RadioButton
-                                                            selected = isSelected
-                                                        }.mintClickable(pressedScale = 0.96f) { onSelect(b) },
-                                            ) {
-                                                Box(
-                                                    Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                                    contentAlignment = Alignment.CenterStart,
-                                                ) {
-                                                    Text(
-                                                        b.name,
-                                                        style = MaterialTheme.typography.labelLarge,
-                                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                                        color = if (isSelected) scheme.onPrimaryContainer else scheme.onSurface,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                    )
-                                                }
-                                            }
-                                        }
-                                        if (pair.size == 1) {
-                                            Spacer(Modifier.weight(1f))
-                                        }
-                                    }
+                                items(buildingsInStep, key = { it.code }) { b ->
+                                    FlatOptionRow(
+                                        label = b.name,
+                                        selected = b.code == activeBuildingCode,
+                                        onClick = { onSelect(b) },
+                                    )
                                 }
                             }
                         }
@@ -1932,65 +1817,18 @@ private fun ClassroomBuildingPickerSheet(
                     modifier = Modifier.padding(vertical = 20.dp),
                 )
             } else {
-                val rows = searchResults.chunked(2)
                 LazyColumn(
                     modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                     contentPadding = PaddingValues(vertical = 4.dp),
                 ) {
-                    items(rows, key = { pair -> pair.joinToString(",") { it.code } }) { pair ->
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            pair.forEach { b ->
-                                val isSelected = b.code == activeBuildingCode
-                                Surface(
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = if (isSelected) scheme.primaryContainer else scheme.surfaceContainerHighest,
-                                    modifier =
-                                        Modifier
-                                            .weight(1f)
-                                            .heightIn(min = 48.dp)
-                                            .clip(RoundedCornerShape(14.dp))
-                                            .semantics {
-                                                role = Role.RadioButton
-                                                selected = isSelected
-                                            }.mintClickable(pressedScale = 0.96f) { onSelect(b) },
-                                ) {
-                                    Column(
-                                        Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                        verticalArrangement = Arrangement.Center,
-                                    ) {
-                                        Text(
-                                            b.name,
-                                            style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                            color = if (isSelected) scheme.onPrimaryContainer else scheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        if (b.campusName.isNotBlank()) {
-                                            Text(
-                                                b.campusName,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color =
-                                                    if (isSelected) {
-                                                        scheme.onPrimaryContainer.copy(alpha = 0.8f)
-                                                    } else {
-                                                        scheme.onSurfaceVariant
-                                                    },
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                            if (pair.size == 1) {
-                                Spacer(Modifier.weight(1f))
-                            }
-                        }
+                    items(searchResults, key = { it.code }) { b ->
+                        FlatOptionRow(
+                            label = b.name,
+                            detail = b.campusName,
+                            selected = b.code == activeBuildingCode,
+                            onClick = { onSelect(b) },
+                        )
                     }
                 }
             }
