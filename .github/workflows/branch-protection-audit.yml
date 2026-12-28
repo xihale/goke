@@ -4,6 +4,12 @@ on:
   schedule:
     - cron: '0 2 * * *'
   workflow_dispatch:
+    inputs:
+      apply:
+        description: 'Apply .github/rulesets/main.json to GitHub (requires BRANCH_PROTECTION_ADMIN_TOKEN secret with Administration: Read and write)'
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -13,7 +19,28 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  apply-main-ruleset:
+    if: github.event_name == 'workflow_dispatch' && inputs.apply == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Apply .github/rulesets/main.json to GitHub
+        env:
+          BRANCH_PROTECTION_ADMIN_TOKEN: ${{ secrets.BRANCH_PROTECTION_ADMIN_TOKEN }}
+        run: |
+          if [ -z "${BRANCH_PROTECTION_ADMIN_TOKEN}" ]; then
+            echo "::error::Missing repository secret BRANCH_PROTECTION_ADMIN_TOKEN. Create a fine-grained PAT with 'Administration: Read and write' permission on ${GITHUB_REPOSITORY}, store it as secrets.BRANCH_PROTECTION_ADMIN_TOKEN, and re-run this workflow with apply=true."
+            exit 1
+          fi
+          GH_TOKEN="${BRANCH_PROTECTION_ADMIN_TOKEN}" python3 scripts/check_branch_protection.py --repo "${GITHUB_REPOSITORY}" --apply
+
   audit-main-ruleset:
+    needs: apply-main-ruleset
+    if: always() && (needs.apply-main-ruleset.result == 'success' || needs.apply-main-ruleset.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
