@@ -1218,6 +1218,16 @@ internal fun RestorePreviewSheet(
                     tabular = true,
                 )
                 PreviewInfoRow(
+                    label = stringResource(R.string.restore_preview_focus_sessions),
+                    value = live.focusSessions.size.toString(),
+                    tabular = true,
+                )
+                PreviewInfoRow(
+                    label = stringResource(R.string.restore_preview_task_templates),
+                    value = live.taskTemplates.size.toString(),
+                    tabular = true,
+                )
+                PreviewInfoRow(
                     label = stringResource(R.string.restore_preview_attachments),
                     value = preview.attachmentNames.size.toString(),
                     tabular = true,

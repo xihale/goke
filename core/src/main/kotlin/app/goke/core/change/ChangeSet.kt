@@ -1,5 +1,6 @@
 package app.goke.core.change
 
+import app.goke.core.model.EntityType
 import app.goke.core.model.Record
 import app.goke.core.model.Snapshot
 import app.goke.core.model.Source
@@ -151,10 +152,11 @@ object SnapshotDiff {
     ): List<Change> {
         val out = mutableListOf<Change>()
 
-        fun <T : Record> cmp(
-            b: List<T>,
-            a: List<T>,
+        fun cmp(
+            b: List<Record>,
+            a: List<Record>,
         ) {
+            if (b.isEmpty() && a.isEmpty()) return
             val bm = b.filter { it.deletedAt == null }.associateBy { it.id }
             val am = a.filter { it.deletedAt == null }.associateBy { it.id }
             for ((id, rec) in am) {
@@ -167,12 +169,9 @@ object SnapshotDiff {
             }
             for ((id, old) in bm) if (id !in am) out += Change.Remove(old)
         }
-        cmp(before.semesters, after.semesters)
-        cmp(before.lists, after.lists)
-        cmp(before.courses, after.courses)
-        cmp(before.exceptions, after.exceptions)
-        cmp(before.events, after.events)
-        cmp(before.tasks, after.tasks)
+        for (type in EntityType.entries) {
+            cmp(before.recordsOf(type), after.recordsOf(type))
+        }
         return out
     }
 }

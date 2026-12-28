@@ -18,9 +18,11 @@ import app.goke.core.export.BackupArchive
 import app.goke.core.export.ExportBundle
 import app.goke.core.model.Attachment
 import app.goke.core.model.Course
+import app.goke.core.model.FocusSession
 import app.goke.core.model.Semester
 import app.goke.core.model.Snapshot
 import app.goke.core.model.Task
+import app.goke.core.model.TaskTemplate
 import app.goke.data.Attachments
 import app.goke.data.AutoBackup
 import app.goke.data.Settings
@@ -364,5 +366,58 @@ class DataScreenRestoreTest {
             stagedZip.delete()
             Attachments.delete(ctx, att)
         }
+    }
+
+    @Test
+    fun `RestorePreviewSheet displays live counts for focus sessions and task templates`() {
+        val bundle =
+            ExportBundle(
+                app = "goke",
+                version = 1,
+                exportedAt = 1_766_486_400_000L,
+                snapshot =
+                    Snapshot(
+                        tasks = listOf(Task("t-1", "Task 1")),
+                        focusSessions =
+                            listOf(
+                                FocusSession("fs-1", taskId = "t-1", startedAt = 1_000L, endedAt = 2_500L, focusedMinutes = 25),
+                                FocusSession("fs-2", taskId = "t-1", startedAt = 3_000L, endedAt = 4_500L, focusedMinutes = 25),
+                                FocusSession("fs-3", taskId = "t-1", startedAt = 5_000L, endedAt = 6_500L, focusedMinutes = 25),
+                                FocusSession("fs-del", taskId = "t-1", startedAt = 7_000L, endedAt = 8_500L, focusedMinutes = 25, deletedAt = 9_999L),
+                            ),
+                        taskTemplates =
+                            listOf(
+                                TaskTemplate("tpl-1", name = "Template 1", title = "Title 1"),
+                                TaskTemplate("tpl-2", name = "Template 2", title = "Title 2"),
+                                TaskTemplate("tpl-del", name = "Deleted Template", title = "Deleted", deletedAt = 9_999L),
+                            ),
+                    ),
+            )
+
+        rule.setContent {
+            GokeTheme(settings = Settings()) {
+                RestorePreviewSheet(
+                    preview =
+                        RestorePreview(
+                            fileName = "goke-focus-tpl.json",
+                            bundle = bundle,
+                            stagedZipFile = null,
+                            attachmentNames = emptySet(),
+                        ),
+                    busy = false,
+                    onDismiss = {},
+                    onMerge = {},
+                    onRequestReplace = {},
+                )
+            }
+        }
+
+        rule.waitUntil(5_000) {
+            rule.onAllNodesWithText(ctx.getString(R.string.restore_preview_focus_sessions)).fetchSemanticsNodes().isNotEmpty()
+        }
+        rule.onNodeWithText(ctx.getString(R.string.restore_preview_focus_sessions)).assertIsDisplayed()
+        rule.onNodeWithText("3").assertIsDisplayed()
+        rule.onNodeWithText(ctx.getString(R.string.restore_preview_task_templates)).assertIsDisplayed()
+        rule.onNodeWithText("2").assertIsDisplayed()
     }
 }
