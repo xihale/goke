@@ -289,6 +289,7 @@ fun McpScreen(onBack: () -> Unit) {
             title = stringResource(R.string.mcp_regen_confirm_title),
             text = stringResource(R.string.mcp_regen_confirm_desc),
             confirm = stringResource(R.string.mcp_regen_token),
+            danger = true,
             onConfirm = {
                 app.mcp.regenerateToken()
                 actions.toast(resources.getString(R.string.mcp_token_regenerated))

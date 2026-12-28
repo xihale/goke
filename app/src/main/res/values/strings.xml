@@ -662,6 +662,9 @@
     <string name="parcel_rule_sample_bad">模板匹配不了样本</string>
     <string name="parcel_rule_save">保存</string>
     <string name="parcel_rule_delete">删除</string>
+    <string name="parcel_rule_delete_confirm_title">删除自定义规则？</string>
+    <string name="parcel_rule_delete_confirm_body">将永久删除规则「%1$s」，之后不再按此模板解析快递通知。</string>
+    <string name="parcel_rule_delete_confirm_action">确认删除</string>
     <string name="parcel_rule_from_sample">按此样本建规则</string>
     <string name="parcel_rule_err_empty">模板不能为空</string>
     <string name="parcel_rule_err_no_code">模板必须恰好包含一个 {code}</string>
@@ -1329,6 +1332,9 @@
     <string name="grades_sim_target_invalid">请输入有效目标（0–%1$s）与学分</string>
     <string name="grades_sim_add_planned">+ 计划课程</string>
     <string name="grades_sim_reset">重置试算</string>
+    <string name="grades_sim_reset_confirm_title">重置绩点试算？</string>
+    <string name="grades_sim_reset_confirm_body">将清空全部模拟改分、排除课程、计划课程与目标均绩设置，恢复官方原始成绩。</string>
+    <string name="grades_sim_reset_confirm_action">确认重置</string>
     <string name="grades_sim_score_override_badge">%1$s（原 %2$s）</string>
     <string name="grades_sim_planned_name_prefix">计划：%1$s</string>
     <string name="grades_sim_planned_meta">%1$s 学分 · 计划课程</string>
@@ -1349,6 +1355,9 @@
     <string name="grades_sim_planned_save">加入试算</string>
     <string name="grades_sim_planned_update">保存修改</string>
     <string name="grades_sim_planned_delete">移除计划课程</string>
+    <string name="grades_sim_planned_delete_confirm_title">移除计划课程？</string>
+    <string name="grades_sim_planned_delete_confirm_body">将从绩点试算中移除计划课程「%1$s」。</string>
+    <string name="grades_sim_planned_delete_confirm_action">确认移除</string>
     <string name="grades_scale_100_value">折算 %1$s</string>
     <!-- Exam schedule -->
     <string name="exams_title">考试安排</string>
@@ -2481,6 +2490,9 @@
     <string name="repair_fault_search_placeholder">搜索故障类型或大类</string>
     <string name="repair_fault_search_empty">未找到匹配的故障类型</string>
     <string name="repair_preset_delete">删除档案</string>
+    <string name="repair_preset_delete_confirm_title">删除报修档案？</string>
+    <string name="repair_preset_delete_confirm_body">将删除报修档案「%1$s」，删除后需重新配置报修地点。</string>
+    <string name="repair_preset_delete_confirm_action">确认删除</string>
     <string name="repair_edit_location">编辑档案</string>
     <string name="repair_location_section">报修地点与联系</string>
     <string name="repair_school_label">校区 / 区域</string>

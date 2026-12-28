@@ -799,6 +799,71 @@ class CheckUiRulesNewGuardrailsTest(unittest.TestCase):
         )
         self.assertEqual(canonical, [])
 
+    def test_flags_filled_button_in_mint_alert_dialog_actions(self) -> None:
+        flagged = self._check_ui(
+            """
+            @Composable
+            fun BatchConfirm(onDismiss: () -> Unit, onConfirm: () -> Unit) {
+                MintAlertDialog(
+                    onDismissRequest = onDismiss,
+                    title = { Text("Confirm") },
+                    confirmButton = {
+                        Button(onClick = onConfirm) {
+                            Text("Submit")
+                        }
+                    },
+                    dismissButton = {
+                        Button(onClick = onDismiss) {
+                            Text("Cancel")
+                        }
+                    },
+                )
+            }
+            """
+        )
+        self.assertEqual(
+            [v[0] for v in flagged],
+            ["no-filled-button-in-alert-dialog", "no-filled-button-in-alert-dialog"],
+        )
+
+    def test_allows_text_button_comments_body_button_and_opt_out_in_mint_alert_dialog(self) -> None:
+        allowed = self._check_ui(
+            """
+            @Composable
+            fun CompliantDialogs(onDismiss: () -> Unit, onConfirm: () -> Unit) {
+                MintAlertDialog(
+                    onDismissRequest = onDismiss,
+                    title = { Text("Confirm") },
+                    text = {
+                        Button(onClick = {}) { Text("Body action") }
+                    },
+                    confirmButton = {
+                        // Button(onClick = onConfirm) { Text("Commented") }
+                        TextButton(onClick = onConfirm) { Text("Submit") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = onDismiss) { Text("Cancel") }
+                    },
+                )
+                MintAlertDialog(
+                    onDismissRequest = onDismiss,
+                    confirmButton = {
+                        // ui-lint-ok: test exemption
+                        Button(onClick = onConfirm) { Text("Exempt") }
+                    },
+                )
+                // ui-lint-ok: test dialog-level exemption
+                MintAlertDialog(
+                    onDismissRequest = onDismiss,
+                    dismissButton = {
+                        Button(onClick = onDismiss) { Text("Exempt") }
+                    },
+                )
+            }
+            """
+        )
+        self.assertEqual(allowed, [])
+
     def test_flags_course_color_bypass_and_allows_resolve_and_non_course(self) -> None:
         flagged = self._check_ui(
             """

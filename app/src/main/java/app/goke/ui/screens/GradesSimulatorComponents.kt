@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -614,6 +615,11 @@ internal fun GradesSimulatorCard(
                     FilledTonalButton(
                         enabled = hasModifications || targetGpaText.isNotBlank() || plannedCreditsText.isNotBlank(),
                         onClick = onResetSimulation,
+                        colors =
+                            ButtonDefaults.filledTonalButtonColors(
+                                containerColor = MaterialTheme.colorScheme.errorContainer,
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                            ),
                         modifier = Modifier.widthIn(min = 88.dp).heightIn(min = 48.dp),
                     ) {
                         Text(stringResource(R.string.grades_sim_reset), maxLines = 1)
@@ -740,6 +746,11 @@ internal fun HypotheticalCourseSheet(
                 if (onDelete != null) {
                     FilledTonalButton(
                         onClick = onDelete,
+                        colors =
+                            ButtonDefaults.filledTonalButtonColors(
+                                containerColor = MaterialTheme.colorScheme.errorContainer,
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                            ),
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                     ) {
                         Text(stringResource(R.string.grades_sim_planned_delete), maxLines = 1)

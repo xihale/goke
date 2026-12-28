@@ -461,6 +461,40 @@ def check_kotlin_file(path: pathlib.Path, violations: list[tuple[str, str, int, 
                     )
                 )
 
+        for _name, start, call in iter_calls(text, ("MintAlertDialog",)):
+            call_start_line = text[:start].count("\n") + 1
+            stripped = lines[call_start_line - 1].lstrip()
+            if (
+                stripped.startswith("//")
+                or stripped.startswith("*")
+                or stripped.startswith("import ")
+            ):
+                continue
+            for m_slot in re.finditer(r"\b(?:confirmButton|dismissButton)\s*=\s*\{", call):
+                brace_open = m_slot.end() - 1
+                brace_end = find_balanced_braces(call, brace_open)
+                if brace_end is None:
+                    continue
+                slot_line = text[: start + m_slot.start()].count("\n") + 1
+                slot_body = re.sub(
+                    r"//[^\n]*", lambda m: " " * len(m.group(0)), call[brace_open:brace_end]
+                )
+                for m_btn in re.finditer(r"(?<![.\w])Button\s*\(", slot_body):
+                    btn_line = text[: start + brace_open + m_btn.start()].count("\n") + 1
+                    if (
+                        not has_opt_out(lines, call_start_line, KT_OPT_OUT)
+                        and not has_opt_out(lines, slot_line, KT_OPT_OUT)
+                        and not has_opt_out(lines, btn_line, KT_OPT_OUT)
+                    ):
+                        violations.append(
+                            (
+                                "no-filled-button-in-alert-dialog",
+                                rel,
+                                btn_line,
+                                "MintAlertDialog 的 confirmButton / dismissButton 禁止使用填充 Button，请改用 TextButton 保持弹窗按钮语义一致（确需豁免请加 // ui-lint-ok:）",
+                            )
+                        )
+
         if path.name != "Theme.kt":
             for i, line in enumerate(lines, 1):
                 stripped = line.lstrip()

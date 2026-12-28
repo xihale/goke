@@ -800,7 +800,7 @@ private fun BatchConfirmDialog(
             }
         },
         confirmButton = {
-            Button(
+            TextButton(
                 onClick = onConfirm,
                 modifier = Modifier.heightIn(min = 48.dp),
             ) {

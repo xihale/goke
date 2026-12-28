@@ -612,6 +612,7 @@ fun RepairScreen(onBack: () -> Unit) {
     var showProfilesSheet by remember { mutableStateOf(false) }
     var showProfileEditor by remember { mutableStateOf(false) }
     var editingProfile by remember { mutableStateOf<RepairLocationPreset?>(null) }
+    var pendingDeleteProfile by remember { mutableStateOf<RepairLocationPreset?>(null) }
     var returnToSubmitAfterProfile by remember { mutableStateOf(false) }
     var submitSeed by remember { mutableStateOf<RepairSubmitSeed?>(null) }
     var detailOrder by remember { mutableStateOf<RepairOrder?>(null) }
@@ -1022,6 +1023,23 @@ fun RepairScreen(onBack: () -> Unit) {
                 }
             },
             onDeleteProfile = { preset ->
+                pendingDeleteProfile = preset
+            },
+        )
+    }
+
+    pendingDeleteProfile?.let { preset ->
+        val presetLabel =
+            preset.label
+                .ifBlank { "${preset.buildingName} ${preset.address}".trim() }
+                .ifBlank { preset.schoolName }
+        ConfirmDialog(
+            title = stringResource(R.string.repair_preset_delete_confirm_title),
+            text = stringResource(R.string.repair_preset_delete_confirm_body, presetLabel),
+            confirm = stringResource(R.string.repair_preset_delete_confirm_action),
+            danger = true,
+            onConfirm = {
+                actions.feedback(FeedbackEvent.DELETE)
                 app.settings.update { cur ->
                     val remaining = cur.repairDraftPrefs.presets.filterNot { it.id == preset.id }
                     val nextActive =
@@ -1036,6 +1054,7 @@ fun RepairScreen(onBack: () -> Unit) {
                 }
                 actions.toast(resources.getString(R.string.repair_profile_deleted_toast))
             },
+            onDismiss = { pendingDeleteProfile = null },
         )
     }
 
@@ -1878,7 +1897,7 @@ private fun RepairRatingSheet(
 }
 
 @Composable
-private fun RepairProfilesSheet(
+internal fun RepairProfilesSheet(
     prefs: RepairQuickDraftPrefs,
     savedPhone: String,
     onDismiss: () -> Unit,
@@ -1992,6 +2011,7 @@ private fun RepairProfilesSheet(
                                     Icon(
                                         Icons.Rounded.Delete,
                                         contentDescription = stringResource(R.string.repair_preset_delete),
+                                        tint = MaterialTheme.colorScheme.error,
                                         modifier = Modifier.size(18.dp),
                                     )
                                 }
