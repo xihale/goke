@@ -597,7 +597,8 @@ internal fun WidgetOverlayRoot(
     val isAdd = target is OverlayTarget.Add
     val sheetShape = RoundedCornerShape(topStart = if (isAdd) 24.dp else 28.dp, topEnd = if (isAdd) 24.dp else 28.dp)
     val slideSpec = MintTheme.spec<androidx.compose.ui.unit.IntOffset>()
-    val fadeSpec = MintTheme.spec<Float>()
+    val fadeSpec = MintTheme.effects<Float>()
+    val sizeSpec = MintTheme.spec<androidx.compose.ui.unit.IntSize>()
     var hasNestedModal by remember { mutableStateOf(false) }
     val canReturnToList = returnToList != null && target !is OverlayTarget.WidgetList && onBackToList != null
 
@@ -663,13 +664,16 @@ internal fun WidgetOverlayRoot(
                     },
                     transitionSpec = {
                         if (reduce) {
-                            fadeIn(fadeSpec) togetherWith fadeOut(fadeSpec)
+                            (fadeIn(fadeSpec) togetherWith fadeOut(fadeSpec)).using(null)
                         } else {
                             val backToList = targetState is OverlayTarget.WidgetList && initialState !is OverlayTarget.WidgetList
                             val dir = if (backToList) -1 else 1
-                            (slideInHorizontally(slideSpec) { dir * (it / 6) } + fadeIn(fadeSpec)) togetherWith
-                                (slideOutHorizontally(slideSpec) { -dir * (it / 6) } + fadeOut(fadeSpec)) using
-                                SizeTransform(clip = false)
+                            (
+                                (slideInHorizontally(slideSpec) { dir * (it / 6) } + fadeIn(fadeSpec)) togetherWith
+                                    (slideOutHorizontally(slideSpec) { -dir * (it / 6) } + fadeOut(fadeSpec))
+                            ).using(
+                                SizeTransform(clip = false) { _, _ -> sizeSpec },
+                            )
                         }
                     },
                     label = "overlay-target",

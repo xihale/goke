@@ -282,7 +282,7 @@ fun TodayScreen() {
     }
 
     val slideSpec = MintTheme.spec<IntOffset>()
-    val fadeSpec = MintTheme.spec<Float>()
+    val fadeSpec = MintTheme.effects<Float>()
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
@@ -299,8 +299,10 @@ fun TodayScreen() {
                     modifier = Modifier.weight(1f),
                     transitionSpec = {
                         val sign = if (targetState > initialState) 1 else -1
-                        (slideInVertically(slideSpec) { sign * it / 2 } + fadeIn(fadeSpec)) togetherWith
-                            (slideOutVertically(slideSpec) { -sign * it / 2 } + fadeOut(fadeSpec))
+                        (
+                            (slideInVertically(slideSpec) { sign * it / 2 } + fadeIn(fadeSpec)) togetherWith
+                                (slideOutVertically(slideSpec) { -sign * it / 2 } + fadeOut(fadeSpec))
+                        ).using(null)
                     },
                     label = "today-title",
                 ) { page ->
@@ -615,7 +617,7 @@ private fun TodayDayPage(
         }
     }
     val slideSpec = MintTheme.spec<IntOffset>()
-    val fadeSpec = MintTheme.spec<Float>()
+    val fadeSpec = MintTheme.effects<Float>()
 
     LazyColumn(
         state = listState,
@@ -651,8 +653,10 @@ private fun TodayDayPage(
                             AnimatedContent(
                                 summaryText,
                                 transitionSpec = {
-                                    (fadeIn(fadeSpec) + slideInVertically(slideSpec) { it / 3 }) togetherWith
-                                        (fadeOut(fadeSpec) + slideOutVertically(slideSpec) { -it / 3 })
+                                    (
+                                        (fadeIn(fadeSpec) + slideInVertically(slideSpec) { it / 3 }) togetherWith
+                                            (fadeOut(fadeSpec) + slideOutVertically(slideSpec) { -it / 3 })
+                                    ).using(null)
                                 },
                                 label = "today-summary",
                             ) { t ->
@@ -817,7 +821,7 @@ private fun TodayDayPage(
                 ExpressiveGroupItem(
                     index = 0,
                     count = 1,
-                    modifier = Modifier.animateItem(fadeInSpec = MintTheme.spec(), placementSpec = MintTheme.spec(), fadeOutSpec = MintTheme.spec()),
+                    modifier = Modifier.animateItem(fadeInSpec = MintTheme.effects(), placementSpec = MintTheme.spec(), fadeOutSpec = MintTheme.fastEffects()),
                 ) {
                     TaskRow(
                         t,
@@ -886,7 +890,7 @@ private fun TodayDayPage(
                 shape = expressiveItemShape(idx, pendingItems.size),
                 onRescheduleTask = onRescheduleTask,
                 onStartFocusTask = { nav.push(Route.FocusTimer(it.id)) },
-                modifier = Modifier.animateItem(fadeInSpec = MintTheme.spec(), placementSpec = MintTheme.spec(), fadeOutSpec = MintTheme.spec()),
+                modifier = Modifier.animateItem(fadeInSpec = MintTheme.effects(), placementSpec = MintTheme.spec(), fadeOutSpec = MintTheme.fastEffects()),
             )
         }
         if (doneItems.isNotEmpty()) {

@@ -688,7 +688,7 @@ fun TimetableScreen() {
     }
 
     val slideSpec = MintTheme.spec<IntOffset>()
-    val fadeSpec = MintTheme.spec<Float>()
+    val fadeSpec = MintTheme.effects<Float>()
     // 宽度测量提到最外层：首帧直接取窗口容器像素宽度（兜底 displayMetrics.widthPixels），
     // 容器实测后同步更新，供顶栏窄屏自适应与每页 WeekGrid 共用，彻底摆脱 BoxWithConstraints 子组合
     val density = LocalDensity.current
@@ -772,8 +772,10 @@ fun TimetableScreen() {
                             modifier = Modifier.weight(1f, fill = false),
                             transitionSpec = {
                                 val sign = if (targetState > initialState) 1 else -1
-                                (slideInVertically(slideSpec) { sign * it / 2 } + fadeIn(fadeSpec)) togetherWith
-                                    (slideOutVertically(slideSpec) { -sign * it / 2 } + fadeOut(fadeSpec))
+                                (
+                                    (slideInVertically(slideSpec) { sign * it / 2 } + fadeIn(fadeSpec)) togetherWith
+                                        (slideOutVertically(slideSpec) { -sign * it / 2 } + fadeOut(fadeSpec))
+                                ).using(null)
                             },
                             label = "week-title",
                         ) { p ->
@@ -4676,7 +4678,7 @@ fun Stepper(
     onChange: (Int) -> Unit,
 ) {
     val slideSpec = MintTheme.spec<IntOffset>()
-    val fadeSpec = MintTheme.spec<Float>()
+    val fadeSpec = MintTheme.effects<Float>()
     val inGroup = app.goke.ui.components.LocalInExpressiveGroup.current
     Row(
         Modifier
@@ -4698,8 +4700,10 @@ fun Stepper(
             value,
             transitionSpec = {
                 val sign = if (targetState > initialState) 1 else -1
-                (slideInVertically(slideSpec) { sign * it / 2 } + fadeIn(fadeSpec)) togetherWith
-                    (slideOutVertically(slideSpec) { -sign * it / 2 } + fadeOut(fadeSpec))
+                (
+                    (slideInVertically(slideSpec) { sign * it / 2 } + fadeIn(fadeSpec)) togetherWith
+                        (slideOutVertically(slideSpec) { -sign * it / 2 } + fadeOut(fadeSpec))
+                ).using(null)
             },
             label = "stepper",
         ) { v ->

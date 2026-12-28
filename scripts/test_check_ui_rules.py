@@ -748,5 +748,292 @@ class CheckUiRulesNewGuardrailsTest(unittest.TestCase):
         self.assertEqual(allowed, [])
 
 
+class CheckUiRulesMotionTokensTest(unittest.TestCase):
+    def _check_motion(
+        self, content: str, rel_subpath: str = "screens/SampleScreen.kt"
+    ) -> list[tuple[str, str, int, str]]:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            ui_dir = root / "app" / "src" / "main" / "java" / "app" / "goke" / "ui"
+            target_path = ui_dir / rel_subpath
+            target_path.parent.mkdir(parents=True, exist_ok=True)
+            target_path.write_text(content, encoding="utf-8")
+
+            violations: list[tuple[str, str, int, str]] = []
+            with (
+                mock.patch.object(check_ui_rules, "ROOT", root),
+                mock.patch.object(check_ui_rules, "UI_DIR", ui_dir),
+            ):
+                check_ui_rules.check_motion_rules(target_path, violations)
+            return violations
+
+    def test_flags_fade_variable_prefixes_with_spatial_tokens_and_allows_effects_and_opt_out(
+        self,
+    ) -> None:
+        flagged = self._check_motion(
+            """
+            @Composable
+            fun Demo(reduce: Boolean) {
+                val fadeSpec = MintTheme.spec<Float>()
+                val fadeInSpec = MintTheme.layoutSettle<Float>()
+                val summaryFadeSpec = MintTheme.gestureSettleSpec<Float>(reduce)
+                Modifier.animateItem(
+                    fadeInSpec = MintTheme.spec(),
+                    placementSpec = MintTheme.spec(),
+                    fadeOutSpec = MintTheme.press(),
+                )
+            }
+            """
+        )
+        self.assertEqual(
+            [v[0] for v in flagged],
+            ["no-spatial-token-for-effects"] * 5,
+        )
+
+        allowed = self._check_motion(
+            """
+            @Composable
+            fun Demo() {
+                val fadeSpec = MintTheme.effects<Float>()
+                val fadeInSpec = MintTheme.fastEffects<Float>()
+                val fadeOutSpec = MintTheme.fastEffects<Float>()
+                Modifier.animateItem(
+                    fadeInSpec = MintTheme.effects(),
+                    placementSpec = MintTheme.spec(),
+                    fadeOutSpec = MintTheme.fastEffects(),
+                )
+                // ui-lint-ok: test exemption
+                val legacyFadeSpec = MintTheme.spec<Float>()
+            }
+            """
+        )
+        self.assertEqual(allowed, [])
+
+    def test_flags_expanded_spatial_tokens_in_fades_and_colors(self) -> None:
+        flagged = self._check_motion(
+            """
+            @Composable
+            fun Demo(reduce: Boolean) {
+                fadeIn(MintTheme.layoutSettle())
+                fadeOut(MintTheme.layoutSettleSpec(reduce))
+                fadeIn(MintTheme.gestureSettleSpec(reduce))
+                fadeOut(MintTheme.liquidGlideSpec(reduce))
+                fadeIn(MintTheme.overlayEnterSpec(reduce))
+                fadeOut(MintTheme.routeSettleSpec(reduce))
+                fadeIn(MintTheme.pressSpec(reduce))
+                fadeOut(MintTheme.expressivePopSpec(reduce))
+                animateColorAsState(
+                    targetValue = Color.Red,
+                    animationSpec = MintTheme.tuckExitSpec(reduce),
+                )
+            }
+            """
+        )
+        self.assertEqual(
+            [v[0] for v in flagged],
+            ["no-spatial-token-for-effects"] * 9,
+        )
+
+        opted_out = self._check_motion(
+            """
+            @Composable
+            fun Demo(reduce: Boolean) {
+                fadeIn(MintTheme.layoutSettle()) // ui-lint-ok: test exemption
+                fadeOut(MintTheme.routeSettleSpec(reduce)) // ui-lint-ok: test exemption
+            }
+            """
+        )
+        self.assertEqual(opted_out, [])
+
+    def test_flags_effects_tokens_on_slides_and_scales_and_allows_spatial_and_opt_out(self) -> None:
+        flagged = self._check_motion(
+            """
+            @Composable
+            fun Demo() {
+                val slideSpec = MintTheme.fastEffects<IntOffset>()
+                val fastEffectsIntOffset = MintTheme.fastEffects<IntOffset>()
+                slideInHorizontally(MintTheme.fastEffects()) { it / 2 }
+                slideOutVertically(MintTheme.effects()) { -it / 2 }
+                scaleIn(MintTheme.effects())
+                scaleOut(MintTheme.fastEffects())
+            }
+            """
+        )
+        self.assertEqual(
+            [v[0] for v in flagged],
+            ["no-effects-token-for-spatial"] * 6,
+        )
+
+        allowed = self._check_motion(
+            """
+            @Composable
+            fun Demo() {
+                val slideSpec = MintTheme.press<IntOffset>()
+                slideInHorizontally(MintTheme.spec()) { it / 2 }
+                slideOutVertically(MintTheme.press()) { -it / 2 }
+                scaleIn(MintTheme.expressivePop())
+                scaleOut(MintTheme.tuckExit())
+                // ui-lint-ok: test exemption
+                val legacySlide = MintTheme.fastEffects<IntOffset>()
+                slideInVertically(MintTheme.fastEffects()) { it } // ui-lint-ok: test exemption
+            }
+            """
+        )
+        self.assertEqual(allowed, [])
+
+    def test_flags_unguarded_animated_content_size_transform_variants(self) -> None:
+        missing_spec = self._check_motion(
+            """
+            @Composable
+            fun Demo(state: Int) {
+                AnimatedContent(targetState = state) { Text("$it") }
+            }
+            """
+        )
+        self.assertEqual(
+            [v[0] for v in missing_spec], ["no-unguarded-animated-content-size-transform"]
+        )
+
+        missing_using = self._check_motion(
+            """
+            @Composable
+            fun Demo(state: Int) {
+                val fadeSpec = MintTheme.effects<Float>()
+                AnimatedContent(
+                    targetState = state,
+                    transitionSpec = { fadeIn(fadeSpec) togetherWith fadeOut(fadeSpec) },
+                ) { Text("$it") }
+            }
+            """
+        )
+        self.assertEqual(
+            [v[0] for v in missing_using],
+            ["no-unguarded-animated-content-size-transform"],
+        )
+
+        reduce_missing_using = self._check_motion(
+            """
+            @Composable
+            fun Demo(state: Int, reduce: Boolean) {
+                val fadeSpec = MintTheme.effects<Float>()
+                val sizeSpec = MintTheme.spec<IntSize>()
+                AnimatedContent(
+                    targetState = state,
+                    transitionSpec = {
+                        if (reduce) {
+                            EnterTransition.None togetherWith ExitTransition.None
+                        } else {
+                            (fadeIn(fadeSpec) togetherWith fadeOut(fadeSpec)).using(
+                                SizeTransform(clip = false) { _, _ -> sizeSpec },
+                            )
+                        }
+                    },
+                ) { Text("$it") }
+            }
+            """
+        )
+        self.assertEqual(
+            [v[0] for v in reduce_missing_using],
+            ["no-unguarded-animated-content-size-transform"],
+        )
+
+        bare_size_transform = self._check_motion(
+            """
+            @Composable
+            fun Demo(state: Int) {
+                val fadeSpec = MintTheme.effects<Float>()
+                AnimatedContent(
+                    targetState = state,
+                    transitionSpec = {
+                        (fadeIn(fadeSpec) togetherWith fadeOut(fadeSpec)) using
+                            SizeTransform(clip = false)
+                    },
+                ) { Text("$it") }
+            }
+            """
+        )
+        self.assertEqual(
+            [v[0] for v in bare_size_transform],
+            ["no-unguarded-animated-content-size-transform"],
+        )
+
+        uncontrolled_size_transform = self._check_motion(
+            """
+            @Composable
+            fun Demo(state: Int, customSpec: FiniteAnimationSpec<IntSize>) {
+                val fadeSpec = MintTheme.effects<Float>()
+                AnimatedContent(
+                    targetState = state,
+                    transitionSpec = {
+                        (fadeIn(fadeSpec) togetherWith fadeOut(fadeSpec)).using(
+                            SizeTransform(clip = false) { _, _ -> customSpec },
+                        )
+                    },
+                ) { Text("$it") }
+            }
+            """
+        )
+        self.assertEqual(
+            [v[0] for v in uncontrolled_size_transform],
+            ["no-unguarded-animated-content-size-transform"],
+        )
+
+    def test_allows_guarded_animated_content_and_opt_out(self) -> None:
+        allowed = self._check_motion(
+            """
+            @Composable
+            fun Demo(state: Int, reduce: Boolean) {
+                val fadeSpec = MintTheme.effects<Float>()
+                val sizeSpec = MintTheme.spec<IntSize>()
+                AnimatedContent(
+                    targetState = state,
+                    transitionSpec = {
+                        (fadeIn(fadeSpec) togetherWith fadeOut(fadeSpec)).using(null)
+                    },
+                ) { Text("$it") }
+                AnimatedContent(
+                    targetState = state,
+                    transitionSpec = {
+                        if (reduce) {
+                            (EnterTransition.None togetherWith ExitTransition.None).using(null)
+                        } else {
+                            (fadeIn(fadeSpec) togetherWith fadeOut(fadeSpec)).using(
+                                SizeTransform(clip = false) { _, _ -> sizeSpec },
+                            )
+                        }
+                    },
+                ) { Text("$it") }
+                AnimatedContent(
+                    targetState = state,
+                    transitionSpec = {
+                        val transition =
+                            if (reduce) {
+                                fadeIn(fadeSpec) togetherWith fadeOut(fadeSpec)
+                            } else {
+                                fadeIn(fadeSpec) togetherWith fadeOut(fadeSpec)
+                            }
+                        transition.using(if (reduce) null else SizeTransform(clip = true) { _, _ -> sizeSpec })
+                    },
+                ) { Text("$it") }
+                // ui-lint-ok: test exemption
+                AnimatedContent(targetState = state) { Text("$it") }
+                AnimatedContent(
+                    targetState = state,
+                    // ui-lint-ok: test exemption
+                    transitionSpec = { fadeIn(fadeSpec) togetherWith fadeOut(fadeSpec) },
+                ) { Text("$it") }
+                AnimatedContent(
+                    targetState = state,
+                    transitionSpec = {
+                        (fadeIn(fadeSpec) togetherWith fadeOut(fadeSpec)) using
+                            SizeTransform(clip = false) // ui-lint-ok: test exemption
+                    },
+                ) { Text("$it") }
+            }
+            """
+        )
+        self.assertEqual(allowed, [])
+
+
 if __name__ == "__main__":
     unittest.main()

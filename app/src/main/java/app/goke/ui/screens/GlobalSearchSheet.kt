@@ -303,9 +303,9 @@ fun GlobalSearchSheet(
                                         modifier =
                                             Modifier
                                                 .animateItem(
-                                                    fadeInSpec = MintTheme.spec(),
+                                                    fadeInSpec = MintTheme.effects(),
                                                     placementSpec = MintTheme.spec(),
-                                                    fadeOutSpec = MintTheme.spec(),
+                                                    fadeOutSpec = MintTheme.fastEffects(),
                                                 ).padding(top = 8.dp),
                                     )
                                 }
@@ -320,9 +320,9 @@ fun GlobalSearchSheet(
                                         onClick = { activateHit(hit) },
                                         modifier =
                                             Modifier.animateItem(
-                                                fadeInSpec = MintTheme.spec(),
+                                                fadeInSpec = MintTheme.effects(),
                                                 placementSpec = MintTheme.spec(),
-                                                fadeOutSpec = MintTheme.spec(),
+                                                fadeOutSpec = MintTheme.fastEffects(),
                                             ),
                                     )
                                 }

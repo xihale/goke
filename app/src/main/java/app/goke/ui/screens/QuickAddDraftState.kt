@@ -244,7 +244,7 @@ internal fun <T : Any> AnimatedBottomToolPanel(
             targetState = activePanel,
             transitionSpec = {
                 if (reduce) {
-                    EnterTransition.None togetherWith ExitTransition.None
+                    (EnterTransition.None togetherWith ExitTransition.None).using(null)
                 } else {
                     (panelFadeIn togetherWith panelFadeOut).using(
                         SizeTransform(clip = true) { _, _ -> panelSizeSpec },
