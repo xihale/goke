@@ -65,6 +65,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -975,59 +976,83 @@ fun TimetableScreen() {
                     )
                 }
 
+                val cachedPreviewCsState = remember { mutableStateOf(previewCs) }
+                SideEffect { if (previewCs != null) cachedPreviewCsState.value = previewCs }
+                val cachedPreviewCs = previewCs ?: cachedPreviewCsState.value
+
                 AnimatedVisibility(
                     visible = previewCs != null,
                     enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
-                    exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
+                    exit = shrinkVertically(MintTheme.tuckExit()) + fadeOut(MintTheme.fastEffects()),
                 ) {
-                    previewCs?.let {
+                    cachedPreviewCs?.let {
                         PreviewBanner(
                             cs = it,
                             conflicts = previewConflicts,
                             personSwitcher = adv.personSwitcher,
                             onJumpToWeek = { targetWeek ->
-                                if (targetWeek in 1..sem.totalWeeks) {
+                                if (previewCs != null && targetWeek in 1..sem.totalWeeks) {
                                     scope.launch {
                                         if (reduce) pager.scrollToPage(targetWeek - 1) else pager.animateScrollToPage(targetWeek - 1)
                                     }
                                 }
                             },
                             onApply = {
-                                app.advanced.apply {
-                                    actions.feedback(FeedbackEvent.SUCCESS)
-                                    actions.toast(resources.getString(R.string.applied_toast, it.changes.size))
+                                if (previewCs != null) {
+                                    app.advanced.apply {
+                                        actions.feedback(FeedbackEvent.SUCCESS)
+                                        actions.toast(resources.getString(R.string.applied_toast, it.changes.size))
+                                    }
                                 }
                             },
                             onDiscard = {
-                                nav.pendingSemesterId = null
-                                app.advanced.discard()
+                                if (previewCs != null) {
+                                    nav.pendingSemesterId = null
+                                    app.advanced.discard()
+                                }
                             },
                         )
                     }
                 }
+
+                val cachedSyncDiffState = remember { mutableStateOf(syncDiff) }
+                SideEffect { if (syncDiff != null) cachedSyncDiffState.value = syncDiff }
+                val cachedSyncDiff = syncDiff ?: cachedSyncDiffState.value
 
                 AnimatedVisibility(
                     visible = syncDiff != null,
                     enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
-                    exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
+                    exit = shrinkVertically(MintTheme.tuckExit()) + fadeOut(MintTheme.fastEffects()),
                 ) {
-                    syncDiff?.let { diff ->
+                    cachedSyncDiff?.let { diff ->
                         SyncDiffStatusStrip(
                             preview = diff,
-                            onOpenDetail = { showSyncDiffList = true },
+                            onOpenDetail = {
+                                if (syncDiff != null) {
+                                    showSyncDiffList = true
+                                }
+                            },
                         )
                     }
                 }
 
+                val cachedRescheduleForState = remember { mutableStateOf(pickingRescheduleFor) }
+                SideEffect { if (pickingRescheduleFor != null) cachedRescheduleForState.value = pickingRescheduleFor }
+                val cachedRescheduleFor = pickingRescheduleFor ?: cachedRescheduleForState.value
+
                 AnimatedVisibility(
                     visible = pickingRescheduleFor != null,
                     enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
-                    exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
+                    exit = shrinkVertically(MintTheme.tuckExit()) + fadeOut(MintTheme.fastEffects()),
                 ) {
-                    pickingRescheduleFor?.let { occ ->
+                    cachedRescheduleFor?.let { occ ->
                         ReschedulePickBanner(
                             courseName = occ.course.name,
-                            onCancel = { pickingRescheduleFor = null },
+                            onCancel = {
+                                if (pickingRescheduleFor != null) {
+                                    pickingRescheduleFor = null
+                                }
+                            },
                         )
                     }
                 }

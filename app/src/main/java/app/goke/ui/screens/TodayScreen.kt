@@ -6,9 +6,11 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
@@ -928,8 +930,12 @@ private fun TodayDayPage(
                     )
                 }
             }
-            if (showDone) {
-                item(key = "g-done") {
+            item(key = "g-done") {
+                AnimatedVisibility(
+                    visible = showDone,
+                    enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                    exit = shrinkVertically(MintTheme.tuckExit()) + fadeOut(MintTheme.fastEffects()),
+                ) {
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         doneItems.forEachIndexed { idx, item ->
                             val task = if (item is TaskItem) item.task else (item as BlockItem).task
