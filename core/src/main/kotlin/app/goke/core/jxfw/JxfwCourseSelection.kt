@@ -242,24 +242,29 @@ data class XkParsedTitle(
         get() = location.ifBlank { firstMeetingLocation }
 }
 
-/** 选课 UI 排课归并、周次格式化与冲突预览工具（不含任何协议解析）。 */
+/** 选课 UI 排课归并、周次格式化、标题/大纲清洗与冲突预览工具（不含任何协议解析）。 */
 object JxfwXkParse {
     private val TITLE_TIME_PREFIX_RE =
-        Regex("""^(?:周[一二三四五六日天]|星期[一二三四五六日天])[^，,、；;]{0,12}?节[，,、\s]*""")
-    private val CLASS_GROUP_PREFIX_RE = Regex("""^【[^】]*】\s*""")
+        Regex("""^(?:周[一二三四五六日天]|星期[一二三四五六日天])[^，,、；;]{0,12}?节[，,、；;\s]*""")
+    private val CLASS_GROUP_PREFIX_RE = Regex("""^(?:【[^】]*】\s*)+""")
+    private val MULTI_SPACE_RE = Regex("""[\s\u00A0]+""")
+    private val HTML_TAG_RE = Regex("""<[^>]*>""")
+    private val HTML_ENTITY_SPACE_RE = Regex("""&nbsp;|&#160;|&#x[aA]0;""", RegexOption.IGNORE_CASE)
+    private val EMPTY_TEXT_TOKENS = setOf("null", "undefined", "none")
+    private val TRAILING_PUNCT_CHARS = charArrayOf('，', ',', '、', '；', ';', '。', '.', '：', ':', ' ', '\t', '\u00A0')
 
     /**
      * 解析课程名与项目后缀（如广工体育课 `xmmc`）：
      * - `"周五67节，篮球提高班（第一次课集中地点：游泳场东侧通道；上课地点：篮球场）"`
      *   -> `shortTitle="篮球提高班"`, `timeHint="周五67节"`, `location="篮球场"`, `firstMeetingLocation="游泳场东侧通道"`
-     * - 容忍教务数据中偶发的缺失右括号（如 `健身室（器材室旁）`）。
+     * - 容忍教务数据中偶发的缺失右括号、中英文括号混用、重复空白及末尾标点（如 `健身室（器材室旁）`）。
      */
     fun parseCourseTitle(
         name: String,
         projectSuffix: String,
     ): XkParsedTitle {
-        val cleanName = name.trim()
-        val rawSuffix = projectSuffix.trim()
+        val cleanName = normalizeWhitespace(name)
+        val rawSuffix = normalizeWhitespace(projectSuffix)
         if (rawSuffix.isEmpty()) {
             return XkParsedTitle(shortTitle = cleanName)
         }
@@ -269,31 +274,31 @@ object JxfwXkParse {
         var timeHint = ""
         val timeMatch = TITLE_TIME_PREFIX_RE.find(remaining)
         if (timeMatch != null) {
-            timeHint = timeMatch.value.trimEnd('，', ',', '、', ' ', '\t')
+            timeHint = timeMatch.value.trimEnd(*TRAILING_PUNCT_CHARS)
             remaining = remaining.substring(timeMatch.range.last + 1).trim()
         }
 
-        // 2. 分离主标题与括号内的地点/备注（容忍未闭合嵌套括号）
+        // 2. 分离主标题与括号内的地点/备注（容忍未闭合/嵌套中英文括号）
         val parenIdx = remaining.indexOfFirst { it == '（' || it == '(' }
         val shortTitle: String
         val noteRaw: String
         if (parenIdx >= 0) {
-            shortTitle = remaining.substring(0, parenIdx).trim().ifBlank { cleanName }
-            var tail = remaining.substring(parenIdx + 1).trim()
-            if (tail.endsWith('）') || tail.endsWith(')')) {
-                val opens = tail.count { it == '（' || it == '(' }
-                val closes = tail.count { it == '）' || it == ')' }
-                if (closes > opens) {
-                    tail = tail.dropLast(1).trim()
-                }
-            }
-            noteRaw = tail
+            shortTitle =
+                balanceTrailingParens(remaining.substring(0, parenIdx))
+                    .trimEnd(*TRAILING_PUNCT_CHARS)
+                    .ifBlank { cleanName }
+            noteRaw =
+                balanceTrailingParens(remaining.substring(parenIdx + 1))
+                    .trimEnd(*TRAILING_PUNCT_CHARS)
         } else {
-            shortTitle = remaining.ifBlank { cleanName }
+            shortTitle =
+                balanceTrailingParens(remaining)
+                    .trimEnd(*TRAILING_PUNCT_CHARS)
+                    .ifBlank { cleanName }
             noteRaw = ""
         }
 
-        // 3. 按分号拆解括号内地点信息
+        // 3. 按分号拆解括号内地点信息，过滤占位空值与多余标点
         var location = ""
         var firstMeeting = ""
         if (noteRaw.isNotEmpty()) {
@@ -306,7 +311,8 @@ object JxfwXkParse {
                 val colonIdx = seg.indexOfFirst { it == '：' || it == ':' }
                 if (colonIdx > 0) {
                     val key = seg.substring(0, colonIdx).trim()
-                    val value = balanceTrailingParens(seg.substring(colonIdx + 1).trim())
+                    val value = cleanFieldValue(seg.substring(colonIdx + 1))
+                    if (value.isEmpty()) continue
                     when {
                         key.contains("第一次") || key.contains("首次") || key.contains("集中") -> {
                             if (firstMeeting.isEmpty()) firstMeeting = value
@@ -322,7 +328,8 @@ object JxfwXkParse {
                         }
                     }
                 } else if (location.isEmpty()) {
-                    location = balanceTrailingParens(seg)
+                    val value = cleanFieldValue(seg)
+                    if (value.isNotEmpty()) location = value
                 }
             }
         }
@@ -337,19 +344,55 @@ object JxfwXkParse {
         )
     }
 
-    /** 去掉教学班名称开头与项目后缀重复的 `【...】` 前缀。 */
-    fun cleanClassGroup(raw: String): String = CLASS_GROUP_PREFIX_RE.replace(raw.trim(), "").trim()
+    /** 去掉教学班名称开头重复出现的 `【...】` 前缀，并归并多余空白。 */
+    fun cleanClassGroup(raw: String): String = normalizeWhitespace(CLASS_GROUP_PREFIX_RE.replace(raw.trim(), ""))
+
+    /**
+     * 清洗教务系统返回的课程大纲 HTML：
+     * 将空白、`null` 字面量、`<div>null</div>` 或仅含空标签/空白实体的响应归一化为 `null`。
+     */
+    fun cleanSyllabusHtml(raw: String?): String? {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isEmpty()) return null
+        if (trimmed.contains("<img", ignoreCase = true)) return trimmed
+        val stripped =
+            HTML_ENTITY_SPACE_RE
+                .replace(HTML_TAG_RE.replace(trimmed, " "), " ")
+                .let(::normalizeWhitespace)
+        if (stripped.isEmpty()) return null
+        if (stripped.lowercase() in EMPTY_TEXT_TOKENS) return null
+        return trimmed
+    }
+
+    private fun normalizeWhitespace(raw: String): String = MULTI_SPACE_RE.replace(raw.trim(), " ")
+
+    private fun cleanFieldValue(raw: String): String {
+        val cleaned =
+            balanceTrailingParens(normalizeWhitespace(raw))
+                .trimEnd(*TRAILING_PUNCT_CHARS)
+        return if (cleaned.lowercase() in EMPTY_TEXT_TOKENS) "" else cleaned
+    }
 
     private fun balanceTrailingParens(value: String): String {
         var result = value.trim()
-        // 去掉多余的右括号，保留成对的嵌套说明括号（如「健身室（器材室旁）」）
-        while (result.endsWith('）') || result.endsWith(')')) {
-            val opens = result.count { it == '（' || it == '(' }
-            val closes = result.count { it == '）' || it == ')' }
-            if (closes <= opens) break
-            result = result.dropLast(1).trim()
+        // 去掉多余的右括号与夹杂其间的末尾标点，保留成对的嵌套说明括号（如「健身室（器材室旁）」）
+        while (result.isNotEmpty()) {
+            val trimmed = result.trimEnd(*TRAILING_PUNCT_CHARS)
+            if (trimmed.isEmpty()) return ""
+            if (trimmed.endsWith('）') || trimmed.endsWith(')')) {
+                val opens = trimmed.count { it == '（' || it == '(' }
+                val closes = trimmed.count { it == '）' || it == ')' }
+                if (closes <= opens) {
+                    result = trimmed
+                    break
+                }
+                result = trimmed.dropLast(1)
+            } else {
+                result = trimmed
+                break
+            }
         }
-        return result
+        return result.trim()
     }
 
     private data class ScheduleGroupKey(
@@ -798,215 +841,7 @@ fun XkCourseItem.toWishlistItem(
         addedAt = addedAt,
     )
 
-/** 抢课请求激进程度预设。 */
-@Serializable
-enum class XkGrabAggression(
-    val intervalMs: Long,
-    val concurrency: Int,
-    val maxFullRetries: Int,
-) {
-    /** 稳健：间隔 800ms，单并发，满员重试 2 次后滑动。 */
-    STANDARD(intervalMs = 800L, concurrency = 1, maxFullRetries = 2),
-
-    /** 均衡：间隔 400ms，双并发，满员重试 3 次后滑动。 */
-    AGGRESSIVE(intervalMs = 400L, concurrency = 2, maxFullRetries = 3),
-
-    /** 冲刺：间隔 200ms，三并发，满员重试 4 次后滑动（平衡风控上限）。 */
-    EXTREME(intervalMs = 200L, concurrency = 3, maxFullRetries = 4),
-}
-
-/** 抢课引擎运行配置（本地持久化）。 */
-@Serializable
-data class XkGrabConfig(
-    /** 目标选上课程数（例如选 2 节时设为 2，从第一志愿起按池子顺序往后滑）。 */
-    val targetCount: Int = 1,
-    /** 请求激进程度预设。 */
-    val aggression: XkGrabAggression = XkGrabAggression.AGGRESSIVE,
-    /** 未在选课窗口内时是否持续高频发送请求等待开选。 */
-    val waitForWindow: Boolean = true,
-    /** 课程满员达到重试上限后是否跳过并滑向下一志愿；false 则持续蹲守捡漏。 */
-    val skipOnFull: Boolean = true,
-) {
-    fun normalized(
-        maxCourses: Int? = null,
-        enrolledCount: Int = 0,
-    ): XkGrabConfig {
-        val maxAllowed = maxTargetCount(maxCourses = maxCourses, enrolledCount = enrolledCount).coerceAtLeast(1)
-        return copy(targetCount = targetCount.coerceIn(1, maxAllowed))
-    }
-
-    /** 距限选上限还可再选的门数；`null` 表示服务端未返回限选上限。 */
-    fun remainingQuota(
-        maxCourses: Int?,
-        enrolledCount: Int = 0,
-    ): Int? {
-        val limit = maxCourses?.takeIf { it > 0 } ?: return null
-        return (limit - enrolledCount.coerceAtLeast(0)).coerceAtLeast(0)
-    }
-
-    /** 目标选课数的允许上限（`<= 限选 - 已选`；未知上限时回退默认上限）。 */
-    fun maxTargetCount(
-        maxCourses: Int?,
-        enrolledCount: Int = 0,
-    ): Int = remainingQuota(maxCourses = maxCourses, enrolledCount = enrolledCount) ?: DEFAULT_MAX_TARGET_COUNT
-
-    /** 本轮抢课实际执行的目标门数（已达限选上限时返回 `0`）。 */
-    fun effectiveTargetCount(
-        maxCourses: Int?,
-        enrolledCount: Int = 0,
-    ): Int {
-        val maxAllowed = maxTargetCount(maxCourses = maxCourses, enrolledCount = enrolledCount)
-        if (maxAllowed <= 0) return 0
-        return targetCount.coerceIn(1, maxAllowed)
-    }
-
-    companion object {
-        const val DEFAULT_MAX_TARGET_COUNT: Int = 10
-    }
-}
-
-/** 志愿池内单门课程的抢课状态。 */
-@Serializable
-enum class XkGrabItemPhase {
-    QUEUED,
-    RUNNING,
-    ENROLLED,
-    FULL,
-    CONFLICT,
-    CREDIT_LIMIT,
-    OUT_OF_WINDOW,
-    FAILED,
-    SKIPPED,
-}
-
-/** 志愿池内单门课程的实时抢课进度。 */
-@Serializable
-data class XkGrabItemStatus(
-    val kcrwdm: String,
-    val name: String,
-    val priority: Int,
-    val phase: XkGrabItemPhase = XkGrabItemPhase.QUEUED,
-    val attempts: Int = 0,
-    val lastMessage: String = "",
-    val updatedAt: Long = 0L,
-)
-
-/** 抢课引擎整体状态。 */
-@Serializable
-enum class XkGrabRunPhase {
-    IDLE,
-    RUNNING,
-    COMPLETED,
-    STOPPED,
-}
-
-/** 抢课任务实时状态快照。 */
-@Serializable
-data class XkGrabStatus(
-    val phase: XkGrabRunPhase = XkGrabRunPhase.IDLE,
-    val targetCount: Int = 1,
-    val enrolledCount: Int = 0,
-    val totalAttempts: Int = 0,
-    val aggression: XkGrabAggression = XkGrabAggression.AGGRESSIVE,
-    val waitingForWindow: Boolean = false,
-    val items: List<XkGrabItemStatus> = emptyList(),
-    val startedAt: Long? = null,
-    val finishedAt: Long? = null,
-    /** 最近实测的请求往返时间（RTT，毫秒）。 */
-    val measuredRttMs: Long? = null,
-    /** 根据 RTT 计算出的提前发送偏移 `N`（毫秒）。 */
-    val leadTimeMs: Long? = null,
-    /** 预计开火时间戳（毫秒，仅在检测到未来选课开始时间时非空）。 */
-    val scheduledFireAtMs: Long? = null,
-) {
-    val isRunning: Boolean
-        get() = phase == XkGrabRunPhase.RUNNING
-}
-
-/**
- * 基于实测 RTT 的选课开火时间规划器（纯函数，无 Android 依赖）。
- *
- * 思路：先发轻量探测请求测出往返时间 `RTT`，单程传输约 `RTT / 2`，
- * 再叠加少量安全余量 `bufferMs`（默认 `60ms`），在 `开选时间 - N` 精确开火，
- * 让请求刚好在服务端放开窗口的瞬间抵达，既抢到首跳又避免关窗期狂刷触发 WAF。
- */
-object XkTimingPlanner {
-    private val DATE_TIME_RE = Regex("""(\d{4})[-/](\d{1,2})[-/](\d{1,2})\s+(\d{1,2}):(\d{2})(?::(\d{2}))?""")
-
-    /** 从多条探测 RTT 中取中位数，过滤偶发毛刺。 */
-    fun medianRttMs(samples: List<Long>): Long? {
-        val valid = samples.filter { it >= 0L }.sorted()
-        if (valid.isEmpty()) return null
-        val mid = valid.size / 2
-        return if (valid.size % 2 == 1) {
-            valid[mid]
-        } else {
-            (valid[mid - 1] + valid[mid]) / 2L
-        }
-    }
-
-    /** 根据实测 RTT 计算提前量 `N = clamp(RTT / 2 + bufferMs, 60ms, 1500ms)`。 */
-    fun computeLeadTimeMs(
-        rttMs: Long,
-        bufferMs: Long = 60L,
-    ): Long {
-        val halfRtt = rttMs.coerceAtLeast(0L) / 2L
-        return (halfRtt + bufferMs.coerceAtLeast(0L)).coerceIn(60L, 1_500L)
-    }
-
-    /** 计算实际本地开火时间戳：`openStartEpochMs - computeLeadTimeMs(rttMs, bufferMs)`。 */
-    fun computeFireAtMs(
-        openStartEpochMs: Long,
-        rttMs: Long,
-        bufferMs: Long = 60L,
-    ): Long = openStartEpochMs - computeLeadTimeMs(rttMs = rttMs, bufferMs = bufferMs)
-
-    /**
-     * 从选课窗口状态中解析最近的未来开选时间戳（毫秒）：
-     * 1. 优先读取 `openPlans.startTime`；
-     * 2. 若计划列表为空，回退扫描 `headerNotice` 中的时间文本。
-     */
-    fun parseWindowStartEpochMs(
-        window: XkWindowStatus,
-        nowMs: Long,
-        zoneId: String = "Asia/Shanghai",
-    ): Long? {
-        val fromPlans =
-            window.openPlans
-                .mapNotNull { parseDateTimeEpochMs(it.startTime, zoneId) }
-                .filter { it > nowMs }
-                .minOrNull()
-        if (fromPlans != null) return fromPlans
-        return DATE_TIME_RE
-            .findAll(window.headerNotice)
-            .mapNotNull { parseDateTimeEpochMs(it.value, zoneId) }
-            .filter { it > nowMs }
-            .minOrNull()
-    }
-
-    /** 将 `yyyy-MM-dd HH:mm[:ss]` 或 `yyyy/MM/dd HH:mm[:ss]` 解析为 epoch 毫秒。 */
-    fun parseDateTimeEpochMs(
-        raw: String,
-        zoneId: String = "Asia/Shanghai",
-    ): Long? {
-        val m = DATE_TIME_RE.find(raw.trim()) ?: return null
-        return runCatching {
-            val year = m.groupValues[1].toInt()
-            val month = m.groupValues[2].toInt()
-            val day = m.groupValues[3].toInt()
-            val hour = m.groupValues[4].toInt()
-            val minute = m.groupValues[5].toInt()
-            val second = m.groupValues[6].takeIf { it.isNotEmpty() }?.toInt() ?: 0
-            java.time.LocalDateTime
-                .of(year, month, day, hour, minute, second)
-                .atZone(java.time.ZoneId.of(zoneId))
-                .toInstant()
-                .toEpochMilli()
-        }.getOrNull()
-    }
-}
-
-/** 预选志愿池排序与滑动窗口调度纯函数工具。 */
+/** 预选志愿池排序、分层与限选配额纯函数工具。 */
 object XkWishlistOps {
     private val COMPARATOR = compareBy<XkWishlistItem>({ it.priority }, { it.addedAt }, { it.kcrwdm })
 
@@ -1018,6 +853,15 @@ object XkWishlistOps {
 
     /** 返回新建志愿时应分配的层级编号（无志愿时为 1，否则为最大层级 + 1）。 */
     fun nextNewTier(list: List<XkWishlistItem>): Int = (list.maxOfOrNull { it.priority.coerceAtLeast(1) } ?: 0) + 1
+
+    /** 距限选上限还可再选的门数；`null` 表示服务端未返回限选上限。 */
+    fun remainingQuota(
+        maxCourses: Int?,
+        enrolledCount: Int = 0,
+    ): Int? {
+        val limit = maxCourses?.takeIf { it > 0 } ?: return null
+        return (limit - enrolledCount.coerceAtLeast(0)).coerceAtLeast(0)
+    }
 
     /** 加入或更新志愿条目（按 `kcrwdm` 去重）。 */
     fun addOrUpdate(
@@ -1086,132 +930,5 @@ object XkWishlistOps {
             }
         val byId = reindexed.associateBy { it.kcrwdm }
         return sort(sorted.map { byId[it.kcrwdm] ?: it })
-    }
-
-    /**
-     * 按志愿顺序从池子中选择下一批待并发尝试的课程。
-     *
-     * 规则：
-     * - 仅选择仍需补齐的缺口（`remaining = targetCount - enrolledCount`）及并发上限内的候选；
-     * - 关窗探测模式（`singleProbe == true`）下每次只放行 1 条探测请求，避免无谓群发触发 WAF；
-     * - 严格遵守每门课的 `nextEligibleAtMs` 冷却时间，冷却中的课程跳过让位给下一候选，避免连续死磕第 1 门；
-     * - 同志愿内按 `lastDispatchedAtMs` 升序公平轮转，保证并发槽位真正覆盖多门候选；
-     * - 已选上、时间冲突、超出学分上限或已明确跳过的课程自动滑过；
-     * - 当 `skipOnFull == true` 且满员重试次数 >= `maxFullRetries` 时自动滑过到下一志愿；
-     * - 正在请求中的课程不会被重复派发。
-     */
-    fun nextCandidates(
-        pool: List<XkWishlistItem>,
-        statuses: Map<String, XkGrabItemStatus>,
-        targetCount: Int,
-        enrolledCount: Int,
-        activeIds: Set<String>,
-        concurrency: Int,
-        skipOnFull: Boolean,
-        maxFullRetries: Int,
-        nowMs: Long = Long.MAX_VALUE,
-        nextEligibleAtMs: Map<String, Long> = emptyMap(),
-        lastDispatchedAtMs: Map<String, Long> = emptyMap(),
-        singleProbe: Boolean = false,
-    ): List<XkWishlistItem> {
-        val remainingGoal = targetCount - enrolledCount
-        if (remainingGoal <= 0) return emptyList()
-        val effectiveConcurrency = if (singleProbe) 1 else concurrency.coerceAtLeast(1)
-        val slots = (effectiveConcurrency - activeIds.size).coerceAtLeast(0).coerceAtMost(remainingGoal)
-        if (slots <= 0) return emptyList()
-        val eligible =
-            sort(pool).filter { entry ->
-                if (entry.kcrwdm in activeIds) return@filter false
-                val readyAt = nextEligibleAtMs[entry.kcrwdm] ?: 0L
-                if (readyAt > nowMs) return@filter false
-                val st = statuses[entry.kcrwdm] ?: return@filter true
-                when (st.phase) {
-                    XkGrabItemPhase.ENROLLED,
-                    XkGrabItemPhase.CONFLICT,
-                    XkGrabItemPhase.CREDIT_LIMIT,
-                    XkGrabItemPhase.SKIPPED,
-                    -> false
-
-                    XkGrabItemPhase.FULL -> !skipOnFull || st.attempts < maxFullRetries
-
-                    XkGrabItemPhase.QUEUED,
-                    XkGrabItemPhase.RUNNING,
-                    XkGrabItemPhase.OUT_OF_WINDOW,
-                    XkGrabItemPhase.FAILED,
-                    -> true
-                }
-            }
-        return eligible
-            .sortedWith(
-                compareBy<XkWishlistItem> { it.priority }
-                    .thenBy { lastDispatchedAtMs[it.kcrwdm] ?: 0L }
-                    .thenBy { it.addedAt }
-                    .thenBy { it.kcrwdm },
-            ).take(slots)
-    }
-
-    /** 判断池子中是否还存在可能继续尝试的候选课程。 */
-    fun hasPendingCandidates(
-        pool: List<XkWishlistItem>,
-        statuses: Map<String, XkGrabItemStatus>,
-        skipOnFull: Boolean,
-        maxFullRetries: Int,
-    ): Boolean =
-        pool.any { entry ->
-            val st = statuses[entry.kcrwdm] ?: return@any true
-            when (st.phase) {
-                XkGrabItemPhase.ENROLLED,
-                XkGrabItemPhase.CONFLICT,
-                XkGrabItemPhase.CREDIT_LIMIT,
-                XkGrabItemPhase.SKIPPED,
-                -> false
-
-                XkGrabItemPhase.FULL -> !skipOnFull || st.attempts < maxFullRetries
-
-                XkGrabItemPhase.QUEUED,
-                XkGrabItemPhase.RUNNING,
-                XkGrabItemPhase.OUT_OF_WINDOW,
-                XkGrabItemPhase.FAILED,
-                -> true
-            }
-        }
-
-    /**
-     * 计算下一次发包前的防风控退避间隔（毫秒）：
-     * - 窗口未开时至少保底 `1500ms`，避免关窗期间空转狂刷触发 WAF；
-     * - 连续网络/异常错误时按 `2^n` 指数退避（封顶 `4000ms`）；
-     * - 叠加可控随机抖动（默认 `±15%`），避免机械化整点脉冲。
-     */
-    fun nextPollDelayMs(
-        aggression: XkGrabAggression,
-        waitingForWindow: Boolean,
-        consecutiveErrors: Int,
-        jitterFraction: Double = 0.0,
-    ): Long {
-        val base =
-            if (waitingForWindow) {
-                maxOf(aggression.intervalMs, 1_500L)
-            } else {
-                aggression.intervalMs.coerceAtLeast(120L)
-            }
-        val backoffMultiplier =
-            if (consecutiveErrors > 0) {
-                1L shl consecutiveErrors.coerceAtMost(4)
-            } else {
-                1L
-            }
-        val raw = (base * backoffMultiplier).coerceAtMost(4_000L)
-        val clampedJitter = jitterFraction.coerceIn(-0.15, 0.20)
-        return (raw * (1.0 + clampedJitter)).toLong().coerceAtLeast(120L)
-    }
-
-    /** 计算距离最近一个可重试冷却到期所需的睡眠时间（毫秒），防止 0ms 忙等。 */
-    fun nextWakeDelayMs(
-        nowMs: Long,
-        earliestReadyAtMs: Long?,
-        fallbackMs: Long,
-    ): Long {
-        val target = earliestReadyAtMs ?: return fallbackMs.coerceAtLeast(80L)
-        return (target - nowMs).coerceIn(80L, fallbackMs.coerceAtLeast(80L))
     }
 }

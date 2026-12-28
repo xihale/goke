@@ -24,8 +24,6 @@ import app.goke.core.jxfw.XkActionResult
 import app.goke.core.jxfw.XkCourseDetail
 import app.goke.core.jxfw.XkCourseItem
 import app.goke.core.jxfw.XkFailureKind
-import app.goke.core.jxfw.XkGrabConfig
-import app.goke.core.jxfw.XkGrabStatus
 import app.goke.core.repair.RepairBuilding
 import app.goke.core.repair.RepairCategoryGroup
 import app.goke.core.repair.RepairOrder
@@ -271,12 +269,6 @@ private class UnavailableJxfwAdapter(
     ) {}
 
     override fun clearXkWishlist() {}
-
-    override fun updateXkGrabConfig(config: XkGrabConfig) {}
-
-    override suspend fun startXkGrab(): Result<XkGrabStatus> = Result.failure(unsupported())
-
-    override fun stopXkGrab() {}
 
     override suspend fun prepareLoginCaptcha(username: String): Result<JxfwSliderChallenge?> = Result.failure(unsupported())
 

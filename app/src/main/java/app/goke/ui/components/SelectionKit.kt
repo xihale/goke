@@ -307,10 +307,17 @@ fun <T> HoldDragMenu(
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
     onOpenChange: ((Boolean) -> Unit)? = null,
+    onTap: (() -> Unit)? = null,
     trigger: @Composable (expanded: Boolean) -> Unit,
 ) {
     if (options.isEmpty()) {
-        Box(modifier) { trigger(false) }
+        Box(
+            if (onTap != null) {
+                modifier.mintClickable(pressedScale = 0.96f, role = Role.Button, onClick = onTap)
+            } else {
+                modifier
+            },
+        ) { trigger(false) }
         return
     }
     val density = LocalDensity.current
@@ -322,6 +329,7 @@ fun <T> HoldDragMenu(
     val latestOptions by rememberUpdatedState(options)
     val latestOnSelect by rememberUpdatedState(onSelect)
     val latestOnOpenChange by rememberUpdatedState(onOpenChange)
+    val latestOnTap by rememberUpdatedState(onTap)
     val latestReduce by rememberUpdatedState(reduce)
 
     val rowHeightDp = 44.dp
@@ -560,7 +568,14 @@ fun <T> HoldDragMenu(
                             }
                             if (!change.pressed) {
                                 change.consume()
-                                if (wasAlreadyOpen) setOpen(false) else setOpen(true)
+                                val tapHandler = latestOnTap
+                                if (tapHandler != null && !wasAlreadyOpen) {
+                                    tapHandler()
+                                } else if (wasAlreadyOpen) {
+                                    setOpen(false)
+                                } else {
+                                    setOpen(true)
+                                }
                                 completedTap = true
                                 break
                             }

@@ -36,7 +36,6 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
@@ -101,12 +100,6 @@ import app.goke.core.jxfw.XkCourseDetail
 import app.goke.core.jxfw.XkCourseItem
 import app.goke.core.jxfw.XkCreditWallet
 import app.goke.core.jxfw.XkFailureKind
-import app.goke.core.jxfw.XkGrabAggression
-import app.goke.core.jxfw.XkGrabConfig
-import app.goke.core.jxfw.XkGrabItemPhase
-import app.goke.core.jxfw.XkGrabItemStatus
-import app.goke.core.jxfw.XkGrabRunPhase
-import app.goke.core.jxfw.XkGrabStatus
 import app.goke.core.jxfw.XkOccupiedSlot
 import app.goke.core.jxfw.XkOpenPlan
 import app.goke.core.jxfw.XkScheduleSummary
@@ -146,7 +139,6 @@ import app.goke.ui.components.mintClickable
 import app.goke.ui.components.rememberJxfwCaptchaRecovery
 import app.goke.ui.icons.Checklist
 import app.goke.ui.icons.DeleteOutline
-import app.goke.ui.icons.Remove
 import app.goke.ui.icons.Schedule
 import app.goke.ui.icons.School
 import app.goke.ui.theme.LocalThemeScope
@@ -296,34 +288,6 @@ fun CourseSelectionScreen(onBack: () -> Unit) {
         onClearWishlist = {
             app.jxfw.clearXkWishlist()
         },
-        onUpdateGrabConfig = { config ->
-            app.jxfw.updateXkGrabConfig(config)
-        },
-        onStartGrab = {
-            scope.launch {
-                app.jxfw
-                    .startXkGrab()
-                    .onSuccess { status ->
-                        if (status.phase == XkGrabRunPhase.COMPLETED) {
-                            actions.feedback(FeedbackEvent.SUCCESS)
-                        }
-                        if (status.enrolledCount > 0) {
-                            actions.toast(
-                                resources.getString(
-                                    R.string.xk_grab_done_toast,
-                                    status.enrolledCount,
-                                    status.targetCount,
-                                ),
-                            )
-                        }
-                    }.onFailure { err ->
-                        actions.toast(ErrorMessageMapper.mapJxfwMessage(ctx, err, R.string.xk_err_other_default))
-                    }
-            }
-        },
-        onStopGrab = {
-            app.jxfw.stopXkGrab()
-        },
     )
 
     JxfwCaptchaRecoveryHost(captchaRecovery)
@@ -349,9 +313,6 @@ internal fun CourseSelectionContent(
     onSetWishlistPriority: (String, Int) -> Unit = { _, _ -> },
     onMoveWishlistItem: (String, Int) -> Unit = { _, _ -> },
     onClearWishlist: () -> Unit = {},
-    onUpdateGrabConfig: (XkGrabConfig) -> Unit = {},
-    onStartGrab: () -> Unit = {},
-    onStopGrab: () -> Unit = {},
 ) {
     var tab by rememberSaveable { mutableStateOf(XkTab.AVAILABLE) }
     var searchKey by rememberSaveable { mutableStateOf(xkState.searchKey.ifBlank { "kcmc" }) }
@@ -609,19 +570,26 @@ internal fun CourseSelectionContent(
                         }
 
                         XkTab.WISHLIST -> {
+                            val enrolledIds = remember(xkState.enrolled) { xkState.enrolled.map { it.kcrwdm }.toSet() }
                             XkWishlistTabContent(
                                 wishlist = xkState.wishlist,
                                 maxCourses = window.maxCourses,
                                 enrolledCount = xkState.enrolled.size,
-                                grabConfig = xkState.grabConfig,
-                                grabStatus = xkState.grabStatus,
-                                onUpdateConfig = onUpdateGrabConfig,
-                                onStartGrab = onStartGrab,
-                                onStopGrab = onStopGrab,
+                                windowOpen = window.isOpen,
+                                enrolledIds = enrolledIds,
+                                busyId = xkState.actionBusyId,
+                                actionsDisabled = xkState.actionBusyId != null,
                                 onSetPriority = onSetWishlistPriority,
                                 onMoveItem = onMoveWishlistItem,
                                 onRemoveItem = { entry -> onRemoveFromWishlist(entry.kcrwdm, entry.parsedTitle.shortTitle) },
                                 onRequestClear = { showClearWishlistConfirm = true },
+                                onEnrollItem = { entry ->
+                                    val target =
+                                        xkState.available.find { it.kcrwdm == entry.kcrwdm }
+                                            ?: xkState.enrolled.find { it.kcrwdm == entry.kcrwdm }
+                                            ?: entry.toFallbackCourseItem()
+                                    confirmRequest = XkConfirmRequest(target, XkConfirmMode.ENROLL)
+                                },
                                 onOpenItem = { entry ->
                                     selectedItem =
                                         xkState.available.find { it.kcrwdm == entry.kcrwdm }
@@ -1580,8 +1548,8 @@ private fun XkCourseDetailSheet(
                     )
                 }
             } else {
-                val zh = detail?.zhSyllabus.orEmpty()
-                val en = detail?.enSyllabus.orEmpty()
+                val zh = remember(detail?.zhSyllabus) { cleanSyllabusText(detail?.zhSyllabus) }
+                val en = remember(detail?.enSyllabus) { cleanSyllabusText(detail?.enSyllabus) }
                 if (zh.isNotBlank()) {
                     SectionLabel(stringResource(R.string.xk_detail_syllabus_zh))
                     Text(zh, style = MaterialTheme.typography.bodyMedium)
@@ -1589,13 +1557,6 @@ private fun XkCourseDetailSheet(
                 if (en.isNotBlank()) {
                     SectionLabel(stringResource(R.string.xk_detail_syllabus_en))
                     Text(en, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
-                }
-                if (zh.isBlank() && en.isBlank()) {
-                    Text(
-                        stringResource(R.string.xk_detail_syllabus_empty),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = scheme.onSurfaceVariant,
-                    )
                 }
             }
 
@@ -1666,27 +1627,25 @@ private fun XkCourseDetailSheet(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun XkWishlistTabContent(
     wishlist: List<XkWishlistItem>,
     maxCourses: Int?,
     enrolledCount: Int,
-    grabConfig: XkGrabConfig,
-    grabStatus: XkGrabStatus,
-    onUpdateConfig: (XkGrabConfig) -> Unit,
-    onStartGrab: () -> Unit,
-    onStopGrab: () -> Unit,
+    windowOpen: Boolean,
+    enrolledIds: Set<String>,
+    busyId: String?,
+    actionsDisabled: Boolean,
     onSetPriority: (String, Int) -> Unit,
     onMoveItem: (String, Int) -> Unit,
     onRemoveItem: (XkWishlistItem) -> Unit,
     onRequestClear: () -> Unit,
+    onEnrollItem: (XkWishlistItem) -> Unit,
     onOpenItem: (XkWishlistItem) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
     val sorted = remember(wishlist) { XkWishlistOps.sort(wishlist) }
-    val statusById = remember(grabStatus.items) { grabStatus.items.associateBy { it.kcrwdm } }
     val grouped = remember(sorted) { sorted.groupBy { it.priority }.toSortedMap() }
     val nextNewTier = remember(sorted) { XkWishlistOps.nextNewTier(sorted) }
 
@@ -1752,16 +1711,15 @@ private fun XkWishlistTabContent(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        XkGrabberControlCard(
-            config = grabConfig,
-            status = grabStatus,
-            maxCourses = maxCourses,
-            enrolledCount = enrolledCount,
-            hasWishlist = sorted.isNotEmpty(),
-            onUpdateConfig = onUpdateConfig,
-            onStartGrab = onStartGrab,
-            onStopGrab = onStopGrab,
-        )
+        if (maxCourses != null && maxCourses > 0) {
+            val limitReached = enrolledCount >= maxCourses
+            Text(
+                text = stringResource(R.string.xk_quota_summary, enrolledCount, maxCourses),
+                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                color = if (limitReached) scheme.error else scheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
+        }
 
         if (sorted.isEmpty()) {
             EmptyState(
@@ -1771,7 +1729,7 @@ private fun XkWishlistTabContent(
                 modifier = Modifier.padding(top = 12.dp),
             )
         } else {
-            if (!grabStatus.isRunning && sorted.size > 1) {
+            if (sorted.size > 1) {
                 Text(
                     stringResource(R.string.xk_wishlist_drag_hint),
                     style = MaterialTheme.typography.labelSmall,
@@ -1803,8 +1761,10 @@ private fun XkWishlistTabContent(
                             val isDragging = draggingId == entry.kcrwdm
                             XkWishlistItemCard(
                                 item = entry,
-                                itemStatus = statusById[entry.kcrwdm],
-                                controlsEnabled = !grabStatus.isRunning,
+                                windowOpen = windowOpen,
+                                enrolled = entry.kcrwdm in enrolledIds,
+                                busy = busyId == entry.kcrwdm,
+                                actionsDisabled = actionsDisabled,
                                 isDragging = isDragging,
                                 dragOffsetY = if (isDragging) dragOffsetY else 0f,
                                 shape = expressiveItemShape(idx, tierItems.size),
@@ -1815,46 +1775,41 @@ private fun XkWishlistTabContent(
                                             val pos = coords.positionInRoot()
                                             itemBounds[entry.kcrwdm] =
                                                 priority to Rect(pos.x, pos.y, pos.x + coords.size.width, pos.y + coords.size.height)
-                                        }.let { mod ->
-                                            if (!grabStatus.isRunning) {
-                                                mod.pointerInput(entry.kcrwdm, sorted) {
-                                                    detectDragGesturesAfterLongPress(
-                                                        onDragStart = {
-                                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                            draggingId = entry.kcrwdm
-                                                            dragOffsetY = 0f
-                                                            val ownRect = itemBounds[entry.kcrwdm]?.second
-                                                            dragPointerRootY = ownRect?.center?.y ?: 0f
-                                                        },
-                                                        onDrag = { change, dragAmount ->
-                                                            change.consume()
-                                                            dragOffsetY += dragAmount.y
-                                                            dragPointerRootY += dragAmount.y
-                                                            val y = dragPointerRootY
-                                                            val newZone = newTierDropBounds
-                                                            hoverNewTier = newZone != null && y >= newZone.top && y <= newZone.bottom
-                                                            hoveredTier =
-                                                                if (hoverNewTier) {
-                                                                    null
-                                                                } else {
-                                                                    tierHeaderBounds.entries
-                                                                        .firstOrNull { (_, r) -> y >= r.top && y <= r.bottom }
-                                                                        ?.key
-                                                                        ?: itemBounds.entries
-                                                                            .firstOrNull { (_, p) -> y >= p.second.top && y <= p.second.bottom }
-                                                                            ?.value
-                                                                            ?.first
-                                                                }
-                                                        },
-                                                        onDragEnd = { finishDrag() },
-                                                        onDragCancel = { finishDrag() },
-                                                    )
-                                                }
-                                            } else {
-                                                mod
-                                            }
+                                        }.pointerInput(entry.kcrwdm, sorted) {
+                                            detectDragGesturesAfterLongPress(
+                                                onDragStart = {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    draggingId = entry.kcrwdm
+                                                    dragOffsetY = 0f
+                                                    val ownRect = itemBounds[entry.kcrwdm]?.second
+                                                    dragPointerRootY = ownRect?.center?.y ?: 0f
+                                                },
+                                                onDrag = { change, dragAmount ->
+                                                    change.consume()
+                                                    dragOffsetY += dragAmount.y
+                                                    dragPointerRootY += dragAmount.y
+                                                    val y = dragPointerRootY
+                                                    val newZone = newTierDropBounds
+                                                    hoverNewTier = newZone != null && y >= newZone.top && y <= newZone.bottom
+                                                    hoveredTier =
+                                                        if (hoverNewTier) {
+                                                            null
+                                                        } else {
+                                                            tierHeaderBounds.entries
+                                                                .firstOrNull { (_, r) -> y >= r.top && y <= r.bottom }
+                                                                ?.key
+                                                                ?: itemBounds.entries
+                                                                    .firstOrNull { (_, p) -> y >= p.second.top && y <= p.second.bottom }
+                                                                    ?.value
+                                                                    ?.first
+                                                        }
+                                                },
+                                                onDragEnd = { finishDrag() },
+                                                onDragCancel = { finishDrag() },
+                                            )
                                         },
                                 onClick = { onOpenItem(entry) },
+                                onEnroll = { onEnrollItem(entry) },
                                 onRemove = { onRemoveItem(entry) },
                             )
                         }
@@ -1895,7 +1850,7 @@ private fun XkWishlistTabContent(
                         )
                     }
                 }
-            } else if (!grabStatus.isRunning) {
+            } else {
                 Box(
                     modifier = Modifier.fillMaxWidth(),
                     contentAlignment = Alignment.Center,
@@ -1915,256 +1870,19 @@ private fun XkWishlistTabContent(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun XkGrabberControlCard(
-    config: XkGrabConfig,
-    status: XkGrabStatus,
-    maxCourses: Int?,
-    enrolledCount: Int,
-    hasWishlist: Boolean,
-    onUpdateConfig: (XkGrabConfig) -> Unit,
-    onStartGrab: () -> Unit,
-    onStopGrab: () -> Unit,
-) {
-    val scheme = MaterialTheme.colorScheme
-    val isRunning = status.isRunning
-    val maxTarget = config.maxTargetCount(maxCourses = maxCourses, enrolledCount = enrolledCount)
-    val effectiveTarget = config.effectiveTargetCount(maxCourses = maxCourses, enrolledCount = enrolledCount)
-    val normalized = config.normalized(maxCourses = maxCourses, enrolledCount = enrolledCount)
-    val limitReached = maxCourses != null && maxCourses > 0 && maxTarget <= 0
-
-    ExpressiveHeroCard(containerColor = scheme.surfaceContainerHigh) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        stringResource(R.string.xk_grab_title),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    if (maxCourses != null && maxCourses > 0) {
-                        Text(
-                            stringResource(R.string.xk_grab_quota_summary, enrolledCount, maxCourses),
-                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                            color = if (limitReached) scheme.error else scheme.onSurfaceVariant,
-                        )
-                    }
-                }
-                val badge =
-                    when {
-                        isRunning && status.waitingForWindow -> {
-                            stringResource(R.string.xk_grab_waiting_badge) to (scheme.tertiaryContainer to scheme.onTertiaryContainer)
-                        }
-
-                        isRunning -> {
-                            stringResource(R.string.xk_grab_running_badge) to (scheme.primaryContainer to scheme.onPrimaryContainer)
-                        }
-
-                        status.phase == XkGrabRunPhase.COMPLETED -> {
-                            stringResource(R.string.xk_grab_completed_badge) to (scheme.secondaryContainer to scheme.onSecondaryContainer)
-                        }
-
-                        status.phase == XkGrabRunPhase.STOPPED && status.totalAttempts > 0 -> {
-                            stringResource(R.string.xk_grab_stopped_badge) to (scheme.surfaceContainerHighest to scheme.onSurfaceVariant)
-                        }
-
-                        else -> {
-                            null
-                        }
-                    }
-                badge?.let { (label, colors) ->
-                    Tag(text = label, bg = colors.first, fg = colors.second)
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    stringResource(R.string.xk_grab_target_label),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = scheme.onSurfaceVariant,
-                )
-                if (limitReached) {
-                    Tag(
-                        text = stringResource(R.string.xk_grab_limit_reached),
-                        bg = scheme.errorContainer,
-                        fg = scheme.error,
-                    )
-                } else {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        IconButton(
-                            onClick = {
-                                onUpdateConfig(
-                                    normalized.copy(targetCount = (effectiveTarget - 1).coerceAtLeast(1)),
-                                )
-                            },
-                            enabled = !isRunning && effectiveTarget > 1,
-                            modifier = Modifier.size(48.dp),
-                        ) {
-                            Icon(Icons.Rounded.Remove, contentDescription = stringResource(R.string.xk_grab_target_minus_cd))
-                        }
-                        Text(
-                            stringResource(R.string.xk_grab_target_value, effectiveTarget),
-                            style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        IconButton(
-                            onClick = {
-                                onUpdateConfig(
-                                    normalized.copy(targetCount = (effectiveTarget + 1).coerceAtMost(maxTarget)),
-                                )
-                            },
-                            enabled = !isRunning && effectiveTarget < maxTarget,
-                            modifier = Modifier.size(48.dp),
-                        ) {
-                            Icon(Icons.Rounded.Add, contentDescription = stringResource(R.string.xk_grab_target_plus_cd))
-                        }
-                    }
-                }
-            }
-
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                SegmentedPill(
-                    options =
-                        listOf(
-                            XkGrabAggression.STANDARD to stringResource(R.string.xk_grab_aggression_standard),
-                            XkGrabAggression.AGGRESSIVE to stringResource(R.string.xk_grab_aggression_aggressive),
-                            XkGrabAggression.EXTREME to stringResource(R.string.xk_grab_aggression_extreme),
-                        ),
-                    selected = normalized.aggression,
-                    onSelect = { if (!isRunning) onUpdateConfig(normalized.copy(aggression = it)) },
-                )
-                Text(
-                    stringResource(
-                        R.string.xk_grab_aggression_hint,
-                        normalized.aggression.intervalMs,
-                        normalized.aggression.concurrency,
-                        normalized.aggression.maxFullRetries,
-                    ),
-                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                    color = scheme.onSurfaceVariant,
-                )
-            }
-
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                InlineTabItem(
-                    label = stringResource(R.string.xk_grab_wait_window),
-                    selected = normalized.waitForWindow,
-                    role = Role.Checkbox,
-                    onClick = { if (!isRunning) onUpdateConfig(normalized.copy(waitForWindow = !normalized.waitForWindow)) },
-                )
-                InlineTabItem(
-                    label = stringResource(R.string.xk_grab_skip_full),
-                    selected = normalized.skipOnFull,
-                    role = Role.Checkbox,
-                    onClick = { if (!isRunning) onUpdateConfig(normalized.copy(skipOnFull = !normalized.skipOnFull)) },
-                )
-            }
-
-            if (isRunning || status.totalAttempts > 0) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        stringResource(
-                            R.string.xk_grab_progress,
-                            status.enrolledCount,
-                            status.targetCount,
-                            status.totalAttempts,
-                        ),
-                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                        color = scheme.onSurfaceVariant,
-                    )
-                    val fireAt = status.scheduledFireAtMs
-                    val rtt = status.measuredRttMs
-                    val lead = status.leadTimeMs
-                    if (fireAt != null && lead != null) {
-                        val clockText =
-                            remember(fireAt) {
-                                java.time.Instant
-                                    .ofEpochMilli(fireAt)
-                                    .atZone(java.time.ZoneId.of("Asia/Shanghai"))
-                                    .toLocalTime()
-                                    .toString()
-                                    .take(8)
-                            }
-                        Text(
-                            stringResource(R.string.xk_grab_scheduled_hint, clockText, lead),
-                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                            color = scheme.primary,
-                        )
-                    } else if (rtt != null && lead != null) {
-                        Text(
-                            stringResource(R.string.xk_grab_rtt_hint, rtt, lead),
-                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                            color = scheme.onSurfaceVariant,
-                        )
-                    }
-                    if (isRunning) {
-                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(4.dp).clip(CircleShape))
-                    } else if (status.targetCount > 0) {
-                        LinearProgressIndicator(
-                            progress = { (status.enrolledCount.toFloat() / status.targetCount.toFloat()).coerceIn(0f, 1f) },
-                            modifier = Modifier.fillMaxWidth().height(4.dp).clip(CircleShape),
-                        )
-                    }
-                }
-            }
-
-            if (isRunning) {
-                FilledTonalButton(
-                    onClick = onStopGrab,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                    colors =
-                        ButtonDefaults.filledTonalButtonColors(
-                            containerColor = scheme.errorContainer,
-                            contentColor = scheme.error,
-                        ),
-                ) {
-                    Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(stringResource(R.string.xk_grab_stop))
-                }
-            } else {
-                Button(
-                    onClick = onStartGrab,
-                    enabled = hasWishlist && !limitReached,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                ) {
-                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(stringResource(R.string.xk_grab_start))
-                }
-            }
-        }
-    }
-}
-
 @Composable
 private fun XkWishlistItemCard(
     item: XkWishlistItem,
-    itemStatus: XkGrabItemStatus?,
-    controlsEnabled: Boolean,
+    windowOpen: Boolean,
+    enrolled: Boolean,
+    busy: Boolean,
+    actionsDisabled: Boolean,
     isDragging: Boolean = false,
     dragOffsetY: Float = 0f,
     shape: Shape = MaterialTheme.shapes.large,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
+    onEnroll: () -> Unit,
     onRemove: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -2213,58 +1931,33 @@ private fun XkWishlistItemCard(
                     }
                 }
                 Spacer(Modifier.width(8.dp))
-                val phaseTag =
-                    itemStatus?.takeIf { it.phase != XkGrabItemPhase.QUEUED || it.attempts > 0 }?.let { st ->
-                        val (labelRes, bg, fg) =
-                            when (st.phase) {
-                                XkGrabItemPhase.QUEUED -> {
-                                    Triple(R.string.xk_grab_phase_queued, scheme.surfaceContainerHighest, scheme.onSurfaceVariant)
-                                }
-
-                                XkGrabItemPhase.RUNNING -> {
-                                    Triple(R.string.xk_grab_phase_running, scheme.primaryContainer, scheme.onPrimaryContainer)
-                                }
-
-                                XkGrabItemPhase.ENROLLED -> {
-                                    Triple(R.string.xk_grab_phase_enrolled, scheme.secondaryContainer, scheme.onSecondaryContainer)
-                                }
-
-                                XkGrabItemPhase.FULL -> {
-                                    Triple(R.string.xk_grab_phase_full, scheme.tertiaryContainer, scheme.onTertiaryContainer)
-                                }
-
-                                XkGrabItemPhase.CONFLICT -> {
-                                    Triple(R.string.xk_grab_phase_conflict, scheme.errorContainer, scheme.error)
-                                }
-
-                                XkGrabItemPhase.CREDIT_LIMIT -> {
-                                    Triple(R.string.xk_grab_phase_credit_limit, scheme.errorContainer, scheme.error)
-                                }
-
-                                XkGrabItemPhase.OUT_OF_WINDOW -> {
-                                    Triple(R.string.xk_grab_phase_out_of_window, scheme.tertiaryContainer, scheme.onTertiaryContainer)
-                                }
-
-                                XkGrabItemPhase.FAILED -> {
-                                    Triple(R.string.xk_grab_phase_failed, scheme.errorContainer, scheme.error)
-                                }
-
-                                XkGrabItemPhase.SKIPPED -> {
-                                    Triple(R.string.xk_grab_phase_skipped, scheme.surfaceContainerHighest, scheme.onSurfaceVariant)
-                                }
-                            }
-                        val label =
-                            if (st.attempts > 0) {
-                                "${stringResource(labelRes)}·${stringResource(R.string.xk_grab_attempts, st.attempts)}"
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (enrolled) {
+                        Tag(
+                            text = stringResource(R.string.xk_action_enrolled_tag),
+                            bg = scheme.primaryContainer,
+                            fg = scheme.onPrimaryContainer,
+                        )
+                    } else if (windowOpen) {
+                        FilledTonalButton(
+                            onClick = onEnroll,
+                            enabled = !actionsDisabled,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        ) {
+                            if (busy) {
+                                CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
                             } else {
-                                stringResource(labelRes)
+                                Text(
+                                    stringResource(R.string.xk_action_enroll),
+                                    style = MaterialTheme.typography.labelMedium,
+                                )
                             }
-                        Triple(label, bg, fg)
+                        }
                     }
-                if (phaseTag != null) {
-                    Tag(text = phaseTag.first, bg = phaseTag.second, fg = phaseTag.third)
-                }
-                if (controlsEnabled) {
                     IconButton(
                         onClick = onRemove,
                         modifier = Modifier.size(48.dp),
@@ -2280,6 +1973,18 @@ private fun XkWishlistItemCard(
             }
         }
     }
+}
+
+private val HTML_TAG_RE = Regex("<[^>]+>")
+
+private fun cleanSyllabusText(raw: String?): String {
+    if (raw.isNullOrBlank()) return ""
+    val stripped =
+        raw
+            .replace(HTML_TAG_RE, "")
+            .replace("&nbsp;", " ")
+            .trim()
+    return if (stripped.isBlank() || stripped.equals("null", ignoreCase = true)) "" else stripped
 }
 
 @Composable

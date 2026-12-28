@@ -9,8 +9,6 @@ import app.goke.core.jxfw.TzcsParse
 import app.goke.core.jxfw.TzcsYearReport
 import app.goke.core.jxfw.XkCourseItem
 import app.goke.core.jxfw.XkCreditWallet
-import app.goke.core.jxfw.XkGrabConfig
-import app.goke.core.jxfw.XkGrabStatus
 import app.goke.core.jxfw.XkOccupiedSlot
 import app.goke.core.jxfw.XkWindowStatus
 import app.goke.core.jxfw.XkWishlistItem
@@ -129,8 +127,6 @@ data class JxfwCourseSelectionState(
     val actionBusyId: String? = null,
     val availableLoadedOutOfWindow: Boolean = false,
     val wishlist: List<XkWishlistItem> = emptyList(),
-    val grabConfig: XkGrabConfig = XkGrabConfig(),
-    val grabStatus: XkGrabStatus = XkGrabStatus(),
     val fetchedAt: Long? = null,
     val lastError: String? = null,
     val lastErrorKind: JxfwException.Kind? = null,
