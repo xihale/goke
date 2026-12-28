@@ -4,7 +4,7 @@ import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.os.Build
+import androidx.core.app.AlarmManagerCompat
 import androidx.core.content.edit
 import app.goke.R
 import app.goke.core.agenda.Agenda
@@ -137,7 +137,7 @@ class ReminderScheduler(
                 subscribedEvents = subscribedEvents,
             )
         val zone = ZoneId.systemDefault()
-        val canExact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || am.canScheduleExactAlarms()
+        val canExact = AlarmManagerCompat.canScheduleExactAlarms(am)
         val all = compute(ctx, days, snap, st, now)
         val list =
             if (all.size <= MAX) {
@@ -366,7 +366,7 @@ class ReminderScheduler(
                 .putExtra(ReminderReceiver.EXTRA_ID, TEST_ID)
         val pi = PendingIntent.getBroadcast(ctx, TEST_ID, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val at = System.currentTimeMillis() + delaySeconds * 1000L
-        val canExact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || am.canScheduleExactAlarms()
+        val canExact = AlarmManagerCompat.canScheduleExactAlarms(am)
         return runCatching {
             if (canExact) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi) else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
         }.isSuccess

@@ -11,6 +11,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
 import android.os.PowerManager
+import androidx.core.app.AlarmManagerCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -556,7 +557,7 @@ object LiveClassNotifier {
         val pi = refreshPendingIntent(ctx)
         val scheduled =
             runCatching {
-                val canExact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || am.canScheduleExactAlarms()
+                val canExact = AlarmManagerCompat.canScheduleExactAlarms(am)
                 if (canExact) {
                     am.setExact(AlarmManager.RTC, triggerAtMillis, pi)
                 } else {

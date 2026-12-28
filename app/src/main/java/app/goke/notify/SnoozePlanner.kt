@@ -6,7 +6,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
+import androidx.core.app.AlarmManagerCompat
 import androidx.core.content.edit
 import androidx.core.net.toUri
 import app.goke.core.model.Snapshot
@@ -239,7 +239,7 @@ object SnoozePlanner {
         val pi = PendingIntent.getBroadcast(ctx, taskId.hashCode(), again, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val am = ctx.getSystemService(AlarmManager::class.java)
         runCatching {
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || am.canScheduleExactAlarms()) {
+            if (AlarmManagerCompat.canScheduleExactAlarms(am)) {
                 am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pi)
             } else {
                 am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pi)

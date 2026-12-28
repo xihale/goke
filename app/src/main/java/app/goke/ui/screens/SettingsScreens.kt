@@ -94,6 +94,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.app.AlarmManagerCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
@@ -1507,7 +1508,7 @@ private fun permGrantedCount(ctx: Context): Int {
         nm.getNotificationChannel(Notifications.CHANNEL_REMINDER)?.let {
             it.importance != NotificationManager.IMPORTANCE_NONE && it.importance >= NotificationManager.IMPORTANCE_DEFAULT
         } ?: false
-    val exact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || (ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager).canScheduleExactAlarms()
+    val exact = AlarmManagerCompat.canScheduleExactAlarms(ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager)
     val battery = (ctx.getSystemService(Context.POWER_SERVICE) as PowerManager).isIgnoringBatteryOptimizations(ctx.packageName)
     return listOf(notif, channel, exact, battery).count { it }
 }
