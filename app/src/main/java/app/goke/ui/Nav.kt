@@ -18,10 +18,12 @@ import androidx.compose.runtime.snapshots.SnapshotStateList
 import app.goke.GokeApp
 import app.goke.R
 import app.goke.core.change.ChangeSet
+import app.goke.data.Attachments
 import app.goke.data.Telemetry
 import app.goke.ui.components.UndoPrompt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 
@@ -369,6 +371,7 @@ class Actions(
     ) {
         scope.launch {
             try {
+                val hadPendingUndo = undo != null || app.repo.lastUndoable != null
                 app.repo.commit(cs)
                 // 说明条 = 4.5s 撤销入口：调用方显式给了 message 就出现（完成、改期、拖拽、批量新增都给退路）。
                 // 单条新增 / 编辑保存不适合一键撤销，调用方传 undoable=false，退化为 Toast——反馈不再被吞掉。
@@ -376,14 +379,37 @@ class Actions(
                     if (undoable) {
                         undo = UndoPrompt(cs.id, System.currentTimeMillis(), message)
                     } else {
+                        undo = null
+                        app.repo.clearUndoable(cs.id)
                         toast(message)
                     }
+                }
+                if ((hadPendingUndo || !undoable) && !cs.isEmpty) {
+                    pruneOrphanAttachments()
                 }
                 onCommitted?.invoke()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
                 Telemetry.captureException("ActionCommit", e)
+            }
+        }
+    }
+
+    /** 在 IO 线程清理本机孤儿附件，保留当前快照（含回收站）与待撤销步骤引用的文件。 */
+    fun pruneOrphanAttachments(extraKeep: Set<String> = emptySet()) {
+        scope.launch(Dispatchers.IO) {
+            try {
+                Attachments.pruneOrphansRetainingUndo(
+                    ctx = app,
+                    snapshot = app.repo.snapshot.value,
+                    lastUndoable = app.repo.lastUndoable,
+                    extraKeep = extraKeep,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                Telemetry.captureException("ActionPruneOrphans", e)
             }
         }
     }
@@ -400,7 +426,10 @@ class Actions(
         scope.launch {
             try {
                 val ok = app.repo.undo(p.csId)
-                if (ok) app.feedback.play(FeedbackEvent.UNDO, viewProvider())
+                if (ok) {
+                    app.feedback.play(FeedbackEvent.UNDO, viewProvider())
+                    pruneOrphanAttachments()
+                }
                 toast(app.getString(if (ok) R.string.undone_toast else R.string.history_blocked_toast))
             } catch (e: CancellationException) {
                 throw e
@@ -412,7 +441,24 @@ class Actions(
 
     /** 用户关掉说明条，不撤销。 */
     fun dismissUndo() {
+        val dismissed = undo
         undo = null
+        if (dismissed != null) {
+            scope.launch(Dispatchers.IO) {
+                try {
+                    app.repo.clearUndoable(dismissed.csId)
+                    Attachments.pruneOrphansRetainingUndo(
+                        ctx = app,
+                        snapshot = app.repo.snapshot.value,
+                        lastUndoable = app.repo.lastUndoable,
+                    )
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    Telemetry.captureException("ActionDismissUndoPrune", e)
+                }
+            }
+        }
     }
 
     fun toast(message: String) {
