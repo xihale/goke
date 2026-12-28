@@ -1,14 +1,18 @@
 package app.goke.sync
 
 import android.Manifest
+import android.content.ContentUris
+import android.content.ContentValues
 import android.content.Context
 import android.provider.CalendarContract
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
 import androidx.work.ListenableWorker
 import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
@@ -76,8 +80,8 @@ class PeriodicSyncTest {
         val contentWork = contentInfos.single()
         assertEquals(WorkInfo.State.ENQUEUED, contentWork.state)
         assertTrue(contentWork.constraints.requiresBatteryNotLow())
-        assertEquals(TimeUnit.SECONDS.toMillis(5), contentWork.constraints.contentTriggerUpdateDelayMillis)
-        assertEquals(TimeUnit.MINUTES.toMillis(1), contentWork.constraints.contentTriggerMaxDelayMillis)
+        assertEquals(TimeUnit.SECONDS.toMillis(60), contentWork.constraints.contentTriggerUpdateDelayMillis)
+        assertEquals(TimeUnit.MINUTES.toMillis(15), contentWork.constraints.contentTriggerMaxDelayMillis)
         val triggers = contentWork.constraints.contentUriTriggers
         assertEquals(1, triggers.size)
         val trigger = triggers.single()
@@ -192,6 +196,46 @@ class PeriodicSyncTest {
         val reenabled = workManager.getWorkInfosForUniqueWork(PeriodicSync.CAL_WORK_NAME).get().single()
         assertEquals(WorkInfo.State.ENQUEUED, reenabled.state)
         assertEquals(TimeUnit.HOURS.toMillis(1), reenabled.periodicityInfo!!.flexIntervalMillis)
+    }
+
+    @Test
+    fun followCalendarMigratesContentTriggerDelaysViaReplace() {
+        val sp = app.getSharedPreferences(PeriodicSync.GUARD_PREFS_NAME, Context.MODE_PRIVATE)
+        sp
+            .edit()
+            .putBoolean(PeriodicSync.KEY_CAL_SYNC_ENABLED, true)
+            .putInt(PeriodicSync.KEY_CAL_SCHEDULE_VERSION, 2)
+            .commit()
+
+        val legacyContentConstraints =
+            Constraints
+                .Builder()
+                .addContentUriTrigger(CalendarContract.Events.CONTENT_URI, true)
+                .setRequiresBatteryNotLow(true)
+                .setTriggerContentUpdateDelay(5, TimeUnit.SECONDS)
+                .setTriggerContentMaxDelay(1, TimeUnit.MINUTES)
+                .build()
+        val legacyContentRequest =
+            OneTimeWorkRequestBuilder<CalendarSyncWorker>()
+                .setConstraints(legacyContentConstraints)
+                .setInputData(workDataOf(PeriodicSync.KEY_CONTENT_TRIGGERED to true))
+                .build()
+        workManager
+            .enqueueUniqueWork(PeriodicSync.CAL_CONTENT_WORK_NAME, ExistingWorkPolicy.REPLACE, legacyContentRequest)
+            .result
+            .get()
+
+        val before = workManager.getWorkInfosForUniqueWork(PeriodicSync.CAL_CONTENT_WORK_NAME).get().single()
+        assertEquals(TimeUnit.SECONDS.toMillis(5), before.constraints.contentTriggerUpdateDelayMillis)
+        assertEquals(TimeUnit.MINUTES.toMillis(1), before.constraints.contentTriggerMaxDelayMillis)
+
+        assertTrue(PeriodicSync.followCalendar(app, enabled = true))
+
+        val afterInfos = workManager.getWorkInfosForUniqueWork(PeriodicSync.CAL_CONTENT_WORK_NAME).get()
+        val activeAfter = afterInfos.single { it.state == WorkInfo.State.ENQUEUED }
+        assertEquals(TimeUnit.SECONDS.toMillis(60), activeAfter.constraints.contentTriggerUpdateDelayMillis)
+        assertEquals(TimeUnit.MINUTES.toMillis(15), activeAfter.constraints.contentTriggerMaxDelayMillis)
+        assertEquals(PeriodicSync.CAL_SCHEDULE_VERSION, sp.getInt(PeriodicSync.KEY_CAL_SCHEDULE_VERSION, 0))
     }
 
     @Test
@@ -358,6 +402,173 @@ class PeriodicSyncTest {
                 val rearmedAfterExpiry = workManager.getWorkInfosForUniqueWork(PeriodicSync.CAL_CONTENT_WORK_NAME).get()
                 assertEquals(1, rearmedAfterExpiry.size)
                 assertEquals(WorkInfo.State.ENQUEUED, rearmedAfterExpiry.single().state)
+            } finally {
+                calSyncField.set(app, originalCalendarSync)
+                testScope.cancel()
+            }
+        }
+
+    @Test
+    fun contentTriggeredWorkerPreFiltersUnselectedCalendarsCloudWriteBacksAndRunsOnWatchedEdits(): Unit =
+        runBlocking {
+            app.repo.load()
+            Shadows.shadowOf(app).grantPermissions(
+                Manifest.permission.READ_CALENDAR,
+                Manifest.permission.WRITE_CALENDAR,
+            )
+            val provider =
+                Robolectric
+                    .buildContentProvider(FakeCalendarProvider::class.java)
+                    .create(CalendarContract.AUTHORITY)
+                    .get()
+            provider.addCalendar(id = 1L, displayName = "Goke", writable = true)
+            provider.addCalendar(id = 99L, displayName = "Other App Calendar", writable = true)
+
+            val nowMs = AtomicLong(System.currentTimeMillis())
+            val prefsName = "cal_worker_prefilter_${UUID.randomUUID()}"
+            val testScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+            val originalCalendarSync = app.calendarSync
+            val calSyncField = GokeApp::class.java.getDeclaredField("calendarSync").apply { isAccessible = true }
+
+            try {
+                val startMillis = nowMs.get() + TimeUnit.HOURS.toMillis(3)
+                val watchedUri =
+                    provider.insert(
+                        CalendarContract.Events.CONTENT_URI,
+                        ContentValues().apply {
+                            put(CalendarContract.Events.CALENDAR_ID, 1L)
+                            put(CalendarContract.Events.TITLE, "Watched Seminar")
+                            put(CalendarContract.Events.DTSTART, startMillis)
+                            put(CalendarContract.Events.DTEND, startMillis + TimeUnit.HOURS.toMillis(1))
+                            put(CalendarContract.Events.ALL_DAY, 0)
+                        },
+                    )!!
+                val watchedEventId = ContentUris.parseId(watchedUri)
+
+                val store = CalendarSyncStore(app, prefsName)
+                store.writePrefs(
+                    CalendarSyncPrefs(
+                        enabled = true,
+                        selectedCalendarIds = setOf(1L),
+                        primaryCalendarId = 1L,
+                        exportCourses = false,
+                    ),
+                )
+                val sync = SystemCalendarSync(app, app.repo, app.settings, store, testScope, clock = { nowMs.get() })
+                calSyncField.set(app, sync)
+
+                // Initial sync pulls watched event and persists baseline watermark
+                assertEquals(1, sync.syncNow())
+                assertTrue(
+                    app.repo.snapshot.value.tasks
+                        .any { it.title == "Watched Seminar" },
+                )
+                nowMs.addAndGet(SystemCalendarSync.SELF_WRITE_SUPPRESSION_WINDOW_MS + 1_000L)
+
+                // 1) Edit on unselected calendar with specific triggeredContentUris -> skips syncNow() and re-arms
+                val unselectedUri =
+                    provider.insert(
+                        CalendarContract.Events.CONTENT_URI,
+                        ContentValues().apply {
+                            put(CalendarContract.Events.CALENDAR_ID, 99L)
+                            put(CalendarContract.Events.TITLE, "Unselected Noise")
+                            put(CalendarContract.Events.DTSTART, startMillis)
+                            put(CalendarContract.Events.DTEND, startMillis + TimeUnit.HOURS.toMillis(1))
+                            put(CalendarContract.Events.ALL_DAY, 0)
+                        },
+                    )!!
+                provider.resetCounters()
+                workManager.cancelUniqueWork(PeriodicSync.CAL_CONTENT_WORK_NAME).result.get()
+                workManager.pruneWork().result.get()
+
+                val unselectedUriWorker =
+                    TestListenableWorkerBuilder<CalendarSyncWorker>(app)
+                        .setInputData(workDataOf(PeriodicSync.KEY_CONTENT_TRIGGERED to true))
+                        .setTriggeredContentUris(listOf(unselectedUri))
+                        .build()
+                assertEquals(ListenableWorker.Result.success(), unselectedUriWorker.doWork())
+                assertEquals(0, provider.calendarQueryCalls.get())
+                assertEquals(0, provider.reminderQueryCalls.get())
+                assertEquals(1, provider.eventQueryCalls.get())
+                assertEquals(1, workManager.getWorkInfosForUniqueWork(PeriodicSync.CAL_CONTENT_WORK_NAME).get().size)
+
+                // 2) Edit on unselected calendar with generic URI -> skips syncNow() via watermark and re-arms
+                provider.resetCounters()
+                workManager.cancelUniqueWork(PeriodicSync.CAL_CONTENT_WORK_NAME).result.get()
+                workManager.pruneWork().result.get()
+
+                val unselectedGenericWorker =
+                    TestListenableWorkerBuilder<CalendarSyncWorker>(app)
+                        .setInputData(workDataOf(PeriodicSync.KEY_CONTENT_TRIGGERED to true))
+                        .setTriggeredContentUris(listOf(CalendarContract.Events.CONTENT_URI))
+                        .build()
+                assertEquals(ListenableWorker.Result.success(), unselectedGenericWorker.doWork())
+                assertEquals(0, provider.calendarQueryCalls.get())
+                assertEquals(0, provider.reminderQueryCalls.get())
+                assertEquals(1, provider.eventQueryCalls.get())
+                assertEquals(1, workManager.getWorkInfosForUniqueWork(PeriodicSync.CAL_CONTENT_WORK_NAME).get().size)
+
+                // 3) Delayed cloud sync metadata write-back (_sync_id, DIRTY) on watched event -> skips syncNow() and re-arms
+                provider.update(
+                    watchedUri,
+                    ContentValues().apply {
+                        put(CalendarContract.Events._SYNC_ID, "cloud-sync-42")
+                        put(CalendarContract.Events.DIRTY, 0)
+                    },
+                    null,
+                    null,
+                )
+                provider.resetCounters()
+                workManager.cancelUniqueWork(PeriodicSync.CAL_CONTENT_WORK_NAME).result.get()
+                workManager.pruneWork().result.get()
+
+                val cloudWriteBackWorker =
+                    TestListenableWorkerBuilder<CalendarSyncWorker>(app)
+                        .setInputData(workDataOf(PeriodicSync.KEY_CONTENT_TRIGGERED to true))
+                        .setTriggeredContentUris(listOf(watchedUri))
+                        .build()
+                assertEquals(ListenableWorker.Result.success(), cloudWriteBackWorker.doWork())
+                assertEquals(0, provider.calendarQueryCalls.get())
+                assertEquals(0, provider.reminderQueryCalls.get())
+                assertEquals(1, workManager.getWorkInfosForUniqueWork(PeriodicSync.CAL_CONTENT_WORK_NAME).get().size)
+
+                // 4) Real edit on watched calendar event -> runs full syncNow() and pulls updated title
+                provider.update(
+                    ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, watchedEventId),
+                    ContentValues().apply {
+                        put(CalendarContract.Events.TITLE, "Watched Seminar Updated")
+                    },
+                    null,
+                    null,
+                )
+                provider.resetCounters()
+                workManager.cancelUniqueWork(PeriodicSync.CAL_CONTENT_WORK_NAME).result.get()
+                workManager.pruneWork().result.get()
+
+                val realEditWorker =
+                    TestListenableWorkerBuilder<CalendarSyncWorker>(app)
+                        .setInputData(workDataOf(PeriodicSync.KEY_CONTENT_TRIGGERED to true))
+                        .setTriggeredContentUris(listOf(watchedUri))
+                        .build()
+                assertEquals(ListenableWorker.Result.success(), realEditWorker.doWork())
+                assertTrue("Expected full syncNow() calendar query", provider.calendarQueryCalls.get() > 0)
+                assertTrue("Expected full syncNow() reminder query", provider.reminderQueryCalls.get() > 0)
+                assertTrue(
+                    app.repo.snapshot.value.tasks
+                        .any { it.title == "Watched Seminar Updated" },
+                )
+                assertEquals(1, workManager.getWorkInfosForUniqueWork(PeriodicSync.CAL_CONTENT_WORK_NAME).get().size)
+
+                // 5) Periodic 6-hour fallback worker still runs full syncNow() even when watermark matches
+                provider.resetCounters()
+                workManager.cancelUniqueWork(PeriodicSync.CAL_CONTENT_WORK_NAME).result.get()
+                workManager.pruneWork().result.get()
+
+                val fallbackWorker = TestListenableWorkerBuilder<CalendarSyncWorker>(app).build()
+                assertEquals(ListenableWorker.Result.success(), fallbackWorker.doWork())
+                assertTrue("Expected fallback worker to run full syncNow()", provider.calendarQueryCalls.get() > 0)
+                assertTrue("Expected fallback worker to query reminders", provider.reminderQueryCalls.get() > 0)
+                assertTrue(workManager.getWorkInfosForUniqueWork(PeriodicSync.CAL_CONTENT_WORK_NAME).get().isEmpty())
             } finally {
                 calSyncField.set(app, originalCalendarSync)
                 testScope.cancel()

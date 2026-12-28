@@ -668,6 +668,120 @@ class SystemCalendarSyncTest {
             failSync.awaitPendingSync()
             assertEquals(queriesAfterFailure, provider.queryCalls.get())
         }
+
+    @Test
+    fun hasWatchedCalendarChangesPreFiltersUnselectedEditsCloudWriteBacksAndConfigChanges() =
+        runBlocking {
+            app.repo.load()
+            provider.addCalendar(id = 3L, displayName = "Unselected", writable = true)
+            assertEquals(60_000L, SystemCalendarSync.SELF_WRITE_SUPPRESSION_WINDOW_MS)
+
+            val nowMs = AtomicLong(System.currentTimeMillis())
+            val startMillis = nowMs.get() + 3_600_000L
+            val watchedUri =
+                provider.insert(
+                    CalendarContract.Events.CONTENT_URI,
+                    ContentValues().apply {
+                        put(CalendarContract.Events.CALENDAR_ID, 1L)
+                        put(CalendarContract.Events.TITLE, "Watched Event")
+                        put(CalendarContract.Events.DTSTART, startMillis)
+                        put(CalendarContract.Events.DTEND, startMillis + 3_600_000L)
+                        put(CalendarContract.Events.ALL_DAY, 0)
+                    },
+                )!!
+
+            val store = CalendarSyncStore(app, "cal_prefilter_${UUID.randomUUID()}")
+            store.writePrefs(
+                CalendarSyncPrefs(
+                    enabled = true,
+                    selectedCalendarIds = setOf(1L),
+                    primaryCalendarId = 1L,
+                    exportCourses = false,
+                ),
+            )
+            val sync = SystemCalendarSync(app, app.repo, app.settings, store, testScope, clock = { nowMs.get() })
+
+            // 1) No stored watermark yet -> falls through to full syncNow()
+            assertEquals(null, store.readSyncWatermark())
+            assertTrue(sync.hasWatchedCalendarChanges())
+
+            // Run syncNow() -> saves watermark
+            assertEquals(1, sync.syncNow())
+            assertTrue(store.readSyncWatermark() != null)
+
+            // 2) No changes -> watermark matches, 0 calendar/reminder queries
+            provider.resetCounters()
+            assertFalse(sync.hasWatchedCalendarChanges())
+            assertEquals(0, provider.calendarQueryCalls.get())
+            assertEquals(0, provider.reminderQueryCalls.get())
+            assertEquals(1, provider.eventQueryCalls.get())
+
+            // 3) Unselected calendar edit -> fast-path skip with specific URI and watermark skip with generic URI
+            val unselectedUri =
+                provider.insert(
+                    CalendarContract.Events.CONTENT_URI,
+                    ContentValues().apply {
+                        put(CalendarContract.Events.CALENDAR_ID, 3L)
+                        put(CalendarContract.Events.TITLE, "Other Calendar Event")
+                        put(CalendarContract.Events.DTSTART, startMillis)
+                        put(CalendarContract.Events.DTEND, startMillis + 3_600_000L)
+                        put(CalendarContract.Events.ALL_DAY, 0)
+                    },
+                )!!
+            provider.resetCounters()
+            assertFalse(sync.hasWatchedCalendarChanges(listOf(unselectedUri)))
+            assertEquals(0, provider.calendarQueryCalls.get())
+            assertEquals(0, provider.reminderQueryCalls.get())
+            assertEquals(1, provider.eventQueryCalls.get())
+
+            provider.resetCounters()
+            assertFalse(sync.hasWatchedCalendarChanges(listOf(CalendarContract.Events.CONTENT_URI)))
+            assertEquals(0, provider.calendarQueryCalls.get())
+            assertEquals(0, provider.reminderQueryCalls.get())
+
+            // 4) Cloud sync metadata write-back (_sync_id, DIRTY) on watched event -> watermark still matches
+            provider.update(
+                watchedUri,
+                ContentValues().apply {
+                    put(CalendarContract.Events._SYNC_ID, "sync-meta-999")
+                    put(CalendarContract.Events.DIRTY, 0)
+                },
+                null,
+                null,
+            )
+            provider.resetCounters()
+            assertFalse(sync.hasWatchedCalendarChanges(listOf(watchedUri)))
+            assertEquals(0, provider.calendarQueryCalls.get())
+            assertEquals(0, provider.reminderQueryCalls.get())
+
+            // 5) Real edit on watched event -> watermark differs
+            provider.update(
+                watchedUri,
+                ContentValues().apply {
+                    put(CalendarContract.Events.TITLE, "Watched Event Edited")
+                },
+                null,
+                null,
+            )
+            provider.resetCounters()
+            assertTrue(sync.hasWatchedCalendarChanges(listOf(watchedUri)))
+            assertEquals(0, provider.reminderQueryCalls.get())
+
+            // Full syncNow() updates stored watermark
+            assertEquals(1, sync.syncNow())
+            assertFalse(sync.hasWatchedCalendarChanges())
+
+            // 6) Changing selectedCalendarIds or exportCourses forces fallthrough to full syncNow()
+            store.writePrefs(store.readPrefs().copy(selectedCalendarIds = setOf(1L, 3L)))
+            assertTrue(sync.hasWatchedCalendarChanges())
+            sync.syncNow()
+            assertFalse(sync.hasWatchedCalendarChanges())
+
+            store.writePrefs(store.readPrefs().copy(exportCourses = true))
+            assertTrue(sync.hasWatchedCalendarChanges())
+            sync.syncNow()
+            assertFalse(sync.hasWatchedCalendarChanges())
+        }
 }
 
 class FakeCalendarProvider : ContentProvider() {
@@ -688,6 +802,9 @@ class FakeCalendarProvider : ContentProvider() {
 
     val applyBatchCalls = AtomicInteger(0)
     val queryCalls = AtomicInteger(0)
+    val calendarQueryCalls = AtomicInteger(0)
+    val eventQueryCalls = AtomicInteger(0)
+    val reminderQueryCalls = AtomicInteger(0)
     val directInsertCalls = AtomicInteger(0)
     val directUpdateCalls = AtomicInteger(0)
     val directDeleteCalls = AtomicInteger(0)
@@ -713,6 +830,9 @@ class FakeCalendarProvider : ContentProvider() {
     fun resetCounters() {
         applyBatchCalls.set(0)
         queryCalls.set(0)
+        calendarQueryCalls.set(0)
+        eventQueryCalls.set(0)
+        reminderQueryCalls.set(0)
         directInsertCalls.set(0)
         directUpdateCalls.set(0)
         directDeleteCalls.set(0)
@@ -768,6 +888,7 @@ class FakeCalendarProvider : ContentProvider() {
         val cursor = MatrixCursor(cols)
         when {
             uri == CalendarContract.Calendars.CONTENT_URI -> {
+                calendarQueryCalls.incrementAndGet()
                 for (cal in calendars.values) {
                     val row =
                         cols.map { col ->
@@ -806,19 +927,38 @@ class FakeCalendarProvider : ContentProvider() {
             }
 
             uri == CalendarContract.Events.CONTENT_URI -> {
+                eventQueryCalls.incrementAndGet()
                 val filterIds =
                     if (selection != null && selection.startsWith("${CalendarContract.Events._ID} IN")) {
                         selectionArgs?.mapNotNull { it.toLongOrNull() }?.toSet()
                     } else {
                         null
                     }
+                val filterCalendarIds =
+                    if (selection != null && selection.startsWith("${CalendarContract.Events.CALENDAR_ID} IN (")) {
+                        val inClauseEnd = selection.indexOf(')')
+                        val placeholderCount =
+                            if (inClauseEnd > 0) {
+                                selection.substring(0, inClauseEnd).count { it == '?' }
+                            } else {
+                                0
+                            }
+                        selectionArgs
+                            ?.take(placeholderCount)
+                            ?.mapNotNull { it.toLongOrNull() }
+                            ?.toSet()
+                    } else {
+                        null
+                    }
                 for (ev in events.values) {
                     if (filterIds != null && ev.id !in filterIds) continue
+                    val evCalId = ev.values.getAsLong(CalendarContract.Events.CALENDAR_ID)
+                    if (filterCalendarIds != null && (evCalId == null || evCalId !in filterCalendarIds)) continue
                     val row =
                         cols.map { col ->
                             when (col) {
                                 CalendarContract.Events._ID -> ev.id
-                                CalendarContract.Events.DELETED -> 0
+                                CalendarContract.Events.DELETED -> ev.values.getAsInteger(CalendarContract.Events.DELETED) ?: 0
                                 else -> ev.values.get(col)
                             }
                         }
@@ -827,6 +967,7 @@ class FakeCalendarProvider : ContentProvider() {
             }
 
             uri == CalendarContract.Reminders.CONTENT_URI -> {
+                reminderQueryCalls.incrementAndGet()
                 val filterIds = selectionArgs?.mapNotNull { it.toLongOrNull() }?.toSet()
                 for ((eventId, mins) in reminders) {
                     if (filterIds != null && eventId !in filterIds) continue
@@ -882,8 +1023,13 @@ class FakeCalendarProvider : ContentProvider() {
         if (inBatch.get() != true) directUpdateCalls.incrementAndGet()
         if (uri.toString().startsWith(CalendarContract.Events.CONTENT_URI.toString())) {
             val id = runCatching { ContentUris.parseId(uri) }.getOrNull() ?: return 0
-            if (id in events) {
-                events[id] = EventRow(id, ContentValues(values))
+            val existing = events[id]
+            if (existing != null) {
+                val merged = ContentValues(existing.values)
+                if (values != null) {
+                    merged.putAll(values)
+                }
+                events[id] = EventRow(id, merged)
                 return 1
             }
         }

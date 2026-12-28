@@ -99,6 +99,13 @@ class CalendarSyncStore internal constructor(
         sp.edit { putLong(KEY_SUPPRESS_WORKER_UNTIL, untilMillis) }
     }
 
+    fun readSyncWatermark(): String? = sp.getString(KEY_SYNC_WATERMARK, null)
+
+    fun writeSyncWatermark(watermark: String) {
+        if (readSyncWatermark() == watermark) return
+        sp.edit { putString(KEY_SYNC_WATERMARK, watermark) }
+    }
+
     fun hasCourseLinks(): Boolean {
         cachedCourseLinks?.let { return it.isNotEmpty() }
         cachedHasCourseLinks?.let { return it }
@@ -166,6 +173,7 @@ class CalendarSyncStore internal constructor(
         private const val KEY_TASK_LINKS = "task_links"
         private const val KEY_COURSE_LINKS = "course_links"
         private const val KEY_SUPPRESS_WORKER_UNTIL = "suppress_worker_until"
+        private const val KEY_SYNC_WATERMARK = "sync_watermark"
 
         private val DEFAULT_TASK_LINKS_DECODER: (String) -> List<CalendarTaskLink> = { raw ->
             MintJson.decodeFromString(ListSerializer(CalendarTaskLink.serializer()), raw)
