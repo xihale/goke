@@ -149,50 +149,19 @@ class HttpUrlConnectionWebDavTransport
         }
 
         override fun execute(request: WebDavHttpRequest): WebDavHttpResponse {
-            val conn =
-                try {
-                    URI.create(request.url).toURL().openConnection() as HttpURLConnection
-                } catch (e: Exception) {
-                    throw WebDavException(WebDavErrorCode.INVALID_URL, "Invalid WebDAV URL", cause = e)
-                }
-            try {
-                conn.connectTimeout = connectTimeoutMs
-                conn.readTimeout = readTimeoutMs
-                conn.instanceFollowRedirects = false
-                setRequestMethod(conn, request.method)
-                for ((k, v) in request.headers) {
-                    conn.setRequestProperty(k, v)
-                }
-                if (request.body != null) {
-                    conn.doOutput = true
-                    conn.setFixedLengthStreamingMode(request.body.size)
-                    conn.outputStream.use { it.write(request.body) }
-                }
-                val code = conn.responseCode
-                val effectiveMaxBytes = request.maxResponseBytes ?: maxResponseBytes
-                val contentLength = conn.contentLengthLong
-                if (contentLength > effectiveMaxBytes.toLong()) {
-                    throw WebDavException(
-                        WebDavErrorCode.NETWORK_ERROR,
-                        "WebDAV response exceeds maximum allowed size ($effectiveMaxBytes bytes)",
-                        statusCode = code,
-                    )
-                }
-                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-                val body = stream?.use { readBoundedBytes(it, effectiveMaxBytes, code) } ?: ByteArray(0)
-                val respHeaders = LinkedHashMap<String, String>()
-                for ((k, v) in conn.headerFields) {
-                    if (k != null && !v.isNullOrEmpty()) {
-                        respHeaders[k] = v.first()
+            val body = request.body
+            val writeRequestBody: ((HttpURLConnection) -> Unit)? =
+                if (body != null) {
+                    { conn ->
+                        conn.doOutput = true
+                        conn.setFixedLengthStreamingMode(body.size)
+                        conn.outputStream.use { it.write(body) }
                     }
+                } else {
+                    null
                 }
-                return WebDavHttpResponse(code, respHeaders, body)
-            } catch (e: WebDavException) {
-                throw e
-            } catch (e: IOException) {
-                throw WebDavException(WebDavErrorCode.NETWORK_ERROR, e.message ?: "Network error", cause = e)
-            } finally {
-                conn.disconnect()
+            return executeStream(request = request, writeRequestBody = writeRequestBody) { code, headers, stream ->
+                WebDavHttpResponse(code, headers, stream.readBytes())
             }
         }
 
@@ -200,58 +169,30 @@ class HttpUrlConnectionWebDavTransport
             request: WebDavHttpRequest,
             contentLength: Long?,
             writeBody: (OutputStream) -> Unit,
-        ): WebDavHttpResponse {
-            val conn =
-                try {
-                    URI.create(request.url).toURL().openConnection() as HttpURLConnection
-                } catch (e: Exception) {
-                    throw WebDavException(WebDavErrorCode.INVALID_URL, "Invalid WebDAV URL", cause = e)
-                }
-            try {
-                conn.connectTimeout = connectTimeoutMs
-                conn.readTimeout = readTimeoutMs
-                conn.instanceFollowRedirects = false
-                setRequestMethod(conn, request.method)
-                for ((k, v) in request.headers) {
-                    conn.setRequestProperty(k, v)
-                }
-                conn.doOutput = true
-                if (contentLength != null && contentLength >= 0L) {
-                    conn.setFixedLengthStreamingMode(contentLength)
-                } else {
-                    conn.setChunkedStreamingMode(0)
-                }
-                conn.outputStream.use { writeBody(it) }
-                val code = conn.responseCode
-                val effectiveMaxBytes = request.maxResponseBytes ?: maxResponseBytes
-                val respLength = conn.contentLengthLong
-                if (respLength > effectiveMaxBytes.toLong()) {
-                    throw WebDavException(
-                        WebDavErrorCode.NETWORK_ERROR,
-                        "WebDAV response exceeds maximum allowed size ($effectiveMaxBytes bytes)",
-                        statusCode = code,
-                    )
-                }
-                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-                val body = stream?.use { readBoundedBytes(it, effectiveMaxBytes, code) } ?: ByteArray(0)
-                val respHeaders = LinkedHashMap<String, String>()
-                for ((k, v) in conn.headerFields) {
-                    if (k != null && !v.isNullOrEmpty()) {
-                        respHeaders[k] = v.first()
+        ): WebDavHttpResponse =
+            executeStream(
+                request = request,
+                writeRequestBody = { conn ->
+                    conn.doOutput = true
+                    if (contentLength != null && contentLength >= 0L) {
+                        conn.setFixedLengthStreamingMode(contentLength)
+                    } else {
+                        conn.setChunkedStreamingMode(0)
                     }
-                }
-                return WebDavHttpResponse(code, respHeaders, body)
-            } catch (e: WebDavException) {
-                throw e
-            } catch (e: IOException) {
-                throw WebDavException(WebDavErrorCode.NETWORK_ERROR, e.message ?: "Network error", cause = e)
-            } finally {
-                conn.disconnect()
+                    conn.outputStream.use { writeBody(it) }
+                },
+            ) { code, headers, stream ->
+                WebDavHttpResponse(code, headers, stream.readBytes())
             }
-        }
 
         override fun <T> executeDownload(
             request: WebDavHttpRequest,
+            onResponse: (statusCode: Int, headers: Map<String, String>, body: InputStream) -> T,
+        ): T = executeStream(request = request, onResponse = onResponse)
+
+        private fun <T> executeStream(
+            request: WebDavHttpRequest,
+            writeRequestBody: ((HttpURLConnection) -> Unit)? = null,
             onResponse: (statusCode: Int, headers: Map<String, String>, body: InputStream) -> T,
         ): T {
             val conn =
@@ -268,6 +209,7 @@ class HttpUrlConnectionWebDavTransport
                 for ((k, v) in request.headers) {
                     conn.setRequestProperty(k, v)
                 }
+                writeRequestBody?.invoke(conn)
                 val code = conn.responseCode
                 val effectiveMaxBytes = request.maxResponseBytes ?: maxResponseBytes
                 val contentLength = conn.contentLengthLong
@@ -343,30 +285,6 @@ class HttpUrlConnectionWebDavTransport
             }
         }
 
-        private fun readBoundedBytes(
-            stream: InputStream,
-            maxBytes: Int,
-            statusCode: Int,
-        ): ByteArray {
-            val out = ByteArrayOutputStream()
-            val buf = ByteArray(READ_BUFFER_SIZE)
-            var total = 0L
-            while (true) {
-                val n = stream.read(buf)
-                if (n < 0) break
-                total += n
-                if (total > maxBytes.toLong()) {
-                    throw WebDavException(
-                        WebDavErrorCode.NETWORK_ERROR,
-                        "WebDAV response exceeds maximum allowed size ($maxBytes bytes)",
-                        statusCode = statusCode,
-                    )
-                }
-                out.write(buf, 0, n)
-            }
-            return out.toByteArray()
-        }
-
         private fun setRequestMethod(
             conn: HttpURLConnection,
             method: String,
@@ -396,7 +314,6 @@ class HttpUrlConnectionWebDavTransport
         companion object {
             const val DEFAULT_MAX_RESPONSE_BYTES: Int = 16 * 1024 * 1024
             const val ATTACHMENT_MAX_RESPONSE_BYTES: Int = 32 * 1024 * 1024
-            private const val READ_BUFFER_SIZE: Int = 8192
         }
     }
 
