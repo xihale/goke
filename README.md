@@ -60,6 +60,8 @@ GitHub Actions 需配置以下 Secrets（缺一不可，构建脚本不会回退
 | `POSTHOG_CLI_PROJECT_ID` | PostHog CLI 项目 ID（mapping 上传） |
 | `POSTHOG_CLI_API_KEY` | PostHog CLI API Key（mapping 上传） |
 
+另外，私有适配器校验工作流（`.github/workflows/adapters-verify.yml` 的 `verify-adapters`）与定期同步工作流（`.github/workflows/adapters-sync.yml` 的 `verify-sync`）绑定在仅限 `main` 分支部署的 `adapters-ci` 环境中，该环境**仅**配置只读 `ADAPTERS_SSH_KEY`（不包含签名密钥或 PostHog 凭据，且不在 `pull_request` 上触发；`open-sync-pr` 不读取该密钥并保持在 `adapters-ci` 之外）。在 `xihale/goke` 上若缺失 `ADAPTERS_SSH_KEY` 将直接失败；Fork 仓库则自动跳过私有适配器步骤。修改 `.adapters-ref` 或适配工作流时，可在本地运行 `python3 scripts/check_adapters_ref.py` 与 `python3 -m unittest discover -s scripts -p "test_check_*.py" -v` 进行快速校验。
+
 本地构建 `./gradlew :app:assembleRelease` 时，可在仓库根目录放置未入库的 `keystore.properties`，或设置环境变量 `SIGNING_KEYSTORE_FILE`、`SIGNING_KEYSTORE_PASSWORD`、`SIGNING_KEY_ALIAS`、`SIGNING_KEY_PASSWORD`。
 
 ## 半开源说明与贡献边界

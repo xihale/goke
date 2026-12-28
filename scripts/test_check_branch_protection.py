@@ -295,6 +295,114 @@ class CheckBranchProtectionCliAndApiTest(unittest.TestCase):
         self.assertEqual(mock_update.call_args.args[1], 303)
         self.assertIn("updated ruleset", stdout.getvalue())
 
+    def test_plan_limitation_classification_and_step_summary(self) -> None:
+        self.assertTrue(
+            cbp.is_plan_limitation_error(
+                403,
+                "Upgrade to GitHub Pro or make this repository public to enable this feature.",
+            )
+        )
+        self.assertFalse(
+            cbp.is_plan_limitation_error(403, "Resource not accessible by personal access token")
+        )
+        self.assertFalse(
+            cbp.is_plan_limitation_error(
+                404, "Upgrade to GitHub Pro or make this repository public"
+            )
+        )
+
+        body = json.dumps(
+            {
+                "message": (
+                    "Repository rules are not available for private repositories on this plan."
+                ),
+            }
+        ).encode("utf-8")
+        http_error = urllib.error.HTTPError(
+            url="https://api.github.com/repos/xihale/goke-adapters/rulesets",
+            code=403,
+            msg="Forbidden",
+            hdrs=None,  # type: ignore[arg-type]
+            fp=io.BytesIO(body),
+        )
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            summary_file = Path(tmp_dir) / "step_summary.md"
+            with (
+                mock.patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": str(summary_file)}),
+                mock.patch("urllib.request.urlopen", side_effect=http_error),
+                redirect_stdout(stdout),
+                redirect_stderr(stderr),
+            ):
+                code = cbp.main(["--repo", "xihale/goke-adapters"])
+            summary_content = summary_file.read_text(encoding="utf-8")
+
+        self.assertEqual(code, 1)
+        err_text = stderr.getvalue()
+        self.assertIn("::error title=GitHub plan limitation::", err_text)
+        self.assertIn("not a missing-ruleset drift error", err_text)
+        self.assertIn("Upgrade / remediation options:", err_text)
+        self.assertNotIn("No branch rulesets configured", err_text)
+        self.assertIn("Plan-Blocked (xihale/goke-adapters)", summary_content)
+        self.assertIn("GitHub Pro", summary_content)
+
+    def test_apply_plan_limitation_403_prints_plan_gate_summary(self) -> None:
+        body = json.dumps(
+            {
+                "message": (
+                    "Upgrade to GitHub Pro or make this repository public to enable this feature."
+                ),
+            }
+        ).encode("utf-8")
+        http_error = urllib.error.HTTPError(
+            url="https://api.github.com/repos/xihale/goke-adapters/rulesets",
+            code=403,
+            msg="Forbidden",
+            hdrs=None,  # type: ignore[arg-type]
+            fp=io.BytesIO(body),
+        )
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        with (
+            mock.patch.object(cbp.GitHubRulesetsClient, "list_rulesets", return_value=[]),
+            mock.patch("urllib.request.urlopen", side_effect=http_error),
+            redirect_stdout(stdout),
+            redirect_stderr(stderr),
+        ):
+            code = cbp.main(["--repo", "xihale/goke-adapters", "--token", "ghp_test", "--apply"])
+        self.assertEqual(code, 1)
+        err_text = stderr.getvalue()
+        self.assertIn("::error title=GitHub plan limitation::", err_text)
+        self.assertIn("Plan-gate status for xihale/goke-adapters", err_text)
+        self.assertIn("BRANCH_PROTECTION_ADMIN_TOKEN", err_text)
+
+    def test_apply_non_plan_403_reports_authorization_error(self) -> None:
+        body = json.dumps({"message": "Resource not accessible by personal access token"}).encode(
+            "utf-8"
+        )
+        http_error = urllib.error.HTTPError(
+            url="https://api.github.com/repos/xihale/goke/rulesets",
+            code=403,
+            msg="Forbidden",
+            hdrs=None,  # type: ignore[arg-type]
+            fp=io.BytesIO(body),
+        )
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        with (
+            mock.patch.object(cbp.GitHubRulesetsClient, "list_rulesets", return_value=[]),
+            mock.patch("urllib.request.urlopen", side_effect=http_error),
+            redirect_stdout(stdout),
+            redirect_stderr(stderr),
+        ):
+            code = cbp.main(["--repo", "xihale/goke", "--token", "ghp_test", "--apply"])
+        self.assertEqual(code, 1)
+        err_text = stderr.getvalue()
+        self.assertIn("GitHub API authorization error (403)", err_text)
+        self.assertIn("Administration: Read and write", err_text)
+        self.assertNotIn("GitHub plan limitation", err_text)
+
 
 if __name__ == "__main__":
     unittest.main()

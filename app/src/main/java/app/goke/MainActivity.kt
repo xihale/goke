@@ -1,26 +1,23 @@
 package app.goke
 
-import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
-import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.core.content.IntentCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import app.goke.data.DarkMode
 import app.goke.notify.LiveClassNotifier
 import app.goke.notify.Notifications
 import app.goke.notify.ReminderAlertService
 import app.goke.ui.GokeRoot
 import app.goke.ui.theme.GokeTheme
+import app.goke.ui.theme.SyncSystemBarsEffect
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -42,21 +39,7 @@ class MainActivity : ComponentActivity() {
                 if (ready) reportFullyDrawn()
             }
             // 系统栏图标明暗跟随应用内深色模式设置（而非系统 uiMode），否则强制深色时图标不可见
-            val dark =
-                when (settings.darkMode) {
-                    DarkMode.SYSTEM -> isSystemInDarkTheme()
-                    DarkMode.LIGHT -> false
-                    DarkMode.DARK -> true
-                }
-            LaunchedEffect(dark) {
-                val style =
-                    if (dark) {
-                        SystemBarStyle.dark(Color.TRANSPARENT)
-                    } else {
-                        SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
-                    }
-                enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
-            }
+            SyncSystemBarsEffect(settings.darkMode)
             GokeTheme(settings, allowGlobalWallpaper = true) {
                 GokeRoot(app, incoming.value) { incoming.value = null }
             }

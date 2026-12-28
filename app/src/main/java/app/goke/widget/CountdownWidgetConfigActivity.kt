@@ -1,13 +1,9 @@
 package app.goke.widget
 
-import android.appwidget.AppWidgetManager
-import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -23,7 +19,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -36,7 +31,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.R
 import app.goke.core.agenda.CountdownEntry
 import app.goke.core.agenda.CountdownSchedule
-import app.goke.data.DarkMode
 import app.goke.gokeApp
 import app.goke.ui.components.EmptyState
 import app.goke.ui.components.ExpressiveGroupItem
@@ -45,25 +39,15 @@ import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SectionLabel
 import app.goke.ui.icons.Flag
 import app.goke.ui.theme.GokeTheme
+import app.goke.ui.theme.SyncSystemBarsEffect
 import java.time.LocalDate
-import android.graphics.Color as AndroidColor
 
 /** 里程碑倒数小组件配置页：按小组件实例选择自动追踪或固定任意一条倒数日/考试。 */
 class CountdownWidgetConfigActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val appWidgetId =
-            intent?.extras?.getInt(
-                AppWidgetManager.EXTRA_APPWIDGET_ID,
-                AppWidgetManager.INVALID_APPWIDGET_ID,
-            ) ?: AppWidgetManager.INVALID_APPWIDGET_ID
-
-        setResult(RESULT_CANCELED, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId))
-        if (appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) {
-            finish()
-            return
-        }
+        val appWidgetId = requireAppWidgetIdOrFinish() ?: return
 
         val initialEventId = CountdownWidgetPrefs.getEventId(this, appWidgetId)
         val app = gokeApp
@@ -71,21 +55,7 @@ class CountdownWidgetConfigActivity : ComponentActivity() {
         setContent {
             val settings by app.settings.flow.collectAsStateWithLifecycle()
             val snap by app.repo.snapshot.collectAsStateWithLifecycle()
-            val dark =
-                when (settings.darkMode) {
-                    DarkMode.SYSTEM -> isSystemInDarkTheme()
-                    DarkMode.LIGHT -> false
-                    DarkMode.DARK -> true
-                }
-            LaunchedEffect(dark) {
-                val style =
-                    if (dark) {
-                        SystemBarStyle.dark(AndroidColor.TRANSPARENT)
-                    } else {
-                        SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
-                    }
-                enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
-            }
+            SyncSystemBarsEffect(settings.darkMode)
             val upcoming =
                 remember(snap) {
                     CountdownSchedule.build(snap = snap, today = LocalDate.now()).upcoming
@@ -109,11 +79,7 @@ class CountdownWidgetConfigActivity : ComponentActivity() {
     ) {
         CountdownWidgetPrefs.setEventId(this, appWidgetId, selectedEventId)
         CountdownWidgetProvider.refreshWidgetAsync(applicationContext, appWidgetId)
-        setResult(
-            RESULT_OK,
-            Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId),
-        )
-        finish()
+        finishWithWidgetResult(appWidgetId)
     }
 }
 

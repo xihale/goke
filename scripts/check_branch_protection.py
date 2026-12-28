@@ -51,10 +51,12 @@ class GitHubApiError(RulesetError):
         message: str,
         *,
         is_plan_error: bool = False,
+        api_message: str = "",
     ) -> None:
         super().__init__(message)
         self.status = status
         self.is_plan_error = is_plan_error
+        self.api_message = api_message
 
 
 def load_ruleset_spec(path: Path = DEFAULT_RULESET_PATH) -> dict[str, Any]:
@@ -194,6 +196,14 @@ def resolve_token(explicit_token: str | None = None) -> str | None:
     return None
 
 
+def is_plan_limitation_error(status: int | None, api_message: str) -> bool:
+    """Return True when a GitHub API 403 response indicates a plan limitation."""
+    if status != 403:
+        return False
+    lowered = api_message.lower()
+    return any(marker in lowered for marker in PLAN_LIMITATION_MARKERS)
+
+
 def _format_api_error(
     status: int | None,
     body_text: str,
@@ -211,14 +221,14 @@ def _format_api_error(
     if isinstance(parsed, dict) and isinstance(parsed.get("message"), str):
         api_message = parsed["message"]
 
-    lowered = api_message.lower()
-    if status == 403 and any(marker in lowered for marker in PLAN_LIMITATION_MARKERS):
+    if is_plan_limitation_error(status, api_message):
         return GitHubApiError(
             status,
             f"GitHub plan limitation for {repo} ({method} {endpoint}): {api_message}. "
             "Enforcing branch rulesets on a private user repository requires GitHub Pro "
             "or a higher plan; refusing to silently pass the branch protection audit.",
             is_plan_error=True,
+            api_message=api_message,
         )
 
     if status in (401, 403):
@@ -234,6 +244,7 @@ def _format_api_error(
             status,
             f"GitHub API authorization error ({status}) for {repo} ({method} {endpoint}): "
             f"{api_message or 'Forbidden'}. {guidance}",
+            api_message=api_message,
         )
 
     if status == 404:
@@ -241,6 +252,7 @@ def _format_api_error(
             status,
             f"GitHub API returned 404 for {repo} ({method} {endpoint}): "
             f"{api_message or 'Not Found'}. Verify the repository name and token access.",
+            api_message=api_message,
         )
 
     status_label = f"HTTP {status}" if status is not None else "network error"
@@ -248,6 +260,7 @@ def _format_api_error(
         status,
         f"GitHub API request failed ({status_label}) for {repo} ({method} {endpoint}): "
         f"{api_message or 'unknown error'}",
+        api_message=api_message,
     )
 
 
@@ -520,6 +533,41 @@ def build_remediation_command(repo: str, ruleset_path: Path) -> str:
     )
 
 
+def format_plan_limitation_summary(
+    repo: str,
+    error: GitHubApiError,
+    ruleset_path: Path,
+) -> str:
+    """Build a human-readable plan-gate summary and upgrade instructions."""
+    remediation = build_remediation_command(repo, ruleset_path)
+    detail = error.api_message or str(error)
+    return (
+        f"Plan-gate status for {repo}: blocked by GitHub plan limitation (HTTP 403), "
+        "not a missing-ruleset drift error.\n"
+        f"GitHub API response: {detail}\n"
+        "Upgrade / remediation options:\n"
+        "  1. Upgrade the repository owner account to GitHub Pro (or transfer the repository "
+        "to an organization on GitHub Team/Enterprise) to enforce Rulesets on private "
+        "repositories.\n"
+        "  2. Alternatively, make the repository public if private visibility is not required.\n"
+        "  3. Once eligible, apply the checked-in ruleset via Branch Protection Audit "
+        "workflow_dispatch (apply=true) with BRANCH_PROTECTION_ADMIN_TOKEN or run:\n"
+        f"     {remediation}"
+    )
+
+
+def write_step_summary(markdown: str) -> None:
+    """Append a Markdown summary to GITHUB_STEP_SUMMARY when running in GitHub Actions."""
+    summary_path = os.environ.get("GITHUB_STEP_SUMMARY", "").strip()
+    if not summary_path:
+        return
+    try:
+        with Path(summary_path).open("a", encoding="utf-8") as handle:
+            handle.write(markdown.rstrip() + "\n")
+    except OSError:
+        return
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=(
@@ -596,6 +644,26 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         live_rulesets = fetch_detailed_branch_rulesets(client, repo)
+    except GitHubApiError as exc:
+        if exc.is_plan_error:
+            summary = format_plan_limitation_summary(repo, exc, args.ruleset)
+            print(f"::error title=GitHub plan limitation::{exc}", file=sys.stderr)
+            print(summary, file=sys.stderr)
+            remediation = build_remediation_command(repo, args.ruleset)
+            write_step_summary(
+                f"### Branch Protection Audit: Plan-Blocked ({repo})\n\n"
+                "- **Status**: Blocked by GitHub plan limitation (HTTP 403); "
+                "distinct from missing-ruleset drift.\n"
+                f"- **GitHub API message**: `{exc.api_message or exc}`\n"
+                "- **Upgrade / remediation**: Upgrade the personal account to **GitHub Pro** "
+                "(or transfer to an organization on GitHub Team/Enterprise), or make the "
+                "repository public, then trigger `Branch Protection Audit` via "
+                "`workflow_dispatch` with `apply=true` (using `BRANCH_PROTECTION_ADMIN_TOKEN`) "
+                f"or run:\n\n```bash\n{remediation}\n```\n"
+            )
+            return 1
+        print(f"::error::{exc}", file=sys.stderr)
+        return 1
     except RulesetError as exc:
         print(f"::error::{exc}", file=sys.stderr)
         return 1
