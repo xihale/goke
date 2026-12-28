@@ -23,7 +23,7 @@ class WidgetTickReceiver : BroadcastReceiver() {
             WidgetKit.WidgetTarget.HOT_WATER in plan.targets &&
                 HotWaterWidgetProvider.hasWidgets(appCtx)
         if (!needsHotWaterHydration) {
-            WidgetKit.runAfterRepoReady(this, context) { resolvedCtx, snap, st ->
+            WidgetKit.runAsyncAfterRepoReady(this, context) { resolvedCtx, snap, st ->
                 WidgetKit.applyRefreshPlan(resolvedCtx, plan, snap, st)
             }
             return

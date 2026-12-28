@@ -89,38 +89,6 @@ internal object WidgetKit {
         } == true
     }
 
-    /**
-     * 在仓库就绪后执行小组件刷新或闹钟同步：
-     * - 温启动（`ready == true`）同步执行，无额外开销；
-     * - 冷启动（`ready == false`）通过 `goAsync()` 保活并受超时保护，确保 `finish()` 在 `finally` 中必被调用。
-     */
-    internal fun runAfterRepoReady(
-        receiver: BroadcastReceiver,
-        context: Context,
-        block: (appCtx: Context, snap: Snapshot, st: Settings) -> Unit,
-    ) {
-        val app = context.gokeApp
-        val appCtx = context.applicationContext ?: context
-        if (app.repo.ready.value) {
-            block(appCtx, app.repo.snapshot.value, app.settings.value)
-            return
-        }
-        val pending = receiver.goAsync()
-        app.scope.launch(Dispatchers.Default) {
-            try {
-                if (awaitRepoReady(app)) {
-                    block(appCtx, app.repo.snapshot.value, app.settings.value)
-                }
-            } finally {
-                try {
-                    pending?.finish()
-                } finally {
-                    onColdStartHydrationFinishedForTest?.invoke()
-                }
-            }
-        }
-    }
-
     /** 通用响应式批量更新循环：空 ID 时跳过状态准备，更新后按需触发列表视图刷新。 */
     @Suppress("DEPRECATION")
     internal fun <S> updateResponsiveWidgets(
@@ -156,7 +124,7 @@ internal object WidgetKit {
         build: (appCtx: Context, widgetId: Int, snap: Snapshot, st: Settings, now: LocalDateTime, size: SizeClass, state: S) -> RemoteViews,
     ) {
         val ids = appWidgetIds.copyOf()
-        runAfterRepoReady(receiver, ctx) { appCtx, snap, st ->
+        runAsyncAfterRepoReady(receiver, ctx) { appCtx, snap, st ->
             val now = LocalDateTime.now()
             updateResponsiveWidgets(
                 ctx = appCtx,
@@ -170,7 +138,7 @@ internal object WidgetKit {
         }
     }
 
-    /** 直读型小组件的批量更新共享实现：不等待 `runAfterRepoReady`，更新后按需刷新列表并同步闹钟。 */
+    /** 直读型小组件的批量更新共享实现：不等待 `runAsyncAfterRepoReady`，更新后按需刷新列表并同步闹钟。 */
     internal fun <S> updateDirectWidgets(
         ctx: Context,
         manager: AppWidgetManager,

@@ -99,6 +99,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -115,6 +116,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import app.goke.R
 import app.goke.ui.icons.Visibility
 import app.goke.ui.icons.VisibilityOff
 import app.goke.ui.theme.LocalGlobalWallpaperActive
@@ -752,6 +754,8 @@ internal class MintModalEntry(
     var modifier by mutableStateOf<Modifier>(Modifier)
     var dismissOnClickOutside by mutableStateOf(true)
     var dismissOnBackPress by mutableStateOf(true)
+    var needsConfirmOnDismiss by mutableStateOf(false)
+    var onDismissConfirmRequest by mutableStateOf<(() -> Unit)?>(null)
     var sheetContent by mutableStateOf<@Composable ColumnScope.() -> Unit>({})
     var dialogContent by mutableStateOf<@Composable () -> Unit>({})
 }
@@ -830,8 +834,10 @@ internal fun ProvideMintModalScope(
                                 onDismissRequest = { entry.visible = false },
                                 modifier = entry.modifier,
                                 scrimAlpha = 0.32f,
-                                canDragDismiss = entry.visible,
+                                canDragDismiss = isTopModal,
                                 predictiveBackEnabled = isTopModal,
+                                needsConfirmOnDismiss = entry.needsConfirmOnDismiss,
+                                onDismissConfirmRequest = entry.onDismissConfirmRequest,
                                 onExited = {
                                     scope.remove(entry.id)
                                     if (!entry.disposed && !entry.dismissNotified) {
@@ -849,7 +855,10 @@ internal fun ProvideMintModalScope(
                                 maxWidth = entry.maxWidth,
                                 dragHandle = true,
                             ) {
-                                CompositionLocalProvider(LocalMintModalDismiss provides { entry.visible = false }) {
+                                CompositionLocalProvider(
+                                    LocalMintModalDismiss provides { entry.visible = false },
+                                    LocalInBottomSheet provides true,
+                                ) {
                                     entry.sheetContent(this)
                                 }
                             }
@@ -884,6 +893,9 @@ internal fun ProvideMintModalScope(
     }
 }
 
+/** 指示当前内容位于 [MintBottomSheet] 底部抽屉内部，用于卡片与分组容器自动步进色调层级。 */
+val LocalInBottomSheet = compositionLocalOf { false }
+
 /**
  * 应用统一底部模态抽屉：基于窗口内 [MintSheetOverlay]（28dp 顶角、弹簧入退场、1:1 下拉关闭与预测性返回）。
  * 在当前所属 Tab / Route / 悬浮层的 [ProvideMintModalScope] 中按栈顺序弹出，避免跨窗体 Binder 卡顿与返回失灵。
@@ -893,6 +905,8 @@ fun MintBottomSheet(
     onDismissRequest: () -> Unit,
     modifier: Modifier = Modifier,
     maxWidth: Dp = Dp.Unspecified,
+    needsConfirmOnDismiss: Boolean = false,
+    onDismissConfirmRequest: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val modalScope = LocalMintModalScope.current
@@ -906,6 +920,8 @@ fun MintBottomSheet(
             modifier = modifier,
             scrimAlpha = 0.32f,
             canDragDismiss = true,
+            needsConfirmOnDismiss = needsConfirmOnDismiss,
+            onDismissConfirmRequest = onDismissConfirmRequest,
             dragHandle = true,
             shape = shape,
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -915,8 +931,11 @@ fun MintBottomSheet(
                     .statusBarsPadding()
                     .padding(top = 16.dp)
                     .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars)),
-            content = content,
-        )
+        ) {
+            CompositionLocalProvider(LocalInBottomSheet provides true) {
+                content()
+            }
+        }
         return
     }
 
@@ -927,6 +946,8 @@ fun MintBottomSheet(
     SideEffect {
         entry.onDismissRequest = onDismissRequest
         entry.modifier = modifier
+        entry.needsConfirmOnDismiss = needsConfirmOnDismiss
+        entry.onDismissConfirmRequest = onDismissConfirmRequest
         entry.sheetContent = content
     }
     DisposableEffect(modalScope, entry.id) {
@@ -935,6 +956,22 @@ fun MintBottomSheet(
             modalScope.dismiss(entry.id)
         }
     }
+}
+
+/** 统一的未保存修改放弃确认弹窗（复用标准编辑页文案与危险操作样式）。 */
+@Composable
+fun DiscardChangesDialog(
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    ConfirmDialog(
+        title = stringResource(R.string.detail_editor_discard_title),
+        text = stringResource(R.string.detail_editor_discard_desc),
+        confirm = stringResource(R.string.detail_editor_discard),
+        onConfirm = onConfirm,
+        onDismiss = onDismiss,
+        danger = true,
+    )
 }
 
 /**
@@ -1461,6 +1498,12 @@ fun MintSheetOverlay(
         val globalWallpaper = LocalGlobalWallpaperActive.current
         val scheme = MaterialTheme.colorScheme
         val opaqueScheme = LocalOpaqueColorScheme.current
+        val sheetTintColor =
+            if (globalWallpaper && opaqueScheme != null && containerColor.alpha < 0.99f) {
+                opaqueScheme.surfaceContainerLow
+            } else {
+                containerColor
+            }
         val resolvedSheetColor =
             when {
                 sheetGlass -> {
@@ -1484,7 +1527,7 @@ fun MintSheetOverlay(
                 modifier =
                     surfaceModifier.then(
                         if (sheetGlass) {
-                            Modifier.liquidGlass(shape = shape, style = LiquidGlassStyle.Sheet, tintOverride = containerColor)
+                            Modifier.liquidGlass(shape = shape, style = LiquidGlassStyle.Sheet, tintOverride = sheetTintColor)
                         } else {
                             Modifier
                         },
@@ -1522,7 +1565,7 @@ fun MintSheetOverlay(
                 }
             }
         }
-        if (opaqueScheme != null && !sheetGlass) {
+        if (opaqueScheme != null) {
             CompositionLocalProvider(LocalGlobalWallpaperActive provides false) {
                 MaterialTheme(colorScheme = opaqueScheme, content = renderSheetSurface)
             }

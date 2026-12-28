@@ -46,6 +46,8 @@ import java.io.File
 import java.io.FileOutputStream
 import java.time.LocalDate
 import java.time.LocalTime
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = SmokeTestApp::class)
@@ -464,34 +466,55 @@ class WeeklyTimetableWidgetTest {
         val receiver = WidgetActionReceiver()
         WeeklyTimetableWidgetProvider.writeWeekOffset(ctx, widgetId, 0)
 
-        receiver.onReceive(
-            ctx,
-            Intent(ctx, WidgetActionReceiver::class.java)
-                .setAction(WeeklyTimetableWidgetProvider.ACTION_NEXT_WEEK)
-                .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId),
-        )
+        fun awaitWeeklyAction(action: () -> Unit) {
+            val latch = CountDownLatch(1)
+            WidgetKit.onAsyncBroadcastFinishedForTest = { finishedReceiver ->
+                if (finishedReceiver === receiver) latch.countDown()
+            }
+            try {
+                action()
+                assertTrue("Async weekly widget broadcast did not finish in time", latch.await(5, TimeUnit.SECONDS))
+            } finally {
+                WidgetKit.onAsyncBroadcastFinishedForTest = null
+            }
+        }
+
+        awaitWeeklyAction {
+            receiver.onReceive(
+                ctx,
+                Intent(ctx, WidgetActionReceiver::class.java)
+                    .setAction(WeeklyTimetableWidgetProvider.ACTION_NEXT_WEEK)
+                    .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId),
+            )
+        }
         assertEquals(1, WeeklyTimetableWidgetProvider.readWeekOffset(ctx, widgetId))
 
-        receiver.onReceive(
-            ctx,
-            Intent(ctx, WidgetActionReceiver::class.java)
-                .setAction(WeeklyTimetableWidgetProvider.ACTION_PREV_WEEK)
-                .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId),
-        )
+        awaitWeeklyAction {
+            receiver.onReceive(
+                ctx,
+                Intent(ctx, WidgetActionReceiver::class.java)
+                    .setAction(WeeklyTimetableWidgetProvider.ACTION_PREV_WEEK)
+                    .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId),
+            )
+        }
         assertEquals(0, WeeklyTimetableWidgetProvider.readWeekOffset(ctx, widgetId))
 
-        receiver.onReceive(
-            ctx,
-            Intent(ctx, WidgetActionReceiver::class.java)
-                .setAction(WeeklyTimetableWidgetProvider.ACTION_NEXT_WEEK)
-                .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId),
-        )
-        receiver.onReceive(
-            ctx,
-            Intent(ctx, WidgetActionReceiver::class.java)
-                .setAction(WeeklyTimetableWidgetProvider.ACTION_RESET_WEEK)
-                .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId),
-        )
+        awaitWeeklyAction {
+            receiver.onReceive(
+                ctx,
+                Intent(ctx, WidgetActionReceiver::class.java)
+                    .setAction(WeeklyTimetableWidgetProvider.ACTION_NEXT_WEEK)
+                    .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId),
+            )
+        }
+        awaitWeeklyAction {
+            receiver.onReceive(
+                ctx,
+                Intent(ctx, WidgetActionReceiver::class.java)
+                    .setAction(WeeklyTimetableWidgetProvider.ACTION_RESET_WEEK)
+                    .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId),
+            )
+        }
         assertEquals(0, WeeklyTimetableWidgetProvider.readWeekOffset(ctx, widgetId))
 
         // Exported provider ignores custom week-stepping actions
@@ -506,12 +529,14 @@ class WeeklyTimetableWidgetTest {
         // Unregistered/forged widgetId is ignored by WidgetActionReceiver
         val unknownWidgetId = widgetId + 999
         WeeklyTimetableWidgetProvider.writeWeekOffset(ctx, unknownWidgetId, 0)
-        receiver.onReceive(
-            ctx,
-            Intent(ctx, WidgetActionReceiver::class.java)
-                .setAction(WeeklyTimetableWidgetProvider.ACTION_NEXT_WEEK)
-                .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, unknownWidgetId),
-        )
+        awaitWeeklyAction {
+            receiver.onReceive(
+                ctx,
+                Intent(ctx, WidgetActionReceiver::class.java)
+                    .setAction(WeeklyTimetableWidgetProvider.ACTION_NEXT_WEEK)
+                    .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, unknownWidgetId),
+            )
+        }
         assertEquals(0, WeeklyTimetableWidgetProvider.readWeekOffset(ctx, unknownWidgetId))
 
         // Cleanup on widget deletion

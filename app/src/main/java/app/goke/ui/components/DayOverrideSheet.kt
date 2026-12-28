@@ -78,6 +78,30 @@ fun DayOverrideSheet(
     var includeExamsAndShifts by remember(semester.id) { mutableStateOf(false) }
     var pickSource by remember { mutableStateOf(false) }
     var pickTarget by remember { mutableStateOf(false) }
+    var showDiscardConfirm by remember { mutableStateOf(false) }
+    var baseline by remember(semester.id, initialDate) {
+        mutableStateOf(
+            DayOverrideFormSnapshot(
+                mode = DayScheduleOverrideMode.MOVE,
+                sourceDate = initialDate,
+                targetDate = initialDate.plusDays(3),
+                label = "",
+                includeExamsAndShifts = false,
+            ),
+        )
+    }
+    val isDirty =
+        isDayOverrideDraftDirty(
+            current =
+                DayOverrideFormSnapshot(
+                    mode = mode,
+                    sourceDate = sourceDate,
+                    targetDate = targetDate,
+                    label = label,
+                    includeExamsAndShifts = includeExamsAndShifts,
+                ),
+            baseline = baseline,
+        )
 
     val candidate =
         remember(mode, sourceDate, targetDate, label, includeExamsAndShifts) {
@@ -106,7 +130,11 @@ fun DayOverrideSheet(
             semester.dayOverrides.sortedBy { it.sourceDate }
         }
 
-    MintBottomSheet(onDismissRequest = onDismiss) {
+    MintBottomSheet(
+        onDismissRequest = onDismiss,
+        needsConfirmOnDismiss = isDirty,
+        onDismissConfirmRequest = { showDiscardConfirm = true },
+    ) {
         Column(
             modifier =
                 Modifier
@@ -142,23 +170,19 @@ fun DayOverrideSheet(
 
             ExpressiveGroup {
                 item {
-                    Column(Modifier.fillMaxWidth()) {
+                    ValueRow(
+                        label = stringResource(R.string.day_override_source_date),
+                        value = ctx.fullDate(sourceDate),
+                        onClick = { pickSource = true },
+                    )
+                }
+                if (mode == DayScheduleOverrideMode.MOVE) {
+                    item {
                         ValueRow(
-                            label = stringResource(R.string.day_override_source_date),
-                            value = ctx.fullDate(sourceDate),
-                            onClick = { pickSource = true },
+                            label = stringResource(R.string.day_override_target_date),
+                            value = ctx.fullDate(targetDate),
+                            onClick = { pickTarget = true },
                         )
-                        AnimatedVisibility(
-                            visible = mode == DayScheduleOverrideMode.MOVE,
-                            enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
-                            exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
-                        ) {
-                            ValueRow(
-                                label = stringResource(R.string.day_override_target_date),
-                                value = ctx.fullDate(targetDate),
-                                onClick = { pickTarget = true },
-                            )
-                        }
                     }
                 }
             }
@@ -348,6 +372,14 @@ fun DayOverrideSheet(
                 onClick = {
                     onApply(candidate)
                     label = ""
+                    baseline =
+                        DayOverrideFormSnapshot(
+                            mode = mode,
+                            sourceDate = sourceDate,
+                            targetDate = targetDate,
+                            label = "",
+                            includeExamsAndShifts = includeExamsAndShifts,
+                        )
                 },
                 enabled = preview.isValid,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
@@ -461,5 +493,11 @@ fun DayOverrideSheet(
         DatePickerDlg(initial = targetDate, onDismiss = { pickTarget = false }) { picked ->
             targetDate = picked
         }
+    }
+    if (showDiscardConfirm) {
+        DiscardChangesDialog(
+            onConfirm = onDismiss,
+            onDismiss = { showDiscardConfirm = false },
+        )
     }
 }

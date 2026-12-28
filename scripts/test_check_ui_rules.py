@@ -1298,5 +1298,61 @@ class CheckUiRulesTonalSurfaceAndCardNestingTest(unittest.TestCase):
         self.assertEqual(violations, [])
 
 
+class CheckUiRulesMintSheetOverlayTest(unittest.TestCase):
+    def _check_file(self, rel_path: str, content: str) -> list[tuple[str, str, int, str]]:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            ui_dir = root / "app" / "src" / "main" / "java" / "app" / "goke" / "ui"
+            target = root / rel_path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content, encoding="utf-8")
+
+            violations: list[tuple[str, str, int, str]] = []
+            with (
+                mock.patch.object(check_ui_rules, "ROOT", root),
+                mock.patch.object(check_ui_rules, "UI_DIR", ui_dir),
+            ):
+                check_ui_rules.check_kotlin_file(target, violations)
+            return violations
+
+    def test_flags_unqualified_and_qualified_mint_sheet_overlay_outside_form_kit(self) -> None:
+        violations = self._check_file(
+            "app/src/main/java/app/goke/ui/screens/SampleScreen.kt",
+            """
+            @Composable
+            fun Demo(visible: Boolean) {
+                MintSheetOverlay(visible = visible, onDismissRequest = {}) {}
+                app.goke.ui.components.MintSheetOverlay(visible = visible, onDismissRequest = {}) {}
+            }
+            """,
+        )
+        rules = [v[0] for v in violations]
+        self.assertEqual(rules, ["no-direct-mint-sheet-overlay", "no-direct-mint-sheet-overlay"])
+
+    def test_allows_mint_sheet_overlay_in_form_kit_and_with_opt_out(self) -> None:
+        in_form_kit = self._check_file(
+            "app/src/main/java/app/goke/ui/components/FormKit.kt",
+            """
+            @Composable
+            fun Demo(visible: Boolean) {
+                MintSheetOverlay(visible = visible, onDismissRequest = {}) {}
+            }
+            """,
+        )
+        self.assertEqual(in_form_kit, [])
+
+        exempted = self._check_file(
+            "app/src/main/java/app/goke/ui/screens/QuickAddBar.kt",
+            """
+            @Composable
+            fun Demo(visible: Boolean) {
+                // ui-lint-ok: non-sheet quick-add composer overlay
+                app.goke.ui.components.MintSheetOverlay(visible = visible, onDismissRequest = {}) {}
+            }
+            """,
+        )
+        self.assertEqual(exempted, [])
+
+
 if __name__ == "__main__":
     unittest.main()

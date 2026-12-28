@@ -61,6 +61,7 @@ import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
 import app.goke.ui.components.ConfirmDialog
+import app.goke.ui.components.DiscardChangesDialog
 import app.goke.ui.components.EmptyState
 import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.MintBottomSheet
@@ -69,6 +70,7 @@ import app.goke.ui.components.MintErrorBanner
 import app.goke.ui.components.SectionLabel
 import app.goke.ui.components.SegmentedPill
 import app.goke.ui.components.TonalField
+import app.goke.ui.components.isSubscriptionDraftDirty
 import app.goke.ui.components.mintClickable
 import app.goke.ui.icons.Event
 import app.goke.ui.icons.Sync
@@ -345,21 +347,46 @@ private fun SubscriptionEditorSheet(
     val scope = rememberCoroutineScope()
     val colors = MintTheme.colors
 
-    var url by remember(initial?.id) { mutableStateOf(initial?.url.orEmpty()) }
-    var title by remember(initial?.id) { mutableStateOf(initial?.title.orEmpty()) }
-    var colorIndex by remember(initial?.id) { mutableIntStateOf(initial?.colorIndex ?: nextColorIndex) }
-    var interval by remember(initial?.id) { mutableStateOf(initial?.refreshInterval ?: SubscriptionRefreshInterval.HOURS_12) }
-    var allowInsecureHttp by remember(initial?.id) { mutableStateOf(initial?.allowInsecureHttp ?: false) }
+    val initialUrl = remember(initial?.id) { initial?.url.orEmpty() }
+    val initialTitle = remember(initial?.id) { initial?.title.orEmpty() }
+    val initialColorIndex = remember(initial?.id) { initial?.colorIndex ?: nextColorIndex }
+    val initialInterval = remember(initial?.id) { initial?.refreshInterval ?: SubscriptionRefreshInterval.HOURS_12 }
+    val initialAllowInsecureHttp = remember(initial?.id) { initial?.allowInsecureHttp ?: false }
+
+    var url by remember(initial?.id) { mutableStateOf(initialUrl) }
+    var title by remember(initial?.id) { mutableStateOf(initialTitle) }
+    var colorIndex by remember(initial?.id) { mutableIntStateOf(initialColorIndex) }
+    var interval by remember(initial?.id) { mutableStateOf(initialInterval) }
+    var allowInsecureHttp by remember(initial?.id) { mutableStateOf(initialAllowInsecureHttp) }
     var saving by remember { mutableStateOf(false) }
     var refreshing by remember { mutableStateOf(false) }
     var validationError by remember { mutableStateOf<String?>(null) }
     var refreshFeedback by remember { mutableStateOf<RefreshInlineFeedback?>(null) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showDiscardConfirm by remember(initial?.id) { mutableStateOf(false) }
     val busy = saving || refreshing
 
     val isHttpUrl = remember(url) { url.trim().startsWith("http://", ignoreCase = true) }
+    val isDirty =
+        !saving &&
+            isSubscriptionDraftDirty(
+                url = url,
+                title = title,
+                colorIndex = colorIndex,
+                interval = interval,
+                allowInsecureHttp = allowInsecureHttp,
+                initialUrl = initialUrl,
+                initialTitle = initialTitle,
+                initialColorIndex = initialColorIndex,
+                initialInterval = initialInterval,
+                initialAllowInsecureHttp = initialAllowInsecureHttp,
+            )
 
-    MintBottomSheet(onDismissRequest = onDismiss) {
+    MintBottomSheet(
+        onDismissRequest = onDismiss,
+        needsConfirmOnDismiss = isDirty,
+        onDismissConfirmRequest = { showDiscardConfirm = true },
+    ) {
         Column(
             Modifier
                 .fillMaxWidth()
@@ -699,6 +726,13 @@ private fun SubscriptionEditorSheet(
                 }
             },
             onDismiss = { showDeleteConfirm = false },
+        )
+    }
+
+    if (showDiscardConfirm) {
+        DiscardChangesDialog(
+            onConfirm = onDismiss,
+            onDismiss = { showDiscardConfirm = false },
         )
     }
 }

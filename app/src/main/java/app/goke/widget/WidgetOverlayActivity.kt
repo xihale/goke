@@ -630,6 +630,7 @@ internal fun WidgetOverlayRoot(
     ) {
         val contentReady = ready || target is OverlayTarget.HotWaterOffHoursConfirm
         Box(Modifier.fillMaxSize()) {
+            // ui-lint-ok: 桌面小组件透明悬浮 Activity 宿主需控制整窗退场回调与嵌套模态栈
             MintSheetOverlay(
                 visible = shown && contentReady && visible,
                 onDismissRequest = {

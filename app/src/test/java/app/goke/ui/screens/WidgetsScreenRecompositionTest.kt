@@ -1,19 +1,28 @@
 package app.goke.ui.screens
 
+import android.graphics.Bitmap
+import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollToNode
+import androidx.core.graphics.createBitmap
 import androidx.test.core.app.ApplicationProvider
 import app.goke.GokeApp
 import app.goke.R
 import app.goke.SmokeTestApp
+import app.goke.core.model.Snapshot
 import app.goke.data.Settings
 import app.goke.ui.Actions
 import app.goke.ui.LocalActions
@@ -24,8 +33,11 @@ import app.goke.ui.LocalRecompositionCounter
 import app.goke.ui.LocalTabVisible
 import app.goke.ui.rememberNav
 import app.goke.ui.theme.GokeTheme
+import app.goke.widget.WeeklyTimetableRenderer
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -35,6 +47,12 @@ import org.robolectric.annotation.Config
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w411dp-h915dp-xxhdpi", application = SmokeTestApp::class)
@@ -181,5 +199,303 @@ class WidgetsScreenRecompositionTest {
         assertTrue("CountdownWidgetPreview must recompose on midnight rollover", (counts["CountdownWidgetPreview"] ?: 0) > countdownBeforeMidnight)
         assertEquals("HotWaterWidgetPreview must remain unsubscribed across midnight", hotWaterBeforeMidnight, counts["HotWaterWidgetPreview"] ?: 0)
         assertEquals("FocusWidgetPreview must remain unsubscribed across midnight", focusBeforeMidnight, counts["FocusWidgetPreview"] ?: 0)
+    }
+
+    private fun fakeWeeklyRenderResult(
+        ctx: android.content.Context,
+        settings: Settings,
+        displayedWeek: Int?,
+        dateRangeText: String?,
+        createdBitmaps: MutableList<Bitmap>? = null,
+    ): WeeklyTimetableRenderer.RenderResult {
+        val bmp = createBitmap(16, 16)
+        createdBitmaps?.add(bmp)
+        return WeeklyTimetableRenderer.RenderResult(
+            bitmap = bmp,
+            mode = WeeklyTimetableRenderer.LayoutMode.TALL_GRID,
+            displayedWeek = displayedWeek,
+            dateRangeText = dateRangeText,
+            visibleDays = listOf(1, 2, 3, 4, 5),
+            placements = emptyList(),
+            palette = WeeklyTimetableRenderer.resolvePalette(ctx, settings, hasWallpaper = false),
+        )
+    }
+
+    @Test
+    fun weeklyWidgetPreviewRendersOnBackgroundDispatcherWithPlaceholder() {
+        val app = ApplicationProvider.getApplicationContext<GokeApp>()
+        val nowState = mutableStateOf(LocalDateTime.of(LocalDate.of(2026, 9, 7), LocalTime.of(9, 1, 0)))
+        val settings = Settings()
+        val snap = Snapshot()
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val ranOnMainThread = AtomicBoolean(true)
+        val createdBitmaps = CopyOnWriteArrayList<Bitmap>()
+        val bgDispatcher = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+
+        try {
+            rule.setContent {
+                GokeTheme(settings = settings) {
+                    WeeklyWidgetPreview(
+                        snap = snap,
+                        st = settings,
+                        nowState = nowState,
+                        renderDispatcher = bgDispatcher,
+                        renderTimetable = { ctx, _, st, _, _, _ ->
+                            ranOnMainThread.set(Looper.myLooper() == Looper.getMainLooper())
+                            started.countDown()
+                            assertTrue("Timed out waiting to release initial render", release.await(5, TimeUnit.SECONDS))
+                            fakeWeeklyRenderResult(
+                                ctx = ctx,
+                                settings = st,
+                                displayedWeek = 3,
+                                dateRangeText = "9/7 - 9/13",
+                                createdBitmaps = createdBitmaps,
+                            )
+                        },
+                    )
+                }
+            }
+
+            assertTrue("Background render should start", started.await(5, TimeUnit.SECONDS))
+            assertFalse("WeeklyWidgetPreview must render off the main thread", ranOnMainThread.get())
+            rule.onNodeWithContentDescription(app.getString(R.string.widget_weekly_name)).assertDoesNotExist()
+            rule.onNodeWithText(app.getString(R.string.widget_weekly_name)).assertIsDisplayed()
+
+            release.countDown()
+            rule.waitUntil(5_000L) {
+                rule.onAllNodesWithContentDescription(app.getString(R.string.widget_weekly_name)).fetchSemanticsNodes().isNotEmpty()
+            }
+
+            rule.onNodeWithText(app.getString(R.string.week_n, 3)).assertIsDisplayed()
+            rule.onNodeWithText("9/7 - 9/13").assertIsDisplayed()
+            assertEquals(1, createdBitmaps.size)
+            assertFalse("Active bitmap must remain unrecycled", createdBitmaps[0].isRecycled)
+        } finally {
+            release.countDown()
+            bgDispatcher.close()
+        }
+    }
+
+    @Test
+    fun weeklyWidgetPreviewRetainsStaleBitmapDuringRerenderAndDisposesOldBitmap() {
+        val app = ApplicationProvider.getApplicationContext<GokeApp>()
+        val nowState = mutableStateOf(LocalDateTime.of(LocalDate.of(2026, 9, 7), LocalTime.of(9, 1, 0)))
+        val settingsState = mutableStateOf(Settings())
+        val snap = Snapshot()
+        val renderCalls = AtomicInteger(0)
+        val secondStarted = CountDownLatch(1)
+        val secondRelease = CountDownLatch(1)
+        val createdBitmaps = CopyOnWriteArrayList<Bitmap>()
+        val bgDispatcher = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+
+        try {
+            rule.setContent {
+                val st = settingsState.value
+                GokeTheme(settings = st) {
+                    WeeklyWidgetPreview(
+                        snap = snap,
+                        st = st,
+                        nowState = nowState,
+                        renderDispatcher = bgDispatcher,
+                        renderTimetable = { ctx, _, renderSettings, _, _, _ ->
+                            val call = renderCalls.incrementAndGet()
+                            if (call == 2) {
+                                secondStarted.countDown()
+                                assertTrue("Timed out waiting to release second render", secondRelease.await(5, TimeUnit.SECONDS))
+                            }
+                            fakeWeeklyRenderResult(
+                                ctx = ctx,
+                                settings = renderSettings,
+                                displayedWeek = call,
+                                dateRangeText = "W$call",
+                                createdBitmaps = createdBitmaps,
+                            )
+                        },
+                    )
+                }
+            }
+
+            rule.waitUntil(5_000L) {
+                rule.onAllNodesWithText(app.getString(R.string.week_n, 1)).fetchSemanticsNodes().isNotEmpty()
+            }
+            assertEquals(1, createdBitmaps.size)
+            assertFalse("Initial bitmap must not be recycled while displayed", createdBitmaps[0].isRecycled)
+
+            // Trigger a settings change; second render pauses while first bitmap should stay visible
+            settingsState.value = settingsState.value.copy(showWeekend = !settingsState.value.showWeekend)
+            rule.waitForIdle()
+            assertTrue("Second render should start on settings change", secondStarted.await(5, TimeUnit.SECONDS))
+
+            rule.onNodeWithContentDescription(app.getString(R.string.widget_weekly_name)).assertIsDisplayed()
+            rule.onNodeWithText(app.getString(R.string.week_n, 1)).assertIsDisplayed()
+            assertFalse("Stale bitmap must remain unrecycled while re-rendering", createdBitmaps[0].isRecycled)
+
+            secondRelease.countDown()
+            rule.waitUntil(5_000L) {
+                rule.onAllNodesWithText(app.getString(R.string.week_n, 2)).fetchSemanticsNodes().isNotEmpty()
+            }
+            rule.waitForIdle()
+
+            assertEquals(2, createdBitmaps.size)
+            assertTrue("Previous bitmap must be recycled once Image switches to new bitmap", createdBitmaps[0].isRecycled)
+            assertFalse("New active bitmap must remain unrecycled", createdBitmaps[1].isRecycled)
+        } finally {
+            secondRelease.countDown()
+            bgDispatcher.close()
+        }
+    }
+
+    @Test
+    fun weeklyWidgetPreviewGatesBackgroundRenderByFiveMinuteBucket() {
+        val nowState = mutableStateOf(LocalDateTime.of(LocalDate.of(2026, 9, 7), LocalTime.of(9, 1, 0)))
+        val settings = Settings()
+        val snap = Snapshot()
+        val renderCalls = AtomicInteger(0)
+        val bgDispatcher = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+
+        try {
+            rule.setContent {
+                GokeTheme(settings = settings) {
+                    WeeklyWidgetPreview(
+                        snap = snap,
+                        st = settings,
+                        nowState = nowState,
+                        renderDispatcher = bgDispatcher,
+                        renderTimetable = { ctx, _, st, _, _, _ ->
+                            val call = renderCalls.incrementAndGet()
+                            fakeWeeklyRenderResult(
+                                ctx = ctx,
+                                settings = st,
+                                displayedWeek = call,
+                                dateRangeText = null,
+                            )
+                        },
+                    )
+                }
+            }
+
+            rule.waitForIdle()
+            rule.waitUntil(5_000L) { renderCalls.get() == 1 }
+            rule.waitForIdle()
+
+            // Ticks within the same 5-minute bucket must not trigger a background render
+            nowState.value = LocalDateTime.of(LocalDate.of(2026, 9, 7), LocalTime.of(9, 1, 30))
+            rule.waitForIdle()
+            nowState.value = LocalDateTime.of(LocalDate.of(2026, 9, 7), LocalTime.of(9, 4, 59))
+            rule.waitForIdle()
+            assertEquals("Same 5-minute bucket must not re-render", 1, renderCalls.get())
+
+            // Crossing into the next 5-minute bucket triggers a new background render
+            nowState.value = LocalDateTime.of(LocalDate.of(2026, 9, 7), LocalTime.of(9, 5, 0))
+            rule.waitForIdle()
+            rule.waitUntil(5_000L) { renderCalls.get() == 2 }
+            assertEquals(2, renderCalls.get())
+        } finally {
+            bgDispatcher.close()
+        }
+    }
+
+    @Test
+    fun weeklyWidgetPreviewRecyclesCancelledAndDisposedBitmaps() {
+        val app = ApplicationProvider.getApplicationContext<GokeApp>()
+        val nowState = mutableStateOf(LocalDateTime.of(LocalDate.of(2026, 9, 7), LocalTime.of(9, 1, 0)))
+        val settingsState = mutableStateOf(Settings())
+        val mounted = mutableStateOf(true)
+        val snap = Snapshot()
+        val renderCalls = AtomicInteger(0)
+        val supersededStarted = CountDownLatch(1)
+        val supersededRelease = CountDownLatch(1)
+        val disposedStarted = CountDownLatch(1)
+        val disposedRelease = CountDownLatch(1)
+        val createdBitmaps = CopyOnWriteArrayList<Bitmap>()
+        val bgDispatcher = Executors.newFixedThreadPool(2).asCoroutineDispatcher()
+
+        try {
+            rule.setContent {
+                val st = settingsState.value
+                GokeTheme(settings = st) {
+                    if (mounted.value) {
+                        WeeklyWidgetPreview(
+                            snap = snap,
+                            st = st,
+                            nowState = nowState,
+                            renderDispatcher = bgDispatcher,
+                            renderTimetable = { ctx, _, renderSettings, _, _, _ ->
+                                val call = renderCalls.incrementAndGet()
+                                when (call) {
+                                    2 -> {
+                                        supersededStarted.countDown()
+                                        assertTrue("Timed out waiting to release superseded render", supersededRelease.await(5, TimeUnit.SECONDS))
+                                    }
+
+                                    4 -> {
+                                        disposedStarted.countDown()
+                                        assertTrue("Timed out waiting to release disposed render", disposedRelease.await(5, TimeUnit.SECONDS))
+                                    }
+                                }
+                                fakeWeeklyRenderResult(
+                                    ctx = ctx,
+                                    settings = renderSettings,
+                                    displayedWeek = call,
+                                    dateRangeText = "W$call",
+                                    createdBitmaps = createdBitmaps,
+                                )
+                            },
+                        )
+                    }
+                }
+            }
+
+            // 1. Initial render completes
+            rule.waitUntil(5_000L) {
+                rule.onAllNodesWithText(app.getString(R.string.week_n, 1)).fetchSemanticsNodes().isNotEmpty()
+            }
+            val initialBmp = createdBitmaps[0]
+            assertFalse(initialBmp.isRecycled)
+
+            // 2. Rapid settings toggle supersedes render #2 with render #3
+            settingsState.value = settingsState.value.copy(showWeekend = false)
+            rule.waitForIdle()
+            assertTrue("Render #2 should start", supersededStarted.await(5, TimeUnit.SECONDS))
+            settingsState.value = settingsState.value.copy(weekStartsMonday = false)
+            rule.waitForIdle()
+
+            rule.waitUntil(5_000L) {
+                rule.onAllNodesWithText(app.getString(R.string.week_n, 3)).fetchSemanticsNodes().isNotEmpty()
+            }
+            rule.waitForIdle()
+            assertTrue("Initial bitmap should be recycled after render #3 replaces it", initialBmp.isRecycled)
+            val activeBmp = createdBitmaps.last()
+            assertFalse("Active render #3 bitmap must remain unrecycled", activeBmp.isRecycled)
+
+            // Unblock cancelled render #2 and verify its late bitmap is recycled immediately
+            val countBeforeSuperseded = createdBitmaps.size
+            supersededRelease.countDown()
+            rule.waitUntil(5_000L) {
+                createdBitmaps.size > countBeforeSuperseded && createdBitmaps[countBeforeSuperseded].isRecycled
+            }
+            assertTrue("Cancelled superseded render bitmap must be recycled", createdBitmaps[countBeforeSuperseded].isRecycled)
+            assertFalse("Active bitmap must remain unrecycled after superseded cleanup", activeBmp.isRecycled)
+
+            // 3. Start render #4 and leave composition before it completes
+            settingsState.value = settingsState.value.copy(amoledBlack = true)
+            rule.waitForIdle()
+            assertTrue("Render #4 should start", disposedStarted.await(5, TimeUnit.SECONDS))
+            mounted.value = false
+            rule.waitForIdle()
+            assertTrue("Displayed bitmap must be recycled on DisposableEffect disposal", activeBmp.isRecycled)
+
+            val countBeforeDisposed = createdBitmaps.size
+            disposedRelease.countDown()
+            rule.waitUntil(5_000L) {
+                createdBitmaps.size > countBeforeDisposed && createdBitmaps[countBeforeDisposed].isRecycled
+            }
+            assertTrue("Cancelled render bitmap after leaving composition must be recycled", createdBitmaps[countBeforeDisposed].isRecycled)
+        } finally {
+            supersededRelease.countDown()
+            disposedRelease.countDown()
+            bgDispatcher.close()
+        }
     }
 }
