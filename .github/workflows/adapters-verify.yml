@@ -6,9 +6,10 @@ name: Verify Private Adapters
 # PostHog secrets.
 #
 # Secret scoping note:
-# - Runs inside the `main`-restricted `adapters-ci` GitHub Environment (never `environment: release`),
-#   which stores only the read-only `ADAPTERS_SSH_KEY` deploy key so release signing keys and
-#   PostHog credentials remain isolated in `release`.
+# - Runs inside the `adapters-ci` GitHub Environment (restricted to `branch:main` and `tag:v*`,
+#   see .github/environments/adapters-ci.json; never `environment: release`), which stores only
+#   the read-only `ADAPTERS_SSH_KEY` deploy key so release signing keys and PostHog credentials
+#   remain isolated in `release`.
 # - On `xihale/goke`, a missing `ADAPTERS_SSH_KEY` fails the job instead of silently skipping;
 #   forks skip private adapter verification gracefully.
 on:

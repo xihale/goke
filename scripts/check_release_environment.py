@@ -1,9 +1,16 @@
 #!/usr/bin/env python3
-"""Audit and apply GitHub release environment deployment policies and verify workflow isolation.
+"""Audit and apply GitHub environment deployment policies and verify workflow isolation.
 
-Compares live GitHub Environments API state against .github/environments/release.json and checks
-that .github/workflows/release.yml keeps the ``verify`` job outside ``environment: release`` while
-retaining ``environment: release`` on ``build`` and ``publish``.
+Compares live GitHub Environments API state against .github/environments/release.json and
+.github/environments/adapters-ci.json, and checks that:
+- .github/workflows/release.yml binds ``verify`` to ``environment: adapters-ci`` (isolated from
+  ``environment: release`` and release-only secrets) while retaining ``environment: release`` on
+  ``build`` and ``publish``.
+- .github/workflows/adapters-verify.yml binds ``verify-adapters`` to ``environment: adapters-ci``
+  and never triggers on ``pull_request`` or ``pull_request_target``.
+- .github/workflows/adapters-sync.yml binds ``verify-sync`` to ``environment: adapters-ci`` while
+  keeping ``open-sync-pr`` unbound, and never triggers on ``pull_request`` or
+  ``pull_request_target``.
 """
 
 from __future__ import annotations
@@ -22,9 +29,14 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_SPEC_PATH = ROOT / ".github" / "environments" / "release.json"
+DEFAULT_ADAPTERS_CI_SPEC_PATH = ROOT / ".github" / "environments" / "adapters-ci.json"
+DEFAULT_SPEC_PATHS = (DEFAULT_SPEC_PATH, DEFAULT_ADAPTERS_CI_SPEC_PATH)
 DEFAULT_WORKFLOW_PATH = ROOT / ".github" / "workflows" / "release.yml"
+DEFAULT_ADAPTERS_VERIFY_WORKFLOW_PATH = ROOT / ".github" / "workflows" / "adapters-verify.yml"
+DEFAULT_ADAPTERS_SYNC_WORKFLOW_PATH = ROOT / ".github" / "workflows" / "adapters-sync.yml"
 DEFAULT_API_URL = "https://api.github.com"
 GITHUB_API_VERSION = "2022-11-28"
+ALLOWED_ENVIRONMENT_NAMES = frozenset({"release", "adapters-ci"})
 ALLOWED_POLICY_TYPES = frozenset({"branch", "tag"})
 EXPECTED_POLICIES = frozenset({("branch", "main"), ("tag", "v*")})
 REPO_SLUG_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
@@ -32,6 +44,7 @@ GIT_REMOTE_RE = re.compile(
     r"^(?:https?://[^/]+/|ssh://git@[^/]+/|git@[^:]+:)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?$"
 )
 RELEASE_ONLY_SECRET_RE = re.compile(r"secrets\.(?:SIGNING_KEYSTORE_[A-Z0-9_]+|POSTHOG_[A-Z0-9_]+)")
+ADAPTERS_SSH_SECRET_RE = re.compile(r"secrets\.ADAPTERS_SSH_KEY\b")
 
 
 class EnvironmentAuditError(RuntimeError):
@@ -74,39 +87,55 @@ def _normalize_policies(raw: Any, *, source: str) -> set[tuple[str, str]]:
     return policies
 
 
-def load_environment_spec(path: Path = DEFAULT_SPEC_PATH) -> dict[str, Any]:
-    """Load and validate the checked-in release environment JSON specification."""
+def load_environment_spec(
+    path: Path = DEFAULT_SPEC_PATH,
+    *,
+    expected_name: str | None = None,
+) -> dict[str, Any]:
+    """Load and validate a checked-in GitHub Environment JSON specification."""
     if not path.is_file():
-        raise EnvironmentAuditError(f"Missing release environment specification at {path}.")
+        raise EnvironmentAuditError(f"Missing environment specification at {path}.")
     try:
         raw = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
         raise EnvironmentAuditError(
-            f"Unable to read release environment specification {path}: {exc}"
+            f"Unable to read environment specification {path}: {exc}"
         ) from exc
     try:
         spec = json.loads(raw)
     except json.JSONDecodeError as exc:
         raise EnvironmentAuditError(
-            f"Invalid JSON in release environment specification {path}: {exc}"
+            f"Invalid JSON in environment specification {path}: {exc}"
         ) from exc
-    validate_environment_spec(spec, source=str(path))
+    validate_environment_spec(spec, source=str(path), expected_name=expected_name)
     return spec
 
 
-def validate_environment_spec(spec: Any, *, source: str = "environment spec") -> None:
-    """Validate that a local environment spec restricts release refs without manual gates."""
+def validate_environment_spec(
+    spec: Any,
+    *,
+    source: str = "environment spec",
+    expected_name: str | None = None,
+) -> None:
+    """Validate that a local environment spec restricts refs without manual gates."""
     if not isinstance(spec, dict):
         raise EnvironmentAuditError(f"{source}: environment specification must be a JSON object.")
 
     name = spec.get("name")
-    if name != "release":
-        raise EnvironmentAuditError(f"{source}: 'name' must be 'release', got {name!r}.")
+    if expected_name is not None:
+        if name != expected_name:
+            raise EnvironmentAuditError(
+                f"{source}: 'name' must be {expected_name!r}, got {name!r}."
+            )
+    elif name not in ALLOWED_ENVIRONMENT_NAMES:
+        allowed = sorted(ALLOWED_ENVIRONMENT_NAMES)
+        raise EnvironmentAuditError(f"{source}: 'name' must be one of {allowed}, got {name!r}.")
 
     wait_timer = spec.get("wait_timer", 0)
     if not isinstance(wait_timer, int) or isinstance(wait_timer, bool) or wait_timer != 0:
         raise EnvironmentAuditError(
-            f"{source}: 'wait_timer' must be 0 so tag releases stay automated, got {wait_timer!r}."
+            f"{source}: 'wait_timer' must be 0 so automated workflows and tag releases do not block, "
+            f"got {wait_timer!r}."
         )
 
     reviewers = spec.get("reviewers", [])
@@ -229,18 +258,22 @@ def _extract_job_environment(job_lines: list[str]) -> str | None:
     return None
 
 
+def _has_pr_trigger(workflow_text: str) -> bool:
+    lines = workflow_text.splitlines()
+    on_block = _extract_top_level_block(lines, "on")
+    on_text = "\n".join(_strip_yaml_comment(line) for line in on_block)
+    return bool(re.search(r"\bpull_request(?:_target)?\b", on_text))
+
+
 def validate_release_workflow(
     workflow_text: str,
     *,
     source: str = ".github/workflows/release.yml",
 ) -> list[str]:
-    """Verify release.yml keeps verify isolated from environment: release and protects build/publish."""
+    """Verify release.yml binds verify to adapters-ci and protects build/publish with release."""
     issues: list[str] = []
-    lines = workflow_text.splitlines()
 
-    on_block = _extract_top_level_block(lines, "on")
-    on_text = "\n".join(_strip_yaml_comment(line) for line in on_block)
-    if re.search(r"\bpull_request(?:_target)?\b", on_text):
+    if _has_pr_trigger(workflow_text):
         issues.append(
             f"{source}: release workflow must not trigger on pull_request or pull_request_target."
         )
@@ -258,6 +291,10 @@ def validate_release_workflow(
             issues.append(
                 f"{source}: job 'verify' must not bind 'environment: release' "
                 "(unit tests must stay isolated from signing and PostHog secrets)."
+            )
+        elif verify_env != "adapters-ci":
+            issues.append(
+                f"{source}: job 'verify' must bind 'environment: adapters-ci', got {verify_env!r}."
             )
         verify_body = "\n".join(_strip_yaml_comment(line) for line in verify_lines)
         leaked = sorted(set(RELEASE_ONLY_SECRET_RE.findall(verify_body)))
@@ -289,15 +326,153 @@ def validate_release_workflow(
     return issues
 
 
-def load_and_validate_workflow(path: Path = DEFAULT_WORKFLOW_PATH) -> list[str]:
-    """Read a workflow file and run release isolation validation checks."""
+def validate_adapters_verify_workflow(
+    workflow_text: str,
+    *,
+    source: str = ".github/workflows/adapters-verify.yml",
+) -> list[str]:
+    """Verify adapters-verify.yml binds verify-adapters to adapters-ci without PR triggers."""
+    issues: list[str] = []
+
+    if _has_pr_trigger(workflow_text):
+        issues.append(
+            f"{source}: adapters-verify workflow must not trigger on pull_request or "
+            "pull_request_target."
+        )
+
+    jobs = _extract_jobs(workflow_text)
+    if not jobs:
+        return [f"{source}: no jobs found in workflow."]
+
+    if "verify-adapters" not in jobs:
+        issues.append(f"{source}: missing 'verify-adapters' job.")
+    else:
+        job_lines = jobs["verify-adapters"]
+        env_name = _extract_job_environment(job_lines)
+        if env_name == "release":
+            issues.append(
+                f"{source}: job 'verify-adapters' must not bind 'environment: release' "
+                "(adapter tests must stay isolated from signing and PostHog secrets)."
+            )
+        elif env_name != "adapters-ci":
+            issues.append(
+                f"{source}: job 'verify-adapters' must bind 'environment: adapters-ci', "
+                f"got {env_name!r}."
+            )
+        job_body = "\n".join(_strip_yaml_comment(line) for line in job_lines)
+        leaked = sorted(set(RELEASE_ONLY_SECRET_RE.findall(job_body)))
+        if leaked:
+            issues.append(
+                f"{source}: job 'verify-adapters' must not reference release-only secrets: "
+                f"{', '.join(leaked)}."
+            )
+
+    return issues
+
+
+def validate_adapters_sync_workflow(
+    workflow_text: str,
+    *,
+    source: str = ".github/workflows/adapters-sync.yml",
+) -> list[str]:
+    """Verify adapters-sync.yml binds verify-sync to adapters-ci and keeps open-sync-pr unbound."""
+    issues: list[str] = []
+
+    if _has_pr_trigger(workflow_text):
+        issues.append(
+            f"{source}: adapters-sync workflow must not trigger on pull_request or "
+            "pull_request_target."
+        )
+
+    jobs = _extract_jobs(workflow_text)
+    if not jobs:
+        return [f"{source}: no jobs found in workflow."]
+
+    if "verify-sync" not in jobs:
+        issues.append(f"{source}: missing 'verify-sync' job.")
+    else:
+        verify_lines = jobs["verify-sync"]
+        verify_env = _extract_job_environment(verify_lines)
+        if verify_env == "release":
+            issues.append(
+                f"{source}: job 'verify-sync' must not bind 'environment: release' "
+                "(adapter sync verification must stay isolated from signing and PostHog secrets)."
+            )
+        elif verify_env != "adapters-ci":
+            issues.append(
+                f"{source}: job 'verify-sync' must bind 'environment: adapters-ci', "
+                f"got {verify_env!r}."
+            )
+        verify_body = "\n".join(_strip_yaml_comment(line) for line in verify_lines)
+        leaked = sorted(set(RELEASE_ONLY_SECRET_RE.findall(verify_body)))
+        if leaked:
+            issues.append(
+                f"{source}: job 'verify-sync' must not reference release-only secrets: "
+                f"{', '.join(leaked)}."
+            )
+
+    if "open-sync-pr" not in jobs:
+        issues.append(f"{source}: missing 'open-sync-pr' job.")
+    else:
+        open_lines = jobs["open-sync-pr"]
+        open_env = _extract_job_environment(open_lines)
+        if open_env is not None:
+            issues.append(
+                f"{source}: job 'open-sync-pr' must stay unbound (outside 'adapters-ci' and "
+                f"'release'), got {open_env!r}."
+            )
+        open_body = "\n".join(_strip_yaml_comment(line) for line in open_lines)
+        leaked = sorted(set(RELEASE_ONLY_SECRET_RE.findall(open_body)))
+        if leaked:
+            issues.append(
+                f"{source}: job 'open-sync-pr' must not reference release-only secrets: "
+                f"{', '.join(leaked)}."
+            )
+        if ADAPTERS_SSH_SECRET_RE.search(open_body):
+            issues.append(
+                f"{source}: job 'open-sync-pr' must not reference secrets.ADAPTERS_SSH_KEY."
+            )
+
+    return issues
+
+
+def _read_workflow(path: Path, *, label: str) -> str:
     if not path.is_file():
-        raise EnvironmentAuditError(f"Missing release workflow at {path}.")
+        raise EnvironmentAuditError(f"Missing {label} workflow at {path}.")
     try:
-        text = path.read_text(encoding="utf-8")
+        return path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
-        raise EnvironmentAuditError(f"Unable to read release workflow {path}: {exc}") from exc
+        raise EnvironmentAuditError(f"Unable to read {label} workflow {path}: {exc}") from exc
+
+
+def load_and_validate_workflow(path: Path = DEFAULT_WORKFLOW_PATH) -> list[str]:
+    """Read release.yml and run release isolation validation checks."""
+    text = _read_workflow(path, label="release")
     return validate_release_workflow(text, source=str(path))
+
+
+def load_and_validate_workflows(
+    *,
+    release_workflow: Path = DEFAULT_WORKFLOW_PATH,
+    adapters_verify_workflow: Path = DEFAULT_ADAPTERS_VERIFY_WORKFLOW_PATH,
+    adapters_sync_workflow: Path = DEFAULT_ADAPTERS_SYNC_WORKFLOW_PATH,
+) -> list[str]:
+    """Read and validate release.yml, adapters-verify.yml, and adapters-sync.yml."""
+    issues: list[str] = []
+    issues.extend(load_and_validate_workflow(release_workflow))
+    issues.extend(
+        validate_adapters_verify_workflow(
+            _read_workflow(adapters_verify_workflow, label="adapters-verify"),
+            source=str(adapters_verify_workflow),
+        )
+    )
+    issues.extend(
+        validate_adapters_sync_workflow(
+            _read_workflow(adapters_sync_workflow, label="adapters-sync"),
+            source=str(adapters_sync_workflow),
+        )
+    )
+    return issues
 
 
 def parse_repo_from_remote_url(url: str) -> str | None:
@@ -650,23 +825,40 @@ def apply_environment(
     return created, deleted
 
 
-def build_remediation_command(repo: str, spec_path: Path) -> str:
-    """Format the manual maintainer command to reconcile the release environment on GitHub."""
+def _display_path(path: Path) -> str:
     try:
-        display_path = spec_path.relative_to(ROOT)
+        return str(path.relative_to(ROOT))
     except ValueError:
-        display_path = spec_path
+        return str(path)
+
+
+def build_remediation_command(
+    repo: str,
+    spec_paths: Path | list[Path] | tuple[Path, ...],
+) -> str:
+    """Format the manual maintainer command to reconcile GitHub environments."""
+    if isinstance(spec_paths, Path):
+        paths: list[Path] = [spec_paths]
+    else:
+        paths = list(spec_paths)
+    if tuple(paths) == DEFAULT_SPEC_PATHS:
+        return (
+            f"GH_TOKEN=<maintainer-token> python3 scripts/check_release_environment.py "
+            f"--repo {repo} --apply"
+        )
+    spec_flags = " ".join(f"--spec {_display_path(path)}" for path in paths)
     return (
         f"GH_TOKEN=<maintainer-token> python3 scripts/check_release_environment.py "
-        f"--repo {repo} --spec {display_path} --apply"
+        f"--repo {repo} {spec_flags} --apply"
     )
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=(
-            "Audit or apply GitHub release environment deployment policies against "
-            ".github/environments/release.json and validate .github/workflows/release.yml."
+            "Audit or apply GitHub environment deployment policies against "
+            ".github/environments/release.json and .github/environments/adapters-ci.json "
+            "and validate release.yml, adapters-verify.yml, and adapters-sync.yml isolation."
         )
     )
     parser.add_argument(
@@ -676,15 +868,37 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--spec",
+        action="append",
         type=Path,
-        default=DEFAULT_SPEC_PATH,
-        help="Path to the checked-in environment spec JSON (default: .github/environments/release.json).",
+        default=None,
+        help=(
+            "Path to a checked-in environment spec JSON (repeatable; defaults to both "
+            ".github/environments/release.json and .github/environments/adapters-ci.json)."
+        ),
     )
     parser.add_argument(
         "--workflow",
         type=Path,
         default=DEFAULT_WORKFLOW_PATH,
         help="Path to the release workflow YAML (default: .github/workflows/release.yml).",
+    )
+    parser.add_argument(
+        "--adapters-verify-workflow",
+        type=Path,
+        default=DEFAULT_ADAPTERS_VERIFY_WORKFLOW_PATH,
+        help=(
+            "Path to the adapters-verify workflow YAML "
+            "(default: .github/workflows/adapters-verify.yml)."
+        ),
+    )
+    parser.add_argument(
+        "--adapters-sync-workflow",
+        type=Path,
+        default=DEFAULT_ADAPTERS_SYNC_WORKFLOW_PATH,
+        help=(
+            "Path to the adapters-sync workflow YAML "
+            "(default: .github/workflows/adapters-sync.yml)."
+        ),
     )
     parser.add_argument(
         "--api-url",
@@ -699,18 +913,35 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--apply",
         action="store_true",
-        help="Reconcile the live GitHub release environment from --spec (requires maintainer token).",
+        help="Reconcile live GitHub environments from --spec (requires maintainer token).",
     )
     parser.add_argument(
         "--validate-only",
         action="store_true",
-        help="Validate local environment spec and release.yml isolation without calling GitHub API.",
+        help="Validate local environment specs and workflow isolation without calling GitHub API.",
     )
     args = parser.parse_args(argv)
 
+    spec_paths = args.spec if args.spec else list(DEFAULT_SPEC_PATHS)
+    specs: list[tuple[Path, dict[str, Any]]] = []
+    seen_env_names: set[str] = set()
+
     try:
-        spec = load_environment_spec(args.spec)
-        workflow_issues = load_and_validate_workflow(args.workflow)
+        for spec_path in spec_paths:
+            spec = load_environment_spec(spec_path)
+            env_name = spec["name"]
+            if env_name in seen_env_names:
+                raise EnvironmentAuditError(
+                    f"Duplicate environment specification for environment {env_name!r} "
+                    f"at {spec_path}."
+                )
+            seen_env_names.add(env_name)
+            specs.append((spec_path, spec))
+        workflow_issues = load_and_validate_workflows(
+            release_workflow=args.workflow,
+            adapters_verify_workflow=args.adapters_verify_workflow,
+            adapters_sync_workflow=args.adapters_sync_workflow,
+        )
     except EnvironmentAuditError as exc:
         print(f"::error::{exc}", file=sys.stderr)
         return 1
@@ -720,10 +951,11 @@ def main(argv: list[str] | None = None) -> int:
             print(f"::error::{issue}", file=sys.stderr)
         return 1
 
+    env_names = [spec["name"] for _, spec in specs]
     if args.validate_only:
+        spec_list = ", ".join(_display_path(path) for path, _ in specs)
         print(
-            f"Release environment spec {args.spec} and workflow {args.workflow} are valid "
-            f"(environment={spec['name']!r})."
+            f"Environment specs ({spec_list}) and workflows are valid (environments={env_names!r})."
         )
         return 0
 
@@ -736,7 +968,7 @@ def main(argv: list[str] | None = None) -> int:
     token = resolve_token(args.token)
     if args.apply and not token:
         print(
-            "::error::Applying release environment policies requires an explicit maintainer token "
+            "::error::Applying environment policies requires an explicit maintainer token "
             "with 'Environments: Read and write' / 'Administration: Read and write' permission. "
             "Pass --token or set GH_TOKEN.",
             file=sys.stderr,
@@ -744,42 +976,62 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     client = GitHubEnvironmentsClient(api_url=args.api_url, token=token)
-    env_name = spec["name"]
 
     try:
         if args.apply:
-            created, deleted = apply_environment(client, repo, spec)
-            print(
-                f"Successfully reconciled environment {env_name!r} on {repo} "
-                f"(created={len(created)}, deleted={len(deleted)})."
-            )
+            for _, spec in specs:
+                env_name = spec["name"]
+                created, deleted = apply_environment(client, repo, spec)
+                print(
+                    f"Successfully reconciled environment {env_name!r} on {repo} "
+                    f"(created={len(created)}, deleted={len(deleted)})."
+                )
             return 0
 
-        live_env = client.get_environment(repo, env_name)
-        try:
-            live_policies: list[dict[str, Any]] | None = client.list_deployment_branch_policies(
-                repo, env_name
-            )
-        except GitHubApiError as exc:
-            if exc.status == 404:
-                live_policies = None
-            else:
+        all_issues: list[str] = []
+        failed_spec_paths: list[Path] = []
+        for spec_path, spec in specs:
+            env_name = spec["name"]
+            try:
+                live_env = client.get_environment(repo, env_name)
+            except GitHubApiError as exc:
+                if exc.status == 404:
+                    all_issues.append(
+                        f"environment {env_name!r}: environment does not exist on {repo} (HTTP 404)."
+                    )
+                    failed_spec_paths.append(spec_path)
+                    continue
                 raise
+            try:
+                live_policies: list[dict[str, Any]] | None = client.list_deployment_branch_policies(
+                    repo, env_name
+                )
+            except GitHubApiError as exc:
+                if exc.status == 404:
+                    live_policies = None
+                else:
+                    raise
+            env_issues = audit_environment(spec, live_env, live_policies)
+            if env_issues:
+                all_issues.extend(env_issues)
+                failed_spec_paths.append(spec_path)
     except EnvironmentAuditError as exc:
         print(f"::error::{exc}", file=sys.stderr)
         return 1
 
-    issues = audit_environment(spec, live_env, live_policies)
-    if issues:
-        for issue in issues:
+    if all_issues:
+        for issue in all_issues:
             print(f"::error::{repo}: {issue}", file=sys.stderr)
-        remediation = build_remediation_command(repo, args.spec)
+        remediation_paths = (
+            spec_paths if len(failed_spec_paths) == len(spec_paths) else failed_spec_paths
+        )
+        remediation = build_remediation_command(repo, remediation_paths)
         print(f"Remediation: {remediation}", file=sys.stderr)
         return 1
 
     print(
-        f"Release environment audit passed for {repo}: environment {env_name!r} matches "
-        f"{args.spec} and {args.workflow} isolates verify."
+        f"Environment audit passed for {repo}: environments {env_names!r} match specs and "
+        "workflows isolate secrets."
     )
     return 0
 

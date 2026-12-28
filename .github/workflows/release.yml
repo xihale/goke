@@ -4,12 +4,15 @@ name: Release
 # resolve-adapters 先解析并校验 .adapters-ref（或手动传入的 adapters_ref），随后 verify 与 build 并行检出同一提交，publish 在两者均通过后发布 GitHub Release。
 #
 # Secret scoping notes:
-# - verify intentionally does NOT bind `environment: release` so unit tests never receive
-#   SIGNING_KEYSTORE_* or POSTHOG_* secrets. ADAPTERS_SSH_KEY must be exposed via a repository
-#   secret (matching adapters-verify.yml and adapters-sync.yml) so verify can read it and build
-#   inherits it.
+# - verify binds `environment: adapters-ci` (never `environment: release`), which restricts
+#   deployments to `main` (branch) and `v*` (tag) (see .github/environments/adapters-ci.json)
+#   and stores only the read-only `ADAPTERS_SSH_KEY` deploy key so unit tests never receive
+#   SIGNING_KEYSTORE_* or POSTHOG_* secrets.
 # - Only build and publish bind `environment: release`, which restricts deployments via custom
 #   branch/tag policies to `main` (branch) and `v*` (tag) (see .github/environments/release.json).
+#   Because GitHub Actions allows only one environment per job, `ADAPTERS_SSH_KEY` is configured
+#   in both `adapters-ci` (for verify, adapters-verify.yml, adapters-sync.yml) and `release`
+#   (for build) rather than as a repository secret.
 on:
   push:
     tags: ['v*']
@@ -119,6 +122,7 @@ jobs:
     needs: resolve-adapters
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    environment: adapters-ci
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

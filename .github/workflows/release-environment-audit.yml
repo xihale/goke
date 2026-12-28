@@ -21,7 +21,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Verify live release environment policy and release.yml isolation
+      - name: Verify live release and adapters-ci environment policies and workflow isolation
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/check_release_environment.py --repo "${GITHUB_REPOSITORY}"
