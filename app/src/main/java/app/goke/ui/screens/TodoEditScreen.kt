@@ -613,6 +613,68 @@ fun TodoEditScreen(
     val committedTitle = resolveCommittedTitle(text, tokens, stripWhen = usedSmartWhen, stripRemind = usedSmartRemind)
     val desc = stringResource(if (existing == null) R.string.add_task_desc else R.string.edit_task_desc, committedTitle)
 
+    fun buildEditorTask(
+        resolvedListId: String?,
+        taskTitle: String,
+        taskNote: String,
+    ): Task {
+        val finalTags = appendTagIfAbsent(tags, newTag)
+        val base =
+            existing ?: Task(
+                Ids.next(),
+                "",
+                courseId = linkedCourseId,
+                dueBeforeNextClass = linkedCourseId != null && dueBeforeNextClass,
+                sortOrder = (snap.tasks.maxOfOrNull { it.sortOrder } ?: 0) + 1,
+            )
+        val schedule = whenPick.toTaskSchedule()
+        val nextExtra =
+            base.extra.toMutableMap().apply {
+                val loc = location.trim()
+                if (loc.isNotEmpty()) put("location", loc) else remove("location")
+                val cols = imageCols?.takeIf { attachments.any { a -> a.mime.startsWith("image/") } }
+                if (cols != null) put("imageCols", cols.toString()) else remove("imageCols")
+                if (linkedCourseId != null && linkedCourseWeek != null) {
+                    put(Task.EXTRA_COURSE_WEEK, linkedCourseWeek.toString())
+                } else {
+                    remove(Task.EXTRA_COURSE_WEEK)
+                }
+                if (linkedCourseId != null && dueBeforeNextClass && effectiveRemindList.isEmpty() && remindExplicitlyCleared) {
+                    put(Task.EXTRA_REMIND_DISABLED, "true")
+                } else {
+                    remove(Task.EXTRA_REMIND_DISABLED)
+                }
+            }
+        return base.copy(
+            title = taskTitle,
+            note = taskNote,
+            extra = nextExtra,
+            attachments = attachments,
+            listId = resolvedListId,
+            priority = priority,
+            tags = finalTags,
+            courseId = linkedCourseId,
+            dueBeforeNextClass = linkedCourseId != null && dueBeforeNextClass,
+            blockStart = schedule.blockStart,
+            blockMinutes = schedule.blockMinutes,
+            due = schedule.due,
+            dueHasTime = schedule.dueHasTime,
+            remindMinutes = effectiveRemindList.firstOrNull(),
+            remindMinutesList = effectiveRemindList,
+            remindPersistent = effectiveRemindList.isNotEmpty() && effectivePersistent,
+            repeat =
+                freq?.let { f ->
+                    (base.repeat?.takeIf { it.freq == f } ?: Recurrence(f)).copy(
+                        freq = f,
+                        interval = interval.coerceAtLeast(1),
+                        byDays = if (f == Freq.DAILY) emptySet() else byDays,
+                        byMonths = if (f == Freq.YEARLY) byMonths else emptySet(),
+                        until = until,
+                    )
+                },
+        )
+    }
+
     fun commit() {
         if (committed) {
             onBack()
@@ -693,7 +755,6 @@ fun TodoEditScreen(
             onBack()
             return
         }
-        val finalTags = appendTagIfAbsent(tags, newTag)
         val trimmedPendingList = if (listId == null) pendingListName?.trim()?.takeIf { it.isNotEmpty() } else null
         val matchedPendingList = trimmedPendingList?.let { name -> snap.lists.firstOrNull { it.name == name } }
         val newTaskList =
@@ -710,61 +771,7 @@ fun TodoEditScreen(
             }
         val resolvedListId = listId ?: matchedPendingList?.id ?: newTaskList?.id
         val listChanges = if (newTaskList != null) listOf(Change.Add(newTaskList)) else emptyList()
-        val base =
-            existing ?: Task(
-                Ids.next(),
-                "",
-                courseId = linkedCourseId,
-                dueBeforeNextClass = linkedCourseId != null && dueBeforeNextClass,
-                sortOrder = (snap.tasks.maxOfOrNull { it.sortOrder } ?: 0) + 1,
-            )
-        val schedule = w.toTaskSchedule()
-        val nextExtra =
-            base.extra.toMutableMap().apply {
-                val loc = location.trim()
-                if (loc.isNotEmpty()) put("location", loc) else remove("location")
-                val cols = imageCols?.takeIf { attachments.any { a -> a.mime.startsWith("image/") } }
-                if (cols != null) put("imageCols", cols.toString()) else remove("imageCols")
-                if (linkedCourseId != null && linkedCourseWeek != null) {
-                    put(Task.EXTRA_COURSE_WEEK, linkedCourseWeek.toString())
-                } else {
-                    remove(Task.EXTRA_COURSE_WEEK)
-                }
-                if (linkedCourseId != null && dueBeforeNextClass && effectiveRemindList.isEmpty() && remindExplicitlyCleared) {
-                    put(Task.EXTRA_REMIND_DISABLED, "true")
-                } else {
-                    remove(Task.EXTRA_REMIND_DISABLED)
-                }
-            }
-        val next =
-            base.copy(
-                title = committedTitle,
-                note = note,
-                extra = nextExtra,
-                attachments = attachments,
-                listId = resolvedListId,
-                priority = priority,
-                tags = finalTags,
-                courseId = linkedCourseId,
-                dueBeforeNextClass = linkedCourseId != null && dueBeforeNextClass,
-                blockStart = schedule.blockStart,
-                blockMinutes = schedule.blockMinutes,
-                due = schedule.due,
-                dueHasTime = schedule.dueHasTime,
-                remindMinutes = effectiveRemindList.firstOrNull(),
-                remindMinutesList = effectiveRemindList,
-                remindPersistent = effectiveRemindList.isNotEmpty() && effectivePersistent,
-                repeat =
-                    freq?.let { f ->
-                        (base.repeat?.takeIf { it.freq == f } ?: Recurrence(f)).copy(
-                            freq = f,
-                            interval = interval.coerceAtLeast(1),
-                            byDays = if (f == Freq.DAILY) emptySet() else byDays,
-                            byMonths = if (f == Freq.YEARLY) byMonths else emptySet(),
-                            until = until,
-                        )
-                    },
-            )
+        val next = buildEditorTask(resolvedListId = resolvedListId, taskTitle = committedTitle, taskNote = note)
         // 周历上框选的其它日期：同一时间段各建一条（重复规则一致）
         val extras =
             extraDatesArg
@@ -896,24 +903,19 @@ fun TodoEditScreen(
         }
 
     fun currentEditorTask(): Task {
-        val cleanTags = appendTagIfAbsent(tags, newTag)
-        val currentReminders = effectiveRemindList
-        val base =
-            existing ?: Task(
-                id = Ids.next(),
-                title = title,
-            )
-        return base.copy(
-            title = title,
-            note = note.trim(),
-            listId = listId,
-            tags = cleanTags,
-            priority = priority,
-            remindMinutes = currentReminders.firstOrNull(),
-            remindMinutesList = currentReminders,
-            remindPersistent = effectivePersistent,
-            courseId = linkedCourseId,
-            dueBeforeNextClass = linkedCourseId != null && dueBeforeNextClass,
+        val matchedPendingListId =
+            if (listId == null) {
+                pendingListName
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?.let { name -> snap.lists.firstOrNull { it.name == name }?.id }
+            } else {
+                null
+            }
+        return buildEditorTask(
+            resolvedListId = listId ?: matchedPendingListId,
+            taskTitle = committedTitle.ifEmpty { title },
+            taskNote = note.trim(),
         )
     }
 

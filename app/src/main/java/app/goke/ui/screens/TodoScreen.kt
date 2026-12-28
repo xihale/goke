@@ -92,6 +92,7 @@ import app.goke.ui.LocalRecompositionCounter
 import app.goke.ui.LocalTabVisible
 import app.goke.ui.Route
 import app.goke.ui.Tab
+import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.EmptyState
 import app.goke.ui.components.ExpressiveGroupItem
 import app.goke.ui.components.HoldDragMenu
@@ -166,6 +167,7 @@ fun TodoScreen() {
     var deletingList by remember { mutableStateOf<TaskList?>(null) }
     var templateSheetOpen by remember { mutableStateOf(false) }
     var renamingTemplate by remember { mutableStateOf<TaskTemplate?>(null) }
+    var deletingTemplate by remember { mutableStateOf<TaskTemplate?>(null) }
     var savingStarterTemplate by remember { mutableStateOf<TaskTemplate?>(null) }
     var focusSubAddFor by remember { mutableStateOf<String?>(null) }
     val searchFocus = remember { FocusRequester() }
@@ -947,17 +949,28 @@ fun TodoScreen() {
                 templateSheetOpen = false
             },
             onRename = { tpl -> renamingTemplate = tpl },
-            onDelete = { tpl ->
+            onDelete = { tpl -> deletingTemplate = tpl },
+            onSaveStarter = { tpl -> savingStarterTemplate = tpl },
+            onDismiss = { templateSheetOpen = false },
+        )
+    }
+    deletingTemplate?.let { target ->
+        ConfirmDialog(
+            title = stringResource(R.string.template_delete_confirm_title),
+            text = stringResource(R.string.template_delete_confirm_message, target.name),
+            confirm = stringResource(R.string.delete),
+            onConfirm = {
                 val nowMs = System.currentTimeMillis()
                 actions.feedback(FeedbackEvent.DELETE)
                 actions.commit(
-                    Edits.delete(snap, tpl, resources.getString(R.string.template_deleted_desc, tpl.name), nowMs),
-                    resources.getString(R.string.template_deleted_toast, tpl.name),
+                    Edits.delete(snap, target, resources.getString(R.string.template_deleted_desc, target.name), nowMs),
+                    resources.getString(R.string.template_deleted_toast, target.name),
                     undoable = true,
                 )
+                templateSheetOpen = false
             },
-            onSaveStarter = { tpl -> savingStarterTemplate = tpl },
-            onDismiss = { templateSheetOpen = false },
+            onDismiss = { deletingTemplate = null },
+            danger = true,
         )
     }
     renamingTemplate?.let { target ->
@@ -966,9 +979,9 @@ fun TodoScreen() {
             confirmLabel = stringResource(R.string.save),
             initialName = target.name,
             onConfirm = { trimmed ->
-                if (trimmed != target.name) {
+                if (trimmed != target.name || trimmed != target.title) {
                     val nowMs = System.currentTimeMillis()
-                    val updated = target.copy(name = trimmed, updatedAt = nowMs)
+                    val updated = target.copy(name = trimmed, title = trimmed, updatedAt = nowMs)
                     actions.feedback(FeedbackEvent.SOFT_TICK)
                     actions.commit(
                         Edits.save(snap, updated, resources.getString(R.string.template_renamed_desc, trimmed), nowMs),
