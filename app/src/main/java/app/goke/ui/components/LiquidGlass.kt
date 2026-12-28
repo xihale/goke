@@ -5,12 +5,16 @@ import android.graphics.Shader
 import android.os.Build
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -115,6 +119,29 @@ class LiquidGlassBackdrop(
     internal var isRecording: Boolean = false
     internal var sourceWidth: Float = 0f
     internal var sourceHeight: Float = 0f
+    internal var activeConsumers: Int by mutableIntStateOf(0)
+        private set
+
+    // Non-snapshot backing counter avoids read-observation of recordingGeneration inside liquidGlassSource.
+    private var nextRecordingGeneration: Long = 0L
+    internal var recordingGeneration: Long by mutableLongStateOf(0L)
+        private set
+
+    internal fun registerConsumer() {
+        activeConsumers += 1
+    }
+
+    internal fun unregisterConsumer() {
+        if (activeConsumers > 0) {
+            activeConsumers -= 1
+        }
+    }
+
+    internal fun markRecorded() {
+        nextRecordingGeneration += 1L
+        recordingGeneration = nextRecordingGeneration
+        hasRecording = true
+    }
 
     internal fun relativeOffset(targetCoords: LayoutCoordinates?): Offset? {
         val src = sourceCoords ?: return null
@@ -123,6 +150,44 @@ class LiquidGlassBackdrop(
         val srcPos = src.positionInRoot()
         val dstPos = dst.positionInRoot()
         return Offset(dstPos.x - srcPos.x, dstPos.y - srcPos.y)
+    }
+}
+
+internal fun shouldRecordLiquidGlassSource(
+    sdkInt: Int,
+    liquidGlassEnabled: Boolean,
+    reduceMotion: Boolean,
+    active: Boolean,
+    activeConsumers: Int,
+): Boolean =
+    sdkInt >= Build.VERSION_CODES.S &&
+        liquidGlassEnabled &&
+        !reduceMotion &&
+        active &&
+        activeConsumers > 0
+
+internal data class LiquidGlassBlurCacheKey(
+    val recordingGeneration: Long,
+    val relX: Float,
+    val relY: Float,
+    val width: Int,
+    val height: Int,
+    val blurPx: Float,
+    val baseBackground: Color,
+)
+
+internal class LiquidGlassBlurCacheState {
+    internal var lastKey: LiquidGlassBlurCacheKey? = null
+        private set
+
+    internal fun needsRecord(key: LiquidGlassBlurCacheKey): Boolean = lastKey != key
+
+    internal fun markRecorded(key: LiquidGlassBlurCacheKey) {
+        lastKey = key
+    }
+
+    internal fun invalidate() {
+        lastKey = null
     }
 }
 
@@ -139,31 +204,56 @@ val LocalLiquidGlassBackdrop = compositionLocalOf<LiquidGlassBackdrop?> { null }
  * 将当前节点子树标记为磨砂层的底层采样源。
  * 注意：消费该 [backdrop] 的磨砂组件必须位于本节点之外（例如兄弟覆盖层）。
  */
-fun Modifier.liquidGlassSource(backdrop: LiquidGlassBackdrop): Modifier =
-    this
-        .onGloballyPositioned { coords ->
-            backdrop.sourceCoords = coords
-            backdrop.sourceWidth = coords.size.width.toFloat()
-            backdrop.sourceHeight = coords.size.height.toFloat()
-        }.drawWithContent {
-            if (backdrop.isRecording) {
-                drawContent()
-                return@drawWithContent
-            }
-            backdrop.isRecording = true
-            try {
-                backdrop.layer.record {
-                    this@drawWithContent.drawContent()
+fun Modifier.liquidGlassSource(
+    backdrop: LiquidGlassBackdrop,
+    active: Boolean = true,
+): Modifier =
+    composed {
+        val liquidGlassEnabledState = rememberUpdatedState(LocalLiquidGlassEnabled.current)
+        val reduceMotionState = rememberUpdatedState(LocalReduceMotion.current)
+        val activeState = rememberUpdatedState(active)
+        this
+            .onGloballyPositioned { coords ->
+                backdrop.sourceCoords = coords
+                backdrop.sourceWidth = coords.size.width.toFloat()
+                backdrop.sourceHeight = coords.size.height.toFloat()
+            }.drawWithContent {
+                val shouldRecord =
+                    shouldRecordLiquidGlassSource(
+                        sdkInt = Build.VERSION.SDK_INT,
+                        liquidGlassEnabled = liquidGlassEnabledState.value,
+                        reduceMotion = reduceMotionState.value,
+                        active = activeState.value,
+                        activeConsumers = backdrop.activeConsumers,
+                    )
+                if (!shouldRecord || backdrop.isRecording) {
+                    if (!shouldRecord) {
+                        backdrop.hasRecording = false
+                    }
+                    drawContent()
+                    return@drawWithContent
                 }
-                backdrop.hasRecording = true
-            } catch (_: Throwable) {
-                // 软件画布 / Robolectric 等环境不支持离屏录制时静默回退
-                backdrop.hasRecording = false
-            } finally {
-                backdrop.isRecording = false
+                backdrop.isRecording = true
+                var recorded = false
+                try {
+                    backdrop.layer.record {
+                        this@drawWithContent.drawContent()
+                    }
+                    backdrop.markRecorded()
+                    recorded = true
+                } catch (_: Throwable) {
+                    // 软件画布 / Robolectric 等环境不支持离屏录制时静默回退
+                    backdrop.hasRecording = false
+                } finally {
+                    backdrop.isRecording = false
+                }
+                if (recorded) {
+                    drawLayer(backdrop.layer)
+                } else {
+                    drawContent()
+                }
             }
-            drawLayer(backdrop.layer)
-        }
+    }
 
 /**
  * 为组件施加纯净的哑光实时磨砂层（参考 mini-bangumi Zen 风格：无高光描边、无镜面反光、无渐变眩光）。
@@ -268,7 +358,16 @@ fun Modifier.liquidGlass(
                 !reduceMotion &&
                 cachedBlurEffect != null &&
                 backdrop != null
+        if (canBlur && backdrop != null) {
+            DisposableEffect(backdrop) {
+                backdrop.registerConsumer()
+                onDispose {
+                    backdrop.unregisterConsumer()
+                }
+            }
+        }
         val blurLayer = if (canBlur) rememberGraphicsLayer() else null
+        val blurCacheState = remember(blurLayer, backdrop) { LiquidGlassBlurCacheState() }
         val targetCoordsState = remember { mutableStateOf<LayoutCoordinates?>(null) }
         val baseBackground = scheme.background
 
@@ -280,25 +379,41 @@ fun Modifier.liquidGlass(
                 onDrawWithContent {
                     // 1. 实时背景磨砂模糊层（仅在 API 31+ 且背景已录制且非递归录制时启用）
                     var blurRendered = false
-                    if (canBlur && blurLayer != null && backdrop.hasRecording && !backdrop.isRecording) {
+                    if (canBlur && blurLayer != null && backdrop != null && backdrop.hasRecording && !backdrop.isRecording) {
                         val rel = backdrop.relativeOffset(targetCoordsState.value)
                         if (rel != null) {
                             blurRendered =
                                 runCatching {
                                     val w = size.width.toInt().coerceAtLeast(1)
                                     val h = size.height.toInt().coerceAtLeast(1)
-                                    blurLayer.clip = true
-                                    blurLayer.renderEffect = cachedBlurEffect
-                                    blurLayer.record(size = IntSize(w, h)) {
-                                        // 先铺不透明底色，防止透明背景源导致底下未模糊的原图层锐利透出
-                                        drawRect(color = baseBackground)
-                                        translate(left = -rel.x, top = -rel.y) {
-                                            drawLayer(backdrop.layer)
+                                    val cacheKey =
+                                        LiquidGlassBlurCacheKey(
+                                            recordingGeneration = backdrop.recordingGeneration,
+                                            relX = rel.x,
+                                            relY = rel.y,
+                                            width = w,
+                                            height = h,
+                                            blurPx = blurPx,
+                                            baseBackground = baseBackground,
+                                        )
+                                    if (blurCacheState.needsRecord(cacheKey)) {
+                                        blurLayer.clip = true
+                                        blurLayer.renderEffect = cachedBlurEffect
+                                        blurLayer.record(size = IntSize(w, h)) {
+                                            // 先铺不透明底色，防止透明背景源导致底下未模糊的原图层锐利透出
+                                            drawRect(color = baseBackground)
+                                            translate(left = -rel.x, top = -rel.y) {
+                                                drawLayer(backdrop.layer)
+                                            }
                                         }
+                                        blurCacheState.markRecorded(cacheKey)
                                     }
                                     drawLayer(blurLayer)
                                     true
-                                }.getOrDefault(false)
+                                }.getOrElse {
+                                    blurCacheState.invalidate()
+                                    false
+                                }
                         }
                     }
 

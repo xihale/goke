@@ -378,9 +378,10 @@ fun GokeRoot(
                 )
             }
             ProvideMintModalScope(active = true) {
+                val undoVisible = undoPrompt != null && !nav.composerOpen && !nav.sheetOpen
                 Box(Modifier.fillMaxSize()) {
                     if (ready) {
-                        Tabs(nav, onRoute, motion, tabsBackdrop)
+                        Tabs(nav, onRoute, undoVisible, motion, tabsBackdrop)
                     }
                     val routeWallpaperBackdrop: (@Composable () -> Unit)? =
                         if (settings.wallpaperAllScreens && settings.timetableCardStyle.hasWallpaper) {
@@ -413,7 +414,6 @@ fun GokeRoot(
 
                 // 撤销：左下角一个圆钮，3 秒后自己消失。放左边就不和右下角的添加键打架，
                 // 也不用一条通栏横条去盖列表内容。
-                val undoVisible = undoPrompt != null && !nav.composerOpen && !nav.sheetOpen
                 val undoAnchorBottom = 16.dp
                 val undoExtraLiftState =
                     animateDpAsState(
@@ -1401,6 +1401,7 @@ private fun FocusReturnPill(
 private fun Tabs(
     nav: Nav,
     onRoute: Boolean,
+    undoVisible: Boolean,
     motion: RouteStackMotion,
     backdrop: LiquidGlassBackdrop,
 ) {
@@ -1531,7 +1532,7 @@ private fun Tabs(
         Box(
             Modifier
                 .fillMaxSize()
-                .liquidGlassSource(backdrop)
+                .liquidGlassSource(backdrop, active = !onRoute || undoVisible)
                 .graphicsLayer {
                     val tp = motion.tabBackProgress.value.coerceIn(0f, 1f)
                     if (tp > 0.001f && !onRoute) {
