@@ -1156,7 +1156,7 @@ private fun OverlayCourseCard(
             Modifier
                 .size(10.dp)
                 .clip(CircleShape)
-                .background(colors.fg(course.colorIndex)),
+                .background(colors.resolveFg(course.colorIndex, course.customColor)),
         )
         Spacer(Modifier.width(10.dp))
         Text(
@@ -1987,7 +1987,7 @@ private fun OverlayTaskCard(
                         Modifier
                             .size(8.dp)
                             .clip(CircleShape)
-                            .background(colors.fg(course.colorIndex)),
+                            .background(colors.resolveFg(course.colorIndex, course.customColor)),
                     )
                 },
             ) {
@@ -3002,7 +3002,7 @@ private fun OverlayWidgetListCard(
             WidgetListKind.TODAY -> {
                 todayItems.forEachIndexed { idx, row ->
                     val isCheckableTask = row.taskId != null && row.colorIndex < 0
-                    val barColor = if (row.colorIndex >= 0) colors.fg(row.colorIndex) else scheme.primary
+                    val barColor = if (row.colorIndex >= 0) colors.resolveFg(row.colorIndex, row.customColor) else scheme.primary
                     val meta =
                         if (isCheckableTask) {
                             listOfNotNull(row.sub?.takeIf { it.isNotBlank() }, row.listName?.takeIf { it.isNotBlank() }).joinToString(" · ")
@@ -3102,7 +3102,7 @@ private fun OverlayWidgetListCard(
                         },
                         leading = {
                             OverlayTimeOrDotLead(
-                                dotColor = colors.fg(row.colorIndex),
+                                dotColor = colors.resolveFg(row.colorIndex, row.customColor),
                                 startTime = row.startTime,
                                 endTime = row.endTime,
                             )

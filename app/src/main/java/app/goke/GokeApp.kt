@@ -32,6 +32,7 @@ import app.goke.core.jxfw.JxfwNotice
 import app.goke.core.jxfw.JxfwSync
 import app.goke.core.model.Snapshot
 import app.goke.core.subscription.SubscribedEvent
+import app.goke.data.Attachments
 import app.goke.data.AutoBackup
 import app.goke.data.CURRENT_TELEMETRY_NOTICE_VERSION
 import app.goke.data.CourseColorMode
@@ -159,7 +160,13 @@ open class GokeApp : Application() {
     override fun onCreate() {
         super.onCreate()
         DebugHooks.init(this)
-        repo = Repository(MintDb(this))
+        repo =
+            Repository(
+                db = MintDb(this),
+                onAfterPurge = { snapshot, lastUndoable ->
+                    Attachments.pruneOrphansRetainingUndo(this, snapshot, lastUndoable)
+                },
+            )
         settings = SettingsStore(this)
         Telemetry.init(this, settings.value)
         feedback = app.goke.ui.FeedbackEngine(this) { settings.value }

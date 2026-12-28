@@ -119,7 +119,7 @@ fun AttachmentEditor(
     imageColumns: Int? = null,
     onImageColumnsChange: ((Int) -> Unit)? = null,
     editable: Boolean = true,
-    deleteFileOnRemove: Boolean = true,
+    deleteFileOnRemove: Boolean = false,
 ) {
     val ctx = LocalContext.current
     val resources = LocalResources.current

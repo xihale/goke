@@ -202,6 +202,7 @@ internal fun CourseSlotGridPicker(
     courseName: String,
     kind: EventKind,
     colorIndex: Int,
+    customColor: Int? = null,
     sem: Semester,
     currentWeek: Int,
     initialFocusWeek: Int,
@@ -271,8 +272,8 @@ internal fun CourseSlotGridPicker(
             }
         }
 
-    val activeBgColor = mintColors.courseBg[Math.floorMod(colorIndex, mintColors.courseBg.size)]
-    val activeFgColor = mintColors.courseFg[Math.floorMod(colorIndex, mintColors.courseFg.size)]
+    val activeBgColor = mintColors.resolveBg(colorIndex, customColor)
+    val activeFgColor = mintColors.resolveFg(colorIndex, customColor)
     val weekdayShorts = remember(ctx) { (1..7).map { ctx.weekdayShort(it) } }
     val boundaries = remember(periodCount) { listOf(4, 8).filter { it < periodCount } }
 
@@ -653,7 +654,7 @@ internal fun CourseSlotGridPicker(
                                 val h = (bottom - top).coerceAtLeast(16.dp)
                                 val x = PickerTimeColW + colW * (c.dayOfWeek.coerceIn(1, 7) - 1) + 1.5.dp
                                 val w = (colW - 3.dp).coerceAtLeast(12.dp)
-                                val bg = mintColors.courseBg[Math.floorMod(c.colorIndex, mintColors.courseBg.size)].copy(alpha = 0.30f)
+                                val bg = mintColors.resolveBg(c.colorIndex, c.customColor).copy(alpha = 0.30f)
                                 val fg = scheme.onSurfaceVariant.copy(alpha = 0.72f)
                                 Box(
                                     modifier =

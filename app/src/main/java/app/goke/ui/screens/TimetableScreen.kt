@@ -2179,6 +2179,7 @@ internal fun WeekGrid(
                                 .toLocalTime()
                                 .toSecondOfDay()
                                 .toLong(),
+                        customColor = o.course.customColor,
                     )
                 }
             val drawable =
@@ -2508,7 +2509,7 @@ internal fun WeekGrid(
                                     if (peekH <= 0f) return@forEach
                                     val peekCorner = CornerRadius(activeStyle.effectiveCornerRadius(peekH.toDp(), cardWDp).toPx())
 
-                                    val peekPalette = resolveCourseCardPalette(activeStyle, p.colorIndex, mintColors, scheme)
+                                    val peekPalette = resolveCourseCardPalette(activeStyle, p.colorIndex, mintColors, scheme, p.customColor)
                                     val finished = isPeekFinished(p.itemIndex)
                                     val baseBg = if (finished) courseMutedBg(peekPalette.activeBg, scheme) else peekPalette.activeBg
                                     val depthBg =
@@ -3186,6 +3187,7 @@ internal data class LaneBox(
     val course: Boolean = false,
     /** 同一网格行重叠时的次级排序键（当日秒数），保证正面卡始终是最早开始的项。 */
     val sortKey: Long = 0L,
+    val customColor: Int? = null,
 )
 
 /** 同时段里一条块怎么摆。 */
@@ -3214,6 +3216,7 @@ internal data class StackPeek(
     val frontIndex: Int,
     val frontTop: Dp,
     val frontBottom: Dp,
+    val customColor: Int? = null,
 )
 
 internal class SlotLayout(
@@ -3305,6 +3308,7 @@ internal fun layoutSlots(
                                     frontIndex = frontIdx,
                                     frontTop = front.top,
                                     frontBottom = front.bottom,
+                                    customColor = b.customColor,
                                 )
                         }
                     }

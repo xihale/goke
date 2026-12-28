@@ -1,6 +1,7 @@
 package app.goke
 
 import app.goke.core.change.Change
+import app.goke.core.change.ChangeSet
 import app.goke.core.export.BackupArchive
 import app.goke.core.export.ExportBundle
 import app.goke.core.model.Attachment
@@ -114,6 +115,44 @@ class CourseAttachmentAppTest {
             assertEquals(1, removed)
             assertTrue(File(dir, "keep.pdf").exists())
             assertFalse(File(dir, "orphan.pdf").exists())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun pruneOrphansRetainingUndoPreservesUndoAndTrashFilesUntilUndoSettles() {
+        val dir = Files.createTempDirectory("goke-att-undo-retain-test").toFile()
+        try {
+            val activeAtt = Attachment("active.jpg", "image/jpeg", "active.jpg")
+            val removedAtt = Attachment("removed.jpg", "image/jpeg", "removed.jpg")
+            val trashAtt = Attachment("trash.pdf", "application/pdf", "trash.pdf")
+
+            assertTrue(Attachments.writeBytesInDir(dir, "active.jpg", "a".encodeToByteArray()))
+            assertTrue(Attachments.writeBytesInDir(dir, "removed.jpg", "r".encodeToByteArray()))
+            assertTrue(Attachments.writeBytesInDir(dir, "trash.pdf", "t".encodeToByteArray()))
+            assertTrue(Attachments.writeBytesInDir(dir, "discarded-draft.jpg", "d".encodeToByteArray()))
+
+            val beforeTask = Task(id = "t1", title = "Task", attachments = listOf(activeAtt, removedAtt))
+            val afterTask = beforeTask.copy(attachments = listOf(activeAtt))
+            val trashTask = Task(id = "t2", title = "Trash", attachments = listOf(trashAtt), deletedAt = 1000L)
+            val snap = Snapshot(tasks = listOf(afterTask, trashTask))
+            val undoable = ChangeSet(id = "cs-1", changes = listOf(Change.Modify(beforeTask, afterTask)))
+
+            // While undoable is active: discarded-draft.jpg is pruned, but active, removed (undo), and trash stay
+            val removedDuringUndo = Attachments.pruneOrphansRetainingUndoInDir(dir, snap, lastUndoable = undoable)
+            assertEquals(1, removedDuringUndo)
+            assertTrue(File(dir, "active.jpg").exists())
+            assertTrue(File(dir, "removed.jpg").exists())
+            assertTrue(File(dir, "trash.pdf").exists())
+            assertFalse(File(dir, "discarded-draft.jpg").exists())
+
+            // Once undo settles (lastUndoable = null): removed.jpg is pruned, active and trash remain
+            val removedAfterSettle = Attachments.pruneOrphansRetainingUndoInDir(dir, snap, lastUndoable = null)
+            assertEquals(1, removedAfterSettle)
+            assertTrue(File(dir, "active.jpg").exists())
+            assertFalse(File(dir, "removed.jpg").exists())
+            assertTrue(File(dir, "trash.pdf").exists())
         } finally {
             dir.deleteRecursively()
         }
