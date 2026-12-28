@@ -17,6 +17,8 @@ data class Snapshot(
     val lists: List<TaskList> = emptyList(),
     val focusSessions: List<FocusSession> = emptyList(),
     val taskTemplates: List<TaskTemplate> = emptyList(),
+    val habits: List<Habit> = emptyList(),
+    val habitCheckIns: List<HabitCheckIn> = emptyList(),
 ) {
     val currentSemester: Semester?
         get() =
@@ -58,7 +60,9 @@ data class Snapshot(
             tasks.any { it.deletedAt != null } ||
             lists.any { it.deletedAt != null } ||
             focusSessions.any { it.deletedAt != null } ||
-            taskTemplates.any { it.deletedAt != null }
+            taskTemplates.any { it.deletedAt != null } ||
+            habits.any { it.deletedAt != null } ||
+            habitCheckIns.any { it.deletedAt != null }
     }
 
     fun live(): Snapshot =
@@ -74,6 +78,8 @@ data class Snapshot(
                 lists.filter { it.deletedAt == null },
                 focusSessions.filter { it.deletedAt == null },
                 taskTemplates.filter { it.deletedAt == null },
+                habits.filter { it.deletedAt == null },
+                habitCheckIns.filter { it.deletedAt == null },
             )
         }
 
@@ -84,7 +90,9 @@ data class Snapshot(
 
     /** 按 id 懒建索引，首次 [find] 后 O(1) 命中。声明在类体中，不参与 data class 相等性、copy 与序列化。 */
     private val byId: Map<String, Record> by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        val total = semesters.size + courses.size + exceptions.size + events.size + tasks.size + lists.size + focusSessions.size + taskTemplates.size
+        val total =
+            semesters.size + courses.size + exceptions.size + events.size + tasks.size + lists.size +
+                focusSessions.size + taskTemplates.size + habits.size + habitCheckIns.size
         if (total == 0) {
             emptyMap()
         } else {
@@ -97,6 +105,8 @@ data class Snapshot(
                 for (r in lists) putIfAbsent(r.id, r)
                 for (r in focusSessions) putIfAbsent(r.id, r)
                 for (r in taskTemplates) putIfAbsent(r.id, r)
+                for (r in habits) putIfAbsent(r.id, r)
+                for (r in habitCheckIns) putIfAbsent(r.id, r)
             }
         }
     }
@@ -111,10 +121,16 @@ data class Snapshot(
             EntityType.TASK -> tasks
             EntityType.FOCUS_SESSION -> focusSessions
             EntityType.TASK_TEMPLATE -> taskTemplates
+            EntityType.HABIT -> habits
+            EntityType.HABIT_CHECK_IN -> habitCheckIns
         }
 
     fun allRecords(): List<Record> {
-        val out = ArrayList<Record>(semesters.size + courses.size + exceptions.size + events.size + tasks.size + lists.size + focusSessions.size + taskTemplates.size)
+        val out =
+            ArrayList<Record>(
+                semesters.size + courses.size + exceptions.size + events.size + tasks.size + lists.size +
+                    focusSessions.size + taskTemplates.size + habits.size + habitCheckIns.size,
+            )
         out.addAll(semesters)
         out.addAll(courses)
         out.addAll(exceptions)
@@ -123,6 +139,8 @@ data class Snapshot(
         out.addAll(lists)
         out.addAll(focusSessions)
         out.addAll(taskTemplates)
+        out.addAll(habits)
+        out.addAll(habitCheckIns)
         return out
     }
 
@@ -139,6 +157,8 @@ data class Snapshot(
             is TaskList -> copy(lists = lists.upsert(r))
             is FocusSession -> copy(focusSessions = focusSessions.upsert(r))
             is TaskTemplate -> copy(taskTemplates = taskTemplates.upsert(r))
+            is Habit -> copy(habits = habits.upsert(r))
+            is HabitCheckIn -> copy(habitCheckIns = habitCheckIns.upsert(r))
         }
 
     /** 物理移除（仅用于撤销「新增」）。 */
@@ -152,6 +172,8 @@ data class Snapshot(
             is TaskList -> copy(lists = lists.filterNot { it.id == r.id })
             is FocusSession -> copy(focusSessions = focusSessions.filterNot { it.id == r.id })
             is TaskTemplate -> copy(taskTemplates = taskTemplates.filterNot { it.id == r.id })
+            is Habit -> copy(habits = habits.filterNot { it.id == r.id })
+            is HabitCheckIn -> copy(habitCheckIns = habitCheckIns.filterNot { it.id == r.id })
         }
 
     /** 批量插入或替换（按 id），仅对涉及的实体类型物化一次 LinkedHashMap，保持原顺序语义。 */
@@ -184,6 +206,8 @@ data class Snapshot(
         private var lists: LinkedHashMap<String, TaskList>? = null
         private var focusSessions: LinkedHashMap<String, FocusSession>? = null
         private var taskTemplates: LinkedHashMap<String, TaskTemplate>? = null
+        private var habits: LinkedHashMap<String, Habit>? = null
+        private var habitCheckIns: LinkedHashMap<String, HabitCheckIn>? = null
 
         private fun <T : Record> List<T>.toLinkedMap(): LinkedHashMap<String, T> {
             val map = LinkedHashMap<String, T>((size * 4) / 3 + 1)
@@ -209,6 +233,10 @@ data class Snapshot(
 
         private fun taskTemplatesMap(): LinkedHashMap<String, TaskTemplate> = taskTemplates ?: base.taskTemplates.toLinkedMap().also { taskTemplates = it }
 
+        private fun habitsMap(): LinkedHashMap<String, Habit> = habits ?: base.habits.toLinkedMap().also { habits = it }
+
+        private fun habitCheckInsMap(): LinkedHashMap<String, HabitCheckIn> = habitCheckIns ?: base.habitCheckIns.toLinkedMap().also { habitCheckIns = it }
+
         fun put(r: Record) {
             when (r) {
                 is Semester -> semestersMap()[r.id] = r
@@ -219,6 +247,8 @@ data class Snapshot(
                 is TaskList -> listsMap()[r.id] = r
                 is FocusSession -> focusSessionsMap()[r.id] = r
                 is TaskTemplate -> taskTemplatesMap()[r.id] = r
+                is Habit -> habitsMap()[r.id] = r
+                is HabitCheckIn -> habitCheckInsMap()[r.id] = r
             }
         }
 
@@ -232,11 +262,23 @@ data class Snapshot(
                 is TaskList -> listsMap().remove(r.id)
                 is FocusSession -> focusSessionsMap().remove(r.id)
                 is TaskTemplate -> taskTemplatesMap().remove(r.id)
+                is Habit -> habitsMap().remove(r.id)
+                is HabitCheckIn -> habitCheckInsMap().remove(r.id)
             }
         }
 
         internal fun build(): Snapshot {
-            if (semesters == null && courses == null && exceptions == null && events == null && tasks == null && lists == null && focusSessions == null && taskTemplates == null) {
+            if (semesters == null &&
+                courses == null &&
+                exceptions == null &&
+                events == null &&
+                tasks == null &&
+                lists == null &&
+                focusSessions == null &&
+                taskTemplates == null &&
+                habits == null &&
+                habitCheckIns == null
+            ) {
                 return base
             }
             return Snapshot(
@@ -248,6 +290,8 @@ data class Snapshot(
                 lists = lists?.values?.let(::ArrayList) ?: base.lists,
                 focusSessions = focusSessions?.values?.let(::ArrayList) ?: base.focusSessions,
                 taskTemplates = taskTemplates?.values?.let(::ArrayList) ?: base.taskTemplates,
+                habits = habits?.values?.let(::ArrayList) ?: base.habits,
+                habitCheckIns = habitCheckIns?.values?.let(::ArrayList) ?: base.habitCheckIns,
             )
         }
     }
@@ -259,7 +303,7 @@ data class Snapshot(
 }
 
 /** 实体类型名（用于变更集展示与按父子依赖顺序遍历快照集合）。 */
-enum class EntityType { SEMESTER, LIST, COURSE, EXCEPTION, EVENT, TASK, FOCUS_SESSION, TASK_TEMPLATE }
+enum class EntityType { SEMESTER, LIST, COURSE, EXCEPTION, EVENT, TASK, FOCUS_SESSION, TASK_TEMPLATE, HABIT, HABIT_CHECK_IN }
 
 val Record.entityType: EntityType
     get() =
@@ -272,6 +316,8 @@ val Record.entityType: EntityType
             is TaskList -> EntityType.LIST
             is FocusSession -> EntityType.FOCUS_SESSION
             is TaskTemplate -> EntityType.TASK_TEMPLATE
+            is Habit -> EntityType.HABIT
+            is HabitCheckIn -> EntityType.HABIT_CHECK_IN
         }
 
 val Record.displayTitle: String
@@ -307,5 +353,13 @@ val Record.displayTitle: String
 
             is TaskTemplate -> {
                 name
+            }
+
+            is Habit -> {
+                name
+            }
+
+            is HabitCheckIn -> {
+                date.toString()
             }
         }

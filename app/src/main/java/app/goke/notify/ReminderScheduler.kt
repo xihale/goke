@@ -13,10 +13,12 @@ import app.goke.core.agenda.BlockItem
 import app.goke.core.agenda.CourseItem
 import app.goke.core.agenda.EventItem
 import app.goke.core.agenda.TaskItem
+import app.goke.core.habit.HabitLogic
 import app.goke.core.model.Course
 import app.goke.core.model.CourseNotes
 import app.goke.core.model.EventKind
 import app.goke.core.model.ExceptionType
+import app.goke.core.model.HabitCheckInStatus
 import app.goke.core.model.Snapshot
 import app.goke.core.model.Source
 import app.goke.core.model.Task
@@ -65,6 +67,10 @@ data class Reminder(
     val digestDate: LocalDate? = null,
     /** 目标开始节点（用于通知点击后快速稍后提醒的分段计算）。 */
     val targetAt: LocalDateTime? = null,
+    /** 习惯提醒目标 ID：通知上提供直接打卡与打开详情操作。 */
+    val habitId: String? = null,
+    /** 习惯提醒对应的打卡日期。 */
+    val habitDate: LocalDate? = null,
 )
 
 /**
@@ -182,12 +188,14 @@ class ReminderScheduler(
                     .putExtra(ReminderReceiver.EXTRA_PERSISTENT, r.persistent)
                     .putExtra(ReminderReceiver.EXTRA_IMPORTANT, r.important)
                     .putExtra(ReminderReceiver.EXTRA_DIGEST, r.digest)
+                    .putExtra(ReminderReceiver.EXTRA_HABIT_ID, r.habitId)
                     .apply {
                         r.courseDate?.let { putExtra(ReminderReceiver.EXTRA_COURSE_DATE, it.toString()) }
                         r.courseStartPeriod?.let { putExtra(ReminderReceiver.EXTRA_COURSE_START_PERIOD, it) }
                         r.courseEndPeriod?.let { putExtra(ReminderReceiver.EXTRA_COURSE_END_PERIOD, it) }
                         r.digestDate?.let { putExtra(ReminderReceiver.EXTRA_DIGEST_DATE, it.toString()) }
                         r.targetAt?.let { putExtra(ReminderReceiver.EXTRA_TARGET_AT_MS, it.atZone(zone).toInstant().toEpochMilli()) }
+                        r.habitDate?.let { putExtra(ReminderReceiver.EXTRA_HABIT_DATE, it.toString()) }
                     }
             val pi = PendingIntent.getBroadcast(ctx, i, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             val at =
@@ -790,6 +798,41 @@ class ReminderScheduler(
                                     out += Reminder(item.start.minusMinutes(minutes.toLong()), t.title, text, "b${t.id}${item.start}:$minutes", t.id, persistent, important = isImportant, targetAt = item.start)
                                 }
                             }
+                        }
+                    }
+                }
+            }
+            val activeHabits = HabitLogic.activeHabits(snap.habits)
+            if (activeHabits.isNotEmpty() && st.remindTask) {
+                for (habit in activeHabits) {
+                    val times = habit.effectiveReminderTimes
+                    if (times.isEmpty()) continue
+                    val checkInsByDate = HabitLogic.checkInMapFor(habit.id, snap.habitCheckIns)
+                    for (offset in 0L..7L) {
+                        val date = startDate.plusDays(offset)
+                        if (!HabitLogic.isScheduledOn(habit, date)) continue
+                        val ci = checkInsByDate[date]
+                        val status = HabitLogic.effectiveStatus(habit, ci)
+                        if (status == HabitCheckInStatus.COMPLETED || status == HabitCheckInStatus.SKIPPED) continue
+                        val body =
+                            if (habit.effectiveTarget > 1) {
+                                val currentAmt = HabitLogic.effectiveAmount(habit, ci)
+                                val unitSuffix = habit.unit.trim()
+                                ctx.getString(R.string.remind_habit_progress_text, currentAmt, habit.effectiveTarget, unitSuffix)
+                            } else {
+                                ctx.getString(R.string.remind_habit_text)
+                            }
+                        for (time in times) {
+                            val triggerAt = date.atTime(time)
+                            out +=
+                                Reminder(
+                                    triggerAt = triggerAt,
+                                    title = habit.name,
+                                    text = body,
+                                    key = "h${habit.id}$date:$time",
+                                    habitId = habit.id,
+                                    habitDate = date,
+                                )
                         }
                     }
                 }

@@ -268,6 +268,24 @@
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_focus_info" />
         </receiver>
 
+        <receiver android:name=".widget.TodayHabitsWidgetProvider" android:exported="true" android:label="@string/widget_habit_today_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_habit_today_info" />
+        </receiver>
+        <service
+            android:name=".widget.TodayHabitsWidgetService"
+            android:exported="false"
+            android:permission="android.permission.BIND_REMOTEVIEWS" />
+
+        <receiver android:name=".widget.HabitHeatmapWidgetProvider" android:exported="true" android:label="@string/widget_habit_heatmap_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_habit_heatmap_info" />
+        </receiver>
+
         <service
             android:name=".notify.ParcelListenerService"
             android:exported="true"

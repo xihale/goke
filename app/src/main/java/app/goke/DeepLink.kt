@@ -60,6 +60,14 @@ sealed interface DeepLink {
     data class FocusTimer(
         val taskId: String? = null,
     ) : DeepLink
+
+    /** 打开习惯列表页。 */
+    data object Habits : DeepLink
+
+    /** 打开指定习惯详情页。 */
+    data class HabitDetail(
+        val id: String,
+    ) : DeepLink
 }
 
 object DeepLinks {
@@ -178,6 +186,21 @@ object DeepLinks {
                 if (!taskId.isNullOrBlank()) appendPath(taskId)
             }.build()
 
+    fun habitsUri(): Uri =
+        Uri
+            .Builder()
+            .scheme(SCHEME)
+            .authority("habits")
+            .build()
+
+    fun habitDetailUri(id: String): Uri =
+        Uri
+            .Builder()
+            .scheme(SCHEME)
+            .authority("habit")
+            .appendPath(id)
+            .build()
+
     fun parseUri(uri: Uri): DeepLink? {
         if (uri.scheme != SCHEME) return null
         return when (uri.host) {
@@ -247,6 +270,14 @@ object DeepLinks {
 
             "focus" -> {
                 DeepLink.FocusTimer(uri.lastPathSegment?.takeIf { it.isNotBlank() })
+            }
+
+            "habits" -> {
+                DeepLink.Habits
+            }
+
+            "habit" -> {
+                uri.lastPathSegment?.takeIf { it.isNotBlank() }?.let { DeepLink.HabitDetail(it) } ?: DeepLink.Habits
             }
 
             else -> {

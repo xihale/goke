@@ -600,10 +600,17 @@ object Notifications {
         silentForService: Boolean = false,
         targetAtMs: Long? = null,
         autoStopAtMs: Long? = null,
+        habitId: String? = null,
+        habitDate: String? = null,
     ): Notification {
         ensureChannels(ctx)
         val openIntent =
             when {
+                habitId != null -> {
+                    Intent(Intent.ACTION_VIEW, DeepLinks.habitDetailUri(habitId), ctx, MainActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                }
+
                 taskId != null -> {
                     WidgetOverlayActivity
                         .reminderTaskIntent(
@@ -729,6 +736,24 @@ object Notifications {
             n.addAction(NotificationCompat.Action.Builder(0, ctx.getString(R.string.notif_action_done), actionPi(TaskActionReceiver.ACTION_DONE)).build())
             n.addAction(NotificationCompat.Action.Builder(0, ctx.getString(R.string.notif_action_snooze), actionPi(TaskActionReceiver.ACTION_SNOOZE)).build())
         }
+        if (habitId != null) {
+            val checkInIntent =
+                Intent(ctx, TaskActionReceiver::class.java)
+                    .setAction(TaskActionReceiver.ACTION_HABIT_CHECK_IN)
+                    .setData("goke://notif/$id/habit-checkin".toUri())
+                    .putExtra(TaskActionReceiver.EXTRA_HABIT_ID, habitId)
+                    .putExtra(TaskActionReceiver.EXTRA_HABIT_DATE, habitDate)
+                    .putExtra(TaskActionReceiver.EXTRA_NOTIFICATION_ID, id)
+            val checkInPi =
+                PendingIntent.getBroadcast(
+                    ctx,
+                    id,
+                    checkInIntent,
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                )
+            n.addAction(NotificationCompat.Action.Builder(0, ctx.getString(R.string.notif_action_habit_check_in), checkInPi).build())
+            n.addAction(NotificationCompat.Action.Builder(0, ctx.getString(R.string.notif_action_habit_open), open).build())
+        }
         val built = n.build()
         if (insistent && !silentForService) built.flags = built.flags or Notification.FLAG_INSISTENT
         return built
@@ -749,6 +774,8 @@ object Notifications {
         courseEndPeriod: Int? = null,
         digestDate: String? = null,
         targetAtMs: Long? = null,
+        habitId: String? = null,
+        habitDate: String? = null,
     ) {
         if (!canPost(ctx)) return
         val now = System.currentTimeMillis()
@@ -774,6 +801,8 @@ object Notifications {
                 digestDate = digestDate,
                 silentForService = throttled,
                 targetAtMs = targetAtMs,
+                habitId = habitId,
+                habitDate = habitDate,
             )
         try {
             NotificationManagerCompat.from(ctx).notify(id, built)

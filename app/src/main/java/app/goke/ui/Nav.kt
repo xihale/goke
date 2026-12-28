@@ -196,6 +196,19 @@ sealed interface Route {
 
     /** 专注统计与时间线。 */
     @Serializable data object FocusStats : Route
+
+    /** 习惯打卡列表页。 */
+    @Serializable data object Habits : Route
+
+    /** 新建或编辑习惯页。 */
+    @Serializable data class HabitEdit(
+        val id: String? = null,
+    ) : Route
+
+    /** 习惯详情、月度复盘表与年度热力图页。 */
+    @Serializable data class HabitDetail(
+        val id: String,
+    ) : Route
 }
 
 /** 顶层 Tab 的白名单页面键，供匿名页面统计使用，不含任何业务参数。 */
@@ -250,6 +263,9 @@ fun Route.screenKey(): String =
         is Route.TodoEdit -> "todo_edit"
         is Route.FocusTimer -> "focus_timer"
         Route.FocusStats -> "focus_stats"
+        Route.Habits -> "habits"
+        is Route.HabitEdit -> "habit_edit"
+        is Route.HabitDetail -> "habit_detail"
     }
 
 /**

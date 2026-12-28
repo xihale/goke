@@ -132,6 +132,9 @@ import app.goke.ui.screens.FocusStatsScreen
 import app.goke.ui.screens.FocusTimerScreen
 import app.goke.ui.screens.GlobalSearchSheet
 import app.goke.ui.screens.GradesScreen
+import app.goke.ui.screens.HabitDetailScreen
+import app.goke.ui.screens.HabitEditScreen
+import app.goke.ui.screens.HabitsScreen
 import app.goke.ui.screens.HotWaterBillsScreen
 import app.goke.ui.screens.HotWaterScreen
 import app.goke.ui.screens.ImportScreen
@@ -328,6 +331,14 @@ fun GokeRoot(
 
             is DeepLink.FocusTimer -> {
                 nav.push(Route.FocusTimer(l.taskId))
+            }
+
+            DeepLink.Habits -> {
+                nav.push(Route.Habits)
+            }
+
+            is DeepLink.HabitDetail -> {
+                nav.push(Route.HabitDetail(l.id))
             }
 
             is DeepLink.Add -> {
@@ -1237,6 +1248,18 @@ private fun RouteContent(
 
         Route.FocusStats -> {
             FocusStatsScreen(onBack = onBack)
+        }
+
+        Route.Habits -> {
+            HabitsScreen(onBack = onBack)
+        }
+
+        is Route.HabitEdit -> {
+            HabitEditScreen(id = route.id, onBack = onBack)
+        }
+
+        is Route.HabitDetail -> {
+            HabitDetailScreen(id = route.id, onBack = onBack)
         }
     }
 }

@@ -1,6 +1,9 @@
 package app.goke.core.change
 
+import app.goke.core.habit.HabitLogic
 import app.goke.core.model.Course
+import app.goke.core.model.Habit
+import app.goke.core.model.HabitCheckInStatus
 import app.goke.core.model.Record
 import app.goke.core.model.Recurrence
 import app.goke.core.model.Reminders
@@ -88,9 +91,56 @@ object Edits {
                 live.taskTemplates.filter { it.listId == r.id }.forEach { changes += Change.Modify(it, it.copy(listId = null)) }
             }
 
+            is Habit -> {
+                live.habitCheckIns.filter { it.habitId == r.id }.forEach { changes += Change.Remove(it) }
+            }
+
             else -> {}
         }
         return ChangeSet(ids.next(), description, Source.MANUAL, now, changes)
+    }
+
+    /** 一键习惯打卡：根据习惯模式（二元/自动累加/手动）计算并提交单日打卡记录。 */
+    fun quickCheckInHabit(
+        s: Snapshot,
+        habit: Habit,
+        date: LocalDate,
+        description: String,
+        now: Long,
+        ids: IdGenerator = Ids,
+    ): ChangeSet {
+        val existing =
+            s
+                .live()
+                .habitCheckIns
+                .filter { it.habitId == habit.id && it.date == date }
+                .maxByOrNull { it.updatedAt }
+        val next = HabitLogic.nextQuickCheckIn(habit, existing, date, now, ids)
+        val change = if (existing == null) Change.Add(next) else Change.Modify(existing, next)
+        return ChangeSet(ids.next(), description, Source.MANUAL, now, listOf(change))
+    }
+
+    /** 手动/补签习惯打卡：设置指定日期的状态、定量数值与备注。 */
+    fun saveHabitCheckIn(
+        s: Snapshot,
+        habit: Habit,
+        date: LocalDate,
+        status: HabitCheckInStatus,
+        amount: Int,
+        note: String,
+        description: String,
+        now: Long,
+        ids: IdGenerator = Ids,
+    ): ChangeSet {
+        val existing =
+            s
+                .live()
+                .habitCheckIns
+                .filter { it.habitId == habit.id && it.date == date }
+                .maxByOrNull { it.updatedAt }
+        val next = HabitLogic.buildCheckIn(habit, existing, date, status, amount, note, now, ids)
+        val change = if (existing == null) Change.Add(next) else Change.Modify(existing, next)
+        return ChangeSet(ids.next(), description, Source.MANUAL, now, listOf(change))
     }
 
     /** 批量改任务字段，合成一个变更集（一次撤销）。无变化的任务跳过。 */

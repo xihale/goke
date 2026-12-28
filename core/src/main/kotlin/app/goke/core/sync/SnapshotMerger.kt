@@ -4,6 +4,8 @@ import app.goke.core.model.Course
 import app.goke.core.model.CourseException
 import app.goke.core.model.Event
 import app.goke.core.model.FocusSession
+import app.goke.core.model.Habit
+import app.goke.core.model.HabitCheckIn
 import app.goke.core.model.Record
 import app.goke.core.model.Semester
 import app.goke.core.model.Snapshot
@@ -170,6 +172,8 @@ object SnapshotMerger {
             local.lists.isEmpty() &&
             local.focusSessions.isEmpty() &&
             local.taskTemplates.isEmpty() &&
+            local.habits.isEmpty() &&
+            local.habitCheckIns.isEmpty() &&
             local.semesters.size <= 1
 
     private fun buildSnapshot(records: Collection<Record>): Snapshot {
@@ -181,6 +185,8 @@ object SnapshotMerger {
         val lists = ArrayList<TaskList>()
         val focusSessions = ArrayList<FocusSession>()
         val taskTemplates = ArrayList<TaskTemplate>()
+        val habits = ArrayList<Habit>()
+        val habitCheckIns = ArrayList<HabitCheckIn>()
         for (r in records) {
             when (r) {
                 is Semester -> semesters.add(r)
@@ -191,8 +197,10 @@ object SnapshotMerger {
                 is TaskList -> lists.add(r)
                 is FocusSession -> focusSessions.add(r)
                 is TaskTemplate -> taskTemplates.add(r)
+                is Habit -> habits.add(r)
+                is HabitCheckIn -> habitCheckIns.add(r)
             }
         }
-        return Snapshot(semesters, courses, exceptions, events, tasks, lists, focusSessions, taskTemplates)
+        return Snapshot(semesters, courses, exceptions, events, tasks, lists, focusSessions, taskTemplates, habits, habitCheckIns)
     }
 }
