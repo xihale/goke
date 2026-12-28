@@ -21,6 +21,7 @@ import app.goke.R
 import app.goke.SmokeTestApp
 import app.goke.core.change.Change
 import app.goke.core.change.ChangeSet
+import app.goke.core.model.Course
 import app.goke.core.model.EventKind
 import app.goke.core.model.Source
 import app.goke.core.model.Task
@@ -245,5 +246,66 @@ class MintEditorScreenTest {
         rule.waitForIdle()
         assertTrue("Clean back should dismiss immediately", dismissed)
         assertEquals(-1, confirmedCount)
+    }
+
+    @Test
+    fun courseSlotGridPicker_rendersCustomColorAndReferenceCourses() {
+        val app = ApplicationProvider.getApplicationContext<GokeApp>()
+        runBlocking {
+            app.repo.load()
+            app.repo.ensureDefaultSemester()
+        }
+        val sem = app.repo.snapshot.value.currentSemester!!
+        val otherCourse =
+            Course(
+                id = "c_other",
+                semesterId = sem.id,
+                name = "线性代数",
+                dayOfWeek = 2,
+                startPeriod = 3,
+                endPeriod = 4,
+                weeks = setOf(1, 2),
+                colorIndex = 1,
+                customColor = 0xFF9354C9.toInt(),
+            )
+        val initial =
+            listOf(
+                SlotDraft(
+                    id = "s1",
+                    base = null,
+                    dayOfWeek = 1,
+                    startPeriod = 1,
+                    endPeriod = 2,
+                    weeks = setOf(1, 2),
+                    room = "",
+                ),
+            )
+
+        rule.setContent {
+            GokeTheme(settings = lightSettings) {
+                CourseSlotGridPicker(
+                    courseName = "数据结构",
+                    kind = EventKind.NORMAL,
+                    colorIndex = 0,
+                    customColor = 0xFFE55353.toInt(),
+                    sem = sem,
+                    currentWeek = 1,
+                    initialFocusWeek = 1,
+                    existingOtherCourses = listOf(otherCourse),
+                    initialSlots = initial,
+                    defaultRoom = "",
+                    defaultTeacher = "",
+                    defaultRemindMinutes = null,
+                    defaultRemindList = emptyList(),
+                    onConfirm = {},
+                    onDismiss = {},
+                )
+            }
+        }
+
+        rule.waitForIdle()
+        rule.onNodeWithText("数据结构").assertIsDisplayed()
+        rule.onNodeWithText("线性代数").assertIsDisplayed()
+        saveShot("slot_grid_picker_custom_color")
     }
 }

@@ -2,6 +2,7 @@ package app.goke.core
 
 import app.goke.core.change.Change
 import app.goke.core.change.Edits
+import app.goke.core.change.TemplateDraftOverride
 import app.goke.core.change.apply
 import app.goke.core.change.canUndo
 import app.goke.core.change.undo
@@ -9,7 +10,9 @@ import app.goke.core.export.ExportBundle
 import app.goke.core.model.Attachment
 import app.goke.core.model.Course
 import app.goke.core.model.EntityType
+import app.goke.core.model.Freq
 import app.goke.core.model.Record
+import app.goke.core.model.Recurrence
 import app.goke.core.model.Snapshot
 import app.goke.core.model.Task
 import app.goke.core.model.TaskList
@@ -305,5 +308,148 @@ class TaskTemplateTest {
         val undone = next.undo(cs, 10_000L)
         assertEquals(3, undone.live().tasks.size)
         assertNull(undone.find(clonedParent.id))
+    }
+
+    @Test
+    fun `instantiateTemplate merges TemplateDraftOverride fields while keeping template subtasks and fallbacks`() {
+        val listA = TaskList(id = "list-a", name = "学业")
+        val listB = TaskList(id = "list-b", name = "实验")
+        val courseA = Course(id = "c-a", semesterId = "s-1", name = "大学物理", dayOfWeek = 1, startPeriod = 1, endPeriod = 2, weeks = setOf(1))
+        val courseB = Course(id = "c-b", semesterId = "s-1", name = "高等数学", dayOfWeek = 2, startPeriod = 3, endPeriod = 4, weeks = setOf(1))
+        val tpl =
+            TaskTemplate(
+                id = "tpl-merge",
+                name = "实验模板",
+                title = "物理实验报告",
+                note = "附原始数据",
+                listId = listA.id,
+                tags = listOf("物理", "实验"),
+                priority = 1,
+                estimateMinutes = 90,
+                courseId = courseA.id,
+                dueBeforeNextClass = true,
+                remindMinutesList = listOf(30),
+                remindPersistent = true,
+                important = true,
+                subtaskTitles = listOf("预习", "记录数据", "提交"),
+            )
+        val snap = Snapshot(courses = listOf(courseA, courseB), lists = listOf(listA, listB), taskTemplates = listOf(tpl))
+
+        // 1) Full draft override: title, schedule, block, repeat, reminders, tags, priority, list
+        val due = LocalDateTime.of(2026, 11, 5, 16, 0)
+        val blockStart = LocalDateTime.of(2026, 11, 5, 14, 30)
+        val repeat = Recurrence(freq = Freq.WEEKLY, interval = 2, byDays = setOf(4))
+        val draftCs =
+            Edits.instantiateTemplate(
+                s = snap,
+                template = tpl,
+                description = "草稿合并创建",
+                now = 1_000L,
+                ids = seqIds("merge"),
+                listIdOverride = listA.id,
+                draftOverride =
+                    TemplateDraftOverride(
+                        title = "光学实验3",
+                        due = due,
+                        dueHasTime = true,
+                        blockStart = blockStart,
+                        blockMinutes = 90,
+                        repeat = repeat,
+                        remindMinutesList = listOf(15, 5),
+                        remindPersistent = false,
+                        tags = listOf("光学", "物理"),
+                        priority = 3,
+                        listId = listB.id,
+                    ),
+            )
+        val next = snap.apply(draftCs, 1_000L)
+        val parent = next.live().tasks.first { it.parentId == null }
+        assertEquals("光学实验3", parent.title)
+        assertEquals("附原始数据", parent.note)
+        assertEquals(listB.id, parent.listId)
+        assertEquals(listOf("物理", "实验", "光学"), parent.tags)
+        assertEquals(3, parent.priority)
+        assertEquals(90, parent.estimateMinutes)
+        assertEquals(due, parent.due)
+        assertTrue(parent.dueHasTime)
+        assertEquals(blockStart, parent.blockStart)
+        assertEquals(90, parent.blockMinutes)
+        assertEquals(repeat, parent.repeat)
+        assertEquals(listOf(5, 15), parent.effectiveRemindMinutes)
+        assertFalse(parent.remindPersistent)
+        assertEquals(courseA.id, parent.courseId)
+        assertFalse(parent.dueBeforeNextClass)
+        assertTrue(parent.important)
+
+        val subs = TaskLogic.subtasks(next.live().tasks, parent.id)
+        assertEquals(listOf("预习", "记录数据", "提交"), subs.map { it.title })
+        assertTrue(subs.all { it.listId == listB.id })
+
+        assertTrue(next.canUndo(draftCs))
+        assertTrue(
+            next
+                .undo(draftCs, 2_000L)
+                .live()
+                .tasks
+                .isEmpty(),
+        )
+
+        // 2) Partial draft (blank title, no reminders/priority/list) falls back to template defaults
+        val partialCs =
+            Edits.instantiateTemplate(
+                s = snap,
+                template = tpl,
+                description = "部分草稿",
+                now = 3_000L,
+                ids = seqIds("partial"),
+                draftOverride =
+                    TemplateDraftOverride(
+                        title = "   ",
+                        due = LocalDateTime.of(2026, 11, 6, 23, 59),
+                        dueHasTime = false,
+                    ),
+            )
+        val partialParent =
+            snap
+                .apply(partialCs, 3_000L)
+                .live()
+                .tasks
+                .first { it.parentId == null }
+        assertEquals("物理实验报告", partialParent.title)
+        assertEquals(listA.id, partialParent.listId)
+        assertEquals(1, partialParent.priority)
+        assertEquals(listOf(30), partialParent.effectiveRemindMinutes)
+        assertTrue(partialParent.remindPersistent)
+        assertEquals(LocalDateTime.of(2026, 11, 6, 23, 59), partialParent.due)
+        assertFalse(partialParent.dueHasTime)
+
+        // 3) Draft course override clears schedule and sets dueBeforeNextClass
+        val courseCs =
+            Edits.instantiateTemplate(
+                s = snap,
+                template = tpl,
+                description = "课程草稿",
+                now = 4_000L,
+                ids = seqIds("course"),
+                draftOverride =
+                    TemplateDraftOverride(
+                        title = "高数预习",
+                        due = due,
+                        dueHasTime = true,
+                        courseId = courseB.id,
+                    ),
+            )
+        val courseParent =
+            snap
+                .apply(courseCs, 4_000L)
+                .live()
+                .tasks
+                .first { it.parentId == null }
+        assertEquals("高数预习", courseParent.title)
+        assertEquals(courseB.id, courseParent.courseId)
+        assertTrue(courseParent.dueBeforeNextClass)
+        assertNull(courseParent.due)
+        assertFalse(courseParent.dueHasTime)
+        assertNull(courseParent.blockStart)
     }
 }

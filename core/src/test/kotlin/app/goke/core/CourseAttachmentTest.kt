@@ -1,5 +1,7 @@
 package app.goke.core
 
+import app.goke.core.change.Change
+import app.goke.core.change.ChangeSet
 import app.goke.core.export.BackupArchive
 import app.goke.core.export.BackupArchiveLimitException
 import app.goke.core.export.ExportBundle
@@ -151,6 +153,67 @@ class CourseAttachmentTest {
                 snapshot = snap,
             )
         assertEquals(setOf("deleted.png", "orphan.bin"), orphans)
+    }
+
+    @Test
+    fun `AttachmentRefs collects ChangeSet references for extraKeep and preserves trash when includeDeleted is true`() {
+        val removedFromTask = Attachment(name = "removed.jpg", mime = "image/jpeg", file = "removed.jpg")
+        val addedToTask = Attachment(name = "added.jpg", mime = "image/jpeg", file = "added.jpg")
+        val deletedCourseAtt = Attachment(name = "course-del.pdf", mime = "application/pdf", file = "course-del.pdf")
+        val trashTaskAtt = Attachment(name = "trash.png", mime = "image/png", file = "trash.png")
+        val unsafeAtt = Attachment(name = "evil.bin", mime = "application/octet-stream", file = "../evil.bin")
+
+        val beforeTask = Task(id = "t1", title = "HW", attachments = listOf(removedFromTask, unsafeAtt))
+        val afterTask = beforeTask.copy(attachments = listOf(addedToTask))
+        val removedCourse = sampleCourse(id = "c-del", attachments = listOf(deletedCourseAtt))
+        val addedTask = Task(id = "t2", title = "New", attachments = listOf(Attachment("new.pdf", "application/pdf", "new.pdf")))
+
+        val undoable =
+            ChangeSet(
+                id = "cs-undo",
+                changes =
+                    listOf(
+                        Change.Modify(before = beforeTask, after = afterTask),
+                        Change.Remove(before = removedCourse),
+                        Change.Add(after = addedTask),
+                    ),
+            )
+
+        assertEquals(emptySet(), AttachmentRefs.referencedFileNames(null))
+        assertEquals(emptySet(), AttachmentRefs.referencedFileNames(ChangeSet(id = "empty")))
+
+        val undoRefs = AttachmentRefs.referencedFileNames(undoable)
+        assertEquals(setOf("removed.jpg", "added.jpg", "course-del.pdf", "new.pdf"), undoRefs)
+
+        val snap =
+            Snapshot(
+                tasks =
+                    listOf(
+                        afterTask,
+                        Task(id = "t-trash", title = "Trash", attachments = listOf(trashTaskAtt), deletedAt = 123L),
+                    ),
+            )
+        val stored = setOf("removed.jpg", "added.jpg", "course-del.pdf", "trash.png", "draft-orphan.jpg")
+
+        // While undoable is active and trash is protected, only draft-orphan.jpg is an orphan
+        val orphansDuringUndo =
+            AttachmentRefs.orphanFileNames(
+                storedFiles = stored,
+                snapshot = snap,
+                extraKeep = undoRefs,
+                includeDeleted = true,
+            )
+        assertEquals(setOf("draft-orphan.jpg"), orphansDuringUndo)
+
+        // Once undoable settles, removed.jpg and course-del.pdf become orphans while trash.png stays protected
+        val orphansAfterUndoSettles =
+            AttachmentRefs.orphanFileNames(
+                storedFiles = stored,
+                snapshot = snap,
+                extraKeep = emptySet(),
+                includeDeleted = true,
+            )
+        assertEquals(setOf("removed.jpg", "course-del.pdf", "draft-orphan.jpg"), orphansAfterUndoSettles)
     }
 
     @Test

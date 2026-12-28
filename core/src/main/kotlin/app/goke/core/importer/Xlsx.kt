@@ -23,7 +23,6 @@ data class XlsxSheet(
     val merges: List<CellRange>,
 ) {
     val maxRow: Int get() = cells.keys.maxOfOrNull { it.first } ?: 0
-    val maxCol: Int get() = cells.keys.maxOfOrNull { it.second } ?: 0
 
     fun text(
         r: Int,
