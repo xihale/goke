@@ -38,6 +38,9 @@ data class IcsCalendar(
 
 /** 宽松的 ICS 解析器（RFC 5545 子集），时间统一转换为目标时区的本地时间。 */
 object IcsParser {
+    private val DATE_TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss")
+    private val TRIGGER_REGEX: Regex = Regex("^(-?)P(?:(\\d+)D)?(?:T(?:(\\d+)H)?(?:(\\d+)M)?(?:(\\d+)S)?)?$")
+
     fun parse(
         text: String,
         targetZone: ZoneId = ZoneId.of("Asia/Shanghai"),
@@ -193,7 +196,7 @@ object IcsParser {
             if (params["VALUE"] == "DATE" || (value.length == 8 && !value.contains('T'))) {
                 LocalDate.parse(value, DateTimeFormatter.BASIC_ISO_DATE).atStartOfDay() to true
             } else {
-                val ldt = LocalDateTime.parse(value.removeSuffix("Z"), DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss"))
+                val ldt = LocalDateTime.parse(value.removeSuffix("Z"), DATE_TIME_FORMATTER)
                 when {
                     value.endsWith("Z") -> {
                         ldt.atOffset(ZoneOffset.UTC).atZoneSameInstant(zone).toLocalDateTime() to false
@@ -216,7 +219,7 @@ object IcsParser {
 
     /** `-PT18M`、`-PT1H`、`-P1D` → 提前分钟数（正数）。 */
     internal fun parseTriggerMinutes(v: String): Int? {
-        val m = Regex("^(-?)P(?:(\\d+)D)?(?:T(?:(\\d+)H)?(?:(\\d+)M)?(?:(\\d+)S)?)?$").find(v.trim()) ?: return null
+        val m = TRIGGER_REGEX.find(v.trim()) ?: return null
         val neg = m.groupValues[1] == "-"
         val d = m.groupValues[2].toIntOrNull() ?: 0
         val h = m.groupValues[3].toIntOrNull() ?: 0
@@ -230,13 +233,34 @@ object IcsParser {
     /** 折行还原：以空格或制表符开头的行接到上一行。 */
     internal fun unfold(text: String): List<String> {
         val out = mutableListOf<String>()
-        for (raw in text.replace("\r\n", "\n").replace('\r', '\n').split('\n')) {
-            if (raw.isEmpty()) continue
-            if ((raw.startsWith(" ") || raw.startsWith("\t")) && out.isNotEmpty()) {
-                out[out.lastIndex] = out.last() + raw.substring(1)
-            } else {
-                out += raw
+        val current = StringBuilder()
+        var hasCurrent = false
+        val n = text.length
+        var i = 0
+        while (i < n) {
+            val start = i
+            while (i < n && text[i] != '\r' && text[i] != '\n') {
+                i++
             }
+            val end = i
+            if (i < n) {
+                i = if (text[i] == '\r' && i + 1 < n && text[i + 1] == '\n') i + 2 else i + 1
+            }
+            if (start == end) continue
+            val first = text[start]
+            if ((first == ' ' || first == '\t') && hasCurrent) {
+                current.append(text, start + 1, end)
+            } else {
+                if (hasCurrent) {
+                    out.add(current.toString())
+                    current.setLength(0)
+                }
+                current.append(text, start, end)
+                hasCurrent = true
+            }
+        }
+        if (hasCurrent) {
+            out.add(current.toString())
         }
         return out
     }
@@ -272,7 +296,7 @@ object IcsParser {
             if (v.length == 8) {
                 LocalDate.parse(v, DateTimeFormatter.BASIC_ISO_DATE).atTime(LocalTime.MAX)
             } else {
-                val ldt = LocalDateTime.parse(v.removeSuffix("Z"), DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss"))
+                val ldt = LocalDateTime.parse(v.removeSuffix("Z"), DATE_TIME_FORMATTER)
                 if (v.endsWith("Z")) ldt.atOffset(ZoneOffset.UTC).atZoneSameInstant(zone).toLocalDateTime() else ldt
             }
         } catch (e: Exception) {
