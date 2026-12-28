@@ -1,5 +1,6 @@
 package app.goke.ui.screens
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,12 +38,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -537,9 +538,18 @@ fun TodoLine(
             }
         }
         if ((model.hasSubtasks || expanded) && onToggleExpand != null) {
-            val chevronMod = if (expanded) Modifier else Modifier.rotate(-90f)
+            val chevronRotation by animateFloatAsState(
+                targetValue = if (expanded) 0f else -90f,
+                animationSpec = MintTheme.spec(),
+                label = "subtask-chevron-rot",
+            )
             IconButton(onClick = { onToggleExpand(model.task.id) }, Modifier.size(48.dp)) {
-                Icon(Icons.Rounded.ExpandMore, stringResource(R.string.todo_toggle_subtasks), chevronMod, tint = subColor)
+                Icon(
+                    Icons.Rounded.ExpandMore,
+                    stringResource(R.string.todo_toggle_subtasks),
+                    Modifier.graphicsLayer { rotationZ = chevronRotation },
+                    tint = subColor,
+                )
             }
         }
     }
@@ -908,7 +918,11 @@ internal fun SectionHeader(
             scheme.surfaceContainerHigh
         }
     val expansion = stringResource(if (collapsed) R.string.state_collapsed else R.string.state_expanded)
-    val chevronMod = if (collapsed) Modifier.rotate(-90f).size(18.dp) else Modifier.size(18.dp)
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (collapsed) -90f else 0f,
+        animationSpec = MintTheme.spec(),
+        label = "section-chevron-rot",
+    )
     Row(
         modifier
             .fillMaxWidth()
@@ -919,7 +933,12 @@ internal fun SectionHeader(
             .padding(start = 4.dp, end = if (onAdd != null || action != null) 0.dp else 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Icons.Rounded.ExpandMore, null, chevronMod, tint = titleColor)
+        Icon(
+            Icons.Rounded.ExpandMore,
+            null,
+            Modifier.size(18.dp).graphicsLayer { rotationZ = chevronRotation },
+            tint = titleColor,
+        )
         Text(
             stringResource(bucketRes(bucket)),
             Modifier.padding(start = 6.dp),
