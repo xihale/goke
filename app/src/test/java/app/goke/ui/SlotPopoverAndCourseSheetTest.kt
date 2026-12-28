@@ -244,11 +244,14 @@ class SlotPopoverAndCourseSheetTest {
         saveShot("course_sheet_day_override")
 
         revertBtn.performClick()
+        // Nav.commit runs repo.commit + undo-assignment inside one scope.launch: repo state can be
+        // visible before `undo` is assigned, so wait for BOTH before asserting.
         rule.waitUntil(5_000L) {
             app.repo.snapshot.value.semesters
                 .firstOrNull { it.id == semWithOv.id }
                 ?.dayOverrides
-                ?.none { it.id == ov.id } == true
+                ?.none { it.id == ov.id } == true &&
+                capturedActions.undo?.text == app.getString(R.string.day_override_reverted_toast)
         }
 
         assertEquals(5, jumpedWeek)

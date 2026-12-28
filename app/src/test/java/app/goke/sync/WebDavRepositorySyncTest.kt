@@ -1555,9 +1555,11 @@ class WebDavRepositorySyncTest {
                 val callsBeforeConcurrent = getCount.get()
                 val firstCall = async(Dispatchers.IO) { mgr.ensureAttachmentDownloaded(concurrentFileName) }
                 assertTrue(concurrentStarted.await(5, TimeUnit.SECONDS))
-                val secondCall = async(Dispatchers.IO) { mgr.ensureAttachmentDownloaded(concurrentFileName) }
-                concurrentRelease.countDown()
-                val results = awaitAll(firstCall, secondCall)
+                // Drive the second call from the main coroutine while the first is parked inside GET, so
+                // it always observes the in-flight deferred regardless of pool scheduling on slow runners.
+                val releaser = async(Dispatchers.IO) { concurrentRelease.countDown() }
+                val secondCall = mgr.ensureAttachmentDownloaded(concurrentFileName)
+                val results = listOf(firstCall.await(), secondCall)
                 assertEquals(listOf(AttachmentDownloadResult.Success, AttachmentDownloadResult.Success), results)
                 assertEquals(callsBeforeConcurrent + 1, getCount.get())
                 assertArrayEquals(concurrentPlainBytes, Attachments.readBytes(app, concurrentFileName))
@@ -2560,13 +2562,16 @@ class WebDavRepositorySyncTest {
                 val parentSyncError = mgr.state.value.lastError
                 assertNotNull(parentSyncError)
 
-                // Concurrent refreshes coalesce into a single PROPFIND and surface Loading -> Error without altering lastError
+                // Concurrent refreshes coalesce into a single PROPFIND and surface Loading -> Error without altering lastError.
+                // Drive the second refresh from the main coroutine while the first is parked inside PROPFIND, so its entry
+                // into the manager always observes the in-flight deferred: a Default-dispatched second call could previously
+                // start only after the first already finished on a starved runner (CI), issuing a second PROPFIND instead.
                 val first = async(Dispatchers.Default) { mgr.refreshRemoteBackups() }
                 assertTrue(backupsPropfindStarted.await(5, TimeUnit.SECONDS))
                 assertEquals(RemoteBackupsState.Loading, mgr.state.value.backupsState)
-                val second = async(Dispatchers.Default) { mgr.refreshRemoteBackups() }
-                allowBackupsPropfind.countDown()
-                val results = awaitAll(first, second)
+                val releaser = async(Dispatchers.Default) { allowBackupsPropfind.countDown() }
+                val second = mgr.refreshRemoteBackups()
+                val results = listOf(first.await(), second)
                 assertTrue(results.all { it.isFailure })
                 assertEquals(1, backupsPropfindCount.get())
                 assertTrue(mgr.state.value.backupsState is RemoteBackupsState.Error)
