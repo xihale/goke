@@ -129,9 +129,7 @@ class WorkStudyBalancePreviewShotsTest {
 
                 override fun clearError() = Unit
             }
-        val field = GokeApp::class.java.getDeclaredField("workStudy")
-        field.isAccessible = true
-        field.set(app, mockAdapter)
+        app.setWorkStudyForTest(mockAdapter)
     }
 
     private fun seedMockSchedule(app: GokeApp) {

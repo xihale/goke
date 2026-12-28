@@ -190,8 +190,7 @@ class JxfwGradeCheckWorkerTest {
                     JxfwGrade(term = term, name = "高等数学", status = "缓考"),
                 )
 
-            val field = GokeApp::class.java.getDeclaredField("jxfw").apply { isAccessible = true }
-            val original = field.get(app) as JxfwAdapter
+            val original = app.jxfw
             val stateFlow = MutableStateFlow(JxfwState(username = "student", autoGradeCheck = true))
             val gradesFlow = MutableStateFlow(JxfwGradesState(grades = emptyList(), fetchedAt = null))
             val fake =
@@ -213,7 +212,7 @@ class JxfwGradeCheckWorkerTest {
                         return Result.success(updatedGrades)
                     }
                 }
-            field.set(app, fake)
+            app.setJxfwForTest(fake)
             try {
                 val worker = TestListenableWorkerBuilder<JxfwGradeCheckWorker>(app).build()
                 assertEquals(ListenableWorker.Result.success(), worker.doWork())
@@ -225,7 +224,7 @@ class JxfwGradeCheckWorkerTest {
                     refreshedView.findViewById<TextView>(R.id.exam_title)?.text?.toString(),
                 )
             } finally {
-                field.set(app, original)
+                app.setJxfwForTest(null)
             }
         }
 
@@ -253,8 +252,7 @@ class JxfwGradeCheckWorkerTest {
             )
 
             val calls = mutableListOf<Triple<String, Boolean, Boolean>>()
-            val field = GokeApp::class.java.getDeclaredField("jxfw").apply { isAccessible = true }
-            val original = field.get(app) as JxfwAdapter
+            val original = app.jxfw
             val fake =
                 object : JxfwAdapter by original {
                     override val isSupported: Boolean = true
@@ -276,12 +274,12 @@ class JxfwGradeCheckWorkerTest {
                         return Result.success(emptyList())
                     }
                 }
-            field.set(app, fake)
+            app.setJxfwForTest(fake)
             try {
                 val worker = TestListenableWorkerBuilder<JxfwGradeCheckWorker>(app).build()
                 assertEquals(ListenableWorker.Result.success(), worker.doWork())
             } finally {
-                field.set(app, original)
+                app.setJxfwForTest(null)
             }
 
             assertEquals(listOf(Triple("", false, false)), calls)

@@ -189,6 +189,8 @@ data class Settings(
     val weekStartsMonday: Boolean = true,
     /** 一次性迁移标记：日程已并入待办。 */
     val unifiedTasks: Boolean = false,
+    /** 一次性迁移标记：旧版考试待办已迁入课程表。 */
+    val examTasksMigrated: Boolean = false,
     /** 自动检查更新频率，默认每天检查一次（从落地页获取更新清单）。 */
     val updateInterval: UpdateInterval = UpdateInterval.DAILY,
     val lastUpdateCheckAt: Long = 0L,
@@ -473,6 +475,7 @@ class SettingsStore(
             showSmsEnabled = sp.getBoolean("showSmsEnabled", d.showSmsEnabled),
             weekStartsMonday = sp.getBoolean("weekStartsMonday", d.weekStartsMonday),
             unifiedTasks = sp.getBoolean("unifiedTasks", d.unifiedTasks),
+            examTasksMigrated = sp.getBoolean("examTasksMigrated", d.examTasksMigrated),
             updateInterval = runCatching { UpdateInterval.valueOf(sp.getString("updateInterval", d.updateInterval.name)!!) }.getOrDefault(d.updateInterval),
             lastUpdateCheckAt = sp.getLong("lastUpdateCheckAt", d.lastUpdateCheckAt),
             pendingUpdateVersion = sp.getString("pendingUpdateVersion", d.pendingUpdateVersion)!!,
@@ -624,6 +627,7 @@ class SettingsStore(
             putBoolean("showSmsEnabled", n.showSmsEnabled)
             putBoolean("weekStartsMonday", n.weekStartsMonday)
             putBoolean("unifiedTasks", n.unifiedTasks)
+            putBoolean("examTasksMigrated", n.examTasksMigrated)
             putString("updateInterval", n.updateInterval.name)
             putLong("lastUpdateCheckAt", n.lastUpdateCheckAt)
             putString("pendingUpdateVersion", n.pendingUpdateVersion)

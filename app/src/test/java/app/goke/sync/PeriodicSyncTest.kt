@@ -328,8 +328,6 @@ class PeriodicSyncTest {
             val nowMs = AtomicLong(System.currentTimeMillis())
             val prefsName = "cal_worker_echo_${UUID.randomUUID()}"
             val testScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
-            val originalCalendarSync = app.calendarSync
-            val calSyncField = GokeApp::class.java.getDeclaredField("calendarSync").apply { isAccessible = true }
 
             try {
                 val task =
@@ -358,7 +356,7 @@ class PeriodicSyncTest {
                 // Simulate process restart with a fresh CalendarSyncStore and SystemCalendarSync
                 val restartedStore = CalendarSyncStore(app, prefsName)
                 val restartedSync = SystemCalendarSync(app, app.repo, app.settings, restartedStore, testScope, clock = { nowMs.get() })
-                calSyncField.set(app, restartedSync)
+                app.setCalendarSyncForTest(restartedSync)
 
                 // 1) Content-triggered worker within suppression window (e.g. 5s later): skips syncNow() and re-arms CAL_CONTENT_WORK_NAME
                 nowMs.addAndGet(5_000L)
@@ -403,7 +401,7 @@ class PeriodicSyncTest {
                 assertEquals(1, rearmedAfterExpiry.size)
                 assertEquals(WorkInfo.State.ENQUEUED, rearmedAfterExpiry.single().state)
             } finally {
-                calSyncField.set(app, originalCalendarSync)
+                app.setCalendarSyncForTest(null)
                 testScope.cancel()
             }
         }
@@ -680,7 +678,6 @@ class PeriodicSyncTest {
                 END:VCALENDAR
                 """.trimIndent()
 
-            val originalSubscriptions = app.calendarSubscriptions
             try {
                 val manager =
                     CalendarSubscriptionManager(
@@ -693,7 +690,7 @@ class PeriodicSyncTest {
                         zoneProvider = { ZoneId.of("Asia/Shanghai") },
                         onScheduleChanged = {},
                     )
-                app.calendarSubscriptions = manager
+                app.setCalendarSubscriptionsForTest(manager)
 
                 manager
                     .addSubscription(
@@ -765,7 +762,7 @@ class PeriodicSyncTest {
                         .lastError,
                 )
             } finally {
-                app.calendarSubscriptions = originalSubscriptions
+                app.setCalendarSubscriptionsForTest(null)
                 testScope.cancel()
                 tempDir.deleteRecursively()
             }
@@ -904,8 +901,6 @@ class PeriodicSyncTest {
             val store = WebDavSyncStore(app)
             store.clear()
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
-            val originalWebDavSync = app.webDavSync
-            val field = GokeApp::class.java.getDeclaredField("webDavSync").apply { isAccessible = true }
             try {
                 val mgr =
                     WebDavSyncManager(
@@ -918,7 +913,7 @@ class PeriodicSyncTest {
                         clock = { nowMs.get() },
                     )
                 mgr.saveConfig("https://dav.example.com", "u", "p", "/goke-sync", "periodic-secret", false, true)
-                field.set(app, mgr)
+                app.setWebDavSyncForTest(mgr)
 
                 // 1. First periodic WebDavSyncWorker run enqueues WebDavAttachmentSyncWorker
                 val syncWorker1 = TestListenableWorkerBuilder<WebDavSyncWorker>(app).build()
@@ -940,7 +935,7 @@ class PeriodicSyncTest {
                 assertTrue(workManager.getWorkInfosForUniqueWork(PeriodicSync.WEBDAV_ATTACHMENT_WORK_NAME).get().isEmpty())
                 assertEquals(1, attachmentPropfindCount.get())
             } finally {
-                field.set(app, originalWebDavSync)
+                app.setWebDavSyncForTest(null)
                 scope.cancel()
                 db.close()
             }

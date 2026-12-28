@@ -104,10 +104,7 @@ class HotWaterScreenTest {
         app: GokeApp,
         adapter: HotWaterAdapter,
     ) {
-        GokeApp::class.java
-            .getDeclaredField("hotWater")
-            .apply { isAccessible = true }
-            .set(app, adapter)
+        app.setHotWaterForTest(adapter)
     }
 
     @Test

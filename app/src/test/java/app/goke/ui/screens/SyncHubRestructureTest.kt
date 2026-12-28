@@ -254,12 +254,11 @@ class SyncHubRestructureTest {
                 clock = { 10_000L },
             )
         manager.saveConfig("https://dav.example.com", "student", "secret", "/goke-sync", "", false, true)
-        val field = GokeApp::class.java.getDeclaredField("webDavSync").apply { isAccessible = true }
-        field.set(app, manager)
+        app.setWebDavSyncForTest(manager)
         try {
             block(app, manager)
         } finally {
-            field.set(app, original)
+            app.setWebDavSyncForTest(original)
             store.clear()
             scope.cancel()
             db.close()

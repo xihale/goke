@@ -92,13 +92,11 @@ class EvaluationScreenTest {
         fake: JxfwAdapter,
         block: () -> Unit,
     ) {
-        val field = GokeApp::class.java.getDeclaredField("jxfw").apply { isAccessible = true }
-        val prev = field.get(app)
-        field.set(app, fake)
+        app.setJxfwForTest(fake)
         try {
             block()
         } finally {
-            field.set(app, prev)
+            app.setJxfwForTest(null)
         }
     }
 

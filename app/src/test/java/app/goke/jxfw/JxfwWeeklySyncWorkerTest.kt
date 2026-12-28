@@ -237,8 +237,7 @@ class JxfwWeeklySyncWorkerTest {
         onWeeklySync: suspend (Boolean) -> JxfwPlan?,
         block: suspend () -> Unit,
     ) {
-        val field = GokeApp::class.java.getDeclaredField("jxfw").apply { isAccessible = true }
-        val original = field.get(app) as JxfwAdapter
+        val original = app.jxfw
         val stateFlow = MutableStateFlow(state)
         val fake =
             object : JxfwAdapter by original {
@@ -251,11 +250,11 @@ class JxfwWeeklySyncWorkerTest {
 
                 override suspend fun weeklySync(auto: Boolean): JxfwPlan? = onWeeklySync(auto)
             }
-        field.set(app, fake)
+        app.setJxfwForTest(fake)
         try {
             block()
         } finally {
-            field.set(app, original)
+            app.setJxfwForTest(null)
         }
     }
 }

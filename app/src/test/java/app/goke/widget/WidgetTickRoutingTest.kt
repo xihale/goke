@@ -529,6 +529,7 @@ class WidgetTickRoutingTest {
 
     @Test
     fun widgetTickReceiverHydratesHotWaterBeforeRebuildingOnColdStart() {
+        runBlocking { app.repo.load() }
         val mgr = AppWidgetManager.getInstance(app)
         val shadowMgr = Shadows.shadowOf(mgr)
         val widgetId = shadowMgr.createWidget(HotWaterWidgetProvider::class.java, R.layout.widget_hotwater)
@@ -542,7 +543,6 @@ class WidgetTickRoutingTest {
         )
         Shadows.shadowOf(Looper.getMainLooper()).idle()
 
-        val original = app.hotWater
         val gate = CompletableDeferred<Unit>()
         val boundState =
             HotWaterState(
@@ -553,10 +553,7 @@ class WidgetTickRoutingTest {
                 lastCheckAt = 1_700_000_000_000L,
             )
         val fake = TickHydratingHotWaterAdapter(hydratedState = boundState, gate = gate)
-        GokeApp::class.java
-            .getDeclaredField("hotWater")
-            .apply { isAccessible = true }
-            .set(app, fake)
+        app.setHotWaterForTest(fake)
 
         try {
             val initialView = shadowMgr.getViewFor(widgetId)
@@ -582,10 +579,7 @@ class WidgetTickRoutingTest {
             )
             assertEquals("紫荆2号楼 408", updated.findViewById<TextView>(R.id.hw_room).text.toString())
         } finally {
-            GokeApp::class.java
-                .getDeclaredField("hotWater")
-                .apply { isAccessible = true }
-                .set(app, original)
+            app.setHotWaterForTest(null)
         }
     }
 

@@ -60,6 +60,8 @@ internal interface TelemetrySink {
 
     fun optIn()
 
+    fun enableUploads() {}
+
     fun optOut()
 
     fun screen(routeKey: String)
@@ -87,13 +89,18 @@ internal interface TelemetrySink {
  * - 遵循 `optIn()` / `optOut()`：关闭时绝不缓存或发送，并在 `optOut()` 时清空队列与本地磁盘文件；
  * - 通过链式 `Thread.UncaughtExceptionHandler` 在崩溃时快速落盘脱敏 `$exception`（不做网络 I/O）。
  */
-private class PostHogHttpTelemetrySink : TelemetrySink {
+internal class PostHogHttpTelemetrySink(
+    private val postTransport: ((endpoint: String, body: String) -> Int)? = null,
+) : TelemetrySink {
     @Volatile
     override var isInitialized: Boolean = false
         private set
 
     @Volatile
     private var optedIn: Boolean = false
+
+    @Volatile
+    private var uploadsEnabled: Boolean = false
 
     @Volatile
     private var token: String = ""
@@ -113,6 +120,7 @@ private class PostHogHttpTelemetrySink : TelemetrySink {
 
     private val queueLock = Any()
     private val queue = ArrayDeque<JsonObject>()
+    private var diskQueueLoaded: Boolean = false
     private val stepsLock = Any()
     private val exceptionSteps = ArrayDeque<String>()
     private val flushScheduled = AtomicBoolean(false)
@@ -121,10 +129,11 @@ private class PostHogHttpTelemetrySink : TelemetrySink {
         DateTimeFormatter
             .ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)
             .withZone(ZoneOffset.UTC)
-    private val executor: ScheduledExecutorService =
+    private val executor: ScheduledExecutorService by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         Executors.newSingleThreadScheduledExecutor { runnable ->
             Thread(runnable, "goke-telemetry").apply { isDaemon = true }
         }
+    }
 
     override fun initialize(
         context: Context,
@@ -147,8 +156,16 @@ private class PostHogHttpTelemetrySink : TelemetrySink {
     override fun optIn() {
         if (!isInitialized) return
         optedIn = true
+    }
+
+    override fun enableUploads() {
+        if (!isInitialized || !optedIn) return
+        val firstEnable = !uploadsEnabled
+        uploadsEnabled = true
+        val hasPending = synchronized(queueLock) { queue.isNotEmpty() || !diskQueueLoaded }
+        if (!firstEnable && !hasPending) return
         executor.execute {
-            if (!optedIn) return@execute
+            if (!optedIn || !uploadsEnabled) return@execute
             loadQueueFromDiskIfNeeded()
             flushNow()
         }
@@ -157,11 +174,13 @@ private class PostHogHttpTelemetrySink : TelemetrySink {
     override fun optOut() {
         if (!isInitialized) return
         optedIn = false
+        uploadsEnabled = false
         synchronized(stepsLock) {
             exceptionSteps.clear()
         }
         synchronized(queueLock) {
             queue.clear()
+            diskQueueLoaded = false
             runCatching { queueFile?.delete() }
         }
     }
@@ -348,7 +367,7 @@ private class PostHogHttpTelemetrySink : TelemetrySink {
     }
 
     private fun scheduleFlush(immediate: Boolean) {
-        if (!optedIn) return
+        if (!optedIn || !uploadsEnabled) return
         if (!flushScheduled.compareAndSet(false, true)) return
         val delayMs = if (immediate) 0L else FLUSH_DELAY_MS
         runCatching {
@@ -366,7 +385,7 @@ private class PostHogHttpTelemetrySink : TelemetrySink {
     }
 
     private fun flushNow() {
-        if (!optedIn || token.isBlank() || endpoint.isBlank()) return
+        if (!optedIn || !uploadsEnabled || token.isBlank() || endpoint.isBlank()) return
         if (!isFlushing.compareAndSet(false, true)) return
         try {
             while (optedIn) {
@@ -404,6 +423,9 @@ private class PostHogHttpTelemetrySink : TelemetrySink {
     }
 
     private fun postBatch(body: String): Int {
+        postTransport?.let { transport ->
+            return runCatching { transport(endpoint, body) }.getOrDefault(-1)
+        }
         var connection: HttpURLConnection? = null
         return try {
             val url = URL(endpoint)
@@ -426,6 +448,10 @@ private class PostHogHttpTelemetrySink : TelemetrySink {
     }
 
     private fun loadQueueFromDiskIfNeeded() {
+        synchronized(queueLock) {
+            if (diskQueueLoaded) return
+            diskQueueLoaded = true
+        }
         val file = queueFile ?: return
         if (!file.exists()) return
         runCatching {
@@ -606,6 +632,7 @@ object Telemetry {
         token: String = BuildConfig.POSTHOG_PROJECT_TOKEN,
         host: String = BuildConfig.POSTHOG_HOST,
         debug: Boolean = BuildConfig.DEBUG,
+        allowFlush: Boolean = true,
     ): Boolean {
         synchronized(lock) {
             currentToken = token
@@ -623,7 +650,18 @@ object Telemetry {
             }
             enabled = true
             sink.optIn()
+            if (allowFlush) {
+                sink.enableUploads()
+            }
             return true
+        }
+    }
+
+    /** 前台可见时开启磁盘队列加载与 HTTPS 批量上报，避免后台静默唤醒触发网络上传。 */
+    fun enableForegroundFlush() {
+        synchronized(lock) {
+            if (!enabled || !sink.isInitialized) return
+            sink.enableUploads()
         }
     }
 
@@ -654,6 +692,7 @@ object Telemetry {
                 }
                 enabled = true
                 sink.optIn()
+                sink.enableUploads()
             } else {
                 enabled = false
             }

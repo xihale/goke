@@ -244,9 +244,7 @@ class GradesTranscriptTest {
                 }
             }
 
-        val field = GokeApp::class.java.getDeclaredField("jxfw").apply { isAccessible = true }
-        val prev = field.get(app)
-        field.set(app, fake)
+        app.setJxfwForTest(fake)
         try {
             val nav = Nav(initialTab = Tab.ME)
             nav.push(Route.Grades)
@@ -282,7 +280,7 @@ class GradesTranscriptTest {
             assertEquals(2, transcriptCalls)
             assertEquals(0, refreshCalls)
         } finally {
-            field.set(app, prev)
+            app.setJxfwForTest(null)
         }
     }
 }
