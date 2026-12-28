@@ -1,10 +1,16 @@
 package app.goke.ui.screens
 
 import android.content.Context
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -79,6 +85,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.R
@@ -110,6 +117,7 @@ import app.goke.ui.components.DatePickerDlg
 import app.goke.ui.components.EmptyState
 import app.goke.ui.components.EventDetailSheet
 import app.goke.ui.components.MintBottomSheet
+import app.goke.ui.components.MintContentSwap
 import app.goke.ui.components.MintFab
 import app.goke.ui.components.NavClearance
 import app.goke.ui.components.NavListInset
@@ -126,6 +134,7 @@ import app.goke.ui.rememberNowGatedState
 import app.goke.ui.rememberTodayGated
 import app.goke.ui.settingsState
 import app.goke.ui.theme.LocalGlobalWallpaperActive
+import app.goke.ui.theme.LocalReduceMotion
 import app.goke.ui.theme.MintTheme
 import app.goke.ui.weekdayShort
 import app.goke.ui.yearMonth
@@ -471,19 +480,26 @@ private fun DayAgendaSection(
     val ctx = LocalContext.current
     val resources = LocalResources.current
     val selected = selectedDateState.value
-    val dayItems =
-        remember(selected, snap, subscribedEvents, defaultBlockMinutes) {
-            gridCache.getDayItems(selected) ?: Agenda.forDay(snap, selected, defaultBlockMinutes, subscribedEvents)
-        }
-    val marks = remember(dayItems) { CalendarMarks.from(dayItems) }
     val listColors = remember(snap) { snap.lists.associate { it.id to it.colorIndex } }
-    val dateTitle = remember(selected) { ctx.monthDayWeekday(selected) }
     val onOpenTask = remember(nav) { { id: String -> nav.openTask(id) } }
     val onToggleTask =
         remember(actions, snap, nowState, resources) {
             { task: Task, done: Boolean ->
                 toggle(actions, snap, task, done, nowState.value, resources.getString(R.string.done_toast, task.title))
             }
+        }
+    val globalWallpaper = LocalGlobalWallpaperActive.current
+    val dark = MintTheme.colors.dark
+    val scheme = MaterialTheme.colorScheme
+    val dateShadow =
+        if (globalWallpaper) {
+            Shadow(
+                color = (if (dark) scheme.scrim else scheme.surface).copy(alpha = if (dark) 0.65f else 0.78f),
+                offset = Offset(0f, 1f),
+                blurRadius = 8f,
+            )
+        } else {
+            null
         }
 
     Column(
@@ -494,43 +510,42 @@ private fun DayAgendaSection(
             modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(
+            MintContentSwap(
+                targetState = selected,
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                val globalWallpaper = LocalGlobalWallpaperActive.current
-                val dark = MintTheme.colors.dark
-                val scheme = MaterialTheme.colorScheme
-                val dateShadow =
-                    if (globalWallpaper) {
-                        Shadow(
-                            color = (if (dark) scheme.scrim else scheme.surface).copy(alpha = if (dark) 0.65f else 0.78f),
-                            offset = Offset(0f, 1f),
-                            blurRadius = 8f,
-                        )
-                    } else {
-                        null
+                label = "calendar-day-header",
+            ) { date ->
+                val dateTitle = remember(date) { ctx.monthDayWeekday(date) }
+                val dateItems =
+                    remember(date, snap, subscribedEvents, defaultBlockMinutes) {
+                        gridCache.getDayItems(date) ?: Agenda.forDay(snap, date, defaultBlockMinutes, subscribedEvents)
                     }
-                Text(
-                    dateTitle,
-                    style = MaterialTheme.typography.titleMedium.copy(shadow = dateShadow),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                val detailParts =
-                    buildList {
-                        if (marks.scheduled > 0) add(stringResource(R.string.cal_day_events_count, marks.scheduled))
-                        if (marks.pending > 0) add(stringResource(R.string.cal_day_todo_count, marks.pending))
-                        if (marks.done > 0) add(stringResource(R.string.cal_day_done_count, marks.done))
-                    }
-                if (detailParts.isNotEmpty()) {
+                val marks = remember(dateItems) { CalendarMarks.from(dateItems) }
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
                     Text(
-                        detailParts.joinToString(" · "),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        dateTitle,
+                        style = MaterialTheme.typography.titleMedium.copy(shadow = dateShadow),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    val detailParts =
+                        buildList {
+                            if (marks.scheduled > 0) add(stringResource(R.string.cal_day_events_count, marks.scheduled))
+                            if (marks.pending > 0) add(stringResource(R.string.cal_day_todo_count, marks.pending))
+                            if (marks.done > 0) add(stringResource(R.string.cal_day_done_count, marks.done))
+                        }
+                    if (detailParts.isNotEmpty()) {
+                        Text(
+                            detailParts.joinToString(" · "),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
             AnimatedVisibility(
@@ -567,33 +582,43 @@ private fun DayAgendaSection(
                 }
             }
         }
-        if (dayItems.isEmpty()) {
-            EmptyState(
-                title =
-                    EmptyPoetry.rememberPoem(
-                        if (selected == today) EmptyPoetry.Kind.TODAY else EmptyPoetry.Kind.DAY,
-                        date = selected,
-                    ),
-            )
-        } else {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                for (i in dayItems.indices) {
-                    val item = dayItems[i]
-                    key(agendaKey(item)) {
-                        AgendaRow(
-                            item = item,
-                            nowState = nowState,
-                            showTeacher = showTeacher,
-                            onOpenCourse = onOpenCourse,
-                            onOpenEvent = onOpenEvent,
-                            onOpenTask = onOpenTask,
-                            onToggleTask = onToggleTask,
-                            listColors = listColors,
-                            shape = expressiveItemShape(i, dayItems.size),
-                        )
+        MintContentSwap(
+            targetState = selected,
+            modifier = Modifier.fillMaxWidth(),
+            label = "calendar-day-agenda",
+        ) { date ->
+            val dayItems =
+                remember(date, snap, subscribedEvents, defaultBlockMinutes) {
+                    gridCache.getDayItems(date) ?: Agenda.forDay(snap, date, defaultBlockMinutes, subscribedEvents)
+                }
+            if (dayItems.isEmpty()) {
+                EmptyState(
+                    title =
+                        EmptyPoetry.rememberPoem(
+                            if (date == today) EmptyPoetry.Kind.TODAY else EmptyPoetry.Kind.DAY,
+                            date = date,
+                        ),
+                )
+            } else {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    for (i in dayItems.indices) {
+                        val item = dayItems[i]
+                        key(agendaKey(item)) {
+                            AgendaRow(
+                                item = item,
+                                nowState = nowState,
+                                showTeacher = showTeacher,
+                                onOpenCourse = onOpenCourse,
+                                onOpenEvent = onOpenEvent,
+                                onOpenTask = onOpenTask,
+                                onToggleTask = onToggleTask,
+                                listColors = listColors,
+                                shape = expressiveItemShape(i, dayItems.size),
+                            )
+                        }
                     }
                 }
             }
@@ -1095,12 +1120,34 @@ private fun CalendarTitle(
     modifier: Modifier = Modifier,
 ) {
     val ctx = LocalContext.current
-    val currentPage = pager.currentPage
-    val title =
-        remember(anchor, currentPage) {
-            ctx.yearMonth(anchor.plusMonths((currentPage - PAGE_CENTER).toLong()))
-        }
-    Text(title, style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = modifier)
+    val reduce = LocalReduceMotion.current
+    val slideSpec = MintTheme.spec<IntOffset>()
+    val fadeSpec = MintTheme.effects<Float>()
+    AnimatedContent(
+        targetState = pager.currentPage,
+        modifier = modifier,
+        transitionSpec = {
+            if (reduce) {
+                (EnterTransition.None togetherWith ExitTransition.None).using(null)
+            } else {
+                val sign = if (targetState > initialState) 1 else -1
+                (slideInVertically(slideSpec) { sign * it / 2 } + fadeIn(fadeSpec)) togetherWith
+                    (slideOutVertically(slideSpec) { -sign * it / 2 } + fadeOut(fadeSpec))
+            }
+        },
+        label = "calendar-title",
+    ) { page ->
+        val title =
+            remember(anchor, page) {
+                ctx.yearMonth(anchor.plusMonths((page - PAGE_CENTER).toLong()))
+            }
+        Text(
+            title,
+            style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
 }
 
 @Composable
