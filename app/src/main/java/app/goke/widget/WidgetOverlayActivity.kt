@@ -2191,7 +2191,7 @@ private fun OverlayTaskCard(
                             onClick = { saveAndMaybe(closeAfter = true) },
                             enabled = canSave,
                             interactionSource = primaryInteraction,
-                            modifier = Modifier.heightIn(min = 44.dp).mintPressScale(primaryInteraction, 0.96f, enabled = canSave),
+                            modifier = Modifier.heightIn(min = 48.dp).mintPressScale(primaryInteraction, 0.96f, enabled = canSave),
                         ) {
                             Icon(Icons.Rounded.Check, null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(4.dp))
@@ -2439,7 +2439,7 @@ private fun QuickSnoozePanel(
                         },
                         enabled = customValid,
                         interactionSource = okInteraction,
-                        modifier = Modifier.heightIn(min = 44.dp).mintPressScale(okInteraction, 0.96f, enabled = customValid),
+                        modifier = Modifier.heightIn(min = 48.dp).mintPressScale(okInteraction, 0.96f, enabled = customValid),
                     ) {
                         Text(stringResource(R.string.ok))
                     }

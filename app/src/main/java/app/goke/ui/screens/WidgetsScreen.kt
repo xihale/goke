@@ -656,6 +656,7 @@ private fun PreviewCheckbox(borderColor: Color) {
             Modifier
                 .size(16.dp)
                 .clip(RoundedCornerShape(4.dp))
+                // ui-lint-ok: checkbox outline
                 .border(1.5.dp, borderColor, RoundedCornerShape(4.dp)),
     )
 }
@@ -1315,7 +1316,6 @@ private fun HotWaterWidgetPreview() {
                 .fillMaxWidth()
                 .clip(shape)
                 .background(scheme.primaryContainer)
-                .border(1.dp, scheme.outlineVariant, shape)
                 .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,

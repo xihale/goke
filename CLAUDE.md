@@ -43,7 +43,7 @@
    - `landing/` 与 Android `lanweb/` 坚持零构建、零 CDN、零外链字体/图片；LAN Web 严格遵守 CSP（`script-src 'self'; style-src 'self'`，禁止内联样式与字符串拼 HTML）。
 5. **发版与 CI 门禁**：
    - **PR 与 `main` CI 门禁**：`.github/workflows/ci.yml` 在针对 `main` 的 `pull_request` 和 `main` 分支 `push` 时自动运行，由 `changes` 按改动范围分发 `static-checks`（`.adapters-ref`、文案与 UI 规则校验及 Python 脚本单测）、`android-ci`（单暖守护进程以 `--continue` 执行 `spotlessCheck`、`:core:test`、`:app:testDebugUnitTest`、`:app:lintDebug`、`:app:assembleDebug`、`:benchmark:compileBenchmarkKotlin`）以及 `landing-check` / `lanweb-tests` / `python-lint`，并由始终运行的 `ci-status` 汇总结果作为 `main` 分支合入必需状态检查（规则集定义见 `.github/rulesets/main.json`，每日由 `.github/workflows/branch-protection-audit.yml` 巡检防漂移）。
-   - **私有适配器 CI 与 `adapters-ci` 环境**：`.github/workflows/adapters-verify.yml`（`verify-adapters`）与 `.github/workflows/adapters-sync.yml`（`verify-sync`）绑定在仅允许 `main` 分支部署的 `adapters-ci` GitHub Environment 中（绝不绑定 `release`，也不在 `pull_request` 上触发），仅存放只读 `ADAPTERS_SSH_KEY` 以与发布签名密钥及 PostHog 凭据隔离；`open-sync-pr` 不读取 `ADAPTERS_SSH_KEY`，保持在 `adapters-ci` 之外。主仓 `xihale/goke` 缺失 `ADAPTERS_SSH_KEY` 时直接失败，Fork 仓库自动跳过。改动 `.adapters-ref` 或适配工作流后，本地仅需执行 `python3 scripts/check_adapters_ref.py` 与 `python3 -m unittest discover -s scripts -p "test_check_*.py" -v`。
+   - **私有适配器 CI 与 `adapters-ci` / `release` 环境**：`.github/workflows/adapters-verify.yml`（`verify-adapters`）、`.github/workflows/adapters-sync.yml`（`verify-sync`）与 `.github/workflows/release.yml`（`verify`）均绑定在仅允许 `main` 分支与 `v*` 标签部署的 `adapters-ci` GitHub Environment 中（策略见 `.github/environments/adapters-ci.json`；绝不绑定 `release`，也不在 `pull_request` 上触发），仅存放只读 `ADAPTERS_SSH_KEY` 以与发布签名密钥及 PostHog 凭据隔离；`open-sync-pr` 不读取 `ADAPTERS_SSH_KEY`，保持在 `adapters-ci` 之外。`ADAPTERS_SSH_KEY` 不作为 Repository Secret 配置，而是分别配置在 `adapters-ci` 与 `release`（供 `release.yml` `build` 使用）两个受保护环境中。主仓 `xihale/goke` 缺失 `ADAPTERS_SSH_KEY` 时直接失败，Fork 仓库自动跳过。改动 `.adapters-ref`、环境策略或适配/发布工作流后，本地执行 `python3 scripts/check_adapters_ref.py`、`python3 scripts/check_release_environment.py --validate-only` 与 `python3 -m unittest discover -s scripts -p "test_check_*.py" -v`；维护者首次配置时通过 `GH_TOKEN=<maintainer-token> python3 scripts/check_release_environment.py --repo xihale/goke --apply` 同步环境策略并在 `adapters-ci` 与 `release` 中配置只读 `ADAPTERS_SSH_KEY`。
    - **Android `v*` 发版**：打 tag 前须先在 [CHANGELOG.md](CHANGELOG.md) 顶部补充 `## v<semver> (YYYY-MM-DD)` 面向用户的简洁中文更新日志（纯文本友好，供 GitHub Release 与应用内更新弹窗共用），CI 会用 `scripts/extract_changelog.py` 强校验并提取；同时确认根目录 `.adapters-ref` 指向目标 `xihale/goke-adapters` 提交 SHA（重建无 `.adapters-ref` 的历史 tag 时可在 `workflow_dispatch` 传入 `adapters_ref`）。
    - **iOS `ios-v*` 发版**：须通过 `scripts/sync_ios_version.py` 同步 `Info.plist` 与 `project.yml` 版本，并由 `scripts/generate_altstore_source.py` 更新 `landing/altstore.json`。
 
@@ -82,16 +82,17 @@ pre-commit run --all-files
 ruff check scripts/
 ruff format --check scripts/
 
-# main 分支规则集与 release 环境策略巡检/同步（规则定义见 .github/rulesets/main.json 与 .github/environments/release.json）
-# - GitHub Actions 手动应用：在 Branch Protection Audit 工作流触发 workflow_dispatch 并勾选 apply=true（或 `gh workflow run branch-protection-audit.yml -f apply=true`），需先配置仓库 Secret `BRANCH_PROTECTION_ADMIN_TOKEN`（细粒度 PAT，授予目标仓库 `Administration: Read and write` 权限）；应用成功后会自动串联只读巡检校验一致性。
+# main 分支规则集与 release / adapters-ci 环境策略巡检/同步（规则定义见 .github/rulesets/main.json、.github/environments/release.json 与 .github/environments/adapters-ci.json）
+# - GitHub Actions 手动应用（分支规则集）：在 Branch Protection Audit 工作流触发 workflow_dispatch 并勾选 apply=true（或 `gh workflow run branch-protection-audit.yml -f apply=true`），需先配置仓库 Secret `BRANCH_PROTECTION_ADMIN_TOKEN`（细粒度 PAT，授予目标仓库 `Administration: Read and write` 权限）；应用成功后会自动串联只读巡检校验一致性。
+# - GitHub Actions 手动应用（release / adapters-ci 环境策略）：在 Release Environment Audit 工作流触发 workflow_dispatch 并勾选 apply=true（或 `gh workflow run release-environment-audit.yml -f apply=true`），需先配置仓库 Secret `RELEASE_ENVIRONMENT_ADMIN_TOKEN`（细粒度 PAT，授予目标仓库 `Environments: Read and write` 权限；未配置时回退读取 `BRANCH_PROTECTION_ADMIN_TOKEN`）；应用成功后会自动串联只读巡检校验一致性。
 # - 每日定时巡检与默认 workflow_dispatch（apply=false）严格保持 `permissions: contents: read`（仅使用 `github.token`，绝不读取管理员写权限 Secret）。
 # - 私有个人仓库（如 `xihale/goke-adapters`）强制规则集需 GitHub Pro 及以上套餐；若 API 返回含 `PLAN_LIMITATION_MARKERS` 的 HTTP 403，脚本会将其与缺失规则集漂移区分，输出明确的 plan-gate 摘要与升级指引，并仍以非零退出码暴露治理缺口。
 python3 scripts/check_branch_protection.py --repo xihale/goke                                    # 校验远端 ruleset 是否与 .github/rulesets/main.json 一致
 python3 -m unittest discover -s scripts -p "test_check_branch_protection.py" -v                  # 分支保护巡检脚本单测
 GH_TOKEN=<maintainer-token> python3 scripts/check_branch_protection.py --repo xihale/goke --apply # 本地手动应用规则集（需维护者 Administration: Read and write 权限 Token）
-python3 scripts/check_release_environment.py --validate-only                                     # 本地校验 release.json 与 release.yml verify 隔离
-python3 scripts/check_release_environment.py --repo xihale/goke                                  # 校验远端 release 环境策略（仅允许 main 分支与 v* 标签）
-GH_TOKEN=<maintainer-token> python3 scripts/check_release_environment.py --repo xihale/goke --apply # 应用 release 环境部署策略（需维护者 Environments/Administration 写权限 Token）
+python3 scripts/check_release_environment.py --validate-only                                     # 本地校验 release.json / adapters-ci.json 与 release/adapters 工作流隔离
+python3 scripts/check_release_environment.py --repo xihale/goke                                  # 校验远端 release 与 adapters-ci 环境策略（均仅允许 main 分支与 v* 标签）
+GH_TOKEN=<maintainer-token> python3 scripts/check_release_environment.py --repo xihale/goke --apply # 应用 release 与 adapters-ci 环境部署策略（需维护者 Environments/Administration 写权限 Token）
 
 # 官网 landing/ 静态资源检查（与 CI landing-check 保持一致）
 python3 -m json.tool landing/altstore.json >/dev/null

@@ -31,6 +31,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -413,10 +415,12 @@ fun WeekRangeTrack(
                             color = scheme.primary,
                             modifier =
                                 Modifier
+                                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                                     .clip(CircleShape)
                                     .mintClickable(pressedScale = 0.96f, role = Role.Button) {
                                         pastExpanded = !pastExpanded
-                                    }.padding(horizontal = 8.dp, vertical = 6.dp),
+                                    }.padding(horizontal = 8.dp)
+                                    .wrapContentSize(Alignment.Center),
                         )
                     }
                 }
@@ -1048,10 +1052,12 @@ fun WeekScrubberBar(
                     color = scheme.primary,
                     modifier =
                         Modifier
+                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                             .clip(CircleShape)
                             .mintClickable(pressedScale = 0.96f, role = Role.Button) {
                                 onJumpCurrent?.invoke() ?: onSelect(clampedCurrent)
-                            }.padding(horizontal = 10.dp, vertical = 8.dp),
+                            }.padding(horizontal = 10.dp)
+                            .wrapContentSize(Alignment.Center),
                 )
             }
         }

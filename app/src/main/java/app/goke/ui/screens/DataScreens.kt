@@ -1996,10 +1996,18 @@ fun ImportScreen(
                             LaunchedEffect(fileName) {
                                 if (referenceName.isBlank()) referenceName = defaultRefName
                             }
-                            val icsParseResult: ImportResult<IcsCalendar>? =
-                                remember(s) {
-                                    if (s.kind == ImportState.Kind.ICS) IcsParser.parse(s.text.orEmpty()) else null
-                                }
+                            var icsParseState by remember(s) { mutableStateOf<ImportResult<IcsCalendar>?>(null) }
+                            LaunchedEffect(s) {
+                                icsParseState =
+                                    if (s.kind == ImportState.Kind.ICS) {
+                                        withContext(Dispatchers.Default) {
+                                            IcsParser.parse(s.text.orEmpty())
+                                        }
+                                    } else {
+                                        null
+                                    }
+                            }
+                            val icsParseResult: ImportResult<IcsCalendar>? = icsParseState
                             val cal: IcsCalendar? = icsParseResult?.value
                             val suggested: LocalDate? =
                                 remember(cal, wakeUpParsed) {
@@ -2054,8 +2062,12 @@ fun ImportScreen(
                             val effectiveReplaceImported = effectiveMode == ImportTargetMode.EXISTING_SEMESTER && replaceImported
                             val desc = stringResource(R.string.import_op_desc, fileName)
                             // 计算变更集（预览与最终应用用同一个）；XLSX/WakeUp/ICS 解析放在后台，避免大文件卡主线程
-                            var plan by remember { mutableStateOf<PlanResult?>(null) }
-                            LaunchedEffect(s, mode, usedSem, snap, desc, effectiveReplaceImported) {
+                            var plan by remember(s) { mutableStateOf<PlanResult?>(null) }
+                            LaunchedEffect(s, icsParseResult, mode, usedSem, snap, desc, effectiveReplaceImported) {
+                                if (s.kind == ImportState.Kind.ICS && icsParseResult == null) {
+                                    plan = null
+                                    return@LaunchedEffect
+                                }
                                 plan =
                                     withContext(Dispatchers.Default) {
                                         runCatching {

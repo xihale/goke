@@ -125,9 +125,21 @@ fun HotWaterScreen(onBack: () -> Unit) {
         }
     val askNotif = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
+    val isWorking = state.phase == HotWaterPhase.WORKING || state.busy
+    val onRefreshStatus: () -> Unit = {
+        app.scope.launch {
+            if (app.hotWater.refreshStatusAndCheckArrears(probeBle = true).ok) {
+                actions.feedback(FeedbackEvent.SUCCESS)
+            }
+        }
+    }
+
     MintScreen(
         title = stringResource(R.string.hotwater_title),
         onBack = onBack,
+        onRefresh = if (state.isBound && app.hotWater.isSupported) onRefreshStatus else null,
+        isRefreshing = isWorking,
+        refreshContentDescription = stringResource(R.string.hotwater_refresh_status),
     ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize().widthIn(max = 680.dp),
@@ -378,7 +390,6 @@ fun HotWaterScreen(onBack: () -> Unit) {
                             HotWaterPhase.ERROR -> scheme.error
                             else -> scheme.onSurfaceVariant
                         }
-                    val isWorking = state.phase == HotWaterPhase.WORKING || state.busy
 
                     val campusTheme = LocalThemeScope.current.campus
                     val heroBg = if (campusTheme) scheme.primaryContainer else scheme.surfaceContainerHigh
@@ -543,13 +554,7 @@ fun HotWaterScreen(onBack: () -> Unit) {
                             }
 
                             FilledTonalButton(
-                                onClick = {
-                                    app.scope.launch {
-                                        if (app.hotWater.refreshStatusAndCheckArrears(probeBle = true).ok) {
-                                            actions.feedback(FeedbackEvent.SUCCESS)
-                                        }
-                                    }
-                                },
+                                onClick = onRefreshStatus,
                                 enabled = !isWorking,
                                 modifier = Modifier.fillMaxWidth(),
                             ) {

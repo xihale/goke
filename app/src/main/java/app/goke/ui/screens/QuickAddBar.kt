@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -1034,11 +1035,13 @@ internal fun QuickAddComposer(
                         if (parsed?.courseName != null) {
                             Box(
                                 Modifier
+                                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                                     .clip(CircleShape)
                                     .mintClickable(pressedScale = 0.96f, role = Role.Button) {
                                         onRewriteToken(setOf(QuickTokenKind.COURSE), null)
                                         onToolPanelChange(null)
-                                    }.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    }.padding(horizontal = 8.dp),
+                                contentAlignment = Alignment.Center,
                             ) {
                                 Text(
                                     stringResource(R.string.quick_add_unlink_course),
