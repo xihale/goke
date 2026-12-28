@@ -159,6 +159,10 @@ data class XkCourseItem(
     val displayName: String
         get() = if (projectSuffix.isNotBlank()) "$name [$projectSuffix]" else name
 
+    /** 从课程名与项目后缀中提取出的结构化标题、时间与地点。 */
+    val parsedTitle: XkParsedTitle
+        get() = JxfwXkParse.parseCourseTitle(name = name, projectSuffix = projectSuffix)
+
     /** 剩余名额；容量或已选人数缺失时返回 null。 */
     val remainingSeats: Int?
         get() = if (capacity != null && enrolledCount != null) (capacity - enrolledCount).coerceAtLeast(0) else null
@@ -219,8 +223,135 @@ sealed interface XkActionResult {
     ) : XkActionResult
 }
 
+/** 从选课课程标题（如 `xmmc`）中抽取出的结构化展示信息。 */
+@Serializable
+data class XkParsedTitle(
+    /** 简洁主标题（如「篮球提高班」或课程原名）。 */
+    val shortTitle: String,
+    /** 所属课程名（仅当主标题为子项目时非空，如「体育(4)」）。 */
+    val parentCourse: String = "",
+    /** 标题内提取的时间提示（如「周五67节」）。 */
+    val timeHint: String = "",
+    /** 常规上课地点（如「篮球场」、「健身室（器材室旁）」）。 */
+    val location: String = "",
+    /** 第一次课或上课集中地点（如「游泳场东侧通道」）。 */
+    val firstMeetingLocation: String = "",
+) {
+    /** 最适合列表副行展示的简洁地点（优先常规地点，否则回退集中地点）。 */
+    val primaryLocation: String
+        get() = location.ifBlank { firstMeetingLocation }
+}
+
 /** 选课 UI 排课归并、周次格式化与冲突预览工具（不含任何协议解析）。 */
 object JxfwXkParse {
+    private val TITLE_TIME_PREFIX_RE =
+        Regex("""^(?:周[一二三四五六日天]|星期[一二三四五六日天])[^，,、；;]{0,12}?节[，,、\s]*""")
+    private val CLASS_GROUP_PREFIX_RE = Regex("""^【[^】]*】\s*""")
+
+    /**
+     * 解析课程名与项目后缀（如广工体育课 `xmmc`）：
+     * - `"周五67节，篮球提高班（第一次课集中地点：游泳场东侧通道；上课地点：篮球场）"`
+     *   -> `shortTitle="篮球提高班"`, `timeHint="周五67节"`, `location="篮球场"`, `firstMeetingLocation="游泳场东侧通道"`
+     * - 容忍教务数据中偶发的缺失右括号（如 `健身室（器材室旁）`）。
+     */
+    fun parseCourseTitle(
+        name: String,
+        projectSuffix: String,
+    ): XkParsedTitle {
+        val cleanName = name.trim()
+        val rawSuffix = projectSuffix.trim()
+        if (rawSuffix.isEmpty()) {
+            return XkParsedTitle(shortTitle = cleanName)
+        }
+
+        // 1. 提取开头的时间提示（如「周五67节，」）
+        var remaining = rawSuffix
+        var timeHint = ""
+        val timeMatch = TITLE_TIME_PREFIX_RE.find(remaining)
+        if (timeMatch != null) {
+            timeHint = timeMatch.value.trimEnd('，', ',', '、', ' ', '\t')
+            remaining = remaining.substring(timeMatch.range.last + 1).trim()
+        }
+
+        // 2. 分离主标题与括号内的地点/备注（容忍未闭合嵌套括号）
+        val parenIdx = remaining.indexOfFirst { it == '（' || it == '(' }
+        val shortTitle: String
+        val noteRaw: String
+        if (parenIdx >= 0) {
+            shortTitle = remaining.substring(0, parenIdx).trim().ifBlank { cleanName }
+            var tail = remaining.substring(parenIdx + 1).trim()
+            if (tail.endsWith('）') || tail.endsWith(')')) {
+                val opens = tail.count { it == '（' || it == '(' }
+                val closes = tail.count { it == '）' || it == ')' }
+                if (closes > opens) {
+                    tail = tail.dropLast(1).trim()
+                }
+            }
+            noteRaw = tail
+        } else {
+            shortTitle = remaining.ifBlank { cleanName }
+            noteRaw = ""
+        }
+
+        // 3. 按分号拆解括号内地点信息
+        var location = ""
+        var firstMeeting = ""
+        if (noteRaw.isNotEmpty()) {
+            val segments =
+                noteRaw
+                    .split('；', ';')
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+            for (seg in segments) {
+                val colonIdx = seg.indexOfFirst { it == '：' || it == ':' }
+                if (colonIdx > 0) {
+                    val key = seg.substring(0, colonIdx).trim()
+                    val value = balanceTrailingParens(seg.substring(colonIdx + 1).trim())
+                    when {
+                        key.contains("第一次") || key.contains("首次") || key.contains("集中") -> {
+                            if (firstMeeting.isEmpty()) firstMeeting = value
+                            if (key.contains("上课") && location.isEmpty()) location = value
+                        }
+
+                        key.contains("地点") || key.contains("场地") || key.contains("教室") -> {
+                            if (location.isEmpty()) location = value
+                        }
+
+                        location.isEmpty() -> {
+                            location = value
+                        }
+                    }
+                } else if (location.isEmpty()) {
+                    location = balanceTrailingParens(seg)
+                }
+            }
+        }
+
+        val parentCourse = if (shortTitle != cleanName && cleanName.isNotEmpty()) cleanName else ""
+        return XkParsedTitle(
+            shortTitle = shortTitle.ifBlank { cleanName },
+            parentCourse = parentCourse,
+            timeHint = timeHint,
+            location = location,
+            firstMeetingLocation = firstMeeting,
+        )
+    }
+
+    /** 去掉教学班名称开头与项目后缀重复的 `【...】` 前缀。 */
+    fun cleanClassGroup(raw: String): String = CLASS_GROUP_PREFIX_RE.replace(raw.trim(), "").trim()
+
+    private fun balanceTrailingParens(value: String): String {
+        var result = value.trim()
+        // 去掉多余的右括号，保留成对的嵌套说明括号（如「健身室（器材室旁）」）
+        while (result.endsWith('）') || result.endsWith(')')) {
+            val opens = result.count { it == '（' || it == '(' }
+            val closes = result.count { it == '）' || it == ')' }
+            if (closes <= opens) break
+            result = result.dropLast(1).trim()
+        }
+        return result
+    }
+
     private data class ScheduleGroupKey(
         val dayOfWeek: Int,
         val periods: List<Int>,
@@ -631,6 +762,10 @@ data class XkWishlistItem(
     val displayName: String
         get() = if (projectSuffix.isNotBlank()) "$name [$projectSuffix]" else name
 
+    /** 从课程名与项目后缀中提取出的结构化标题、时间与地点。 */
+    val parsedTitle: XkParsedTitle
+        get() = JxfwXkParse.parseCourseTitle(name = name, projectSuffix = projectSuffix)
+
     /** 构造离线/详情预览回退用的课程条目。 */
     fun toFallbackCourseItem(): XkCourseItem =
         XkCourseItem(
@@ -670,14 +805,14 @@ enum class XkGrabAggression(
     val concurrency: Int,
     val maxFullRetries: Int,
 ) {
-    /** 标准：间隔 500ms，单并发，满员重试 2 次后滑动。 */
-    STANDARD(intervalMs = 500L, concurrency = 1, maxFullRetries = 2),
+    /** 稳健：间隔 600ms，单并发，满员重试 2 次后滑动。 */
+    STANDARD(intervalMs = 600L, concurrency = 1, maxFullRetries = 2),
 
-    /** 激进：间隔 150ms，双并发，满员重试 3 次后滑动。 */
-    AGGRESSIVE(intervalMs = 150L, concurrency = 2, maxFullRetries = 3),
+    /** 均衡：间隔 250ms，双并发，满员重试 3 次后滑动。 */
+    AGGRESSIVE(intervalMs = 250L, concurrency = 2, maxFullRetries = 3),
 
-    /** 极限：间隔 60ms，四并发，满员重试 5 次后滑动。 */
-    EXTREME(intervalMs = 60L, concurrency = 4, maxFullRetries = 5),
+    /** 冲刺：间隔 120ms，三并发，满员重试 4 次后滑动（平衡风控上限）。 */
+    EXTREME(intervalMs = 120L, concurrency = 3, maxFullRetries = 4),
 }
 
 /** 抢课引擎运行配置（本地持久化）。 */
@@ -692,7 +827,42 @@ data class XkGrabConfig(
     /** 课程满员达到重试上限后是否跳过并滑向下一志愿；false 则持续蹲守捡漏。 */
     val skipOnFull: Boolean = true,
 ) {
-    fun normalized(): XkGrabConfig = copy(targetCount = targetCount.coerceIn(1, 10))
+    fun normalized(
+        maxCourses: Int? = null,
+        enrolledCount: Int = 0,
+    ): XkGrabConfig {
+        val maxAllowed = maxTargetCount(maxCourses = maxCourses, enrolledCount = enrolledCount).coerceAtLeast(1)
+        return copy(targetCount = targetCount.coerceIn(1, maxAllowed))
+    }
+
+    /** 距限选上限还可再选的门数；`null` 表示服务端未返回限选上限。 */
+    fun remainingQuota(
+        maxCourses: Int?,
+        enrolledCount: Int = 0,
+    ): Int? {
+        val limit = maxCourses?.takeIf { it > 0 } ?: return null
+        return (limit - enrolledCount.coerceAtLeast(0)).coerceAtLeast(0)
+    }
+
+    /** 目标选课数的允许上限（`<= 限选 - 已选`；未知上限时回退默认上限）。 */
+    fun maxTargetCount(
+        maxCourses: Int?,
+        enrolledCount: Int = 0,
+    ): Int = remainingQuota(maxCourses = maxCourses, enrolledCount = enrolledCount) ?: DEFAULT_MAX_TARGET_COUNT
+
+    /** 本轮抢课实际执行的目标门数（已达限选上限时返回 `0`）。 */
+    fun effectiveTargetCount(
+        maxCourses: Int?,
+        enrolledCount: Int = 0,
+    ): Int {
+        val maxAllowed = maxTargetCount(maxCourses = maxCourses, enrolledCount = enrolledCount)
+        if (maxAllowed <= 0) return 0
+        return targetCount.coerceIn(1, maxAllowed)
+    }
+
+    companion object {
+        const val DEFAULT_MAX_TARGET_COUNT: Int = 10
+    }
 }
 
 /** 志愿池内单门课程的抢课状态。 */
@@ -893,4 +1063,33 @@ object XkWishlistOps {
                 -> true
             }
         }
+
+    /**
+     * 计算下一次发包前的防风控退避间隔（毫秒）：
+     * - 窗口未开时至少保底 `500ms`，避免在关窗期间无效高频刷接口触发 WAF；
+     * - 连续网络/异常错误时按 `2^n` 指数退避（封顶 `3000ms`）；
+     * - 叠加可控随机抖动（默认 `±15%`），避免机械化整点脉冲。
+     */
+    fun nextPollDelayMs(
+        aggression: XkGrabAggression,
+        waitingForWindow: Boolean,
+        consecutiveErrors: Int,
+        jitterFraction: Double = 0.0,
+    ): Long {
+        val base =
+            if (waitingForWindow) {
+                maxOf(aggression.intervalMs, 500L)
+            } else {
+                aggression.intervalMs.coerceAtLeast(80L)
+            }
+        val backoffMultiplier =
+            if (consecutiveErrors > 0) {
+                1L shl consecutiveErrors.coerceAtMost(4)
+            } else {
+                1L
+            }
+        val raw = (base * backoffMultiplier).coerceAtMost(3_000L)
+        val clampedJitter = jitterFraction.coerceIn(-0.15, 0.20)
+        return (raw * (1.0 + clampedJitter)).toLong().coerceAtLeast(80L)
+    }
 }

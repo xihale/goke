@@ -225,4 +225,129 @@ class JxfwCourseSelectionTest {
             )
         assertTrue(doneBatch.isEmpty())
     }
+
+    @Test
+    fun grabConfigEnforcesSelectionLimitAndRemainingQuota() {
+        val cfg = XkGrabConfig(targetCount = 5)
+        // Unknown limit falls back to default cap (10)
+        assertEquals(10, cfg.maxTargetCount(maxCourses = null, enrolledCount = 0))
+        assertEquals(5, cfg.effectiveTargetCount(maxCourses = null, enrolledCount = 0))
+        assertEquals(5, cfg.normalized(maxCourses = null, enrolledCount = 0).targetCount)
+
+        // Limit 2, enrolled 0 -> max 2
+        assertEquals(2, cfg.maxTargetCount(maxCourses = 2, enrolledCount = 0))
+        assertEquals(2, cfg.effectiveTargetCount(maxCourses = 2, enrolledCount = 0))
+        assertEquals(2, cfg.normalized(maxCourses = 2, enrolledCount = 0).targetCount)
+
+        // Limit 2, enrolled 1 -> max 1
+        assertEquals(1, cfg.maxTargetCount(maxCourses = 2, enrolledCount = 1))
+        assertEquals(1, cfg.effectiveTargetCount(maxCourses = 2, enrolledCount = 1))
+        assertEquals(1, cfg.normalized(maxCourses = 2, enrolledCount = 1).targetCount)
+
+        // Limit 2, enrolled 2 -> remaining quota 0, cannot grab more
+        assertEquals(0, cfg.remainingQuota(maxCourses = 2, enrolledCount = 2))
+        assertEquals(0, cfg.maxTargetCount(maxCourses = 2, enrolledCount = 2))
+        assertEquals(0, cfg.effectiveTargetCount(maxCourses = 2, enrolledCount = 2))
+    }
+
+    @Test
+    fun parseCourseTitleExtractsTimeLocationAndMeetingPoint() {
+        val basketball =
+            JxfwXkParse.parseCourseTitle(
+                name = "体育(4)",
+                projectSuffix = "周五67节，篮球提高班（第一次课集中地点：游泳场东侧通道；上课地点：篮球场）",
+            )
+        assertEquals("篮球提高班", basketball.shortTitle)
+        assertEquals("体育(4)", basketball.parentCourse)
+        assertEquals("周五67节", basketball.timeHint)
+        assertEquals("篮球场", basketball.location)
+        assertEquals("游泳场东侧通道", basketball.firstMeetingLocation)
+        assertEquals("篮球场", basketball.primaryLocation)
+
+        // Missing closing parenthesis from real GDUT data
+        val gym =
+            JxfwXkParse.parseCourseTitle(
+                name = "体育(4)",
+                projectSuffix = "周五67节，健身（上课地点：健身室（器材室旁）",
+            )
+        assertEquals("健身", gym.shortTitle)
+        assertEquals("健身室（器材室旁）", gym.location)
+        assertEquals("", gym.firstMeetingLocation)
+
+        // Meeting point only
+        val swim =
+            JxfwXkParse.parseCourseTitle(
+                name = "体育(4)",
+                projectSuffix = "周五67节，游泳（上课集中地点：游泳场入口）",
+            )
+        assertEquals("游泳", swim.shortTitle)
+        assertEquals("游泳场入口", swim.location)
+        assertEquals("游泳场入口", swim.firstMeetingLocation)
+
+        // Nested parens in meeting point
+        val pingpong =
+            JxfwXkParse.parseCourseTitle(
+                name = "体育(4)",
+                projectSuffix = "周五67节，乒乓球（第一次课集中地点：板球场北楼（近中环路））",
+            )
+        assertEquals("乒乓球", pingpong.shortTitle)
+        assertEquals("板球场北楼（近中环路）", pingpong.firstMeetingLocation)
+        assertEquals("板球场北楼（近中环路）", pingpong.primaryLocation)
+
+        // Plain course without projectSuffix
+        val plain = JxfwXkParse.parseCourseTitle(name = "高等数学(1)", projectSuffix = "")
+        assertEquals("高等数学(1)", plain.shortTitle)
+        assertEquals("", plain.parentCourse)
+        assertEquals("", plain.location)
+        assertEquals("", plain.timeHint)
+
+        // Strip duplicate bracketed prefix from class group
+        assertEquals(
+            "量子信息科学25(1),应用物理学25(1)",
+            JxfwXkParse.cleanClassGroup("【周五67节，足球（上课地点：足球场）】量子信息科学25(1),应用物理学25(1)"),
+        )
+    }
+
+    @Test
+    fun grabPollDelayAppliesWindowFloorAndErrorBackoff() {
+        // Closed window enforces >= 500ms floor even in EXTREME mode (120ms)
+        assertEquals(
+            500L,
+            XkWishlistOps.nextPollDelayMs(
+                aggression = XkGrabAggression.EXTREME,
+                waitingForWindow = true,
+                consecutiveErrors = 0,
+                jitterFraction = 0.0,
+            ),
+        )
+        // Open window uses preset interval
+        assertEquals(
+            250L,
+            XkWishlistOps.nextPollDelayMs(
+                aggression = XkGrabAggression.AGGRESSIVE,
+                waitingForWindow = false,
+                consecutiveErrors = 0,
+                jitterFraction = 0.0,
+            ),
+        )
+        // Exponential backoff on consecutive transient errors, capped at 3000ms
+        assertEquals(
+            500L,
+            XkWishlistOps.nextPollDelayMs(
+                aggression = XkGrabAggression.AGGRESSIVE,
+                waitingForWindow = false,
+                consecutiveErrors = 1,
+                jitterFraction = 0.0,
+            ),
+        )
+        assertEquals(
+            3_000L,
+            XkWishlistOps.nextPollDelayMs(
+                aggression = XkGrabAggression.STANDARD,
+                waitingForWindow = false,
+                consecutiveErrors = 5,
+                jitterFraction = 0.0,
+            ),
+        )
+    }
 }

@@ -48,6 +48,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -454,20 +455,6 @@ internal fun CourseSelectionContent(
                         XkClosedWindowCard(window = window)
                     }
                 }
-                if (window.openPlans.isNotEmpty()) {
-                    item(key = "open-plans-label") {
-                        SectionLabel(
-                            stringResource(R.string.xk_open_plans_section),
-                            modifier = Modifier.padding(top = 4.dp, bottom = 4.dp),
-                        )
-                    }
-                    itemsIndexed(window.openPlans, key = { _, it -> "${it.jxjhdm}-${it.jhfxdm}-${it.planName}" }) { idx, plan ->
-                        XkOpenPlanCard(plan = plan, shape = expressiveItemShape(idx, window.openPlans.size))
-                    }
-                    item(key = "open-plans-spacer") {
-                        Spacer(Modifier.height(8.dp))
-                    }
-                }
             } else {
                 item(key = "open-summary") {
                     Box(Modifier.padding(bottom = 8.dp)) {
@@ -520,14 +507,6 @@ internal fun CourseSelectionContent(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
-                                if (!window.isOpen && xkState.available.isNotEmpty()) {
-                                    Text(
-                                        text = stringResource(R.string.xk_window_closed_browsing_note),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
-                                    )
-                                }
                                 Box(Modifier.padding(bottom = 8.dp)) {
                                     XkSearchAndFilterPanel(
                                         searchKey = searchKey,
@@ -614,6 +593,8 @@ internal fun CourseSelectionContent(
                         XkTab.WISHLIST -> {
                             XkWishlistTabContent(
                                 wishlist = xkState.wishlist,
+                                maxCourses = window.maxCourses,
+                                enrolledCount = xkState.enrolled.size,
                                 grabConfig = xkState.grabConfig,
                                 grabStatus = xkState.grabStatus,
                                 onUpdateConfig = onUpdateGrabConfig,
@@ -764,23 +745,12 @@ private data class ConfirmMeta(
 
 @Composable
 private fun XkExpDisclaimerBanner() {
-    val scheme = MaterialTheme.colorScheme
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
-        color = scheme.surfaceContainerLow,
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = stringResource(R.string.xk_exp_disclaimer),
-                style = MaterialTheme.typography.bodySmall,
-                color = scheme.onSurfaceVariant,
-            )
-        }
-    }
+    Text(
+        text = stringResource(R.string.xk_exp_disclaimer),
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
+    )
 }
 
 @Composable
@@ -806,30 +776,72 @@ private fun XkErrorBanner(
 
 @Composable
 private fun XkClosedWindowCard(window: XkWindowStatus) {
+    val scheme = MaterialTheme.colorScheme
+    var plansExpanded by rememberSaveable(window.openPlans.size) { mutableStateOf(false) }
     MintCard {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Icon(
-                    Icons.Rounded.Schedule,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp),
-                )
-                Text(
-                    stringResource(R.string.xk_window_closed_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(
+                        Icons.Rounded.Schedule,
+                        contentDescription = null,
+                        tint = scheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        stringResource(R.string.xk_window_closed_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        window.headerNotice.ifBlank { stringResource(R.string.xk_window_closed_hint) },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                XkWindowBadges(window = window)
             }
-            Text(
-                window.headerNotice.ifBlank { stringResource(R.string.xk_window_closed_hint) },
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            XkWindowBadges(window = window)
+            if (window.openPlans.isNotEmpty()) {
+                Row(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .mintClickable(pressedScale = 0.99f) { plansExpanded = !plansExpanded }
+                            .padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        stringResource(R.string.xk_open_plans_toggle, window.openPlans.size),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = scheme.primary,
+                    )
+                    Icon(
+                        if (plansExpanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = null,
+                        tint = scheme.primary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                if (plansExpanded) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        window.openPlans.forEach { plan ->
+                            XkOpenPlanCard(plan = plan)
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -1085,18 +1097,19 @@ private fun XkCourseCard(
 ) {
     val scheme = MaterialTheme.colorScheme
     val ctx = LocalContext.current
+    val parsed = remember(item.name, item.projectSuffix) { item.parsedTitle }
     MintCard(shape = shape, onClick = onClick) {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.Top,
             ) {
                 Text(
-                    item.displayName,
+                    parsed.shortTitle,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
-                    maxLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
@@ -1133,9 +1146,10 @@ private fun XkCourseCard(
 
             val metaParts =
                 listOfNotNull(
+                    parsed.parentCourse.takeIf { it.isNotBlank() },
                     item.teacher.takeIf { it.isNotBlank() },
                     item.credit?.let { stringResource(R.string.xk_credit_value, formatNumber(it)) },
-                    item.campusHint.takeIf { it.isNotBlank() },
+                    item.campusHint.takeIf { it.isNotBlank() && parsed.primaryLocation.isBlank() },
                 )
             if (metaParts.isNotEmpty()) {
                 Text(
@@ -1152,14 +1166,19 @@ private fun XkCourseCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                val primarySchedule =
+                val scheduleText =
                     if (item.scheduleSummary.isEmpty()) {
-                        stringResource(R.string.xk_schedule_tba)
+                        parsed.timeHint.ifBlank { stringResource(R.string.xk_schedule_tba) }
                     } else {
                         formatScheduleSummary(ctx, item.scheduleSummary.first())
                     }
+                val bottomParts =
+                    listOfNotNull(
+                        parsed.primaryLocation.takeIf { it.isNotBlank() },
+                        scheduleText.takeIf { it.isNotBlank() },
+                    )
                 Text(
-                    primarySchedule,
+                    bottomParts.joinToString(" · "),
                     style = MaterialTheme.typography.bodySmall,
                     color = scheme.onSurfaceVariant,
                     maxLines = 1,
@@ -1307,15 +1326,21 @@ private fun XkCourseDetailSheet(
                     .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            val parsed = remember(item.name, item.projectSuffix) { item.parsedTitle }
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    item.displayName,
+                    parsed.shortTitle,
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.SemiBold,
                 )
-                detail?.extra?.englishName?.takeIf { it.isNotBlank() }?.let { enName ->
+                val subtitle =
+                    listOfNotNull(
+                        parsed.parentCourse.takeIf { it.isNotBlank() },
+                        detail?.extra?.englishName?.takeIf { it.isNotBlank() },
+                    ).joinToString(" · ")
+                if (subtitle.isNotBlank()) {
                     Text(
-                        enName,
+                        subtitle,
                         style = MaterialTheme.typography.bodyMedium,
                         color = scheme.onSurfaceVariant,
                     )
@@ -1358,12 +1383,29 @@ private fun XkCourseDetailSheet(
 
             val code = detail?.extra?.courseCode?.takeIf { it.isNotBlank() } ?: item.kcdm
             val hours = detail?.extra?.plannedHours.orEmpty()
-            val classGroup = detail?.extra?.classGroup?.takeIf { it.isNotBlank() } ?: item.classGroup
+            val rawClassGroup = detail?.extra?.classGroup?.takeIf { it.isNotBlank() } ?: item.classGroup
+            val classGroup = remember(rawClassGroup) { JxfwXkParse.cleanClassGroup(rawClassGroup) }
             val platform = detail?.extra?.platformName?.takeIf { it.isNotBlank() } ?: item.category
             val studyMode = detail?.extra?.studyMode.orEmpty()
             val gradingMode = detail?.extra?.gradingMode.orEmpty()
+            val detailSummaries =
+                remember(item.scheduleSummary, detail?.calendar) {
+                    val cal = detail?.calendar.orEmpty()
+                    if (cal.isNotEmpty()) JxfwXkParse.summarizeSchedule(cal) else item.scheduleSummary
+                }
+            val timeSummary =
+                if (detailSummaries.isNotEmpty()) {
+                    formatScheduleSummary(ctx, detailSummaries.first())
+                } else {
+                    parsed.timeHint
+                }
             val metaRows =
                 listOfNotNull(
+                    timeSummary.takeIf { it.isNotBlank() }?.let { stringResource(R.string.xk_detail_label_time) to it },
+                    parsed.location.takeIf { it.isNotBlank() }?.let { stringResource(R.string.xk_detail_label_location) to it },
+                    parsed.firstMeetingLocation
+                        .takeIf { it.isNotBlank() && it != parsed.location }
+                        ?.let { stringResource(R.string.xk_detail_label_first_meeting) to it },
                     item.teacher.takeIf { it.isNotBlank() }?.let { stringResource(R.string.xk_detail_label_teacher) to it },
                     classGroup.takeIf { it.isNotBlank() }?.let { stringResource(R.string.xk_detail_label_class_group) to it },
                     code.takeIf { it.isNotBlank() }?.let { stringResource(R.string.xk_detail_label_code) to it },
@@ -1535,6 +1577,8 @@ private fun XkCourseDetailSheet(
 @Composable
 private fun XkWishlistTabContent(
     wishlist: List<XkWishlistItem>,
+    maxCourses: Int?,
+    enrolledCount: Int,
     grabConfig: XkGrabConfig,
     grabStatus: XkGrabStatus,
     onUpdateConfig: (XkGrabConfig) -> Unit,
@@ -1558,6 +1602,8 @@ private fun XkWishlistTabContent(
         XkGrabberControlCard(
             config = grabConfig,
             status = grabStatus,
+            maxCourses = maxCourses,
+            enrolledCount = enrolledCount,
             hasWishlist = sorted.isNotEmpty(),
             onUpdateConfig = onUpdateConfig,
             onStartGrab = onStartGrab,
@@ -1576,7 +1622,7 @@ private fun XkWishlistTabContent(
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     SectionLabel(
                         stringResource(R.string.xk_wishlist_tier_section, priority, tierItems.size),
-                        modifier = Modifier.padding(top = 4.dp, bottom = 2.dp),
+                        modifier = Modifier.padding(top = 2.dp, bottom = 2.dp),
                     )
                     tierItems.forEachIndexed { idx, entry ->
                         key("wish-${entry.kcrwdm}") {
@@ -1601,20 +1647,16 @@ private fun XkWishlistTabContent(
 
             if (!grabStatus.isRunning) {
                 Box(
-                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     contentAlignment = Alignment.Center,
                 ) {
-                    FilledTonalButton(
+                    TextButton(
                         onClick = onRequestClear,
                         modifier = Modifier.heightIn(min = 48.dp),
-                        colors =
-                            ButtonDefaults.filledTonalButtonColors(
-                                containerColor = scheme.errorContainer,
-                                contentColor = scheme.error,
-                            ),
+                        colors = ButtonDefaults.textButtonColors(contentColor = scheme.error),
                     ) {
-                        Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
                         Text(stringResource(R.string.xk_wishlist_clear))
                     }
                 }
@@ -1628,6 +1670,8 @@ private fun XkWishlistTabContent(
 private fun XkGrabberControlCard(
     config: XkGrabConfig,
     status: XkGrabStatus,
+    maxCourses: Int?,
+    enrolledCount: Int,
     hasWishlist: Boolean,
     onUpdateConfig: (XkGrabConfig) -> Unit,
     onStartGrab: () -> Unit,
@@ -1635,20 +1679,35 @@ private fun XkGrabberControlCard(
 ) {
     val scheme = MaterialTheme.colorScheme
     val isRunning = status.isRunning
-    val normalized = config.normalized()
+    val maxTarget = config.maxTargetCount(maxCourses = maxCourses, enrolledCount = enrolledCount)
+    val effectiveTarget = config.effectiveTargetCount(maxCourses = maxCourses, enrolledCount = enrolledCount)
+    val normalized = config.normalized(maxCourses = maxCourses, enrolledCount = enrolledCount)
+    val limitReached = maxCourses != null && maxCourses > 0 && maxTarget <= 0
 
     ExpressiveHeroCard(containerColor = scheme.surfaceContainerHigh) {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    stringResource(R.string.xk_grab_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        stringResource(R.string.xk_grab_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    if (maxCourses != null && maxCourses > 0) {
+                        Text(
+                            stringResource(R.string.xk_grab_quota_summary, enrolledCount, maxCourses),
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                            color = if (limitReached) scheme.error else scheme.onSurfaceVariant,
+                        )
+                    }
+                }
                 val badge =
                     when {
                         isRunning && status.waitingForWindow -> {
@@ -1684,39 +1743,51 @@ private fun XkGrabberControlCard(
                 Text(
                     stringResource(R.string.xk_grab_target_label),
                     style = MaterialTheme.typography.bodyMedium,
+                    color = scheme.onSurfaceVariant,
                 )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    IconButton(
-                        onClick = { onUpdateConfig(normalized.copy(targetCount = (normalized.targetCount - 1).coerceAtLeast(1))) },
-                        enabled = !isRunning && normalized.targetCount > 1,
-                        modifier = Modifier.size(48.dp),
-                    ) {
-                        Icon(Icons.Rounded.Remove, contentDescription = stringResource(R.string.xk_grab_target_minus_cd))
-                    }
-                    Text(
-                        stringResource(R.string.xk_grab_target_value, normalized.targetCount),
-                        style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
-                        fontWeight = FontWeight.SemiBold,
+                if (limitReached) {
+                    Tag(
+                        text = stringResource(R.string.xk_grab_limit_reached),
+                        bg = scheme.errorContainer,
+                        fg = scheme.error,
                     )
-                    IconButton(
-                        onClick = { onUpdateConfig(normalized.copy(targetCount = (normalized.targetCount + 1).coerceAtMost(10))) },
-                        enabled = !isRunning && normalized.targetCount < 10,
-                        modifier = Modifier.size(48.dp),
+                } else {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
-                        Icon(Icons.Rounded.Add, contentDescription = stringResource(R.string.xk_grab_target_plus_cd))
+                        IconButton(
+                            onClick = {
+                                onUpdateConfig(
+                                    normalized.copy(targetCount = (effectiveTarget - 1).coerceAtLeast(1)),
+                                )
+                            },
+                            enabled = !isRunning && effectiveTarget > 1,
+                            modifier = Modifier.size(48.dp),
+                        ) {
+                            Icon(Icons.Rounded.Remove, contentDescription = stringResource(R.string.xk_grab_target_minus_cd))
+                        }
+                        Text(
+                            stringResource(R.string.xk_grab_target_value, effectiveTarget),
+                            style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        IconButton(
+                            onClick = {
+                                onUpdateConfig(
+                                    normalized.copy(targetCount = (effectiveTarget + 1).coerceAtMost(maxTarget)),
+                                )
+                            },
+                            enabled = !isRunning && effectiveTarget < maxTarget,
+                            modifier = Modifier.size(48.dp),
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = stringResource(R.string.xk_grab_target_plus_cd))
+                        }
                     }
                 }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    stringResource(R.string.xk_grab_aggression_label),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = scheme.onSurfaceVariant,
-                )
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 SegmentedPill(
                     options =
                         listOf(
@@ -1734,14 +1805,14 @@ private fun XkGrabberControlCard(
                         normalized.aggression.concurrency,
                         normalized.aggression.maxFullRetries,
                     ),
-                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                     color = scheme.onSurfaceVariant,
                 )
             }
 
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 InlineTabItem(
                     label = stringResource(R.string.xk_grab_wait_window),
@@ -1766,7 +1837,7 @@ private fun XkGrabberControlCard(
                             status.targetCount,
                             status.totalAttempts,
                         ),
-                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                         color = scheme.onSurfaceVariant,
                     )
                     if (isRunning) {
@@ -1797,7 +1868,7 @@ private fun XkGrabberControlCard(
             } else {
                 Button(
                     onClick = onStartGrab,
-                    enabled = hasWishlist,
+                    enabled = hasWishlist && !limitReached,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 ) {
                     Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -1826,8 +1897,9 @@ private fun XkWishlistItemCard(
 ) {
     val scheme = MaterialTheme.colorScheme
     val ctx = LocalContext.current
+    val parsed = remember(item.name, item.projectSuffix) { item.parsedTitle }
     MintCard(shape = shape, onClick = onClick) {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1835,17 +1907,19 @@ private fun XkWishlistItemCard(
             ) {
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        item.displayName,
-                        style = MaterialTheme.typography.titleMedium,
+                        parsed.shortTitle,
+                        style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
-                        maxLines = 2,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     val metaParts =
                         listOfNotNull(
                             item.teacher.takeIf { it.isNotBlank() },
                             item.credit?.let { stringResource(R.string.xk_credit_value, formatNumber(it)) },
-                            item.campusHint.takeIf { it.isNotBlank() },
+                            parsed.primaryLocation.takeIf { it.isNotBlank() },
+                            item.scheduleSummary.firstOrNull()?.let { formatScheduleSummary(ctx, it) }
+                                ?: parsed.timeHint.takeIf { it.isNotBlank() },
                         )
                     if (metaParts.isNotEmpty()) {
                         Text(
@@ -1900,7 +1974,7 @@ private fun XkWishlistItemCard(
                             }
                         val label =
                             if (st.attempts > 0) {
-                                "${stringResource(labelRes)} · ${stringResource(R.string.xk_grab_attempts, st.attempts)}"
+                                "${stringResource(labelRes)}·${stringResource(R.string.xk_grab_attempts, st.attempts)}"
                             } else {
                                 stringResource(labelRes)
                             }
@@ -1910,16 +1984,6 @@ private fun XkWishlistItemCard(
                     text = stringResource(R.string.xk_wishlist_tier_short, item.priority),
                     bg = scheme.primaryContainer,
                     fg = scheme.onPrimaryContainer,
-                )
-            }
-
-            if (item.scheduleSummary.isNotEmpty()) {
-                Text(
-                    formatScheduleSummary(ctx, item.scheduleSummary.first()),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = scheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                 )
             }
 
@@ -1935,13 +1999,13 @@ private fun XkWishlistItemCard(
                     ) {
                         if (item.priority > 1) {
                             InlineTabItem(
-                                label = stringResource(R.string.xk_wishlist_tier_short, item.priority - 1),
+                                label = stringResource(R.string.xk_wishlist_tier_promote_short, item.priority - 1),
                                 selected = false,
                                 onClick = onTierUp,
                             )
                         }
                         InlineTabItem(
-                            label = stringResource(R.string.xk_wishlist_tier_short, item.priority + 1),
+                            label = stringResource(R.string.xk_wishlist_tier_demote_short, item.priority + 1),
                             selected = false,
                             onClick = onTierDown,
                         )
