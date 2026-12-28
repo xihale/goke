@@ -115,7 +115,7 @@ class ParcelListenerService : NotificationListenerService() {
             setOf(
                 Notification.CATEGORY_ALARM,
                 Notification.CATEGORY_CALL,
-                Notification.CATEGORY_NAVIGATION,
+                NotificationCompat.CATEGORY_NAVIGATION,
                 Notification.CATEGORY_PROGRESS,
                 Notification.CATEGORY_SERVICE,
                 Notification.CATEGORY_STATUS,

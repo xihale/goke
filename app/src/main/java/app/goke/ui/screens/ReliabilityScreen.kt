@@ -378,7 +378,7 @@ fun ReliabilityScreen(onBack: () -> Unit) {
                             }
                         }
                     }
-                    if (!exactOn) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !exactOn) {
                         item {
                             CheckRow(stringResource(R.string.reliability_exact), stringResource(R.string.reliability_exact_desc), exactOn, stringResource(R.string.reliability_fix)) {
                                 open(Intent(AndroidSettings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, "package:${ctx.packageName}".toUri()))
