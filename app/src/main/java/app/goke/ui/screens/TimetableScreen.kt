@@ -475,7 +475,9 @@ fun TimetableScreen() {
     LaunchedEffect(sem.id) {
         if (sem.id != lastSemId) {
             lastSemId = sem.id
-            pager.scrollToPage(startPage)
+            if (nav.pendingCourseId == null) {
+                pager.scrollToPage(startPage)
+            }
         }
     }
     val scope = rememberCoroutineScope()
@@ -660,8 +662,18 @@ fun TimetableScreen() {
         nav.focusDate = null
     }
     // 深链/实时课程通知点进课程：优先在当前周（其次最近周）打开只读课程详情抽屉，找不到则回退到课程编辑页
-    LaunchedEffect(nav.pendingCourseId, sem, snap, diffBefore, diffAfter) {
+    LaunchedEffect(nav.pendingCourseId, nav.pendingSemesterId, sem, snap, primarySem?.id, diffBefore, diffAfter) {
         val courseId = nav.pendingCourseId ?: return@LaunchedEffect
+        if (nav.pendingSemesterId != null) return@LaunchedEffect
+        val targetCourse = snap.courses.firstOrNull { it.id == courseId && it.deletedAt == null }
+        val targetSemId = targetCourse?.semesterId
+        if (targetSemId != null && targetSemId != sem.id) {
+            val hasLiveTargetSem = snap.semesters.any { it.id == targetSemId && it.deletedAt == null }
+            if (hasLiveTargetSem) {
+                viewedSemesterId = if (primarySem != null && targetSemId == primarySem.id) null else targetSemId
+                return@LaunchedEffect
+            }
+        }
         val now = nowState.value
         nav.pendingCourseId = null
         val candidateWeeks = (1..sem.totalWeeks).sortedBy { w -> kotlin.math.abs(w - currentWeek) }

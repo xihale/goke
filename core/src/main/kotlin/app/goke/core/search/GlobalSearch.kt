@@ -373,12 +373,28 @@ object GlobalSearch {
             subtasksByParent.getOrPut(pid) { ArrayList() }.add(t.title.lowercase())
         }
 
+        val showSemesterInSubtitle = live.semesters.size > 1
+        val semesterNamesById =
+            if (showSemesterInSubtitle) {
+                HashMap<String, String>(live.semesters.size * 4 / 3 + 1).apply {
+                    for (s in live.semesters) {
+                        val trimmed = s.name.trim()
+                        if (trimmed.isNotEmpty()) {
+                            this[s.id] = trimmed
+                        }
+                    }
+                }
+            } else {
+                emptyMap()
+            }
+
         val indexedCourses = ArrayList<GlobalSearchIndex.IndexedCourse>(live.courses.size)
         val indexedExamCourses = ArrayList<GlobalSearchIndex.IndexedCourse>()
         for (course in live.courses) {
             val targetCat = if (course.isExam) GlobalSearchCategory.EXAMS else GlobalSearchCategory.COURSES
+            val semesterName = if (showSemesterInSubtitle) semesterNamesById[course.semesterId] else null
             val subtitle =
-                listOf(course.teacher, course.room)
+                listOfNotNull(course.teacher, course.room, semesterName)
                     .map { it.trim() }
                     .filter { it.isNotEmpty() }
                     .joinToString(" · ")
