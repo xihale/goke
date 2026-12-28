@@ -151,21 +151,6 @@ class CalendarSubscriptionManager(
 
     fun enabledOverlayEvents(): List<SubscribedEvent> = _state.value.enabledOverlayEvents
 
-    fun findSubscribedEvent(eventId: String): SubscribedEvent? {
-        val current = _state.value
-        for (sub in current.subscriptions) {
-            val match = current.eventsBySubscription[sub.id]?.firstOrNull { it.id == eventId }
-            if (match != null) {
-                return SubscribedEvent(
-                    subscriptionId = sub.id,
-                    subscriptionTitle = sub.title,
-                    event = match.copy(colorIndex = sub.colorIndex),
-                )
-            }
-        }
-        return null
-    }
-
     suspend fun addSubscription(
         rawUrl: String,
         title: String,

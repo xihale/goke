@@ -306,9 +306,6 @@ class Nav(
     /** 要求课表切换到指定学期视图（教务同步指定学期后跳转用），课表消费后清空。 */
     var pendingSemesterId by mutableStateOf<String?>(null)
 
-    /** 从「今日」逾期摘要跳转待办并立即拉起整理面板（一次性消费）。 */
-    var openTodoTidy by mutableStateOf(false)
-
     /** 再次点按当前 Tab 时自增，供各 Tab 内滚动回顶部。 */
     var reselect by mutableIntStateOf(0)
 

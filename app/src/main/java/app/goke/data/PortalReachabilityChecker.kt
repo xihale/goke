@@ -198,12 +198,6 @@ class PortalReachabilityChecker(
         return PortalProbeResult(target = target, status = status)
     }
 
-    fun latestCompactSummary(): String? {
-        val snap = _snapshot.value
-        if (!snap.hasChecked) return null
-        return PortalDiagnosticsFormatter.formatCompactPortalLine(snap)
-    }
-
     companion object {
         const val MAX_TIMEOUT_MS = 5_000
 
@@ -264,11 +258,6 @@ object PortalDiagnosticsFormatter {
             .filter { it.isNotBlank() }
             .joinToString("\n")
     }
-
-    fun formatCompactPortalLine(snapshot: PortalCheckSnapshot): String =
-        snapshot.results.joinToString(" | ") { item ->
-            "${item.target.host}=${formatStatusCode(item.status)}"
-        }
 
     fun formatSummary(
         snapshot: PortalCheckSnapshot,

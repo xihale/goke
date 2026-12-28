@@ -27,7 +27,6 @@ data class TimetableShareUiState(
     val lastError: String? = null,
 ) {
     val hasActiveShare: Boolean get() = !code.isNullOrBlank() && !shareUrl.isNullOrBlank()
-    val effectiveStudentId: String get() = jxfwStudentId?.takeIf { it.isNotBlank() } ?: manualStudentId
     val effectiveServerUrl: String get() = serverUrl.ifBlank { defaultServerUrl }
     val isCustomServer: Boolean get() = serverUrl.isNotBlank() && serverUrl != defaultServerUrl
 }
