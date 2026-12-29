@@ -624,9 +624,45 @@ object JxfwXkParse {
         jxfwOccupied: List<XkOccupiedSlot>,
         localOccupied: List<XkOccupiedSlot>,
     ): List<XkCourseItem> {
+        val needsConflictDetection =
+            (jxfwOccupied.isNotEmpty() || localOccupied.isNotEmpty()) &&
+                items.any { item ->
+                    val isEnrolled = item.enrolled || item.kcrwdm in enrolledIds
+                    !isEnrolled && !slotsByTask[item.kcrwdm].isNullOrEmpty()
+                }
+        val unifiedOccupied =
+            if (needsConflictDetection) {
+                mergeOccupiedSlots(jxfwOccupied, localOccupied)
+            } else {
+                emptyList()
+            }
+        return mergeCourseData(
+            items = items,
+            enrolledIds = enrolledIds,
+            slotsByTask = slotsByTask,
+            unifiedOccupied = unifiedOccupied,
+        )
+    }
+
+    /** 聚合课程列表、已选状态、排课明细与双重时间冲突（复用已合并的 [unifiedOccupied]，避免重复归并）。已选课程自身不标记冲突。 */
+    fun mergeCourseData(
+        items: List<XkCourseItem>,
+        enrolledIds: Set<String>,
+        slotsByTask: Map<String, List<XkSessionSlot>>,
+        unifiedOccupied: List<XkOccupiedSlot>,
+    ): List<XkCourseItem> {
+        val needsConflictDetection =
+            unifiedOccupied.isNotEmpty() &&
+                items.any { item ->
+                    val isEnrolled = item.enrolled || item.kcrwdm in enrolledIds
+                    !isEnrolled && !slotsByTask[item.kcrwdm].isNullOrEmpty()
+                }
         val occupiedIndex =
-            mergeOccupiedSlots(jxfwOccupied, localOccupied)
-                .groupBy { SlotLookupKey(it.week, it.dayOfWeek, it.period) }
+            if (needsConflictDetection) {
+                unifiedOccupied.groupBy { SlotLookupKey(it.week, it.dayOfWeek, it.period) }
+            } else {
+                emptyMap()
+            }
         return items.map { item ->
             val isEnrolled = item.enrolled || item.kcrwdm in enrolledIds
             val slots = slotsByTask[item.kcrwdm].orEmpty()
