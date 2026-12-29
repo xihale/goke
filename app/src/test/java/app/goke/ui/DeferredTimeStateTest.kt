@@ -10,9 +10,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import app.goke.GokeApp
+import app.goke.R
 import app.goke.SmokeTestApp
 import app.goke.core.agenda.NextUps
 import app.goke.core.change.Change
@@ -316,6 +319,51 @@ class DeferredTimeStateTest {
         fakeNow.value = LocalDateTime.of(baseDate.plusDays(1), java.time.LocalTime.of(0, 0, 30))
         rule.waitForIdle()
         assertTrue("CalendarScreen must refresh on midnight rollover", (counts["CalendarScreen"] ?: 0) > rootBaseline)
+    }
+
+    @Test
+    fun calendarScreenDateTapsZeroRootRecompositionsAndQuickAddUsesTappedDate() {
+        val app = ApplicationProvider.getApplicationContext<GokeApp>()
+        val baseDate = LocalDate.of(2026, 9, 7)
+        seedSnapshot(app, baseDate)
+        val fakeNow = mutableStateOf(LocalDateTime.of(baseDate, java.time.LocalTime.of(10, 30, 0)))
+        val counts = mutableMapOf<String, Int>()
+
+        mountTab(app, fakeNow, counts) { CalendarScreen() }
+
+        val rootBaseline = counts["CalendarScreen"] ?: 0
+        assertTrue("CalendarScreen should have composed initially", rootBaseline > 0)
+
+        val weekdayFull = app.resources.getStringArray(R.array.weekday_full)
+
+        fun fullDatePrefix(d: LocalDate): String =
+            app.getString(
+                R.string.fmt_full_date,
+                d.year,
+                d.monthValue,
+                d.dayOfMonth,
+                weekdayFull[(d.dayOfWeek.value - 1).coerceIn(0, 6)],
+            )
+
+        val firstDate = LocalDate.of(2026, 9, 10)
+        val secondDate = LocalDate.of(2026, 9, 15)
+        rule.onNodeWithContentDescription(fullDatePrefix(firstDate), substring = true).performClick()
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription(fullDatePrefix(secondDate), substring = true).performClick()
+        rule.waitForIdle()
+
+        assertEquals(
+            "CalendarScreen root must not recompose when tapping dates while QuickAddSheet is closed",
+            rootBaseline,
+            counts["CalendarScreen"] ?: 0,
+        )
+
+        rule.onNodeWithContentDescription(app.getString(R.string.shortcut_add_task)).performClick()
+        rule.mainClock.advanceTimeBy(500L)
+        rule.waitForIdle()
+
+        val expectedAnchorLabel = app.dueLabel(secondDate.atStartOfDay(), false, baseDate)
+        rule.onNodeWithText(expectedAnchorLabel).assertExists()
     }
 
     @Test
