@@ -7,11 +7,8 @@ import app.goke.core.change.Edits
 import app.goke.gokeApp
 import app.goke.ui.FeedbackEvent
 import app.goke.ui.isClearingTodayTasks
-import app.goke.widget.WidgetKit
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.LocalDateTime
 
@@ -41,14 +38,11 @@ class TaskActionReceiver : BroadcastReceiver() {
                     if (habit != null) {
                         app.feedback.play(FeedbackEvent.TASK_COMPLETE)
                         app.repo.commit(Edits.quickCheckInHabit(snap, habit, date, habit.name, System.currentTimeMillis()))
-                        app.reminders.reschedule(
-                            app.repo.snapshot.value,
-                            app.settings.value,
-                            subscribedEvents = app.calendarSubscriptions.enabledOverlayEvents(),
+                        app.syncAfterQuickAction(
+                            prevSnap = snap,
+                            currSnap = app.repo.snapshot.value,
+                            rescheduleReminders = true,
                         )
-                        withContext(Dispatchers.Default) {
-                            WidgetKit.refreshAllWidgets(app)
-                        }
                     }
                 } finally {
                     pending.finish()
@@ -75,10 +69,10 @@ class TaskActionReceiver : BroadcastReceiver() {
                             app.feedback.play(if (clearedToday) FeedbackEvent.CELEBRATE else FeedbackEvent.TASK_COMPLETE)
                             app.repo.commit(Edits.toggleTask(snap, task, true, System.currentTimeMillis(), nowDt, task.title))
                             SnoozePlanner.cancelSnooze(context, taskId)
-                            app.reminders.reschedule(
-                                app.repo.snapshot.value,
-                                app.settings.value,
-                                subscribedEvents = app.calendarSubscriptions.enabledOverlayEvents(),
+                            app.syncAfterQuickAction(
+                                prevSnap = snap,
+                                currSnap = app.repo.snapshot.value,
+                                rescheduleReminders = true,
                             )
                         }
                     } finally {

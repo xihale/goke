@@ -554,9 +554,15 @@ internal fun WidgetOverlayRoot(
         if (closeAfter || thenOpenUri != null) closing = true
         scope.launch {
             try {
+                val prevSnap = app.repo.snapshot.value
                 app.repo.commit(cs)
-                app.scope.launch(Dispatchers.Default) {
-                    WidgetKit.refreshAllWidgets(app)
+                val currSnap = app.repo.snapshot.value
+                app.scope.launch {
+                    app.syncAfterQuickAction(
+                        prevSnap = prevSnap,
+                        currSnap = currSnap,
+                        rescheduleReminders = false,
+                    )
                 }
                 if (!toast.isNullOrBlank()) {
                     Handler(Looper.getMainLooper()).post {
