@@ -450,6 +450,7 @@ private fun nextMonday(today: LocalDate): LocalDate {
 
 /** 快捷芯片：图标在上、文字在下，选中染主题色。 */
 @Composable
+// ui-lint-ok: event time quick preset tile outside Todo/Habit migration scope
 private fun QuickChip(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
@@ -1144,6 +1145,7 @@ private fun PillRow(
 
 /** 步进小圆钮：− / +，禁用时降透明度。 */
 @Composable
+// ui-lint-ok: circular time stepper button
 private fun StepPill(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     desc: String,
@@ -1162,6 +1164,7 @@ private fun StepPill(
     }
 }
 
+// ui-lint-ok: event time picker day cell outside Todo/Habit migration scope
 @Composable
 private fun DayPill(
     label: String,
