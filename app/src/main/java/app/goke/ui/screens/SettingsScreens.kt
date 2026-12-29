@@ -615,18 +615,171 @@ fun PreferencesScreen(onBack: () -> Unit) {
     }
 }
 
+private fun readReminderPermissionSnapshot(ctx: Context): ReminderPermissionSnapshot {
+    val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+    return ReminderPermissionSnapshot(
+        canPostNotifications = Notifications.canPost(ctx),
+        areNotificationsEnabled = NotificationManagerCompat.from(ctx).areNotificationsEnabled(),
+        dndAccessGranted = nm.isNotificationPolicyAccessGranted,
+    )
+}
+
+@Composable
+private fun ReminderPermissionStatusCard(
+    showNotificationCard: Boolean,
+    hasEnabledReminder: Boolean,
+    showDndCard: Boolean,
+    autoMuteEnabled: Boolean,
+    onOpenNotificationSettings: () -> Unit,
+    onOpenDndSettings: () -> Unit,
+) {
+    ExpressiveGroup(title = stringResource(R.string.reminders_perm_card_title)) {
+        if (showNotificationCard) {
+            item {
+                ValueRow(
+                    stringResource(R.string.reliability_notif),
+                    stringResource(R.string.reminders_perm_blocked_status),
+                    valueColor = MaterialTheme.colorScheme.error,
+                    onClick = onOpenNotificationSettings,
+                )
+            }
+            item {
+                Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 6.dp)) {
+                    Text(
+                        stringResource(
+                            if (hasEnabledReminder) {
+                                R.string.reminders_perm_notif_paused_hint
+                            } else {
+                                R.string.reminders_perm_notif_denied_hint
+                            },
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(onClick = onOpenNotificationSettings) {
+                            Text(stringResource(R.string.reminders_perm_open_notif_settings))
+                        }
+                    }
+                }
+            }
+        }
+        if (showDndCard) {
+            item {
+                ValueRow(
+                    stringResource(R.string.reminders_perm_dnd_label),
+                    stringResource(R.string.reminders_perm_missing_status),
+                    valueColor = MaterialTheme.colorScheme.error,
+                    onClick = onOpenDndSettings,
+                )
+            }
+            item {
+                Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 6.dp)) {
+                    Text(
+                        stringResource(
+                            if (autoMuteEnabled) {
+                                R.string.reminders_perm_dnd_paused_hint
+                            } else {
+                                R.string.reminders_perm_dnd_denied_hint
+                            },
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(onClick = onOpenDndSettings) {
+                            Text(stringResource(R.string.reminders_perm_open_dnd_settings))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun RemindersScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
     val app = LocalApp.current
     val nav = LocalNav.current
     val st = settingsState()
-    val askNotif = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    var permUiState by remember {
+        mutableStateOf(ReminderPermissionGate.initialState(readReminderPermissionSnapshot(ctx)))
+    }
     var permOkCount by remember { mutableIntStateOf(4) }
     val scope = rememberCoroutineScope()
 
-    fun ensureNotifPermission() {
-        if (Build.VERSION.SDK_INT >= 33 && !Notifications.canPost(ctx)) askNotif.launch(Manifest.permission.POST_NOTIFICATIONS)
+    fun openNotificationSettings() {
+        runCatching {
+            ctx.startActivity(
+                Intent(AndroidSettings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(AndroidSettings.EXTRA_APP_PACKAGE, ctx.packageName)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        }
+    }
+
+    fun openDndSettings() {
+        runCatching {
+            ctx.startActivity(
+                Intent(AndroidSettings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        }
+    }
+
+    lateinit var executeAction: (ReminderToggleAction) -> Unit
+
+    val askNotif =
+        rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            val transition =
+                ReminderPermissionGate.onNotificationPermissionResult(
+                    state = permUiState,
+                    granted = granted,
+                    snapshot = readReminderPermissionSnapshot(ctx),
+                )
+            permUiState = transition.state
+            executeAction(transition.action)
+        }
+
+    executeAction = { action ->
+        when (action) {
+            is ReminderToggleAction.CommitToggle -> {
+                app.settings.update { ReminderPermissionGate.applyToggle(it, action.toggle, action.enabled) }
+            }
+
+            ReminderToggleAction.RequestPostNotifications -> {
+                if (Build.VERSION.SDK_INT >= 33) {
+                    askNotif.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
+
+            ReminderToggleAction.OpenNotificationSettings -> {
+                openNotificationSettings()
+            }
+
+            ReminderToggleAction.OpenDndSettings -> {
+                openDndSettings()
+            }
+
+            ReminderToggleAction.None -> {}
+        }
+    }
+
+    fun requestToggle(
+        toggle: ReminderToggle,
+        targetEnabled: Boolean,
+    ) {
+        val transition =
+            ReminderPermissionGate.onToggleRequested(
+                state = permUiState,
+                toggle = toggle,
+                targetEnabled = targetEnabled,
+                snapshot = readReminderPermissionSnapshot(ctx),
+                sdkInt = Build.VERSION.SDK_INT,
+            )
+        permUiState = transition.state
+        executeAction(transition.action)
     }
 
     fun refreshPermCount() {
@@ -636,7 +789,20 @@ fun RemindersScreen(onBack: () -> Unit) {
         }
     }
     LaunchedEffect(Unit) { refreshPermCount() }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { refreshPermCount() }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        refreshPermCount()
+        val transition =
+            ReminderPermissionGate.onResume(
+                state = permUiState,
+                snapshot = readReminderPermissionSnapshot(ctx),
+            )
+        permUiState = transition.state
+        executeAction(transition.action)
+    }
+
+    val hasEnabledReminder = ReminderPermissionGate.hasAnyReminderEnabled(st)
+    val showNotificationCard = permUiState.shouldShowNotificationCard(hasEnabledReminder)
+    val showDndCard = permUiState.shouldShowDndCard(st.autoMute)
 
     MintScreen(title = stringResource(R.string.reminders_title), onBack = onBack) {
         Column(
@@ -648,12 +814,29 @@ fun RemindersScreen(onBack: () -> Unit) {
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            if (showNotificationCard || showDndCard) {
+                ReminderPermissionStatusCard(
+                    showNotificationCard = showNotificationCard,
+                    hasEnabledReminder = hasEnabledReminder,
+                    showDndCard = showDndCard,
+                    autoMuteEnabled = st.autoMute,
+                    onOpenNotificationSettings = {
+                        val transition = ReminderPermissionGate.onOpenNotificationSettings(permUiState)
+                        permUiState = transition.state
+                        executeAction(transition.action)
+                    },
+                    onOpenDndSettings = {
+                        val transition = ReminderPermissionGate.onOpenDndSettings(permUiState, st.autoMute)
+                        permUiState = transition.state
+                        executeAction(transition.action)
+                    },
+                )
+            }
             ExpressiveGroup(title = stringResource(R.string.reminders_section_schedule)) {
                 item {
                     Column {
                         SwitchRow(stringResource(R.string.remind_courses), stringResource(R.string.remind_courses_desc), st.remindCourse) { v ->
-                            if (v) ensureNotifPermission()
-                            app.settings.update { it.copy(remindCourse = v) }
+                            requestToggle(ReminderToggle.REMIND_COURSE, v)
                         }
                         AnimatedVisibility(
                             visible = st.remindCourse,
@@ -696,8 +879,7 @@ fun RemindersScreen(onBack: () -> Unit) {
                 item {
                     Column {
                         SwitchRow(stringResource(R.string.remind_exams), stringResource(R.string.remind_exams_desc), st.remindExam) { v ->
-                            if (v) ensureNotifPermission()
-                            app.settings.update { it.copy(remindExam = v) }
+                            requestToggle(ReminderToggle.REMIND_EXAM, v)
                         }
                         AnimatedVisibility(
                             visible = st.remindExam,
@@ -745,20 +927,17 @@ fun RemindersScreen(onBack: () -> Unit) {
                 }
                 item {
                     SwitchRow(stringResource(R.string.remind_tasks), null, st.remindTask) { v ->
-                        if (v) ensureNotifPermission()
-                        app.settings.update { it.copy(remindTask = v) }
+                        requestToggle(ReminderToggle.REMIND_TASK, v)
                     }
                 }
                 item {
                     SwitchRow(stringResource(R.string.remind_events), null, st.remindEvent) { v ->
-                        if (v) ensureNotifPermission()
-                        app.settings.update { it.copy(remindEvent = v) }
+                        requestToggle(ReminderToggle.REMIND_EVENT, v)
                     }
                 }
                 item {
                     SwitchRow(stringResource(R.string.remind_live_class), stringResource(R.string.remind_live_class_desc), st.liveClassEnabled) { v ->
-                        if (v) ensureNotifPermission()
-                        app.settings.update { it.copy(liveClassEnabled = v) }
+                        requestToggle(ReminderToggle.LIVE_CLASS, v)
                     }
                 }
             }
@@ -769,8 +948,7 @@ fun RemindersScreen(onBack: () -> Unit) {
                 item {
                     Column {
                         SwitchRow(stringResource(R.string.remind_digest_morning), stringResource(R.string.remind_digest_desc), st.dailyDigest) { v ->
-                            if (v) ensureNotifPermission()
-                            app.settings.update { it.copy(dailyDigest = v) }
+                            requestToggle(ReminderToggle.DAILY_DIGEST, v)
                         }
                         AnimatedVisibility(
                             visible = st.dailyDigest,
@@ -800,8 +978,7 @@ fun RemindersScreen(onBack: () -> Unit) {
                             stringResource(R.string.remind_evening_digest_desc),
                             st.eveningDigest,
                         ) { v ->
-                            if (v) ensureNotifPermission()
-                            app.settings.update { it.copy(eveningDigest = v) }
+                            requestToggle(ReminderToggle.EVENING_DIGEST, v)
                         }
                         AnimatedVisibility(
                             visible = st.eveningDigest,
@@ -848,19 +1025,12 @@ fun RemindersScreen(onBack: () -> Unit) {
             ExpressiveGroup(title = stringResource(R.string.reminders_section_assist)) {
                 item {
                     SwitchRow(stringResource(R.string.quick_notif_row), stringResource(R.string.quick_notif_desc), st.quickAddNotif) { v ->
-                        if (v) ensureNotifPermission()
-                        app.settings.update { it.copy(quickAddNotif = v) }
+                        requestToggle(ReminderToggle.QUICK_ADD_NOTIF, v)
                     }
                 }
                 item {
                     SwitchRow(stringResource(R.string.auto_mute), stringResource(R.string.auto_mute_desc), st.autoMute) { v ->
-                        val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                        if (v && !nm.isNotificationPolicyAccessGranted) {
-                            runCatching {
-                                ctx.startActivity(Intent(AndroidSettings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                            }
-                        }
-                        app.settings.update { it.copy(autoMute = v) }
+                        requestToggle(ReminderToggle.AUTO_MUTE, v)
                     }
                 }
             }
