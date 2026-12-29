@@ -4,10 +4,6 @@ import app.goke.core.export.ExportBundle
 import app.goke.core.model.MAX_ATTACHMENT_BYTES
 import app.goke.core.util.MintJson
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.booleanOrNull
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import java.io.BufferedOutputStream
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -130,21 +126,23 @@ object SyncCrypto {
         return MintJson.encodeToString(SyncEnvelope.serializer(), envelope).toByteArray(Charsets.UTF_8)
     }
 
+    private data class EnvelopeHeaderProbe(
+        val format: String?,
+        val encrypted: Boolean,
+    ) {
+        val isEncryptedEnvelope: Boolean
+            get() = format == SyncEnvelope.FORMAT && encrypted
+    }
+
     fun decodeBundle(
         payload: ByteArray,
         passphrase: String?,
     ): ExportBundle {
-        val text = payload.toString(Charsets.UTF_8)
-        val root =
-            runCatching { MintJson.parseToJsonElement(text).jsonObject }
-                .getOrElse { e ->
-                    throw SyncCryptoException(SyncCryptoErrorCode.INVALID_PAYLOAD, "Invalid sync payload JSON", e)
-                }
-        val format = root["format"]?.jsonPrimitive?.contentOrNull
-        val encrypted = root["encrypted"]?.jsonPrimitive?.booleanOrNull == true
-        if (format == SyncEnvelope.FORMAT && encrypted) {
+        val header = probeEnvelopeHeader(payload)
+        if (header.isEncryptedEnvelope) {
+            val text = payload.toString(Charsets.UTF_8)
             val envelope =
-                runCatching { MintJson.decodeFromJsonElement(SyncEnvelope.serializer(), root) }
+                runCatching { MintJson.decodeFromString(SyncEnvelope.serializer(), text) }
                     .getOrElse { e ->
                         throw SyncCryptoException(SyncCryptoErrorCode.INVALID_PAYLOAD, "Malformed encrypted sync envelope", e)
                     }
@@ -166,17 +164,91 @@ object SyncCrypto {
                 "Passphrase is configured; remote snapshot must be encrypted",
             )
         }
+        val text = payload.toString(Charsets.UTF_8)
         return runCatching { ExportBundle.fromJson(text) }
             .getOrElse { e ->
                 throw SyncCryptoException(SyncCryptoErrorCode.INVALID_PAYLOAD, "Invalid ExportBundle JSON", e)
             }
     }
 
-    fun isEncryptedPayload(payload: ByteArray): Boolean {
-        val text = payload.toString(Charsets.UTF_8)
-        val root = runCatching { MintJson.parseToJsonElement(text).jsonObject }.getOrNull() ?: return false
-        return root["format"]?.jsonPrimitive?.contentOrNull == SyncEnvelope.FORMAT &&
-            root["encrypted"]?.jsonPrimitive?.booleanOrNull == true
+    fun isEncryptedPayload(payload: ByteArray): Boolean = runCatching { probeEnvelopeHeader(payload).isEncryptedEnvelope }.getOrDefault(false)
+
+    private fun probeEnvelopeHeader(payload: ByteArray): EnvelopeHeaderProbe {
+        val reader =
+            StreamingEnvelopeReader(
+                input = ByteArrayInputStream(payload),
+                bufferSize = minOf(STREAM_CHUNK_BYTES, payload.size.coerceAtLeast(1)),
+            )
+        reader.skipWhitespace()
+        if (reader.nextByte() != '{'.code) {
+            throw SyncCryptoException(SyncCryptoErrorCode.INVALID_PAYLOAD, "Invalid sync payload JSON")
+        }
+
+        var format: String? = null
+        var encrypted = false
+
+        reader.skipWhitespace()
+        var firstField = true
+        while (true) {
+            val peek = reader.peekByte()
+            if (peek == '}'.code) {
+                reader.nextByte()
+                break
+            }
+            if (!firstField) {
+                if (peek != ','.code) {
+                    throw SyncCryptoException(SyncCryptoErrorCode.INVALID_PAYLOAD, "Invalid sync payload JSON")
+                }
+                reader.nextByte()
+                reader.skipWhitespace()
+            }
+            firstField = false
+
+            val key = reader.readJsonString(MAX_METADATA_STRING_CHARS)
+            reader.skipWhitespace()
+            if (reader.nextByte() != ':'.code) {
+                throw SyncCryptoException(SyncCryptoErrorCode.INVALID_PAYLOAD, "Invalid sync payload JSON")
+            }
+            reader.skipWhitespace()
+
+            when (key) {
+                "format" -> {
+                    format =
+                        if (reader.peekByte() == '"'.code) {
+                            reader.readJsonString(MAX_METADATA_STRING_CHARS)
+                        } else {
+                            reader.skipJsonValue(0)
+                            null
+                        }
+                }
+
+                "encrypted" -> {
+                    encrypted =
+                        when (reader.peekByte()) {
+                            't'.code, 'f'.code -> {
+                                reader.readNullableJsonBoolean() == true
+                            }
+
+                            else -> {
+                                reader.skipJsonValue(0)
+                                false
+                            }
+                        }
+                }
+
+                else -> {
+                    reader.skipJsonValue(0)
+                }
+            }
+            reader.skipWhitespace()
+        }
+
+        reader.skipWhitespace()
+        if (reader.peekByte() != -1) {
+            throw SyncCryptoException(SyncCryptoErrorCode.INVALID_PAYLOAD, "Invalid sync payload JSON")
+        }
+
+        return EnvelopeHeaderProbe(format = format, encrypted = encrypted)
     }
 
     /**
@@ -885,8 +957,9 @@ object SyncCrypto {
 
     private class StreamingEnvelopeReader(
         private val input: InputStream,
+        bufferSize: Int = STREAM_CHUNK_BYTES,
     ) {
-        private val buf = ByteArray(STREAM_CHUNK_BYTES)
+        private val buf = ByteArray(bufferSize)
         private var bufPos = 0
         private var bufLen = 0
         private var eof = false

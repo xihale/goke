@@ -4,6 +4,7 @@ import app.goke.core.model.Event
 import app.goke.core.model.Snapshot
 import app.goke.core.model.Task
 import app.goke.core.util.MintJson
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -313,5 +314,59 @@ class ExportBundleImportantParityTest {
             """.trimIndent()
         val negEx = assertFailsWith<UnsupportedBackupVersionException> { ExportBundle.fromJson(negativeJson) }
         assertEquals(-1, negEx.foundVersion)
+    }
+
+    @Test
+    fun `fromJson cold fallback preserves UnsupportedBackupVersionException when future schema alters snapshot`() {
+        val futureChangedSnapshotJson =
+            """
+            {
+              "app": "goke",
+              "version": 99,
+              "exportedAt": 1766486400000,
+              "snapshot": {
+                "tasks": "not-an-array-in-v99"
+              }
+            }
+            """.trimIndent()
+        val changedEx = assertFailsWith<UnsupportedBackupVersionException> { ExportBundle.fromJson(futureChangedSnapshotJson) }
+        assertEquals(99, changedEx.foundVersion)
+
+        val futureMissingSnapshotJson =
+            """
+            {
+              "app": "goke",
+              "version": 3,
+              "exportedAt": 1766486400000,
+              "payload": {}
+            }
+            """.trimIndent()
+        val missingEx = assertFailsWith<UnsupportedBackupVersionException> { ExportBundle.fromJson(futureMissingSnapshotJson) }
+        assertEquals(3, missingEx.foundVersion)
+
+        val futureOverflowVersionJson =
+            """
+            {
+              "app": "goke",
+              "version": 999999999999,
+              "exportedAt": 1766486400000,
+              "snapshot": {}
+            }
+            """.trimIndent()
+        val overflowEx = assertFailsWith<UnsupportedBackupVersionException> { ExportBundle.fromJson(futureOverflowVersionJson) }
+        assertEquals(Int.MAX_VALUE, overflowEx.foundVersion)
+    }
+
+    @Test
+    fun `fromJson rejects malformed and non-object JSON without misclassifying as legacy web`() {
+        assertFailsWith<SerializationException> { ExportBundle.fromJson("{not-valid-json") }
+        assertFailsWith<SerializationException> { ExportBundle.fromJson("[1, 2, 3]") }
+        assertFailsWith<SerializationException> {
+            ExportBundle.fromJson("""{"app":"mintcal-web","exportedAt":1766486400000,"records":"not-an-array"}""")
+        }
+        val legacyUnsupportedVersion =
+            """{"app":"mintcal-web","version":2,"exportedAt":1766486400000,"records":[]}"""
+        val ex = assertFailsWith<UnsupportedBackupVersionException> { ExportBundle.fromJson(legacyUnsupportedVersion) }
+        assertEquals(2, ex.foundVersion)
     }
 }
