@@ -165,14 +165,6 @@ class JxfwCourseSelectionTest {
         assertEquals(listOf(1, 2), XkWishlistOps.existingTiers(pool))
         assertEquals(3, XkWishlistOps.nextNewTier(pool))
         assertEquals(1, XkWishlistOps.nextNewTier(emptyList()))
-
-        // Quota math
-        assertEquals(null, XkWishlistOps.remainingQuota(maxCourses = null, enrolledCount = 1))
-        assertEquals(null, XkWishlistOps.remainingQuota(maxCourses = 0, enrolledCount = 1))
-        assertEquals(2, XkWishlistOps.remainingQuota(maxCourses = 2, enrolledCount = 0))
-        assertEquals(1, XkWishlistOps.remainingQuota(maxCourses = 2, enrolledCount = 1))
-        assertEquals(0, XkWishlistOps.remainingQuota(maxCourses = 2, enrolledCount = 2))
-        assertEquals(0, XkWishlistOps.remainingQuota(maxCourses = 2, enrolledCount = 5))
     }
 
     @Test

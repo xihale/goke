@@ -841,7 +841,7 @@ fun XkCourseItem.toWishlistItem(
         addedAt = addedAt,
     )
 
-/** 预选志愿池排序、分层与限选配额纯函数工具。 */
+/** 预选志愿池排序与分层纯函数工具。 */
 object XkWishlistOps {
     private val COMPARATOR = compareBy<XkWishlistItem>({ it.priority }, { it.addedAt }, { it.kcrwdm })
 
@@ -853,15 +853,6 @@ object XkWishlistOps {
 
     /** 返回新建志愿时应分配的层级编号（无志愿时为 1，否则为最大层级 + 1）。 */
     fun nextNewTier(list: List<XkWishlistItem>): Int = (list.maxOfOrNull { it.priority.coerceAtLeast(1) } ?: 0) + 1
-
-    /** 距限选上限还可再选的门数；`null` 表示服务端未返回限选上限。 */
-    fun remainingQuota(
-        maxCourses: Int?,
-        enrolledCount: Int = 0,
-    ): Int? {
-        val limit = maxCourses?.takeIf { it > 0 } ?: return null
-        return (limit - enrolledCount.coerceAtLeast(0)).coerceAtLeast(0)
-    }
 
     /** 加入或更新志愿条目（按 `kcrwdm` 去重）。 */
     fun addOrUpdate(

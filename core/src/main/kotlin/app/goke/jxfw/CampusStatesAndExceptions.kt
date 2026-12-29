@@ -125,7 +125,6 @@ data class JxfwCourseSelectionState(
     val loading: Boolean = false,
     val loadingMore: Boolean = false,
     val actionBusyId: String? = null,
-    val availableLoadedOutOfWindow: Boolean = false,
     val wishlist: List<XkWishlistItem> = emptyList(),
     val fetchedAt: Long? = null,
     val lastError: String? = null,
