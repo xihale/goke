@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.net.InetSocketAddress
+import java.util.Collections
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -259,6 +260,92 @@ class HttpUrlConnectionWebDavTransportTest {
                 }
             assertEquals(WebDavErrorCode.NETWORK_ERROR, streamErr.code)
             assertEquals(200, streamErr.statusCode)
+        }
+    }
+
+    @Test
+    fun `sequential requests through HttpUrlConnectionWebDavTransport reuse a single TCP connection`() {
+        val clientPorts = Collections.synchronizedSet(LinkedHashSet<Int>())
+        withServer { server, baseUrl ->
+            server.createContext("/dav/") { ex ->
+                clientPorts.add(ex.remoteAddress.port)
+                when (ex.requestURI.path) {
+                    "/dav/item" -> {
+                        when (ex.requestMethod) {
+                            "PUT" -> {
+                                ex.requestBody.use { it.readBytes() }
+                                ex.sendResponseHeaders(201, -1)
+                                ex.close()
+                            }
+
+                            "GET" -> {
+                                val body = "sync-payload".toByteArray(Charsets.UTF_8)
+                                ex.sendResponseHeaders(200, body.size.toLong())
+                                ex.responseBody.use { it.write(body) }
+                            }
+
+                            "DELETE" -> {
+                                ex.sendResponseHeaders(204, -1)
+                                ex.close()
+                            }
+
+                            else -> {
+                                ex.sendResponseHeaders(405, -1)
+                                ex.close()
+                            }
+                        }
+                    }
+
+                    "/dav/missing" -> {
+                        val body = "not found".toByteArray(Charsets.UTF_8)
+                        ex.sendResponseHeaders(404, body.size.toLong())
+                        ex.responseBody.use { it.write(body) }
+                    }
+
+                    "/dav/redirect" -> {
+                        val body = "redirecting".toByteArray(Charsets.UTF_8)
+                        ex.responseHeaders.add("Location", "$baseUrl/dav/item")
+                        ex.sendResponseHeaders(307, body.size.toLong())
+                        ex.responseBody.use { it.write(body) }
+                    }
+
+                    else -> {
+                        ex.sendResponseHeaders(404, -1)
+                        ex.close()
+                    }
+                }
+            }
+
+            val transport = HttpUrlConnectionWebDavTransport(connectTimeoutMs = 5_000, readTimeoutMs = 5_000, maxResponseBytes = 16_384)
+
+            val putResp =
+                transport.execute(
+                    WebDavHttpRequest(method = "PUT", url = "$baseUrl/dav/item", body = "hello".toByteArray(Charsets.UTF_8)),
+                )
+            assertEquals(201, putResp.statusCode)
+
+            val getResp = transport.execute(WebDavHttpRequest(method = "GET", url = "$baseUrl/dav/item"))
+            assertEquals(200, getResp.statusCode)
+            assertEquals("sync-payload", getResp.body.toString(Charsets.UTF_8))
+
+            // Partial read in executeDownload drains remaining unread bytes and keeps the socket pooled.
+            val firstByte =
+                transport.executeDownload(WebDavHttpRequest(method = "GET", url = "$baseUrl/dav/item")) { code, _, stream ->
+                    assertEquals(200, code)
+                    stream.read()
+                }
+            assertEquals('s'.code, firstByte)
+
+            val missingResp = transport.execute(WebDavHttpRequest(method = "GET", url = "$baseUrl/dav/missing"))
+            assertEquals(404, missingResp.statusCode)
+
+            val redirectResp = transport.execute(WebDavHttpRequest(method = "GET", url = "$baseUrl/dav/redirect"))
+            assertEquals(307, redirectResp.statusCode)
+
+            val delResp = transport.execute(WebDavHttpRequest(method = "DELETE", url = "$baseUrl/dav/item"))
+            assertEquals(204, delResp.statusCode)
+
+            assertEquals(1, clientPorts.size, "Expected WebDAV requests to reuse one TCP connection, saw ports=$clientPorts")
         }
     }
 }

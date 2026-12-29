@@ -91,6 +91,7 @@ import androidx.core.net.toUri
 import androidx.exifinterface.media.ExifInterface
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.R
+import app.goke.core.net.HttpUrlConnectionHelpers
 import app.goke.core.repair.RepairBuilding
 import app.goke.core.repair.RepairCategoryGroup
 import app.goke.core.repair.RepairConstants
@@ -530,52 +531,77 @@ private suspend fun compressUriToJpeg(
         }.getOrNull()
     }
 
+internal fun fetchRemotePhotoBytes(
+    urlString: String,
+    maxBytes: Int = REMOTE_PHOTO_MAX_BYTES,
+): ByteArray? =
+    runCatching {
+        val conn =
+            (URL(urlString).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 8_000
+                readTimeout = 10_000
+            }
+        var responseCode = -1
+        var streamConsumed = false
+        var shouldDisconnect = false
+        try {
+            responseCode = conn.responseCode
+            if (responseCode !in 200..299) return@runCatching null
+            val contentLength = conn.contentLengthLong
+            if (contentLength > maxBytes) {
+                shouldDisconnect = true
+                return@runCatching null
+            }
+            conn.inputStream.use { stream ->
+                val out = ByteArrayOutputStream()
+                val buf = ByteArray(8 * 1024)
+                var total = 0
+                while (true) {
+                    val n = stream.read(buf)
+                    if (n < 0) break
+                    total += n
+                    if (total > maxBytes) {
+                        shouldDisconnect = true
+                        return@use null
+                    }
+                    out.write(buf, 0, n)
+                }
+                streamConsumed = true
+                out.toByteArray()
+            }
+        } catch (e: Throwable) {
+            shouldDisconnect = true
+            throw e
+        } finally {
+            if (shouldDisconnect || (!streamConsumed && responseCode <= 0)) {
+                conn.disconnect()
+            } else if (!streamConsumed) {
+                HttpUrlConnectionHelpers.drainAndClose(conn, responseCode)
+            }
+        }
+    }.getOrNull()
+
 private suspend fun fetchRemoteBitmap(urlString: String): ImageBitmap? =
     withContext(Dispatchers.IO) {
         remoteBitmapCache.get(urlString)?.image?.let { return@withContext it }
+        val bytes = fetchRemotePhotoBytes(urlString) ?: return@withContext null
         runCatching {
-            val conn =
-                (URL(urlString).openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 8_000
-                    readTimeout = 10_000
-                }
-            try {
-                if (conn.responseCode !in 200..299) return@runCatching null
-                val contentLength = conn.contentLengthLong
-                if (contentLength > REMOTE_PHOTO_MAX_BYTES) return@runCatching null
-                val bytes =
-                    conn.inputStream.use { stream ->
-                        val out = ByteArrayOutputStream()
-                        val buf = ByteArray(8 * 1024)
-                        var total = 0
-                        while (true) {
-                            val n = stream.read(buf)
-                            if (n < 0) break
-                            total += n
-                            if (total > REMOTE_PHOTO_MAX_BYTES) return@use null
-                            out.write(buf, 0, n)
-                        }
-                        out.toByteArray()
-                    } ?: return@runCatching null
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
-                var sampleSize = 1
-                val longest = max(bounds.outWidth, bounds.outHeight)
-                while (longest / (sampleSize * 2) > REMOTE_PHOTO_MAX_EDGE_PX) {
-                    sampleSize *= 2
-                }
-                val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-                val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts) ?: return@runCatching null
-                val image = bitmap.asImageBitmap()
-                val entry = CachedRemoteBitmap(image = image, byteCount = bitmap.allocationByteCount)
-                if (entry.byteCount <= REMOTE_BITMAP_CACHE_MAX_BYTES) {
-                    remoteBitmapCache.put(urlString, entry)
-                }
-                image
-            } finally {
-                conn.disconnect()
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
+            var sampleSize = 1
+            val longest = max(bounds.outWidth, bounds.outHeight)
+            while (longest / (sampleSize * 2) > REMOTE_PHOTO_MAX_EDGE_PX) {
+                sampleSize *= 2
             }
+            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts) ?: return@runCatching null
+            val image = bitmap.asImageBitmap()
+            val entry = CachedRemoteBitmap(image = image, byteCount = bitmap.allocationByteCount)
+            if (entry.byteCount <= REMOTE_BITMAP_CACHE_MAX_BYTES) {
+                remoteBitmapCache.put(urlString, entry)
+            }
+            image
         }.getOrNull()
     }
 

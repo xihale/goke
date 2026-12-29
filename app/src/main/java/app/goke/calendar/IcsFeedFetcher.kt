@@ -1,5 +1,6 @@
 package app.goke.calendar
 
+import app.goke.core.net.HttpUrlConnectionHelpers
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -65,6 +66,9 @@ class HttpIcsFeedClient(
         var redirects = 0
         while (true) {
             var conn: HttpURLConnection? = null
+            var responseCode = -1
+            var streamConsumed = false
+            var shouldDisconnect = false
             try {
                 val parsed = URL(currentUrl)
                 val scheme = parsed.protocol.lowercase()
@@ -90,6 +94,7 @@ class HttpIcsFeedClient(
                     }
 
                 val code = conn.responseCode
+                responseCode = code
                 if (code in REDIRECT_CODES) {
                     val location = conn.getHeaderField("Location")?.trim()
                     if (location.isNullOrEmpty()) {
@@ -127,6 +132,7 @@ class HttpIcsFeedClient(
 
                 val contentLength = conn.contentLengthLong
                 if (contentLength > maxBytes) {
+                    shouldDisconnect = true
                     return IcsFetchResult.Error(IcsFetchErrorCode.TOO_LARGE)
                 }
 
@@ -140,10 +146,12 @@ class HttpIcsFeedClient(
                             if (n < 0) break
                             total += n
                             if (total > maxBytes) {
+                                shouldDisconnect = true
                                 return IcsFetchResult.Error(IcsFetchErrorCode.TOO_LARGE)
                             }
                             out.write(buf, 0, n)
                         }
+                        streamConsumed = true
                         out.toByteArray()
                     }
                 val charset = parseCharset(conn.contentType) ?: Charsets.UTF_8
@@ -153,13 +161,22 @@ class HttpIcsFeedClient(
                     lastModified = respLastMod,
                 )
             } catch (e: java.net.SocketTimeoutException) {
+                shouldDisconnect = true
                 return IcsFetchResult.Error(IcsFetchErrorCode.TIMEOUT, e.message)
             } catch (e: IOException) {
+                shouldDisconnect = true
                 return IcsFetchResult.Error(IcsFetchErrorCode.NETWORK, e.message)
             } catch (e: Exception) {
+                shouldDisconnect = true
                 return IcsFetchResult.Error(IcsFetchErrorCode.NETWORK, e.message)
             } finally {
-                conn?.disconnect()
+                conn?.let { activeConn ->
+                    if (shouldDisconnect || (!streamConsumed && responseCode <= 0)) {
+                        activeConn.disconnect()
+                    } else if (!streamConsumed) {
+                        HttpUrlConnectionHelpers.drainAndClose(activeConn, responseCode)
+                    }
+                }
             }
         }
     }
