@@ -53,7 +53,10 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.time.Instant
 import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -449,7 +452,14 @@ class SyncHubRestructureTest {
             rule.waitForIdle()
 
             rule.onNodeWithText(ctx.getString(R.string.webdav_backup_restore_title)).assertIsDisplayed()
-            rule.onNodeWithText(ctx.getString(R.string.webdav_backup_restore_body, backupName)).assertIsDisplayed()
+            val expectedTimestamp =
+                Instant
+                    .ofEpochMilli(requireNotNull(WebDavClient.parseBackupTimestampMillis(backupName)))
+                    .atZone(ZoneId.systemDefault())
+                    .format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
+            rule
+                .onNodeWithText(ctx.getString(R.string.webdav_backup_restore_body_with_time, backupName, expectedTimestamp))
+                .assertIsDisplayed()
             assertEquals(1, backupGetCount.get())
             assertEquals(0, snapshotGetCount.get())
         }
