@@ -55,6 +55,42 @@ SPATIAL_TYPE_EFFECTS_RE = re.compile(
 MINT_THEME_VAR_RE = re.compile(r"\b(?:val|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*MintTheme\.")
 USING_TRANSFORM_RE = re.compile(r"(?:\.\s*using\s*\(|\busing\b)")
 REDUCE_IF_RE = re.compile(r"\bif\s*\([^)]*reduce[^)]*\)\s*\{")
+REDUCE_GUARD_RE = re.compile(
+    r"\b(?:current)?[A-Za-z0-9_]*[Rr]educe[A-Za-z0-9_]*\b|\bLocalReduceMotion\b|\breduceMotion\s*\("
+)
+NAMED_ARG_PREFIX_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\s*=(?!=)")
+ANIMATION_SPEC_NAMED_ARG_RE = re.compile(r"^animationSpec\s*=(?!=)")
+BARE_ANIMATION_SPEC_POSITIONS: dict[str, int] = {
+    "animateFloatAsState": 1,
+    "animateDpAsState": 1,
+    "animateColorAsState": 1,
+    "animateIntAsState": 1,
+    "animateSizeAsState": 1,
+    "animateOffsetAsState": 1,
+    "animateIntOffsetAsState": 1,
+    "animateIntSizeAsState": 1,
+    "animateRectAsState": 1,
+    "animateValueAsState": 2,
+    "fadeIn": 0,
+    "fadeOut": 0,
+    "scaleIn": 0,
+    "scaleOut": 0,
+    "slideIn": 0,
+    "slideOut": 0,
+    "slideInHorizontally": 0,
+    "slideOutHorizontally": 0,
+    "slideInVertically": 0,
+    "slideOutVertically": 0,
+    "expandIn": 0,
+    "shrinkOut": 0,
+    "expandHorizontally": 0,
+    "shrinkHorizontally": 0,
+    "expandVertically": 0,
+    "shrinkVertically": 0,
+    "animateContentSize": 0,
+    "Crossfade": 2,
+    "animateTo": 1,
+}
 ALPHA_IDENTIFIER_RE = re.compile(r"(?:alpha|opacity)", re.IGNORECASE)
 LABEL_ARG_RE = re.compile(r'\blabel\s*=\s*"([^"]*)"')
 ADHOC_MOTION_SPEC_RE = re.compile(r"(?<![.\w])(?:spring|tween)\s*(?:<[^>]+>\s*)?\(")
@@ -179,6 +215,71 @@ def iter_calls(text: str, names: tuple[str, ...]):
         if end_idx is None:
             continue
         yield m.group(1), m.start(), text[m.start() : end_idx]
+
+
+def _split_top_level_args(inner: str) -> list[str]:
+    """按顶层逗号拆分 Kotlin 函数调用参数，跳过字符串、注释与嵌套括号。"""
+    args: list[str] = []
+    depth = 0
+    in_str = False
+    start = 0
+    i = 0
+    n = len(inner)
+    while i < n:
+        ch = inner[i]
+        if in_str:
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch == '"':
+                in_str = False
+        else:
+            if ch == '"':
+                in_str = True
+            elif ch in "([{":
+                depth += 1
+            elif ch in ")]}":
+                depth -= 1
+            elif ch == "," and depth == 0:
+                piece = inner[start:i].strip()
+                if piece:
+                    args.append(piece)
+                start = i + 1
+        i += 1
+    tail = inner[start:].strip()
+    if tail:
+        args.append(tail)
+    return args
+
+
+def _has_explicit_animation_spec(args: list[str], positional_index: int) -> bool:
+    """判断调用参数中是否通过命名参数 animationSpec 或对应位置参数显式传入了动画规格。"""
+    if any(ANIMATION_SPEC_NAMED_ARG_RE.match(arg) for arg in args):
+        return True
+    if len(args) <= positional_index:
+        return False
+    return all(not NAMED_ARG_PREFIX_RE.match(args[idx]) for idx in range(positional_index + 1))
+
+
+def _is_inside_reduce_if(body_code: str, offset: int) -> bool:
+    """判断 body_code 中指定偏移位置是否被包含在检测 reduce 标志的 if (...) { ... } 块内。"""
+    for m_if in re.finditer(r"\bif\s*\(", body_code):
+        if m_if.start() > offset:
+            break
+        cond_end = find_balanced_parens(body_code, m_if.end() - 1)
+        if cond_end is None:
+            continue
+        cond = body_code[m_if.end() : cond_end - 1]
+        if not REDUCE_GUARD_RE.search(cond):
+            continue
+        m_brace = re.match(r"\s*\{", body_code[cond_end:])
+        if not m_brace:
+            continue
+        brace_open = cond_end + m_brace.end() - 1
+        brace_end = find_balanced_braces(body_code, brace_open)
+        if brace_end is not None and brace_open < offset < brace_end:
+            return True
+    return False
 
 
 def check_kotlin_file(path: pathlib.Path, violations: list[tuple[str, str, int, str]]) -> None:
@@ -1093,6 +1194,92 @@ def check_motion_rules(path: pathlib.Path, violations: list[tuple[str, str, int,
                         "禁止在 Theme.kt 外内联 spring() / tween()，请复用 MintTheme 动效令牌（特殊物理效果请加 // ui-lint-ok:）",
                     )
                 )
+
+    # 15. no-unguarded-predictive-back
+    for _name, start, call in iter_calls(text, ("PredictiveBackHandler",)):
+        call_start_line = text[:start].count("\n") + 1
+        stripped = lines[call_start_line - 1].lstrip()
+        if stripped.startswith("//") or stripped.startswith("*") or stripped.startswith("import "):
+            continue
+        line_start_offset = text.rfind("\n", 0, start) + 1
+        if "//" in text[line_start_offset:start]:
+            continue
+
+        body_start: int | None = None
+        body_end: int | None = None
+        end_of_call = start + len(call)
+        m_trailing = re.match(r"\s*\{", text[end_of_call:])
+        if m_trailing:
+            b_open = end_of_call + m_trailing.end() - 1
+            b_end = find_balanced_braces(text, b_open)
+            if b_end is not None:
+                body_start, body_end = b_open, b_end
+        else:
+            m_named = re.search(r"\bonBack\s*=\s*\{", call)
+            if m_named:
+                b_open = start + m_named.end() - 1
+                b_end = find_balanced_braces(text, b_open)
+                if b_end is not None:
+                    body_start, body_end = b_open, b_end
+        if body_start is None or body_end is None:
+            continue
+
+        body_code = re.sub(r"//[^\n]*", lambda m: " " * len(m.group(0)), text[body_start:body_end])
+        for m_collect in re.finditer(r"\.\s*collect\s*\{", body_code):
+            c_open = m_collect.end() - 1
+            c_end = find_balanced_braces(body_code, c_open)
+            if c_end is None:
+                continue
+            collect_body = body_code[c_open + 1 : c_end - 1]
+            # Strip optional lambda parameter prefix `event ->`
+            collect_stmts = re.sub(r"^\s*[A-Za-z_][A-Za-z0-9_]*\s*->", "", collect_body).strip()
+            if not collect_stmts:
+                continue
+            if REDUCE_GUARD_RE.search(collect_body) or _is_inside_reduce_if(
+                body_code, m_collect.start()
+            ):
+                continue
+            collect_line = text[: body_start + m_collect.start()].count("\n") + 1
+            if not has_opt_out(lines, call_start_line, KT_OPT_OUT) and not has_opt_out(
+                lines, collect_line, KT_OPT_OUT
+            ):
+                violations.append(
+                    (
+                        "no-unguarded-predictive-back",
+                        rel,
+                        collect_line,
+                        "PredictiveBackHandler 的 collect 块缺少减弱动态效果（LocalReduceMotion / currentReduce）门控，减弱动态效果下仍会驱动跟手位移或缩放（确需豁免请加 // ui-lint-ok:）",
+                    )
+                )
+
+    # 16. no-bare-animation-spec
+    for name, start, call in iter_calls(text, tuple(BARE_ANIMATION_SPEC_POSITIONS.keys())):
+        call_start_line = text[:start].count("\n") + 1
+        stripped = lines[call_start_line - 1].lstrip()
+        if stripped.startswith("//") or stripped.startswith("*") or stripped.startswith("import "):
+            continue
+        line_start_offset = text.rfind("\n", 0, start) + 1
+        prefix_on_line = text[line_start_offset:start]
+        if "//" in prefix_on_line or re.search(r"\bfun\s+$", prefix_on_line):
+            continue
+        code_call = re.sub(r"//[^\n]*", "", call)
+        inner = code_call[code_call.index("(") + 1 : -1].strip()
+        args = _split_top_level_args(inner)
+        if name in ("expandVertically", "shrinkVertically") and not args:
+            # Empty-arg expandVertically() / shrinkVertically() is already checked by
+            # no-bare-vertical-transition in check_kotlin_file.
+            continue
+        if _has_explicit_animation_spec(args, BARE_ANIMATION_SPEC_POSITIONS[name]):
+            continue
+        if not has_opt_out(lines, call_start_line, KT_OPT_OUT):
+            violations.append(
+                (
+                    "no-bare-animation-spec",
+                    rel,
+                    call_start_line,
+                    f"{name} 缺少显式 animationSpec（会回退默认弹簧/补间并绕过 LocalReduceMotion），请传入 MintTheme 动效令牌（确需豁免请加 // ui-lint-ok:）",
+                )
+            )
 
 
 def main() -> int:

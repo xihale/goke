@@ -912,16 +912,24 @@ fun MintBottomSheet(
     val modalScope = LocalMintModalScope.current
     val shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     if (modalScope == null) {
+        val currentOnDismiss by rememberUpdatedState(onDismissRequest)
         var shown by remember { mutableStateOf(false) }
+        var dismissNotified by remember { mutableStateOf(false) }
         LaunchedEffect(Unit) { shown = true }
         MintSheetOverlay(
             visible = shown,
-            onDismissRequest = onDismissRequest,
+            onDismissRequest = { shown = false },
             modifier = modifier,
             scrimAlpha = 0.32f,
             canDragDismiss = true,
             needsConfirmOnDismiss = needsConfirmOnDismiss,
             onDismissConfirmRequest = onDismissConfirmRequest,
+            onExited = {
+                if (!dismissNotified) {
+                    dismissNotified = true
+                    currentOnDismiss()
+                }
+            },
             dragHandle = true,
             shape = shape,
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -932,7 +940,10 @@ fun MintBottomSheet(
                     .padding(top = 16.dp)
                     .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars)),
         ) {
-            CompositionLocalProvider(LocalInBottomSheet provides true) {
+            CompositionLocalProvider(
+                LocalMintModalDismiss provides { shown = false },
+                LocalInBottomSheet provides true,
+            ) {
                 content()
             }
         }
@@ -988,17 +999,28 @@ fun MintDialog(
 ) {
     val modalScope = LocalMintModalScope.current
     if (modalScope == null) {
+        val currentOnDismiss by rememberUpdatedState(onDismissRequest)
         var shown by remember { mutableStateOf(false) }
+        var dismissNotified by remember { mutableStateOf(false) }
         LaunchedEffect(Unit) { shown = true }
         MintDialogOverlay(
             visible = shown,
-            onDismissRequest = onDismissRequest,
+            onDismissRequest = { shown = false },
             modifier = modifier,
             dismissOnClickOutside = dismissOnClickOutside,
             dismissOnBackPress = dismissOnBackPress,
+            onExited = {
+                if (!dismissNotified) {
+                    dismissNotified = true
+                    currentOnDismiss()
+                }
+            },
             maxWidth = maxWidth,
-            content = content,
-        )
+        ) {
+            CompositionLocalProvider(LocalMintModalDismiss provides { shown = false }) {
+                content()
+            }
+        }
         return
     }
 
@@ -1095,10 +1117,12 @@ private fun OverlayTransitionEffect(
     progress: Animatable<Float, AnimationVector1D>,
     predictiveProgress: Animatable<Float, AnimationVector1D>,
     onEnterReset: suspend () -> Unit = {},
+    onBeforeExit: suspend () -> Float = { 0f },
     onExitReset: suspend () -> Unit = {},
     onExited: () -> Unit,
 ) {
     val currentOnEnterReset by rememberUpdatedState(onEnterReset)
+    val currentOnBeforeExit by rememberUpdatedState(onBeforeExit)
     val currentOnExitReset by rememberUpdatedState(onExitReset)
     val currentOnExited by rememberUpdatedState(onExited)
 
@@ -1115,10 +1139,12 @@ private fun OverlayTransitionEffect(
                 )
             }
         } else {
+            val exitVelocity = currentOnBeforeExit()
             if (!reduce && progress.value > 0.001f) {
                 progress.animateTo(
-                    0f,
-                    MintTheme.tuckExitSpec(reduce, visibilityThreshold = 0.002f),
+                    targetValue = 0f,
+                    animationSpec = MintTheme.tuckExitSpec(reduce, visibilityThreshold = 0.002f),
+                    initialVelocity = exitVelocity,
                 )
             } else {
                 progress.snapTo(0f)
@@ -1146,8 +1172,12 @@ private fun OverlayPredictiveBackHandler(
     PredictiveBackHandler(enabled = enabled) { flow ->
         try {
             flow.collect { event ->
-                currentOnSwipeEdgeChange(event.swipeEdge)
-                predictiveProgress.snapTo(event.progress.coerceIn(0f, 1f))
+                if (currentReduce) {
+                    if (predictiveProgress.value != 0f) predictiveProgress.snapTo(0f)
+                } else {
+                    currentOnSwipeEdgeChange(event.swipeEdge)
+                    predictiveProgress.snapTo(event.progress.coerceIn(0f, 1f))
+                }
             }
             currentOnDismiss()
         } catch (e: CancellationException) {
@@ -1192,6 +1222,7 @@ fun MintDialogOverlay(
     val predictiveProgress = remember { Animatable(0f) }
     var swipeEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
 
+    val currentVisible by rememberUpdatedState(visible)
     val currentOnDismiss by rememberUpdatedState(onDismissRequest)
     val currentCanClickOutside by rememberUpdatedState(dismissOnClickOutside)
 
@@ -1231,7 +1262,7 @@ fun MintDialogOverlay(
                 }.background(scrimColor.copy(alpha = scrimAlpha))
                 .pointerInput(Unit) {
                     detectTapGestures {
-                        if (visible && currentCanClickOutside) currentOnDismiss()
+                        if (currentVisible && currentCanClickOutside) currentOnDismiss()
                     }
                 },
         )
@@ -1309,20 +1340,47 @@ fun MintSheetOverlay(
     val predictiveProgress = remember { Animatable(0f) }
     var swipeEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
     var sheetHeightPx by remember { mutableFloatStateOf(0f) }
+    var pendingExitVelocityPx by remember { mutableFloatStateOf(0f) }
 
+    val currentVisible by rememberUpdatedState(visible)
     val currentOnDismiss by rememberUpdatedState(onDismissRequest)
     val currentOnConfirm by rememberUpdatedState(onDismissConfirmRequest ?: onDismissRequest)
     val currentNeedsConfirm by rememberUpdatedState(needsConfirmOnDismiss)
     val currentCanDrag by rememberUpdatedState(canDragDismiss)
     val currentReduce by rememberUpdatedState(reduce)
 
+    val dismissThresholdPx = with(density) { 96.dp.toPx() }
+    val flingVelocityPx = with(density) { 800.dp.toPx() }
+    val maxRubberUpPx = with(density) { 26.dp.toPx() }
+    val fallbackSlidePx = with(density) { 320.dp.toPx() }
+
     OverlayTransitionEffect(
         visible = visible,
         reduce = reduce,
         progress = progress,
         predictiveProgress = predictiveProgress,
-        onEnterReset = { dragOffsetY.snapTo(0f) },
-        onExitReset = { dragOffsetY.snapTo(0f) },
+        onEnterReset = {
+            pendingExitVelocityPx = 0f
+            dragOffsetY.snapTo(0f)
+        },
+        onBeforeExit = {
+            val slidePx = if (sheetHeightPx > 0f) sheetHeightPx else fallbackSlidePx
+            val cur = dragOffsetY.value
+            val velPx = pendingExitVelocityPx
+            pendingExitVelocityPx = 0f
+            if (cur > 0f && slidePx > 0f) {
+                val nextProgress = (progress.value - cur / slidePx).coerceIn(0f, 1f)
+                progress.snapTo(nextProgress)
+                dragOffsetY.snapTo(0f)
+            } else {
+                dragOffsetY.snapTo(0f)
+            }
+            if (velPx > 0f && slidePx > 0f) -(velPx / slidePx) else 0f
+        },
+        onExitReset = {
+            pendingExitVelocityPx = 0f
+            dragOffsetY.snapTo(0f)
+        },
         onExited = {
             isPresented = false
             onExited()
@@ -1346,13 +1404,8 @@ fun MintSheetOverlay(
         }
     }
 
-    val dismissThresholdPx = with(density) { 96.dp.toPx() }
-    val flingVelocityPx = with(density) { 800.dp.toPx() }
-    val maxRubberUpPx = with(density) { 26.dp.toPx() }
-    val fallbackSlidePx = with(density) { 320.dp.toPx() }
-
     fun applyDragDelta(dy: Float): Float {
-        if (!currentCanDrag || !visible) return 0f
+        if (!currentCanDrag || !currentVisible) return 0f
         val cur = dragOffsetY.value
         val next =
             if (cur + dy >= 0f) {
@@ -1364,7 +1417,8 @@ fun MintSheetOverlay(
         return dy
     }
 
-    fun finishDrag(velocityY: Float) {
+    suspend fun finishDrag(velocityY: Float) {
+        if (!currentVisible) return
         val cur = dragOffsetY.value
         if (cur == 0f) return
         val shouldDismiss = currentCanDrag && (cur > dismissThresholdPx || (cur > 0f && velocityY > flingVelocityPx))
@@ -1379,6 +1433,11 @@ fun MintSheetOverlay(
                 }
                 currentOnConfirm()
             } else {
+                val slidePx = if (sheetHeightPx > 0f) sheetHeightPx else fallbackSlidePx
+                val nextProgress = (progress.value - cur / slidePx).coerceIn(0f, 1f)
+                pendingExitVelocityPx = velocityY.coerceAtLeast(0f)
+                progress.snapTo(nextProgress)
+                dragOffsetY.snapTo(0f)
                 currentOnDismiss()
             }
         } else {
@@ -1386,7 +1445,7 @@ fun MintSheetOverlay(
                 if (currentReduce) {
                     dragOffsetY.snapTo(0f)
                 } else {
-                    dragOffsetY.animateTo(0f, MintTheme.gestureSettleSpec(reduce))
+                    dragOffsetY.animateTo(0f, MintTheme.gestureSettleSpec(currentReduce))
                 }
             }
         }
@@ -1399,7 +1458,7 @@ fun MintSheetOverlay(
                     available: Offset,
                     source: NestedScrollSource,
                 ): Offset {
-                    if (!currentCanDrag || !visible || source != NestedScrollSource.UserInput) return Offset.Zero
+                    if (!currentCanDrag || !currentVisible || source != NestedScrollSource.UserInput) return Offset.Zero
                     val cur = dragOffsetY.value
                     if (cur > 0f && available.y < 0f) {
                         val next = (cur + available.y).coerceAtLeast(0f)
@@ -1415,7 +1474,7 @@ fun MintSheetOverlay(
                     available: Offset,
                     source: NestedScrollSource,
                 ): Offset {
-                    if (!currentCanDrag || !visible || source != NestedScrollSource.UserInput || available.y == 0f) {
+                    if (!currentCanDrag || !currentVisible || source != NestedScrollSource.UserInput || available.y == 0f) {
                         return Offset.Zero
                     }
                     return Offset(0f, applyDragDelta(available.y))
@@ -1442,7 +1501,7 @@ fun MintSheetOverlay(
         }
 
     fun requestTapDismiss() {
-        if (!visible) return
+        if (!currentVisible) return
         if (currentNeedsConfirm) currentOnConfirm() else currentOnDismiss()
     }
 
@@ -1487,7 +1546,7 @@ fun MintSheetOverlay(
                     translationX = predTx
                     translationY = (1f - p) * slidePx + dragOffsetY.value + predTy
                     alpha =
-                        if (pred > 0.01f && !visible) {
+                        if (pred > 0.01f && !currentVisible) {
                             p
                         } else {
                             (p * 3.5f).coerceIn(0f, 1f)

@@ -170,6 +170,7 @@ import app.goke.ui.theme.LocalReduceMotion
 import app.goke.ui.theme.MintTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -233,6 +234,7 @@ fun GokeRoot(
 
     val onRoute = nav.onRoute
     val reduce = LocalReduceMotion.current
+    val currentReduce by rememberUpdatedState(reduce)
     val motion = remember { RouteStackMotion(nav.topEntry) }
 
     // Tab 层：非默认 Tab（周历）返回回周历，带轻量预测性返回手势反馈。
@@ -240,16 +242,21 @@ fun GokeRoot(
         var startY: Float? = null
         try {
             progress.collect { event ->
-                val y0 = startY ?: event.touchY.also { startY = it }
-                motion.tabSwipeEdge = event.swipeEdge
-                motion.tabBackProgress.snapTo(event.progress.coerceIn(0f, 1f))
-                motion.tabDeltaY.snapTo(event.touchY - y0)
+                if (currentReduce) {
+                    if (motion.tabBackProgress.value != 0f) motion.tabBackProgress.snapTo(0f)
+                    if (motion.tabDeltaY.value != 0f) motion.tabDeltaY.snapTo(0f)
+                } else {
+                    val y0 = startY ?: event.touchY.also { startY = it }
+                    motion.tabSwipeEdge = event.swipeEdge
+                    motion.tabBackProgress.snapTo(event.progress.coerceIn(0f, 1f))
+                    motion.tabDeltaY.snapTo(event.touchY - y0)
+                }
             }
             val hadProgress = motion.tabBackProgress.value > 0.01f
             nav.tab = Tab.TIMETABLE
-            motion.recoverTabBack(scope = scope, animate = hadProgress && !reduce)
+            motion.recoverTabBack(scope = scope, animate = hadProgress && !currentReduce)
         } catch (e: CancellationException) {
-            motion.recoverTabBack(scope = scope, animate = motion.tabBackProgress.value > 0f && !reduce)
+            motion.recoverTabBack(scope = scope, animate = motion.tabBackProgress.value > 0f && !currentReduce)
             throw e
         }
     }
@@ -593,14 +600,14 @@ internal fun TelemetryNoticeBanner(
     }
 }
 
-private data class PredictiveExitSnapshot(
+internal data class PredictiveExitSnapshot(
     val progress: Float,
     val swipeEdge: Int,
     val deltaY: Float,
 )
 
 @Stable
-private class RouteStackMotion(
+internal class RouteStackMotion(
     initialEntry: BackEntry?,
 ) {
     var currentEntry by mutableStateOf(initialEntry)
@@ -688,10 +695,27 @@ private class RouteStackMotion(
         if (livePredictiveId != entryId) return
         scope.launch {
             if (livePredictiveId != entryId) return@launch
-            liveDeltaY.snapTo(0f)
-            if (livePredictiveProgress.value > 0f && !reduce) {
-                livePredictiveProgress.animateTo(0f, MintTheme.pressSpec(reduce, visibilityThreshold = 0.001f))
+            if (!reduce && (livePredictiveProgress.value > 0f || liveDeltaY.value != 0f)) {
+                val spec = MintTheme.pressSpec(reduce, visibilityThreshold = 0.001f)
+                val deltaSpec = MintTheme.pressSpec(reduce, visibilityThreshold = 0.5f)
+                coroutineScope {
+                    launch {
+                        if (livePredictiveProgress.value > 0f) {
+                            livePredictiveProgress.animateTo(0f, spec)
+                        } else {
+                            livePredictiveProgress.snapTo(0f)
+                        }
+                    }
+                    launch {
+                        if (liveDeltaY.value != 0f) {
+                            liveDeltaY.animateTo(0f, deltaSpec)
+                        } else {
+                            liveDeltaY.snapTo(0f)
+                        }
+                    }
+                }
             } else {
+                liveDeltaY.snapTo(0f)
                 livePredictiveProgress.snapTo(0f)
             }
             if (livePredictiveId == entryId) {
@@ -705,10 +729,27 @@ private class RouteStackMotion(
         animate: Boolean,
     ) {
         scope.launch {
-            tabDeltaY.snapTo(0f)
-            if (animate && tabBackProgress.value > 0f) {
-                tabBackProgress.animateTo(0f, MintTheme.pressSpec(reduceMotion = false, visibilityThreshold = 0.001f))
+            if (animate && (tabBackProgress.value > 0f || tabDeltaY.value != 0f)) {
+                val spec = MintTheme.pressSpec(reduceMotion = false, visibilityThreshold = 0.001f)
+                val deltaSpec = MintTheme.pressSpec(reduceMotion = false, visibilityThreshold = 0.5f)
+                coroutineScope {
+                    launch {
+                        if (tabBackProgress.value > 0f) {
+                            tabBackProgress.animateTo(0f, spec)
+                        } else {
+                            tabBackProgress.snapTo(0f)
+                        }
+                    }
+                    launch {
+                        if (tabDeltaY.value != 0f) {
+                            tabDeltaY.animateTo(0f, deltaSpec)
+                        } else {
+                            tabDeltaY.snapTo(0f)
+                        }
+                    }
+                }
             } else {
+                tabDeltaY.snapTo(0f)
                 tabBackProgress.snapTo(0f)
             }
         }
@@ -745,12 +786,13 @@ fun RouteStackHost(
 }
 
 @Composable
-private fun RouteStackHost(
+internal fun RouteStackHost(
     nav: Nav,
     modifier: Modifier,
     motion: RouteStackMotion,
     layerBackdrop: (@Composable () -> Unit)? = null,
 ) {
+    LocalRecompositionCounter.current?.invoke("RouteStackHost")
     val reduce = LocalReduceMotion.current
     val targetTop = nav.topEntry
     motion.syncTarget(targetTop, reduce)
@@ -778,22 +820,28 @@ private fun RouteStackHost(
     val current = motion.currentEntry
     val outgoing = motion.outgoingEntry
     val inTransition = motion.inTransition
-    val peekEntry =
-        if (!inTransition &&
-            current != null &&
-            motion.livePredictiveId == current.id &&
-            motion.livePredictiveProgress.value > 0.001f &&
-            nav.stack.size >= 2
-        ) {
-            nav.stack.getOrNull(nav.stack.lastIndex - 1)
-        } else {
-            null
+    val peekEntry by
+        remember(motion, nav) {
+            derivedStateOf {
+                val cur = motion.currentEntry
+                if (!motion.inTransition &&
+                    cur != null &&
+                    motion.livePredictiveId == cur.id &&
+                    motion.livePredictiveProgress.value > 0.001f &&
+                    nav.stack.size >= 2
+                ) {
+                    nav.stack.getOrNull(nav.stack.lastIndex - 1)
+                } else {
+                    null
+                }
+            }
         }
 
     val layers =
         buildList {
-            if (peekEntry != null && peekEntry.id != current?.id) {
-                add(StackLayer(peekEntry, LayerRole.PEEK))
+            val peek = peekEntry
+            if (peek != null && peek.id != current?.id) {
+                add(StackLayer(peek, LayerRole.PEEK))
             }
             if (outgoing != null && outgoing.id != current?.id) {
                 add(StackLayer(outgoing, LayerRole.OUTGOING))
@@ -1006,6 +1054,7 @@ private fun RouteHost(
     val backHolder = remember(entry.id) { RouteBackHolder() }
     val rootOwner = LocalNavigationEventDispatcherOwner.current
     val scopedOwner = rememberNavigationEventDispatcherOwner(enabled = isTop, parent = rootOwner)
+    val currentReduce by rememberUpdatedState(reduce)
     CompositionLocalProvider(
         LocalNavigationEventDispatcherOwner provides scopedOwner,
         LocalRouteBackHolder provides backHolder,
@@ -1015,21 +1064,29 @@ private fun RouteHost(
             var startY: Float? = null
             try {
                 progress.collect { event ->
-                    val y0 = startY ?: event.touchY.also { startY = it }
-                    motion.onPredictiveProgress(
-                        entryId = entry.id,
-                        progress = event.progress,
-                        swipeEdge = event.swipeEdge,
-                        deltaY = event.touchY - y0,
-                    )
+                    if (currentReduce) {
+                        if (motion.livePredictiveId == entry.id) {
+                            motion.livePredictiveId = null
+                        }
+                        if (motion.livePredictiveProgress.value != 0f) motion.livePredictiveProgress.snapTo(0f)
+                        if (motion.liveDeltaY.value != 0f) motion.liveDeltaY.snapTo(0f)
+                    } else {
+                        val y0 = startY ?: event.touchY.also { startY = it }
+                        motion.onPredictiveProgress(
+                            entryId = entry.id,
+                            progress = event.progress,
+                            swipeEdge = event.swipeEdge,
+                            deltaY = event.touchY - y0,
+                        )
+                    }
                 }
                 val commit = backHolder.onCommitBack ?: onBack
                 commit()
                 if (nav.topEntry?.id == entry.id) {
-                    motion.cancelPredictive(entry.id, scope, reduce)
+                    motion.cancelPredictive(entry.id, scope, currentReduce)
                 }
             } catch (e: CancellationException) {
-                motion.cancelPredictive(entry.id, scope, reduce)
+                motion.cancelPredictive(entry.id, scope, currentReduce)
                 throw e
             }
         }

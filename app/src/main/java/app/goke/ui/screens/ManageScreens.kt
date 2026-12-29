@@ -31,6 +31,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -273,18 +274,24 @@ fun ParcelScreen(onBack: () -> Unit) {
         }
     }
 
+    val currentReduce by rememberUpdatedState(reduce)
+
     // 二级「短信识别规则」视图的返回手势：跟手预测性返回 + 同步滑出
     PredictiveBackHandler(enabled = showRules) { progress ->
         try {
             progress.collect { event ->
-                rulesSwipeEdge = event.swipeEdge
-                rulesPredictive.snapTo(event.progress.coerceIn(0f, 1f))
+                if (currentReduce) {
+                    if (rulesPredictive.value != 0f) rulesPredictive.snapTo(0f)
+                } else {
+                    rulesSwipeEdge = event.swipeEdge
+                    rulesPredictive.snapTo(event.progress.coerceIn(0f, 1f))
+                }
             }
             showRules = false
         } catch (e: CancellationException) {
             scope.launch {
-                if (rulesPredictive.value > 0f && !reduce) {
-                    rulesPredictive.animateTo(0f, MintTheme.pressSpec(reduce))
+                if (rulesPredictive.value > 0f && !currentReduce) {
+                    rulesPredictive.animateTo(0f, MintTheme.pressSpec(currentReduce))
                 } else {
                     rulesPredictive.snapTo(0f)
                 }
