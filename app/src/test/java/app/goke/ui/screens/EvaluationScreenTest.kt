@@ -205,6 +205,60 @@ class EvaluationScreenTest {
     }
 
     @Test
+    fun `EvalBatchFailuresCard maps raw exceptions while preserving clean Chinese portal rejections`() {
+        val item1 = sampleItem("211", "离散数学")
+        val item2 = sampleItem("212", "操作系统")
+        val item3 = sampleItem("213", "计算机网络")
+
+        rule.setContent {
+            GokeTheme(Settings()) {
+                EvaluationContent(
+                    loggedIn = true,
+                    evalState =
+                        JxfwEvaluationState(
+                            term = "202601",
+                            items = listOf(item1, item2, item3),
+                            batchFailures =
+                                listOf(
+                                    JxfwEvalBatchFailure(
+                                        pdm = "211",
+                                        courseName = "离散数学",
+                                        message = "还未到结课时间!",
+                                    ),
+                                    JxfwEvalBatchFailure(
+                                        pdm = "212",
+                                        courseName = "操作系统",
+                                        message = "java.net.SocketTimeoutException: Read timed out",
+                                    ),
+                                    JxfwEvalBatchFailure(
+                                        pdm = "213",
+                                        courseName = "计算机网络",
+                                        message = "Unable to resolve host \"jxfw.gdut.edu.cn\"",
+                                    ),
+                                ),
+                        ),
+                    preset = EvalPreset.EXCELLENT,
+                    onPresetChange = {},
+                    onBack = {},
+                    onOpenJxfw = {},
+                    onRefresh = {},
+                    onRequestBatch = {},
+                    onOpenItem = {},
+                    onStartCaptcha = {},
+                    onDismissBatchFailures = {},
+                )
+            }
+        }
+        rule.waitForIdle()
+
+        rule.onNodeWithText("还未到结课时间!").assertIsDisplayed()
+        rule.onNodeWithText(ctx.getString(R.string.error_banner_timeout)).assertIsDisplayed()
+        rule.onNodeWithText(ctx.getString(R.string.error_banner_network)).assertIsDisplayed()
+        rule.onAllNodesWithText("SocketTimeoutException", substring = true).assertCountEquals(0)
+        rule.onAllNodesWithText("Unable to resolve host", substring = true).assertCountEquals(0)
+    }
+
+    @Test
     fun `EvaluationScreen omits success feedback on partial failure and triggers it on full success`() {
         val item = sampleItem("301", "大学物理")
         val jxfwFlow = MutableStateFlow(JxfwState(username = "3125000001", term = "202601"))

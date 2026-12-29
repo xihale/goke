@@ -685,9 +685,9 @@ private fun EvalBatchFailuresCard(
                 }
             }
         }
-        failures.forEachIndexed { idx, failure ->
-            val targetItem = itemsByPdm[failure.pdm]
-            val canOpen = enabled && failure.retryable && targetItem != null
+        failures.forEachIndexed { idx, batchFailure ->
+            val targetItem = itemsByPdm[batchFailure.pdm]
+            val canOpen = enabled && batchFailure.retryable && targetItem != null
             ExpressiveGroupItem(
                 index = idx + 1,
                 count = totalCount,
@@ -709,21 +709,24 @@ private fun EvalBatchFailuresCard(
                 ) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            failure.courseName,
+                            batchFailure.courseName,
                             style = MaterialTheme.typography.titleSmall,
                             color = scheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            failure.message,
+                            ErrorMessageMapper.mapMessage(
+                                batchFailure.message,
+                                fallbackRes = R.string.error_banner_generic,
+                            ),
                             style = MaterialTheme.typography.bodySmall,
-                            color = if (failure.retryable) scheme.error else scheme.onSurfaceVariant,
+                            color = if (batchFailure.retryable) scheme.error else scheme.onSurfaceVariant,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    if (failure.retryable && targetItem != null) {
+                    if (batchFailure.retryable && targetItem != null) {
                         Text(
                             stringResource(R.string.eval_batch_failure_open),
                             style = MaterialTheme.typography.labelMedium,

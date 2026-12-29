@@ -50,7 +50,7 @@ class JxfwCaptchaRecoveryTest {
                     },
                     verifyChallenge = { _, _, _ -> error("verify should not be called") },
                     failedMessage = "failed",
-                    networkErrorMessage = "network error",
+                    mapError = { "network error" },
                 )
 
             recovery.start()
@@ -81,7 +81,7 @@ class JxfwCaptchaRecoveryTest {
                         Result.success(true)
                     },
                     failedMessage = "failed",
-                    networkErrorMessage = "network error",
+                    mapError = { "network error" },
                 )
 
             recovery.start()
@@ -118,7 +118,7 @@ class JxfwCaptchaRecoveryTest {
                     },
                     verifyChallenge = { _, _, _ -> Result.success(false) },
                     failedMessage = "mismatch",
-                    networkErrorMessage = "network error",
+                    mapError = { "network error" },
                 )
 
             recovery.start()
@@ -152,7 +152,7 @@ class JxfwCaptchaRecoveryTest {
                         prepareChallenge = { pendingPrepare.await() },
                         verifyChallenge = { _, _, _ -> Result.success(true) },
                         failedMessage = "failed",
-                        networkErrorMessage = "network error",
+                        mapError = { "network error" },
                     )
 
                 recovery.start()
@@ -203,7 +203,7 @@ class JxfwCaptchaRecoveryTest {
                             pendingVerify.await()
                         },
                         failedMessage = "failed",
-                        networkErrorMessage = "network error",
+                        mapError = { "network error" },
                     )
 
                 recovery.start()
@@ -239,7 +239,7 @@ class JxfwCaptchaRecoveryTest {
                     prepareChallenge = { nextResult },
                     verifyChallenge = { _, _, _ -> Result.success(true) },
                     failedMessage = "failed",
-                    networkErrorMessage = "network error",
+                    mapError = { "network error" },
                 )
 
             assertFalse(recovery.probe())
@@ -249,5 +249,42 @@ class JxfwCaptchaRecoveryTest {
             assertTrue(recovery.probe())
             assertTrue(recovery.visible)
             assertEquals(sampleChallenge1, recovery.challenge)
+        }
+
+    @Test
+    fun `prepare and verify failures route throwables through mapError instead of raw message`() =
+        runBlocking {
+            val mappedThrowables = mutableListOf<Throwable?>()
+            var prepareResult: Result<JxfwSliderChallenge?> =
+                Result.failure(RuntimeException("SSLHandshakeException: certpath"))
+            val recovery =
+                JxfwCaptchaRecovery(
+                    scope = this,
+                    usernameProvider = { "3123000001" },
+                    onRetry = {},
+                    prepareChallenge = { prepareResult },
+                    verifyChallenge = { _, _, _ -> Result.failure(IllegalStateException("HTTP 503 Service Unavailable")) },
+                    failedMessage = "failed",
+                    mapError = { err ->
+                        mappedThrowables += err
+                        "mapped:${err?.javaClass?.simpleName}"
+                    },
+                )
+
+            recovery.start()
+            yield()
+            assertEquals("mapped:RuntimeException", recovery.error)
+            assertNull(recovery.challenge)
+
+            prepareResult = Result.success(sampleChallenge1)
+            recovery.refresh()
+            yield()
+            assertEquals(sampleChallenge1, recovery.challenge)
+            assertNull(recovery.error)
+
+            recovery.submit(280, 120, sampleTracks)
+            yield()
+            assertEquals("mapped:IllegalStateException", recovery.error)
+            assertEquals(2, mappedThrowables.size)
         }
 }

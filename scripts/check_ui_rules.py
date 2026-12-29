@@ -21,8 +21,12 @@ XML_OPT_OUT = "<!-- ui-lint-ok:"
 
 RAW_EXCEPTION_PATTERNS = (
     (
-        re.compile(r"\b(?:err|e|ex|error|throwable|te)\s*\??\.message\b"),
+        re.compile(r"\b(?:err|e|ex|error|throwable|te|failure)\s*\??\.message\b"),
         "UI 层禁止直接使用原始异常 .message，请改用 ErrorMessageMapper.mapMessage / mapJxfwMessage（诊断用途请加 // ui-lint-ok:）",
+    ),
+    (
+        re.compile(r"\bexceptionOrNull\s*\(\s*\)\s*\??\.message\b"),
+        "UI 层禁止直接使用 exceptionOrNull()?.message，请改用 ErrorMessageMapper.mapMessage / mapJxfwMessage（诊断用途请加 // ui-lint-ok:）",
     ),
     (
         re.compile(r"\.javaClass\.simpleName\b"),
@@ -1257,7 +1261,6 @@ def check_motion_rules(path: pathlib.Path, violations: list[tuple[str, str, int,
                         f"components/ 禁止直接使用不确定 {name}()，请改用支持 LocalReduceMotion 的 MintProgressIndicator（确定进度请传 progress 参数，特殊情况请加 // ui-lint-ok:）",
                     )
                 )
-
 
     # 15. no-unguarded-predictive-back
     for _name, start, call in iter_calls(text, ("PredictiveBackHandler",)):

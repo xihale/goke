@@ -577,6 +577,10 @@ fun WorkStudyScreen(onBack: () -> Unit) {
                 previewPlanOnTimetable(previewPlan)
             },
             onRefresh = { requestRefresh(selectedMonthStr) },
+            onOpenJxfw = {
+                showPush = false
+                nav.push(Route.Jxfw(returnToCaller = true))
+            },
             onDismiss = { showPush = false },
             onSubmit = { entries, localTotalHours, suggestedCarryover ->
                 showPush = false
@@ -1258,6 +1262,7 @@ private fun WorkStudyPushSheet(
     onBalanceEnabledChange: (Boolean) -> Unit,
     onPreviewTimetable: (WorkStudyBalancePlan) -> Unit,
     onRefresh: () -> Unit,
+    onOpenJxfw: () -> Unit,
     onDismiss: () -> Unit,
     onSubmit: (List<PlannedTimesheetEntry>, Double, WorkStudyCarryoverRecord?) -> Unit,
 ) {
@@ -1370,12 +1375,18 @@ private fun WorkStudyPushSheet(
             ) {
                 when {
                     wsState.phase == WorkStudyPhase.ERROR -> {
+                        val needsRelogin = ErrorMessageMapper.suggestsRelogin(wsState.message)
                         MintErrorBanner(
                             message =
-                                wsState.message?.takeIf { it.isNotBlank() }
-                                    ?: stringResource(R.string.work_study_push_sync_failed),
+                                ErrorMessageMapper.mapMessage(
+                                    wsState.message,
+                                    fallbackRes = R.string.work_study_push_sync_failed,
+                                ),
                             primaryActionLabel = stringResource(R.string.work_study_push_retry),
                             onPrimaryAction = onRefresh,
+                            secondaryActionLabel =
+                                if (needsRelogin) stringResource(R.string.error_banner_relogin) else null,
+                            onSecondaryAction = if (needsRelogin) onOpenJxfw else null,
                         )
                     }
 

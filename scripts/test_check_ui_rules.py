@@ -1545,5 +1545,63 @@ class CheckUiRulesMintSheetOverlayTest(unittest.TestCase):
         self.assertEqual(exempted, [])
 
 
+class CheckUiRulesRawExceptionTest(unittest.TestCase):
+    def _check_file(self, rel_path: str, content: str) -> list[tuple[str, str, int, str]]:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            ui_dir = root / "app" / "src" / "main" / "java" / "app" / "goke" / "ui"
+            target = root / rel_path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content, encoding="utf-8")
+
+            violations: list[tuple[str, str, int, str]] = []
+            with (
+                mock.patch.object(check_ui_rules, "ROOT", root),
+                mock.patch.object(check_ui_rules, "UI_DIR", ui_dir),
+            ):
+                check_ui_rules.check_kotlin_file(target, violations)
+            return violations
+
+    def test_flags_failure_and_exception_or_null_message_reads(self) -> None:
+        violations = self._check_file(
+            "app/src/main/java/app/goke/ui/components/CaptchaRecovery.kt",
+            """
+            fun handle(result: Result<Unit>, failure: Throwable?) {
+                val a = failure?.message
+                val b = failure.message
+                val c = result.exceptionOrNull()?.message
+                val d = result.exceptionOrNull().message
+            }
+            """,
+        )
+        rules = [v[0] for v in violations]
+        self.assertEqual(rules, ["no-raw-exception-message"] * 4)
+
+    def test_allows_mapped_errors_opt_out_and_error_message_mapper(self) -> None:
+        allowed = self._check_file(
+            "app/src/main/java/app/goke/ui/components/CaptchaRecovery.kt",
+            """
+            fun handle(ctx: Context, result: Result<Unit>, failure: Throwable?) {
+                val mappedA = ErrorMessageMapper.mapJxfwMessage(ctx, failure)
+                val mappedB = ErrorMessageMapper.mapMessage(ctx, result.exceptionOrNull())
+                // ui-lint-ok: diagnostic copy payload
+                val diagA = failure?.message
+                val diagB = result.exceptionOrNull()?.message // ui-lint-ok: diagnostic copy payload
+            }
+            """,
+        )
+        self.assertEqual(allowed, [])
+
+        mapper_file = self._check_file(
+            "app/src/main/java/app/goke/ui/components/ErrorMessageMapper.kt",
+            """
+            fun map(result: Result<Unit>, failure: Throwable?): String? {
+                return failure?.message ?: result.exceptionOrNull()?.message
+            }
+            """,
+        )
+        self.assertEqual(mapper_file, [])
+
+
 if __name__ == "__main__":
     unittest.main()

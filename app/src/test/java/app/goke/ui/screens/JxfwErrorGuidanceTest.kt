@@ -1,5 +1,6 @@
 package app.goke.ui.screens
 
+import android.content.ClipboardManager
 import android.content.Context
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
@@ -84,7 +85,7 @@ class JxfwErrorGuidanceTest {
     }
 
     @Test
-    fun `协议异常仍保留复制错误按钮且不显示网络重试按钮`() {
+    fun `协议异常映射平实文案并保留复制原始诊断按钮且不显示网络重试按钮`() {
         val raw = "login form html changed unexpectedly"
 
         rule.setContent {
@@ -100,9 +101,74 @@ class JxfwErrorGuidanceTest {
         }
         rule.waitForIdle()
 
-        rule.onNodeWithText(raw).assertIsDisplayed()
+        rule.onNodeWithText(ctx.getString(R.string.error_banner_generic)).assertIsDisplayed()
+        rule.onAllNodesWithText(raw, substring = true).assertCountEquals(0)
         rule.onNodeWithText(ctx.getString(R.string.error_modal_copy)).assertIsDisplayed()
         rule.onAllNodesWithText(ctx.getString(R.string.jxfw_retry)).assertCountEquals(0)
+
+        rule.onNodeWithText(ctx.getString(R.string.error_modal_copy)).performClick()
+        rule.waitForIdle()
+        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val copied =
+            cm.primaryClip
+                ?.getItemAt(0)
+                ?.text
+                ?.toString()
+                .orEmpty()
+        assertTrue("Diagnostic copy should keep raw technical text", copied.contains(raw))
+    }
+
+    @Test
+    fun `会话过期异常映射为登录过期提示并隐藏原始文本与复制按钮`() {
+        val raw = "HTTP 401 Unauthorized: JSESSIONID expired"
+
+        rule.setContent {
+            CompositionLocalProvider(LocalApp provides app) {
+                GokeTheme(Settings()) {
+                    JxfwErrorGuidance(
+                        kind = JxfwException.Kind.SESSION,
+                        raw = raw,
+                        onRetry = {},
+                    )
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        rule.onNodeWithText(ctx.getString(R.string.error_banner_session_expired)).assertIsDisplayed()
+        rule.onAllNodesWithText("JSESSIONID", substring = true).assertCountEquals(0)
+        rule.onAllNodesWithText(ctx.getString(R.string.error_modal_copy)).assertCountEquals(0)
+    }
+
+    @Test
+    fun `OTHER 与 null 类型异常映射平实文案且仅在 kind 与 raw 均为空时隐藏`() {
+        val rawOther = "HTTP 502 Bad Gateway"
+
+        rule.setContent {
+            CompositionLocalProvider(LocalApp provides app) {
+                GokeTheme(Settings()) {
+                    JxfwErrorGuidance(
+                        kind = JxfwException.Kind.OTHER,
+                        raw = rawOther,
+                    )
+                    JxfwErrorGuidance(
+                        kind = null,
+                        raw = "java.net.SocketTimeoutException: Read timed out",
+                    )
+                    JxfwErrorGuidance(
+                        kind = null,
+                        raw = "   ",
+                    )
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        rule.onNodeWithText(ctx.getString(R.string.error_banner_server)).assertIsDisplayed()
+        rule.onNodeWithText(ctx.getString(R.string.error_banner_timeout)).assertIsDisplayed()
+        rule.onAllNodesWithText("Bad Gateway", substring = true).assertCountEquals(0)
+        rule.onAllNodesWithText("SocketTimeoutException", substring = true).assertCountEquals(0)
+        rule.onAllNodesWithText(ctx.getString(R.string.error_modal_copy)).assertCountEquals(2)
     }
 
     @Test

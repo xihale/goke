@@ -24,6 +24,7 @@ class ErrorMessageMapperTest {
         assertFalse(ErrorMessageMapper.looksTechnical("账号或密码错误，请检查后重试"))
         assertFalse(ErrorMessageMapper.looksTechnical("请先连接校园网后再试"))
         assertFalse(ErrorMessageMapper.looksTechnical("报修单已撤销"))
+        assertFalse(ErrorMessageMapper.looksTechnical("还未到结课时间!"))
     }
 
     @Test
