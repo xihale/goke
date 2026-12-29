@@ -693,6 +693,159 @@ class ReminderSchedulerDigestTest {
         )
     }
 
+    @Test
+    fun computeEmitsExpectedRemindersForTaskAndBlockItems() {
+        val date = LocalDate.of(2026, 3, 3)
+        val now = LocalDateTime.of(2026, 3, 3, 5, 0)
+        val timedDue = LocalDateTime.of(2026, 3, 3, 18, 0)
+        val allDayDue = LocalDateTime.of(2026, 3, 3, 23, 59)
+        val examBlockStart = LocalDateTime.of(2026, 3, 3, 14, 0)
+        val regularBlockStart = LocalDateTime.of(2026, 3, 3, 16, 0)
+
+        val timedTask =
+            Task(
+                id = "t-timed",
+                title = "提交作业",
+                due = timedDue,
+                dueHasTime = true,
+                remindMinutes = 15,
+                remindPersistent = true,
+            )
+        val allDayExamTask =
+            Task(
+                id = "t-allday-exam",
+                title = "数据结构考试",
+                due = allDayDue,
+                dueHasTime = false,
+                remindMinutesList = listOf(30, 180),
+                extra = mapOf("kind" to EventKind.EXAM.name, "location" to "教1-202"),
+            )
+        val examBlockTask =
+            Task(
+                id = "b-exam",
+                title = "操作系统测验",
+                blockStart = examBlockStart,
+                blockMinutes = 90,
+                remindMinutesList = listOf(30, 180),
+                extra = mapOf("kind" to EventKind.EXAM.name, "location" to "教2-303"),
+            )
+        val regularBlockTask =
+            Task(
+                id = "b-regular",
+                title = "复习计网",
+                blockStart = regularBlockStart,
+                blockMinutes = 60,
+                remindMinutes = 15,
+                remindPersistent = true,
+            )
+        val projectedTask =
+            Task(
+                id = "t-proj",
+                title = "重复预测待办",
+                due = LocalDateTime.of(2026, 3, 3, 19, 0),
+                dueHasTime = true,
+                remindMinutes = 10,
+            )
+        val doneTask =
+            Task(
+                id = "t-done",
+                title = "已完成待办",
+                due = LocalDateTime.of(2026, 3, 3, 20, 0),
+                dueHasTime = true,
+                done = true,
+                remindMinutes = 10,
+            )
+        val droppedTask =
+            Task(
+                id = "t-dropped",
+                title = "已放弃待办",
+                due = LocalDateTime.of(2026, 3, 3, 21, 0),
+                dueHasTime = true,
+                dropped = true,
+                remindMinutes = 10,
+            )
+
+        val days =
+            mapOf(
+                date to
+                    listOf(
+                        TaskItem(timedTask, timedDue, hasTime = true),
+                        TaskItem(allDayExamTask, allDayDue, hasTime = false),
+                        BlockItem(examBlockTask, examBlockStart, examBlockStart.plusMinutes(90)),
+                        BlockItem(regularBlockTask, regularBlockStart, regularBlockStart.plusMinutes(60)),
+                        TaskItem(projectedTask, projectedTask.due!!, hasTime = true, projected = true),
+                        BlockItem(projectedTask, LocalDateTime.of(2026, 3, 3, 19, 30), LocalDateTime.of(2026, 3, 3, 20, 0), projected = true),
+                        TaskItem(doneTask, doneTask.due!!, hasTime = true),
+                        BlockItem(droppedTask, droppedTask.due!!, droppedTask.due!!.plusMinutes(30)),
+                    ),
+            )
+        val st =
+            Settings(
+                remindCourse = false,
+                remindEvent = false,
+                remindTask = true,
+                remindExam = true,
+                examRemindPersistent = true,
+                dailyDigest = false,
+                eveningDigest = false,
+            )
+
+        val reminders = ReminderScheduler.compute(ctx, days, Snapshot(), st, now)
+        val byKey = reminders.associateBy { it.key }
+        assertEquals(
+            setOf(
+                "tt-timed$timedDue:15",
+                "tt-allday-exam$allDayDue:30",
+                "tt-allday-exam$allDayDue:180",
+                "bb-exam$examBlockStart:30",
+                "bb-exam$examBlockStart:180",
+                "bb-regular$regularBlockStart:15",
+            ),
+            byKey.keys,
+        )
+
+        val timedReminder = byKey.getValue("tt-timed$timedDue:15")
+        assertEquals(timedDue.minusMinutes(15), timedReminder.triggerAt)
+        assertEquals(timedDue, timedReminder.targetAt)
+        assertTrue(timedReminder.persistent)
+        assertFalse(timedReminder.important)
+
+        val allDayBase = date.atTime(LocalTime.of(9, 0))
+        val allDayShort = byKey.getValue("tt-allday-exam$allDayDue:30")
+        assertEquals(allDayBase.minusMinutes(30), allDayShort.triggerAt)
+        assertEquals(allDayBase, allDayShort.targetAt)
+        assertTrue(allDayShort.persistent)
+        assertTrue(allDayShort.important)
+        assertEquals("教1-202", allDayShort.text)
+
+        val allDayLong = byKey.getValue("tt-allday-exam$allDayDue:180")
+        assertEquals(allDayBase.minusMinutes(180), allDayLong.triggerAt)
+        assertEquals(allDayBase, allDayLong.targetAt)
+        assertFalse(allDayLong.persistent)
+        assertTrue(allDayLong.important)
+        assertEquals("教1-202", allDayLong.text)
+
+        val examBlockShort = byKey.getValue("bb-exam$examBlockStart:30")
+        assertEquals(examBlockStart.minusMinutes(30), examBlockShort.triggerAt)
+        assertEquals(examBlockStart, examBlockShort.targetAt)
+        assertTrue(examBlockShort.persistent)
+        assertTrue(examBlockShort.important)
+        assertEquals("14:00 · 教2-303", examBlockShort.text)
+
+        val examBlockLong = byKey.getValue("bb-exam$examBlockStart:180")
+        assertEquals(examBlockStart.minusMinutes(180), examBlockLong.triggerAt)
+        assertEquals(examBlockStart, examBlockLong.targetAt)
+        assertFalse(examBlockLong.persistent)
+        assertTrue(examBlockLong.important)
+        assertEquals("14:00 · 教2-303", examBlockLong.text)
+
+        val regularBlock = byKey.getValue("bb-regular$regularBlockStart:15")
+        assertEquals(regularBlockStart.minusMinutes(15), regularBlock.triggerAt)
+        assertEquals(regularBlockStart, regularBlock.targetAt)
+        assertTrue(regularBlock.persistent)
+        assertFalse(regularBlock.important)
+    }
+
     private fun computeLegacyV1Signature(
         reminders: List<Reminder>,
         canExact: Boolean,

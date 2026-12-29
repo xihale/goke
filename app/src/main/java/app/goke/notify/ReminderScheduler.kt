@@ -749,55 +749,32 @@ class ReminderScheduler(
 
                         is TaskItem -> {
                             if (item.projected) continue
-                            val t = item.task
-                            val isExam = t.isExam
-                            val isImportant = t.isImportant
-                            val minutesList =
-                                when {
-                                    t.remindDisabled -> emptyList()
-                                    isExam -> t.effectiveRemindMinutes.ifEmpty { st.effectiveExamRemindMinutes }
-                                    t.dueBeforeNextClass -> t.effectiveRemindMinutes.ifEmpty { st.effectiveCourseRemindMinutes }
-                                    else -> t.effectiveRemindMinutes
-                                }
-                            val enabled =
-                                (isExam && st.remindExam) ||
-                                    (t.isShow && (st.showSmsEnabled || st.remindEvent || st.remindExam)) ||
-                                    st.remindTask ||
-                                    (t.source == Source.PARCEL && st.parcelEnabled)
-                            if (minutesList.isNotEmpty() && enabled && !t.done && !t.dropped) {
-                                val base = if (item.hasTime) item.due else date.atTime(ALL_DAY_REMIND_AT)
-                                val text = if (isExam) examTaskText(ctx, t, if (item.hasTime) item.due else null) else ctx.getString(R.string.remind_task_text)
-                                for (minutes in minutesList) {
-                                    val persistent = t.remindPersistent || (isExam && st.examRemindPersistent && minutes <= EXAM_PERSISTENT_MAX_MINUTES)
-                                    out += Reminder(base.minusMinutes(minutes.toLong()), t.title, text, "t${t.id}${item.due}:$minutes", t.id, persistent, important = isImportant, targetAt = base)
-                                }
-                            }
+                            val base = if (item.hasTime) item.due else date.atTime(ALL_DAY_REMIND_AT)
+                            val examAt = if (item.hasTime) item.due else null
+                            appendTaskReminders(
+                                ctx = ctx,
+                                st = st,
+                                task = item.task,
+                                base = base,
+                                examAt = examAt,
+                                keyPrefix = "t",
+                                keyTime = item.due,
+                                out = out,
+                            )
                         }
 
                         is BlockItem -> {
                             if (item.projected) continue
-                            val t = item.task
-                            val isExam = t.isExam
-                            val isImportant = t.isImportant
-                            val minutesList =
-                                when {
-                                    t.remindDisabled -> emptyList()
-                                    isExam -> t.effectiveRemindMinutes.ifEmpty { st.effectiveExamRemindMinutes }
-                                    t.dueBeforeNextClass -> t.effectiveRemindMinutes.ifEmpty { st.effectiveCourseRemindMinutes }
-                                    else -> t.effectiveRemindMinutes
-                                }
-                            val enabled =
-                                (isExam && st.remindExam) ||
-                                    (t.isShow && (st.showSmsEnabled || st.remindEvent || st.remindExam)) ||
-                                    st.remindTask ||
-                                    (t.source == Source.PARCEL && st.parcelEnabled)
-                            if (minutesList.isNotEmpty() && enabled && !t.done && !t.dropped) {
-                                val text = if (isExam) examTaskText(ctx, t, item.start) else ctx.getString(R.string.remind_task_text)
-                                for (minutes in minutesList) {
-                                    val persistent = t.remindPersistent || (isExam && st.examRemindPersistent && minutes <= EXAM_PERSISTENT_MAX_MINUTES)
-                                    out += Reminder(item.start.minusMinutes(minutes.toLong()), t.title, text, "b${t.id}${item.start}:$minutes", t.id, persistent, important = isImportant, targetAt = item.start)
-                                }
-                            }
+                            appendTaskReminders(
+                                ctx = ctx,
+                                st = st,
+                                task = item.task,
+                                base = item.start,
+                                examAt = item.start,
+                                keyPrefix = "b",
+                                keyTime = item.start,
+                                out = out,
+                            )
                         }
                     }
                 }
@@ -1003,6 +980,49 @@ class ReminderScheduler(
             val dayPrefix = ctx.getString(if (isEvening) R.string.digest_day_tomorrow else R.string.digest_day_today)
             segments[0] = ctx.getString(R.string.digest_summary_head, dayPrefix, segments[0])
             return segments.reduce { acc, seg -> ctx.getString(R.string.digest_summary_join, acc, seg) }
+        }
+
+        private fun appendTaskReminders(
+            ctx: Context,
+            st: Settings,
+            task: Task,
+            base: LocalDateTime,
+            examAt: LocalDateTime?,
+            keyPrefix: String,
+            keyTime: LocalDateTime,
+            out: MutableList<Reminder>,
+        ) {
+            val isExam = task.isExam
+            val isImportant = task.isImportant
+            val minutesList =
+                when {
+                    task.remindDisabled -> emptyList()
+                    isExam -> task.effectiveRemindMinutes.ifEmpty { st.effectiveExamRemindMinutes }
+                    task.dueBeforeNextClass -> task.effectiveRemindMinutes.ifEmpty { st.effectiveCourseRemindMinutes }
+                    else -> task.effectiveRemindMinutes
+                }
+            val enabled =
+                (isExam && st.remindExam) ||
+                    (task.isShow && (st.showSmsEnabled || st.remindEvent || st.remindExam)) ||
+                    st.remindTask ||
+                    (task.source == Source.PARCEL && st.parcelEnabled)
+            if (minutesList.isNotEmpty() && enabled && !task.done && !task.dropped) {
+                val text = if (isExam) examTaskText(ctx, task, examAt) else ctx.getString(R.string.remind_task_text)
+                for (minutes in minutesList) {
+                    val persistent = task.remindPersistent || (isExam && st.examRemindPersistent && minutes <= EXAM_PERSISTENT_MAX_MINUTES)
+                    out +=
+                        Reminder(
+                            triggerAt = base.minusMinutes(minutes.toLong()),
+                            title = task.title,
+                            text = text,
+                            key = "$keyPrefix${task.id}$keyTime:$minutes",
+                            taskId = task.id,
+                            persistent = persistent,
+                            important = isImportant,
+                            targetAt = base,
+                        )
+                }
+            }
         }
 
         private fun examTaskText(
