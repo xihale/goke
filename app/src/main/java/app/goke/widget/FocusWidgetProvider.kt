@@ -67,27 +67,31 @@ class FocusWidgetProvider : AppWidgetProvider() {
         appWidgetId: Int,
         newOptions: Bundle,
     ) {
-        val optionsCopy = Bundle(newOptions)
-        WidgetKit.runAsyncAfterRepoReady(this, context) { appCtx, snap, st ->
-            val uiState = appCtx.gokeApp.focusTimer.state.value
-            val nowWallMs = System.currentTimeMillis()
-            val nowElapsedMs = SystemClock.elapsedRealtime()
-            val prepared = prepareState(uiState, snap, nowWallMs)
-            val rv =
-                WidgetKit.buildResponsive(appCtx, optionsCopy) { size ->
-                    build(
-                        ctx = appCtx,
-                        snap = snap,
-                        st = st,
-                        uiState = prepared.uiState,
-                        nowWallMs = nowWallMs,
-                        nowElapsedRealtimeMs = nowElapsedMs,
-                        size = size,
-                        precomputedTodayTotals = prepared.todayTotals,
-                    )
-                }
-            appWidgetManager.updateAppWidget(appWidgetId, rv)
-        }
+        WidgetKit.onOptionsChangedAfterRepoReady(
+            receiver = this,
+            ctx = context,
+            manager = appWidgetManager,
+            appWidgetId = appWidgetId,
+            newOptions = newOptions,
+            prepare = { appCtx, snap, _, _ ->
+                val uiState = appCtx.gokeApp.focusTimer.state.value
+                val nowWallMs = System.currentTimeMillis()
+                val nowElapsedMs = SystemClock.elapsedRealtime()
+                Triple(prepareState(uiState, snap, nowWallMs), nowWallMs, nowElapsedMs)
+            },
+            build = { appCtx, snap, st, _, size, (prepared, nowWallMs, nowElapsedMs) ->
+                build(
+                    ctx = appCtx,
+                    snap = snap,
+                    st = st,
+                    uiState = prepared.uiState,
+                    nowWallMs = nowWallMs,
+                    nowElapsedRealtimeMs = nowElapsedMs,
+                    size = size,
+                    precomputedTodayTotals = prepared.todayTotals,
+                )
+            },
+        )
     }
 
     override fun onDisabled(context: Context) {

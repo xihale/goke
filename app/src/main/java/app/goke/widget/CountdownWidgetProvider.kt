@@ -63,27 +63,28 @@ class CountdownWidgetProvider : AppWidgetProvider() {
         appWidgetId: Int,
         newOptions: Bundle,
     ) {
-        val optionsCopy = Bundle(newOptions)
-        WidgetKit.runAsyncAfterRepoReady(this, context) { appCtx, snap, st ->
-            val now = LocalDateTime.now()
-            val state = pickState(snap, now.toLocalDate())
-            val pinnedEventId = CountdownWidgetPrefs.getEventId(appCtx, appWidgetId)
-            appWidgetManager.updateAppWidget(
-                appWidgetId,
-                WidgetKit.buildResponsive(appCtx, optionsCopy) { size ->
-                    build(
-                        ctx = appCtx,
-                        snap = snap,
-                        st = st,
-                        now = now,
-                        size = size,
-                        selectedEventId = pinnedEventId,
-                        precomputedState = state,
-                        appWidgetId = appWidgetId,
-                    )
-                },
-            )
-        }
+        WidgetKit.onOptionsChangedAfterRepoReady(
+            receiver = this,
+            ctx = context,
+            manager = appWidgetManager,
+            appWidgetId = appWidgetId,
+            newOptions = newOptions,
+            prepare = { appCtx, snap, _, now ->
+                pickState(snap, now.toLocalDate()) to CountdownWidgetPrefs.getEventId(appCtx, appWidgetId)
+            },
+            build = { appCtx, snap, st, now, size, (state, pinnedEventId) ->
+                build(
+                    ctx = appCtx,
+                    snap = snap,
+                    st = st,
+                    now = now,
+                    size = size,
+                    selectedEventId = pinnedEventId,
+                    precomputedState = state,
+                    appWidgetId = appWidgetId,
+                )
+            },
+        )
     }
 
     override fun onDeleted(
