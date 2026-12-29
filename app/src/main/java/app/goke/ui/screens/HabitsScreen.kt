@@ -58,6 +58,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -568,6 +569,7 @@ fun HabitEntryCard(
                             }
                         },
                         modifier = Modifier.weight(1f, fill = false),
+                        role = if (habit.checkInMode == HabitCheckInMode.MANUAL) Role.Button else Role.Checkbox,
                     )
                 }
             }
@@ -728,6 +730,7 @@ internal fun HabitOptionPill(
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    role: Role = Role.RadioButton,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -746,7 +749,7 @@ internal fun HabitOptionPill(
             modifier
                 .heightIn(min = 48.dp)
                 .clip(RoundedCornerShape(12.dp))
-                .mintClickable(onClick = onClick),
+                .mintClickable(role = role, selected = selected, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Row(

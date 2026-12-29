@@ -4842,8 +4842,6 @@ fun Stepper(
     display: (Int) -> String = { it.toString() },
     onChange: (Int) -> Unit,
 ) {
-    val slideSpec = MintTheme.spec<IntOffset>()
-    val fadeSpec = MintTheme.effects<Float>()
     val inGroup = app.goke.ui.components.LocalInExpressiveGroup.current
     Row(
         Modifier
@@ -4858,67 +4856,14 @@ fun Stepper(
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        StepperCircleButton("−", enabled = value > min) {
-            onChange(value - 1)
-        }
-        AnimatedContent(
-            value,
-            transitionSpec = {
-                val sign = if (targetState > initialState) 1 else -1
-                (
-                    (slideInVertically(slideSpec) { sign * it / 2 } + fadeIn(fadeSpec)) togetherWith
-                        (slideOutVertically(slideSpec) { -sign * it / 2 } + fadeOut(fadeSpec))
-                ).using(null)
-            },
-            label = "stepper",
-        ) { v ->
-            Text(
-                display(v),
-                Modifier.defaultMinSize(minWidth = 44.dp),
-                textAlign = TextAlign.Center,
-                style = MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings = "tnum"),
-                fontWeight = FontWeight.SemiBold,
-            )
-        }
-        StepperCircleButton("+", enabled = value < max) {
-            onChange(value + 1)
-        }
-    }
-}
-
-@Composable
-private fun StepperCircleButton(
-    symbol: String,
-    enabled: Boolean,
-    onClick: () -> Unit,
-) {
-    val scheme = MaterialTheme.colorScheme
-    Box(
-        Modifier
-            .size(48.dp)
-            .then(
-                if (enabled) {
-                    Modifier.mintClickable(pressedScale = 0.92f, onClick = onClick)
-                } else {
-                    Modifier.alpha(0.35f)
-                },
-            ),
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(
-            Modifier
-                .size(32.dp)
-                .clip(CircleShape)
-                .background(scheme.surfaceContainerHighest),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                symbol,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Medium,
-                color = scheme.onSurface,
-            )
-        }
+        app.goke.ui.components.CompactStepper(
+            value = value,
+            min = min,
+            max = max,
+            display = display,
+            onChange = onChange,
+            valueMinWidth = 44.dp,
+        )
     }
 }
 

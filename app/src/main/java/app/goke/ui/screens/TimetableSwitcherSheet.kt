@@ -62,6 +62,7 @@ import app.goke.core.model.Snapshot
 import app.goke.core.model.Source
 import app.goke.core.util.Ids
 import app.goke.ui.LocalActions
+import app.goke.ui.components.ColorPicker
 import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.DatePickerDlg
 import app.goke.ui.components.FieldText
@@ -620,7 +621,6 @@ private fun CreateTimetableDialog(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SemesterAccentColorPicker(
     accentColorIndex: Int?,
@@ -634,71 +634,13 @@ internal fun SemesterAccentColorPicker(
             style = MaterialTheme.typography.labelLarge,
             color = scheme.onSurfaceVariant,
         )
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(0.dp),
-            verticalArrangement = Arrangement.spacedBy(0.dp),
-        ) {
-            val defaultSelected = accentColorIndex == null
-            Box(
-                Modifier
-                    .heightIn(min = 48.dp)
-                    .widthIn(min = 48.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .mintClickable(pressedScale = 0.95f, role = Role.Button) { onSelect(null) },
-                contentAlignment = Alignment.Center,
-            ) {
-                Box(
-                    Modifier
-                        .heightIn(min = 28.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(if (defaultSelected) scheme.primaryContainer else scheme.surfaceContainerHigh)
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        stringResource(R.string.timetable_accent_default),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (defaultSelected) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
-                    )
-                }
-            }
-            for (idx in 0 until 8) {
-                val selected = accentColorIndex == idx
-                val fg = MintTheme.colors.fg(idx)
-                Box(
-                    Modifier
-                        .size(48.dp)
-                        .testTag("accent_color_$idx")
-                        .clip(CircleShape)
-                        .mintClickable(pressedScale = 0.92f, role = Role.Button) { onSelect(idx) },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Box(
-                        Modifier
-                            .size(28.dp)
-                            .clip(CircleShape)
-                            .background(fg)
-                            .then(
-                                if (selected) {
-                                    Modifier.border(2.dp, scheme.onSurface, CircleShape)
-                                } else {
-                                    Modifier
-                                },
-                            ),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (selected) {
-                            Icon(
-                                Icons.Rounded.Check,
-                                contentDescription = null,
-                                tint = scheme.surface,
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
-                    }
-                }
-            }
-        }
+        ColorPicker(
+            selected = accentColorIndex,
+            onSelect = { onSelect(it) },
+            defaultOptionLabel = stringResource(R.string.timetable_accent_default),
+            onSelectDefault = { onSelect(null) },
+            swatchTestTagPrefix = "accent_color_",
+        )
     }
 }
 

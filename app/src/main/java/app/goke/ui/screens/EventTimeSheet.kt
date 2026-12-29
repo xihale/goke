@@ -61,12 +61,14 @@ import androidx.compose.ui.unit.dp
 import app.goke.R
 import app.goke.core.model.Freq
 import app.goke.core.model.Reminders
+import app.goke.ui.components.CompactStepper
 import app.goke.ui.components.DatePickerDlg
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MinutesDialSheet
 import app.goke.ui.components.MonthPager
 import app.goke.ui.components.SwitchRow
 import app.goke.ui.components.TimeDialSheet
+import app.goke.ui.components.WeekdaySelector
 import app.goke.ui.components.mintClickable
 import app.goke.ui.hm
 import app.goke.ui.icons.Alarm
@@ -929,23 +931,26 @@ internal fun RepeatPickDialog(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(stringResource(R.string.repeat_every), style = MaterialTheme.typography.bodyLarge)
-                        StepPill(Icons.Rounded.Remove, stringResource(R.string.repeat_interval_down), every > 1) { every -= 1 }
-                        Text(
-                            every.toString(),
-                            Modifier.widthIn(min = 40.dp),
-                            style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
-                            textAlign = TextAlign.Center,
+                        CompactStepper(
+                            value = every,
+                            min = 1,
+                            max = 99,
+                            onChange = { every = it },
+                            decreaseContentDescription = stringResource(R.string.repeat_interval_down),
+                            increaseContentDescription = stringResource(R.string.repeat_interval_up),
+                            valueMinWidth = 32.dp,
                         )
-                        StepPill(Icons.Rounded.Add, stringResource(R.string.repeat_interval_up), every < 99) { every += 1 }
                         listOf(Freq.DAILY, Freq.WEEKLY, Freq.MONTHLY, Freq.YEARLY).forEach { f ->
-                            DayPill(freqUnit(f), unit == f, Modifier.weight(1f)) { unit = f }
+                            DayPill(freqUnit(f), unit == f, Modifier.weight(1f), role = Role.RadioButton) { unit = f }
                         }
                     }
                     if (unit == Freq.WEEKLY) {
-                        GridLabel(stringResource(R.string.weekday_label))
-                        PillRow((1..7).toList()) { d ->
-                            DayPill(ctx.weekdayShort(d), d in weekdays, Modifier.weight(1f)) { toggle(weekdays, d) { weekdays = it } }
-                        }
+                        WeekdaySelector(
+                            selectedDays = weekdays,
+                            onSelectedDaysChange = { weekdays = it },
+                            requireAtLeastOne = true,
+                            modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 12.dp, bottom = 3.dp),
+                        )
                     }
                     if (unit == Freq.MONTHLY || unit == Freq.YEARLY) {
                         if (unit == Freq.YEARLY) {
@@ -1083,31 +1088,12 @@ private fun PillRow(
     }
 }
 
-/** 步进小圆钮：− / +，禁用时降透明度。 */
-@Composable
-private fun StepPill(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    desc: String,
-    enabled: Boolean,
-    onClick: () -> Unit,
-) {
-    Box(
-        Modifier
-            .size(48.dp)
-            .clip(CircleShape)
-            .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = if (enabled) 1f else 0.4f))
-            .mintClickable(enabled = enabled, pressedScale = 0.94f, role = Role.Button, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(icon, desc, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurface)
-    }
-}
-
 @Composable
 private fun DayPill(
     label: String,
     selected: Boolean,
     modifier: Modifier = Modifier,
+    role: Role = Role.Checkbox,
     onClick: () -> Unit,
 ) {
     Box(
@@ -1115,7 +1101,7 @@ private fun DayPill(
             .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(16.dp))
             .background(if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest)
-            .mintClickable(pressedScale = 0.95f, onClick = onClick)
+            .mintClickable(pressedScale = 0.95f, role = role, selected = selected, onClick = onClick)
             .padding(horizontal = 4.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -1124,6 +1110,7 @@ private fun DayPill(
             style = MaterialTheme.typography.labelLarge,
             color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }

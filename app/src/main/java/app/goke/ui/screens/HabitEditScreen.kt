@@ -49,6 +49,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.goke.R
@@ -58,12 +59,14 @@ import app.goke.core.model.HabitCheckInMode
 import app.goke.core.model.HabitScheduleType
 import app.goke.core.util.Ids
 import app.goke.ui.LocalActions
+import app.goke.ui.components.ColorPicker
 import app.goke.ui.components.HabitEditFormSnapshot
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintContentSwap
 import app.goke.ui.components.MintEditorScreen
 import app.goke.ui.components.SwitchRow
 import app.goke.ui.components.TonalField
+import app.goke.ui.components.WeekdaySelector
 import app.goke.ui.components.isHabitEditDraftDirty
 import app.goke.ui.components.mintClickable
 import app.goke.ui.liveSnapshot
@@ -137,7 +140,6 @@ fun HabitEditScreen(
                 ),
             baseline = initialSnapshot,
         )
-    val mintColors = MintTheme.colors
 
     fun saveHabit() {
         if (committed) return
@@ -240,50 +242,10 @@ fun HabitEditScreen(
                         style = MaterialTheme.typography.labelLarge,
                     )
                     Spacer(Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        for (idx in 0 until 8) {
-                            val selected = idx == colorIndex
-                            val ringColor by animateColorAsState(
-                                targetValue = if (selected) MaterialTheme.colorScheme.onSurface else Color.Transparent,
-                                animationSpec = MintTheme.effects(),
-                                label = "habit-color-ring",
-                            )
-                            Box(
-                                modifier =
-                                    Modifier
-                                        .size(48.dp)
-                                        .clip(CircleShape)
-                                        .mintClickable(onClick = { colorIndex = idx }),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Box(
-                                    modifier =
-                                        Modifier
-                                            .size(30.dp)
-                                            .clip(CircleShape)
-                                            .background(mintColors.fg(idx))
-                                            .border(2.dp, ringColor, CircleShape),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    androidx.compose.animation.AnimatedVisibility(
-                                        visible = selected,
-                                        enter = fadeIn(MintTheme.effects()) + scaleIn(MintTheme.expressivePop(), initialScale = 0.7f),
-                                        exit = fadeOut(MintTheme.fastEffects()) + scaleOut(MintTheme.tuckExit(), targetScale = 0.7f),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Check,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.surface,
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    ColorPicker(
+                        selected = colorIndex,
+                        onSelect = { colorIndex = it },
+                    )
                 }
             }
 
@@ -401,36 +363,12 @@ fun HabitEditScreen(
                             HabitScheduleType.WEEKDAYS -> {
                                 Column {
                                     Spacer(Modifier.height(8.dp))
-                                    val dayLabels =
-                                        listOf(
-                                            1 to R.string.dow_short_1,
-                                            2 to R.string.dow_short_2,
-                                            3 to R.string.dow_short_3,
-                                            4 to R.string.dow_short_4,
-                                            5 to R.string.dow_short_5,
-                                            6 to R.string.dow_short_6,
-                                            7 to R.string.dow_short_7,
-                                        )
-                                    FlowRow(
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        dayLabels.forEach { (dow, resId) ->
-                                            val selected = dow in weekdays
-                                            HabitOptionPill(
-                                                label = stringResource(resId),
-                                                selected = selected,
-                                                onClick = {
-                                                    weekdays =
-                                                        if (selected && weekdays.size > 1) {
-                                                            weekdays - dow
-                                                        } else {
-                                                            weekdays + dow
-                                                        }
-                                                },
-                                            )
-                                        }
-                                    }
+                                    WeekdaySelector(
+                                        selectedDays = weekdays,
+                                        onSelectedDaysChange = { weekdays = it },
+                                        label = null,
+                                        requireAtLeastOne = true,
+                                    )
                                 }
                             }
 
@@ -510,6 +448,7 @@ fun HabitEditScreen(
                                             label = label,
                                             selected = true,
                                             onClick = { reminderTimes = reminderTimes.filterNot { it == t } },
+                                            role = Role.Button,
                                             trailing = {
                                                 Icon(
                                                     imageVector = Icons.Rounded.Close,

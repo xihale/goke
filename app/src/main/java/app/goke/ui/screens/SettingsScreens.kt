@@ -141,6 +141,7 @@ import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.ExpressiveHeroCard
 import app.goke.ui.components.FeedbackBottomSheet
 import app.goke.ui.components.FlatOptionGroup
+import app.goke.ui.components.HsvHexColorEditor
 import app.goke.ui.components.InlineTabStrip
 import app.goke.ui.components.LiquidGlassStyle
 import app.goke.ui.components.MintAlertDialog
@@ -1947,78 +1948,35 @@ fun AppearanceScreen(onBack: () -> Unit) {
 
                                     ThemeSource.CUSTOM -> {
                                         Spacer(Modifier.height(12.dp))
-                                        val seed = st.seedColor
-                                        val hsvInit = remember(seed) { FloatArray(3).also { android.graphics.Color.colorToHSV(seed, it) } }
-                                        val hueState = remember(seed) { SliderState(value = hsvInit[0], trackRange = 0f..360f) }
-                                        val satState = remember(seed) { SliderState(value = hsvInit[1], trackRange = 0f..1f) }
-                                        val valueState = remember(seed) { SliderState(value = hsvInit[2], trackRange = 0f..1f) }
-
-                                        fun persist(
-                                            h: Float,
-                                            s: Float,
-                                            v: Float,
-                                        ) {
-                                            app.settings.update { it.copy(seedColor = android.graphics.Color.HSVToColor(floatArrayOf(h, s, v))) }
-                                        }
-
-                                        Text(stringResource(R.string.theme_hue), style = typography.bodyMedium)
-                                        Slider(
-                                            state = hueState,
-                                            onValueChange = { hueState.value = it },
-                                            onValueChangeFinished = { persist(hueState.value, satState.value, valueState.value) },
+                                        HsvHexColorEditor(
+                                            argb = st.seedColor,
+                                            onColorChange = {},
+                                            onColorCommit = { picked ->
+                                                app.settings.update { it.copy(seedColor = picked) }
+                                            },
+                                            previewContent = { activeArgb ->
+                                                // 拖动中的即时预览（当前主题真实生效色）
+                                                Row(
+                                                    Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                ) {
+                                                    listOf(
+                                                        Color(activeArgb),
+                                                        scheme.primary,
+                                                        scheme.primaryContainer,
+                                                        scheme.secondaryContainer,
+                                                    ).forEach { c ->
+                                                        Box(
+                                                            Modifier
+                                                                .weight(1f)
+                                                                .height(28.dp)
+                                                                .clip(RoundedCornerShape(14.dp))
+                                                                .background(c),
+                                                        )
+                                                    }
+                                                }
+                                            },
                                         )
-                                        Text(stringResource(R.string.theme_saturation), style = typography.bodyMedium)
-                                        Slider(
-                                            state = satState,
-                                            onValueChange = { satState.value = it },
-                                            onValueChangeFinished = { persist(hueState.value, satState.value, valueState.value) },
-                                        )
-                                        Text(stringResource(R.string.theme_lightness), style = typography.bodyMedium)
-                                        Slider(
-                                            state = valueState,
-                                            onValueChange = { valueState.value = it },
-                                            onValueChangeFinished = { persist(hueState.value, satState.value, valueState.value) },
-                                        )
-
-                                        // 拖动中的即时预览（当前主题真实生效色）
-                                        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            val preview = Color(android.graphics.Color.HSVToColor(floatArrayOf(hueState.value, satState.value, valueState.value)))
-                                            listOf(
-                                                preview,
-                                                scheme.primary,
-                                                scheme.primaryContainer,
-                                                scheme.secondaryContainer,
-                                            ).forEach { c ->
-                                                Box(
-                                                    Modifier
-                                                        .weight(1f)
-                                                        .height(28.dp)
-                                                        .clip(RoundedCornerShape(14.dp))
-                                                        .background(c),
-                                                )
-                                            }
-                                        }
-
-                                        // HEX 精确输入：行显示当前值，点开对话框编辑，确定才持久化
-                                        var editHex by remember(seed) { mutableStateOf(false) }
-                                        ValueRow(
-                                            stringResource(R.string.theme_hex),
-                                            String.format("#%06X", 0xFFFFFF and seed),
-                                            onClick = { editHex = true },
-                                        )
-                                        if (editHex) {
-                                            HexColorDialog(
-                                                current = seed,
-                                                onDismiss = { editHex = false },
-                                                onConfirm = { rgb ->
-                                                    val parts = FloatArray(3).also { android.graphics.Color.RGBToHSV((rgb shr 16) and 0xFF, (rgb shr 8) and 0xFF, rgb and 0xFF, it) }
-                                                    hueState.value = parts[0]
-                                                    satState.value = parts[1]
-                                                    valueState.value = parts[2]
-                                                    persist(hueState.value, satState.value, valueState.value)
-                                                },
-                                            )
-                                        }
                                     }
                                 }
                             }
@@ -3198,72 +3156,6 @@ private fun MinutesDialog(
         },
         confirmButton = {
             TextButton(enabled = valid, onClick = {
-                onConfirm(parsed!!)
-                onDismiss()
-            }) { Text(stringResource(R.string.ok)) }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
-    )
-}
-
-/** HEX 精确输入：合法值实时预览，确定才持久化，取消不改。 */
-@Composable
-private fun HexColorDialog(
-    current: Int,
-    onDismiss: () -> Unit,
-    onConfirm: (Int) -> Unit,
-) {
-    var text by remember { mutableStateOf(String.format("#%06X", 0xFFFFFF and current)) }
-    val parsed =
-        Regex("^#?([0-9A-Fa-f]{6})$")
-            .find(text)
-            ?.groupValues
-            ?.get(1)
-            ?.toInt(16)
-            ?.or(0xFF000000.toInt())
-    MintAlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.theme_hex)) },
-        text = {
-            Column {
-                TonalField(
-                    label = "",
-                    value = text,
-                    onChange = { t ->
-                        text = t.filter { it == '#' || it in '0'..'9' || it in 'A'..'F' || it in 'a'..'f' }.take(7)
-                    },
-                    isError = parsed == null,
-                    supporting = if (parsed == null) stringResource(R.string.theme_hex_invalid) else null,
-                )
-                Spacer(Modifier.height(12.dp))
-                // 未输入合法值时用当前色阶托底预览，不硬编码颜色
-                val newPreview = if (parsed != null) Color(parsed) else MaterialTheme.colorScheme.surfaceContainerHighest
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Box(
-                            Modifier
-                                .fillMaxWidth()
-                                .height(32.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(Color(current)),
-                        )
-                        Text(stringResource(R.string.theme_hex_current), style = MaterialTheme.typography.labelSmall)
-                    }
-                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Box(
-                            Modifier
-                                .fillMaxWidth()
-                                .height(32.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(newPreview),
-                        )
-                        Text(stringResource(R.string.theme_hex_new), style = MaterialTheme.typography.labelSmall)
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(enabled = parsed != null, onClick = {
                 onConfirm(parsed!!)
                 onDismiss()
             }) { Text(stringResource(R.string.ok)) }
