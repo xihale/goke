@@ -1,18 +1,23 @@
 package app.goke.ui.components
 
 import android.os.Build
+import android.os.PowerManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -28,6 +33,7 @@ import app.goke.data.ThemeSource
 import app.goke.ui.Tab
 import app.goke.ui.theme.GokeTheme
 import app.goke.ui.theme.LocalLiquidGlassEnabled
+import app.goke.ui.theme.LocalPowerSaveMode
 import app.goke.ui.theme.LocalReduceMotion
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -38,6 +44,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -485,5 +493,288 @@ class LiquidGlassTest {
         }
         rule.waitForIdle()
         assertEquals(Tab.TIMETABLE, currentTab)
+    }
+
+    @Test
+    fun backdropThrottlesRepeatedRecordingsWithinIntervalAndReusesBlurCache() {
+        var nowNs = 1_000_000_000L
+        var backdrop: LiquidGlassBackdrop? = null
+        val intervalNs = 50_000_000L
+
+        rule.setContent {
+            val layer = rememberGraphicsLayer()
+            backdrop = remember(layer) { LiquidGlassBackdrop(layer, minRecordIntervalNs = intervalNs, clockNanos = { nowNs }) }
+        }
+        rule.waitForIdle()
+
+        val target = backdrop!!
+        val token = Any()
+        target.updateSourceBounds(Rect(0f, 0f, 400f, 800f))
+        target.registerConsumer(token)
+        target.updateConsumerBounds(token, Rect(20f, 700f, 380f, 780f))
+
+        // First recording always runs immediately.
+        assertTrue(target.shouldRecordNow(nowNs))
+        target.markRecorded(nowNs)
+        assertEquals(1L, target.recordingGeneration)
+
+        val cacheState = LiquidGlassBlurCacheState()
+        val initialKey =
+            LiquidGlassBlurCacheKey(
+                recordingGeneration = target.recordingGeneration,
+                relX = 20f,
+                relY = 700f,
+                width = 360,
+                height = 80,
+                blurPx = 36f,
+                baseBackground = Color.White,
+            )
+        cacheState.markRecorded(initialKey)
+
+        // Repeated draws within the 50ms throttle window are skipped and reuse the cached blurLayer.
+        nowNs += 16_000_000L
+        assertFalse(target.shouldRecordNow(nowNs))
+        assertEquals(1L, target.recordingGeneration)
+        assertFalse(cacheState.needsRecord(initialKey.copy(recordingGeneration = target.recordingGeneration)))
+
+        nowNs += 33_000_000L // total +49ms < 50ms
+        assertFalse(target.shouldRecordNow(nowNs))
+        assertEquals(1L, target.recordingGeneration)
+
+        // Once the throttle interval elapses, recording is allowed again and invalidates the cache key.
+        nowNs += 1_000_000L // total +50ms
+        assertTrue(target.shouldRecordNow(nowNs))
+        target.markRecorded(nowNs)
+        assertEquals(2L, target.recordingGeneration)
+        assertTrue(cacheState.needsRecord(initialKey.copy(recordingGeneration = target.recordingGeneration)))
+    }
+
+    @Test
+    fun sourceModifierThrottlesDrawPassesUntilIntervalElapses() {
+        var nowNs = 10_000_000_000L
+        var bgColor by mutableStateOf(Color.White)
+        var backdrop: LiquidGlassBackdrop? = null
+        val intervalNs = 50_000_000L
+
+        rule.setContent {
+            GokeTheme(settings = liquidGlassSettings) {
+                val layer = rememberGraphicsLayer()
+                val b = remember(layer) { LiquidGlassBackdrop(layer, minRecordIntervalNs = intervalNs, clockNanos = { nowNs }) }
+                backdrop = b
+                CompositionLocalProvider(LocalLiquidGlassBackdrop provides b) {
+                    Box(Modifier.fillMaxSize()) {
+                        Box(Modifier.fillMaxSize().liquidGlassSource(b).background(bgColor))
+                        Box(Modifier.size(120.dp, 48.dp).liquidGlass(shape = RoundedCornerShape(16.dp)))
+                    }
+                }
+            }
+        }
+        rule.waitForIdle()
+        rule.onRoot().captureToImage()
+
+        val target = backdrop!!
+        assertTrue(target.hasRecording)
+        val genAfterFirst = target.recordingGeneration
+        assertTrue(genAfterFirst >= 1L)
+
+        // Trigger a draw pass within the throttle window: recordingGeneration must stay unchanged.
+        nowNs += 10_000_000L
+        bgColor = Color.LightGray
+        rule.waitForIdle()
+        rule.onRoot().captureToImage()
+        assertEquals(genAfterFirst, target.recordingGeneration)
+
+        // Advance past the throttle interval and redraw: recordingGeneration increments.
+        nowNs += intervalNs
+        bgColor = Color.Cyan
+        rule.waitForIdle()
+        rule.onRoot().captureToImage()
+        assertEquals(genAfterFirst + 1L, target.recordingGeneration)
+    }
+
+    @Test
+    fun consumerBoundsGatingSkipsNonOverlappingConsumersAndRecordsOnOverlap() {
+        var nowNs = 5_000_000_000L
+        var backdrop: LiquidGlassBackdrop? = null
+
+        rule.setContent {
+            val layer = rememberGraphicsLayer()
+            backdrop = remember(layer) { LiquidGlassBackdrop(layer, minRecordIntervalNs = 50_000_000L, clockNanos = { nowNs }) }
+        }
+        rule.waitForIdle()
+
+        val target = backdrop!!
+        val token = Any()
+        target.updateSourceBounds(Rect(0f, 0f, 400f, 800f))
+        target.registerConsumer(token)
+
+        // Offscreen consumer outside source bounds does not trigger recording.
+        target.updateConsumerBounds(token, Rect(500f, 900f, 620f, 948f))
+        assertFalse(target.hasOverlappingConsumer())
+        assertFalse(target.shouldRecordNow(nowNs))
+
+        // Empty consumer bounds also do not trigger recording.
+        target.updateConsumerBounds(token, Rect.Zero)
+        assertFalse(target.hasOverlappingConsumer())
+        assertFalse(target.shouldRecordNow(nowNs))
+
+        // Moving consumer into source bounds triggers immediate recording.
+        target.updateConsumerBounds(token, Rect(100f, 700f, 300f, 760f))
+        assertTrue(target.hasOverlappingConsumer())
+        assertTrue(target.shouldRecordNow(nowNs))
+        target.markRecorded(nowNs)
+        assertEquals(1L, target.recordingGeneration)
+
+        // Within throttle window, moving consumer to a new overlapping rect marks dirty and records immediately.
+        nowNs += 5_000_000L
+        assertFalse(target.shouldRecordNow(nowNs))
+        target.updateConsumerBounds(token, Rect(100f, 680f, 300f, 740f))
+        assertTrue(target.shouldRecordNow(nowNs))
+        target.markRecorded(nowNs)
+        assertEquals(2L, target.recordingGeneration)
+
+        // Unregistering consumer removes its bounds and disables overlap.
+        target.unregisterConsumer(token)
+        assertEquals(0, target.activeConsumers)
+        assertFalse(target.hasOverlappingConsumer())
+        assertFalse(target.shouldRecordNow(nowNs + 100_000_000L))
+    }
+
+    @Test
+    fun consumerOutsideSourceBoundsDoesNotRecordInCompose() {
+        var consumerOffsetX by mutableStateOf(300.dp)
+        var backdrop: LiquidGlassBackdrop? = null
+
+        rule.setContent {
+            GokeTheme(settings = liquidGlassSettings) {
+                val b = rememberLiquidGlassBackdrop()
+                backdrop = b
+                CompositionLocalProvider(LocalLiquidGlassBackdrop provides b) {
+                    Box(Modifier.fillMaxSize()) {
+                        Box(Modifier.size(100.dp, 100.dp).liquidGlassSource(b).background(Color.White))
+                        Box(
+                            Modifier
+                                .offset(x = consumerOffsetX, y = 0.dp)
+                                .size(80.dp, 40.dp)
+                                .liquidGlass(shape = RoundedCornerShape(12.dp)),
+                        )
+                    }
+                }
+            }
+        }
+        rule.waitForIdle()
+        rule.onRoot().captureToImage()
+
+        val target = backdrop!!
+        assertEquals(1, target.activeConsumers)
+        assertFalse(target.hasOverlappingConsumer())
+        assertFalse(target.hasRecording)
+        assertEquals(0L, target.recordingGeneration)
+
+        // Move consumer inside the 100x100 source region: recording activates.
+        consumerOffsetX = 10.dp
+        rule.waitForIdle()
+        rule.onRoot().captureToImage()
+        assertTrue(target.hasOverlappingConsumer())
+        assertTrue(target.hasRecording)
+        assertTrue(target.recordingGeneration >= 1L)
+    }
+
+    @Test
+    fun batterySaverDisablesSourceRecordingAndUsesMatteFallbackAlpha() {
+        assertFalse(
+            shouldRecordLiquidGlassSource(
+                sdkInt = Build.VERSION_CODES.S,
+                liquidGlassEnabled = true,
+                reduceMotion = false,
+                active = true,
+                activeConsumers = 1,
+                powerSaveMode = true,
+            ),
+        )
+
+        for (style in LiquidGlassStyle.entries) {
+            val spec = liquidGlassSpec(style)
+            val lightAlpha =
+                resolveLiquidGlassTintAlpha(
+                    spec = spec,
+                    dark = false,
+                    style = style,
+                    tintOverride = null,
+                    reduceMotion = false,
+                    powerSaveMode = true,
+                    globalWallpaper = true,
+                    globalCardOpacity = 0.32f,
+                )
+            val darkAlpha =
+                resolveLiquidGlassTintAlpha(
+                    spec = spec,
+                    dark = true,
+                    style = style,
+                    tintOverride = null,
+                    reduceMotion = false,
+                    powerSaveMode = true,
+                    globalWallpaper = true,
+                    globalCardOpacity = 0.32f,
+                )
+            assertTrue("Expected light fallback alpha >= 0.86f for $style, got $lightAlpha", lightAlpha >= 0.86f)
+            assertTrue("Expected dark fallback alpha >= 0.86f for $style, got $darkAlpha", darkAlpha >= 0.86f)
+        }
+
+        // Verify LocalPowerSaveMode unregisters consumers and stops backdrop recording in Compose.
+        var powerSave by mutableStateOf(false)
+        var backdrop: LiquidGlassBackdrop? = null
+
+        rule.setContent {
+            GokeTheme(settings = liquidGlassSettings) {
+                val b = rememberLiquidGlassBackdrop()
+                backdrop = b
+                CompositionLocalProvider(
+                    LocalPowerSaveMode provides powerSave,
+                    LocalLiquidGlassBackdrop provides b,
+                ) {
+                    Box(Modifier.fillMaxSize()) {
+                        Box(Modifier.fillMaxSize().liquidGlassSource(b).background(Color.White))
+                        Box(Modifier.size(120.dp, 48.dp).liquidGlass(shape = RoundedCornerShape(16.dp)))
+                    }
+                }
+            }
+        }
+        rule.waitForIdle()
+        rule.onRoot().captureToImage()
+
+        val target = backdrop!!
+        assertEquals(1, target.activeConsumers)
+        assertTrue(target.hasRecording)
+
+        powerSave = true
+        rule.waitForIdle()
+        rule.onRoot().captureToImage()
+        assertEquals(0, target.activeConsumers)
+        assertFalse(target.hasRecording)
+    }
+
+    @Test
+    fun gokeThemeReadsPowerManagerBatterySaverState() {
+        val context = RuntimeEnvironment.getApplication()
+        val powerManager = context.getSystemService(PowerManager::class.java)
+        val shadowPowerManager = Shadows.shadowOf(powerManager)
+        shadowPowerManager.setIsPowerSaveMode(true)
+
+        var observedPowerSave = false
+        var observedGlassEnabled = true
+        try {
+            rule.setContent {
+                GokeTheme(settings = liquidGlassSettings) {
+                    observedPowerSave = LocalPowerSaveMode.current
+                    observedGlassEnabled = LocalLiquidGlassEnabled.current
+                }
+            }
+            rule.waitForIdle()
+            assertTrue(observedPowerSave)
+            assertFalse(observedGlassEnabled)
+        } finally {
+            shadowPowerManager.setIsPowerSaveMode(false)
+        }
     }
 }

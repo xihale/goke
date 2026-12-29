@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
 import app.goke.BuildConfig
+import app.goke.core.net.HttpUrlConnectionHelpers
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -426,9 +427,18 @@ internal class PostHogHttpTelemetrySink(
         postTransport?.let { transport ->
             return runCatching { transport(endpoint, body) }.getOrDefault(-1)
         }
+        return postTelemetryBatch(endpoint, body)
+    }
+
+    internal fun postTelemetryBatch(
+        targetEndpoint: String,
+        body: String,
+    ): Int {
         var connection: HttpURLConnection? = null
+        var statusCode = -1
+        var failed = false
         return try {
-            val url = URL(endpoint)
+            val url = URL(targetEndpoint)
             connection =
                 (url.openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
@@ -439,11 +449,18 @@ internal class PostHogHttpTelemetrySink(
                 }
             val bytes = body.toByteArray(Charsets.UTF_8)
             connection.outputStream.use { it.write(bytes) }
-            connection.responseCode
+            connection.responseCode.also { statusCode = it }
         } catch (_: Throwable) {
+            failed = true
             -1
         } finally {
-            connection?.disconnect()
+            connection?.let { conn ->
+                if (failed || statusCode <= 0) {
+                    conn.disconnect()
+                } else {
+                    HttpUrlConnectionHelpers.drainAndClose(conn, statusCode)
+                }
+            }
         }
     }
 

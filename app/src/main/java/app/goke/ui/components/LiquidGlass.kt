@@ -23,6 +23,7 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -45,6 +46,7 @@ import app.goke.ui.theme.LocalForegroundBlurDp
 import app.goke.ui.theme.LocalGlobalWallpaperActive
 import app.goke.ui.theme.LocalGlobalWallpaperCardOpacity
 import app.goke.ui.theme.LocalLiquidGlassEnabled
+import app.goke.ui.theme.LocalPowerSaveMode
 import app.goke.ui.theme.LocalReduceMotion
 import kotlin.math.roundToInt
 import kotlin.math.tanh
@@ -105,6 +107,8 @@ fun liquidGlassSpec(style: LiquidGlassStyle): LiquidGlassSpec =
         }
     }
 
+internal const val DEFAULT_LIQUID_GLASS_RECORD_INTERVAL_NS: Long = 50_000_000L
+
 /**
  * 磨砂背景采样源。
  *
@@ -114,12 +118,16 @@ fun liquidGlassSpec(style: LiquidGlassStyle): LiquidGlassSpec =
 @Stable
 class LiquidGlassBackdrop(
     val layer: GraphicsLayer,
+    internal val minRecordIntervalNs: Long = DEFAULT_LIQUID_GLASS_RECORD_INTERVAL_NS,
+    internal val clockNanos: () -> Long = System::nanoTime,
 ) {
     internal var sourceCoords: LayoutCoordinates? by mutableStateOf(null)
     internal var hasRecording: Boolean by mutableStateOf(false)
     internal var isRecording: Boolean = false
     internal var sourceWidth: Float = 0f
     internal var sourceHeight: Float = 0f
+    internal var sourceBounds: Rect? = null
+        private set
     internal var activeConsumers: Int by mutableIntStateOf(0)
         private set
 
@@ -128,8 +136,21 @@ class LiquidGlassBackdrop(
     internal var recordingGeneration: Long by mutableLongStateOf(0L)
         private set
 
+    private val consumerTokens = LinkedHashSet<Any>()
+    private val consumerBounds = HashMap<Any, Rect>()
+    private var lastRecordTimeNs: Long = Long.MIN_VALUE
+    private var recordingDirty: Boolean = true
+
     internal fun registerConsumer() {
         activeConsumers += 1
+        recordingDirty = true
+    }
+
+    internal fun registerConsumer(token: Any) {
+        if (consumerTokens.add(token)) {
+            activeConsumers += 1
+            recordingDirty = true
+        }
     }
 
     internal fun unregisterConsumer() {
@@ -138,10 +159,88 @@ class LiquidGlassBackdrop(
         }
     }
 
-    internal fun markRecorded() {
+    internal fun unregisterConsumer(token: Any) {
+        consumerBounds.remove(token)
+        if (consumerTokens.remove(token) && activeConsumers > 0) {
+            activeConsumers -= 1
+        }
+    }
+
+    internal fun updateSourceBounds(coords: LayoutCoordinates) {
+        sourceCoords = coords
+        sourceWidth = coords.size.width.toFloat()
+        sourceHeight = coords.size.height.toFloat()
+        val next = coordsToRootRect(coords)
+        if (next != sourceBounds) {
+            sourceBounds = next
+            recordingDirty = true
+        }
+    }
+
+    internal fun updateSourceBounds(bounds: Rect?) {
+        if (bounds != sourceBounds) {
+            sourceBounds = bounds
+            sourceWidth = bounds?.width ?: 0f
+            sourceHeight = bounds?.height ?: 0f
+            recordingDirty = true
+        }
+    }
+
+    internal fun updateConsumerBounds(
+        token: Any,
+        coords: LayoutCoordinates?,
+    ) {
+        val rect = coords?.let(::coordsToRootRect) ?: Rect.Zero
+        updateConsumerBounds(token, rect)
+    }
+
+    internal fun updateConsumerBounds(
+        token: Any,
+        bounds: Rect,
+    ) {
+        val previous = consumerBounds.put(token, bounds)
+        if (previous != bounds) {
+            val src = sourceBounds
+            if (src == null || (!bounds.isEmpty && src.overlaps(bounds))) {
+                recordingDirty = true
+            }
+        }
+    }
+
+    internal fun hasOverlappingConsumer(): Boolean {
+        if (activeConsumers <= 0) return false
+        // Anonymous consumers registered via no-arg registerConsumer() are treated as active.
+        if (activeConsumers > consumerTokens.size) return true
+        val src = sourceBounds ?: return true
+        if (src.isEmpty) return false
+        for (token in consumerTokens) {
+            val rect = consumerBounds[token] ?: return true
+            if (!rect.isEmpty && src.overlaps(rect)) return true
+        }
+        return false
+    }
+
+    internal fun invalidateRecording() {
+        recordingDirty = true
+    }
+
+    internal fun clearRecording() {
+        hasRecording = false
+        recordingDirty = true
+    }
+
+    internal fun shouldRecordNow(nowNs: Long = clockNanos()): Boolean {
+        if (!hasOverlappingConsumer()) return false
+        if (!hasRecording || recordingDirty || lastRecordTimeNs == Long.MIN_VALUE) return true
+        return (nowNs - lastRecordTimeNs) >= minRecordIntervalNs
+    }
+
+    internal fun markRecorded(nowNs: Long = clockNanos()) {
         nextRecordingGeneration += 1L
         recordingGeneration = nextRecordingGeneration
         hasRecording = true
+        lastRecordTimeNs = nowNs
+        recordingDirty = false
     }
 
     internal fun relativeOffset(targetCoords: LayoutCoordinates?): Offset? {
@@ -152,6 +251,16 @@ class LiquidGlassBackdrop(
         val dstPos = dst.positionInRoot()
         return Offset(dstPos.x - srcPos.x, dstPos.y - srcPos.y)
     }
+
+    private fun coordsToRootRect(coords: LayoutCoordinates): Rect {
+        if (!coords.isAttached || coords.size.width <= 0 || coords.size.height <= 0) {
+            return Rect.Zero
+        }
+        return Rect(
+            offset = coords.positionInRoot(),
+            size = Size(coords.size.width.toFloat(), coords.size.height.toFloat()),
+        )
+    }
 }
 
 internal fun shouldRecordLiquidGlassSource(
@@ -160,12 +269,42 @@ internal fun shouldRecordLiquidGlassSource(
     reduceMotion: Boolean,
     active: Boolean,
     activeConsumers: Int,
+    powerSaveMode: Boolean = false,
 ): Boolean =
     sdkInt >= Build.VERSION_CODES.S &&
         liquidGlassEnabled &&
         !reduceMotion &&
+        !powerSaveMode &&
         active &&
         activeConsumers > 0
+
+internal fun resolveLiquidGlassTintAlpha(
+    spec: LiquidGlassSpec,
+    dark: Boolean,
+    style: LiquidGlassStyle,
+    tintOverride: Color?,
+    reduceMotion: Boolean,
+    powerSaveMode: Boolean,
+    globalWallpaper: Boolean,
+    globalCardOpacity: Float,
+): Float =
+    when {
+        tintOverride != null && tintOverride.alpha < 0.999f -> {
+            tintOverride.alpha
+        }
+
+        reduceMotion || powerSaveMode -> {
+            (if (dark) spec.darkTintAlpha else spec.lightTintAlpha).coerceAtLeast(0.86f)
+        }
+
+        globalWallpaper && tintOverride == null && (style == LiquidGlassStyle.Regular || style == LiquidGlassStyle.Clear) -> {
+            (globalCardOpacity + 0.06f).coerceIn(0.16f, 0.85f)
+        }
+
+        else -> {
+            if (dark) spec.darkTintAlpha else spec.lightTintAlpha
+        }
+    }
 
 internal data class LiquidGlassBlurCacheKey(
     val recordingGeneration: Long,
@@ -212,12 +351,11 @@ fun Modifier.liquidGlassSource(
     composed {
         val liquidGlassEnabledState = rememberUpdatedState(LocalLiquidGlassEnabled.current)
         val reduceMotionState = rememberUpdatedState(LocalReduceMotion.current)
+        val powerSaveModeState = rememberUpdatedState(LocalPowerSaveMode.current)
         val activeState = rememberUpdatedState(active)
         this
             .onGloballyPositioned { coords ->
-                backdrop.sourceCoords = coords
-                backdrop.sourceWidth = coords.size.width.toFloat()
-                backdrop.sourceHeight = coords.size.height.toFloat()
+                backdrop.updateSourceBounds(coords)
             }.drawWithContent {
                 val shouldRecord =
                     shouldRecordLiquidGlassSource(
@@ -226,11 +364,17 @@ fun Modifier.liquidGlassSource(
                         reduceMotion = reduceMotionState.value,
                         active = activeState.value,
                         activeConsumers = backdrop.activeConsumers,
+                        powerSaveMode = powerSaveModeState.value,
                     )
                 if (!shouldRecord || backdrop.isRecording) {
                     if (!shouldRecord) {
-                        backdrop.hasRecording = false
+                        backdrop.clearRecording()
                     }
+                    drawContent()
+                    return@drawWithContent
+                }
+                val nowNs = backdrop.clockNanos()
+                if (!backdrop.shouldRecordNow(nowNs)) {
                     drawContent()
                     return@drawWithContent
                 }
@@ -240,11 +384,11 @@ fun Modifier.liquidGlassSource(
                     backdrop.layer.record {
                         this@drawWithContent.drawContent()
                     }
-                    backdrop.markRecorded()
+                    backdrop.markRecorded(nowNs)
                     recorded = true
                 } catch (_: Throwable) {
                     // 软件画布 / Robolectric 等环境不支持离屏录制时静默回退
-                    backdrop.hasRecording = false
+                    backdrop.clearRecording()
                 } finally {
                     backdrop.isRecording = false
                 }
@@ -276,13 +420,14 @@ fun Modifier.liquidGlass(
 
         val backdrop = backdropOverride ?: LocalLiquidGlassBackdrop.current
         val reduceMotion = LocalReduceMotion.current
+        val powerSaveMode = LocalPowerSaveMode.current
         val scheme = MaterialTheme.colorScheme
         val dark = scheme.background.luminance() < 0.5f
         val spec = remember(style) { liquidGlassSpec(style) }
         val density = LocalDensity.current
         val userBlurDp = LocalForegroundBlurDp.current
         val effectiveBlurDp =
-            if (reduceMotion) {
+            if (reduceMotion || powerSaveMode) {
                 0.dp
             } else {
                 when (style) {
@@ -323,23 +468,16 @@ fun Modifier.liquidGlass(
                 }
             }
         val tintAlpha =
-            when {
-                tintOverride != null && tintOverride.alpha < 0.999f -> {
-                    tintOverride.alpha
-                }
-
-                reduceMotion -> {
-                    (if (dark) spec.darkTintAlpha else spec.lightTintAlpha).coerceAtLeast(0.86f)
-                }
-
-                globalWallpaper && tintOverride == null && (style == LiquidGlassStyle.Regular || style == LiquidGlassStyle.Clear) -> {
-                    (globalCardOpacity + 0.06f).coerceIn(0.16f, 0.85f)
-                }
-
-                else -> {
-                    if (dark) spec.darkTintAlpha else spec.lightTintAlpha
-                }
-            }
+            resolveLiquidGlassTintAlpha(
+                spec = spec,
+                dark = dark,
+                style = style,
+                tintOverride = tintOverride,
+                reduceMotion = reduceMotion,
+                powerSaveMode = powerSaveMode,
+                globalWallpaper = globalWallpaper,
+                globalCardOpacity = globalCardOpacity,
+            )
 
         val cachedBlurEffect =
             remember(blurPx) {
@@ -357,25 +495,35 @@ fun Modifier.liquidGlass(
         val canBlur =
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
                 !reduceMotion &&
+                !powerSaveMode &&
                 cachedBlurEffect != null &&
                 backdrop != null
+        val consumerToken = remember { Any() }
+        val targetCoordsState = remember { mutableStateOf<LayoutCoordinates?>(null) }
+        val latestBackdrop = rememberUpdatedState(backdrop)
+        val latestCanBlur = rememberUpdatedState(canBlur)
         if (canBlur && backdrop != null) {
             DisposableEffect(backdrop) {
-                backdrop.registerConsumer()
+                backdrop.registerConsumer(consumerToken)
+                targetCoordsState.value?.let { coords ->
+                    backdrop.updateConsumerBounds(consumerToken, coords)
+                }
                 onDispose {
-                    backdrop.unregisterConsumer()
+                    backdrop.unregisterConsumer(consumerToken)
                 }
             }
         }
         val blurLayer = if (canBlur) rememberGraphicsLayer() else null
         val blurCacheState = remember(blurLayer, backdrop) { LiquidGlassBlurCacheState() }
-        val targetCoordsState = remember { mutableStateOf<LayoutCoordinates?>(null) }
         val baseBackground = scheme.background
 
         this
             .clip(shape)
             .onGloballyPositioned { coords ->
                 targetCoordsState.value = coords
+                if (latestCanBlur.value) {
+                    latestBackdrop.value?.updateConsumerBounds(consumerToken, coords)
+                }
             }.drawWithCache {
                 onDrawWithContent {
                     // 1. 实时背景磨砂模糊层（仅在 API 31+ 且背景已录制且非递归录制时启用）

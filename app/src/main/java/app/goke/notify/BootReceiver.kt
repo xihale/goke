@@ -34,6 +34,7 @@ class BootReceiver : BroadcastReceiver() {
                 app.calendarSubscriptions.ensureLoaded()
                 val snap = app.repo.snapshot.value
                 val st = app.settings.value
+                ParcelSmsReceiver.syncEnabled(appCtx, st.smsCaptureEnabled)
                 app.reminders.reschedule(snap, st, subscribedEvents = app.calendarSubscriptions.enabledOverlayEvents())
                 LiveClassNotifier.refresh(appCtx, snap, st.liveClassEnabled)
                 WidgetKit.refreshActiveTimeAwareWidgets(appCtx, snap, st)

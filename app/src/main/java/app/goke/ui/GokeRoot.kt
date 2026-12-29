@@ -393,7 +393,7 @@ fun GokeRoot(
         LocalNav provides nav,
     ) {
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-            if (settings.wallpaperAllScreens && settings.timetableCardStyle.hasWallpaper) {
+            if (!ready && settings.wallpaperAllScreens && settings.timetableCardStyle.hasWallpaper) {
                 TimetableWallpaperLayer(
                     style = settings.timetableCardStyle,
                     blurDp = settings.otherWallpaperBlurDp.coerceIn(8f, 48f).dp,
@@ -1667,12 +1667,19 @@ private fun Tabs(
         ) {
             val tabSettings by LocalApp.current.settings.flow
                 .collectAsStateWithLifecycle()
-            if (tabSettings.wallpaperAllScreens && tabSettings.timetableCardStyle.hasWallpaper) {
-                TimetableWallpaperLayer(
-                    style = tabSettings.timetableCardStyle,
-                    blurDp = tabSettings.otherWallpaperBlurDp.coerceIn(8f, 48f).dp,
-                    scrimAlphaOverride = tabSettings.otherWallpaperDim.coerceIn(0f, 0.80f),
-                )
+            if (tabSettings.timetableCardStyle.hasWallpaper) {
+                if (nav.tab == Tab.TIMETABLE) {
+                    TimetableWallpaperLayer(
+                        style = tabSettings.timetableCardStyle,
+                        blurDp = tabSettings.timetableWallpaperBlurDp.coerceIn(0f, 36f).dp,
+                    )
+                } else if (tabSettings.wallpaperAllScreens) {
+                    TimetableWallpaperLayer(
+                        style = tabSettings.timetableCardStyle,
+                        blurDp = tabSettings.otherWallpaperBlurDp.coerceIn(8f, 48f).dp,
+                        scrimAlphaOverride = tabSettings.otherWallpaperDim.coerceIn(0f, 0.80f),
+                    )
+                }
             }
             val lifecycleOwner = LocalLifecycleOwner.current
             val lifecycleState = lifecycleOwner.lifecycle.currentStateAsState()
@@ -1726,7 +1733,7 @@ private fun Tabs(
                                 ) {
                                     when (tab) {
                                         Tab.TODAY -> TodayScreen()
-                                        Tab.TIMETABLE -> TimetableScreen()
+                                        Tab.TIMETABLE -> TimetableScreen(renderWallpaper = false)
                                         Tab.CALENDAR -> CalendarScreen()
                                         Tab.TODO -> TodoScreen()
                                         Tab.ME -> SettingsScreen()

@@ -518,8 +518,9 @@ class SettingsStore(
 
     @Synchronized
     fun update(block: (Settings) -> Settings) {
+        val prev = _flow.value
         val n =
-            block(_flow.value).let { raw ->
+            block(prev).let { raw ->
                 val list = raw.effectiveCourseRemindMinutes
                 val examList = raw.effectiveExamRemindMinutes
                 val qRemind = Reminders.normalize(null, raw.quickRemindMinutesList).ifEmpty { QuickAddConfig.DEFAULT_REMIND_MINUTES }
@@ -560,105 +561,180 @@ class SettingsStore(
                     quickRemindKeyword = raw.quickRemindKeyword.trim(),
                     quickRemindMinutesList = qRemind,
                     quickRemindPersistentMinutesList = qBangRemind,
+                    shiftPersonName = raw.shiftPersonName.trim(),
+                    workStudyHourlyWage = raw.workStudyHourlyWage.coerceIn(0f, 500f),
+                    workStudyJobId = raw.workStudyJobId.trim(),
+                    workStudyWeeklyCapHours = raw.workStudyWeeklyCapHours.coerceIn(1f, 40f),
+                    workStudyMonthlyCapHours = raw.workStudyMonthlyCapHours.coerceIn(4f, 160f),
                     focusAmbientVolume = raw.focusAmbientVolume.coerceIn(0f, 1f),
                 )
             }
+        if (n == prev) return
         val style = n.timetableCardStyle
+        val prevStyle = prev.timetableCardStyle
         sp.edit {
-            putString("themeSource", n.themeSource.name)
-            putInt("seedColor", n.seedColor)
-            putInt("wallpaperSeedColor", n.wallpaperSeedColor)
-            putString("darkMode", n.darkMode.name)
-            putString("paletteStyle", n.paletteStyle.name)
-            putString("contrastLevel", n.contrastLevel.name)
-            putBoolean("amoledBlack", n.amoledBlack)
-            putBoolean("liquidGlass", n.liquidGlass)
-            putBoolean("wallpaperAllScreens", n.wallpaperAllScreens)
-            putFloat("timetableWallpaperBlurDp", n.timetableWallpaperBlurDp)
-            putFloat("otherWallpaperBlurDp", n.otherWallpaperBlurDp)
-            putFloat("otherWallpaperDim", n.otherWallpaperDim)
-            putFloat("otherCardOpacity", n.otherCardOpacity)
-            putFloat("foregroundBlurDp", n.foregroundBlurDp)
-            putBoolean("expressiveColorSpec", n.expressiveColorSpec)
-            putBoolean("themeScopeShell", n.themeScopeShell)
-            putBoolean("themeScopeCampus", n.themeScopeCampus)
-            putString("courseColorMode", n.courseColorMode.name)
-            putBoolean("themeScopeWidgets", n.themeScopeWidgets)
-            putFloat("timetableCardCornerRadiusF", style.cornerRadiusDp)
-            putFloat("timetableCardInsetDp", style.cardInsetDp)
-            putFloat("timetableCardBorderWidthDp", style.borderWidthDp)
-            putFloat("timetableCardOpacity", style.cardOpacity)
-            putFloat("timetableCardFontScale", style.fontScale)
-            putFloat("timetableCardRowHeightDp", style.rowHeightDp)
-            putLong("timetableWallpaperUpdatedAt", style.wallpaperUpdatedAt)
-            putFloat("timetableWallpaperDim", style.wallpaperDim)
-            putString("timetableWallpaperScaleMode", style.wallpaperScaleMode.name)
-            putFloat("timetableWallpaperScale", style.wallpaperScale)
-            putFloat("timetableWallpaperOffsetX", style.wallpaperOffsetX)
-            putFloat("timetableWallpaperOffsetY", style.wallpaperOffsetY)
-            putBoolean("timetableShowRoom", style.showRoom)
-            putBoolean("timetableShowGridLines", style.showGridLines)
-            putBoolean("timetableShowOtherWeekCourses", style.showOtherWeekCourses)
-            putBoolean("showTeacher", n.showTeacher)
-            putBoolean("showWeekend", n.showWeekend)
-            putInt("defaultBlockMinutes", n.defaultBlockMinutes)
-            putBoolean("remindCourse", n.remindCourse)
-            putInt("courseRemindMinutes", n.courseRemindMinutes)
-            putString("courseRemindMinutesList", n.courseRemindMinutesList.joinToString(","))
-            putBoolean("remindExam", n.remindExam)
-            putString("examRemindMinutesList", n.examRemindMinutesList.joinToString(","))
-            putBoolean("examRemindPersistent", n.examRemindPersistent)
-            putBoolean("remindTask", n.remindTask)
-            putBoolean("remindEvent", n.remindEvent)
-            putBoolean("dailyDigest", n.dailyDigest)
-            putInt("digestHour", n.digestHour)
-            putInt("digestMinute", n.digestMinute)
-            putBoolean("eveningDigest", n.eveningDigest)
-            putInt("eveningDigestHour", n.eveningDigestHour)
-            putInt("eveningDigestMinute", n.eveningDigestMinute)
-            putBoolean("quickAddNotif", n.quickAddNotif)
-            putBoolean("swapSwipe", n.swapSwipe)
-            putBoolean("hapticFeedback", n.hapticFeedback)
-            putBoolean("soundFeedback", n.soundFeedback)
-            putBoolean("autoMute", n.autoMute)
-            putBoolean("autoBackup", n.autoBackup)
-            putInt("backupKeep", n.backupKeep)
-            putBoolean("parcelEnabled", n.parcelEnabled)
-            putBoolean("showSmsEnabled", n.showSmsEnabled)
-            putBoolean("weekStartsMonday", n.weekStartsMonday)
-            putBoolean("unifiedTasks", n.unifiedTasks)
-            putBoolean("examTasksMigrated", n.examTasksMigrated)
-            putString("updateInterval", n.updateInterval.name)
-            putLong("lastUpdateCheckAt", n.lastUpdateCheckAt)
-            putString("pendingUpdateVersion", n.pendingUpdateVersion)
-            putString("pendingUpdateUrl", n.pendingUpdateUrl)
-            putString("pendingUpdateNotes", n.pendingUpdateNotes)
-            putString("pendingUpdateApkUrl", n.pendingUpdateApkUrl)
-            putLong("pendingUpdateApkSize", n.pendingUpdateApkSize)
-            putString("pendingUpdateApkSha256", n.pendingUpdateApkSha256)
-            putString("dismissedUpdateVersion", n.dismissedUpdateVersion)
-            putString("quickRemindKeyword", n.quickRemindKeyword)
-            putString("quickRemindMinutesList", n.quickRemindMinutesList.joinToString(","))
-            putString("quickRemindPersistentMinutesList", n.quickRemindPersistentMinutesList.joinToString(","))
-            putBoolean("quickRemindBangPersistent", n.quickRemindBangPersistent)
-            putStringSet("deferredExamKeys", n.deferredExamKeys.toSet())
-            putStringSet("dismissedAutoDeferredExamKeys", n.dismissedAutoDeferredExamKeys.toSet())
-            putBoolean("telemetryEnabled", n.telemetryEnabled)
-            putInt("telemetryNoticeVersion", n.telemetryNoticeVersion)
-            putString("shiftPersonName", n.shiftPersonName.trim())
-            putFloat("workStudyHourlyWage", n.workStudyHourlyWage.coerceIn(0f, 500f))
-            putString("workStudyJobId", n.workStudyJobId.trim())
-            putBoolean("workStudyOnePeriodOneHour", n.workStudyOnePeriodOneHour)
-            putBoolean("workStudyBalanceEnabled", n.workStudyBalanceEnabled)
-            putFloat("workStudyWeeklyCapHours", n.workStudyWeeklyCapHours.coerceIn(1f, 40f))
-            putFloat("workStudyMonthlyCapHours", n.workStudyMonthlyCapHours.coerceIn(4f, 160f))
-            putString("workStudyCarryoverJson", n.workStudyCarryoverJson)
-            putBoolean("liveClassEnabled", n.liveClassEnabled)
-            putString("repairDraftPrefs", json.encodeToString(RepairQuickDraftPrefs.serializer(), n.repairDraftPrefs))
-            putString("gpaScale", n.gpaScale.name)
-            putString("focusAmbientSound", n.focusAmbientSound.name)
-            putFloat("focusAmbientVolume", n.focusAmbientVolume.coerceIn(0f, 1f))
-            putBoolean("focusAmbientMuteOnBreak", n.focusAmbientMuteOnBreak)
+            if (n.themeSource != prev.themeSource) putString("themeSource", n.themeSource.name)
+            if (n.seedColor != prev.seedColor) putInt("seedColor", n.seedColor)
+            if (n.wallpaperSeedColor != prev.wallpaperSeedColor) putInt("wallpaperSeedColor", n.wallpaperSeedColor)
+            if (n.darkMode != prev.darkMode) putString("darkMode", n.darkMode.name)
+            if (n.paletteStyle != prev.paletteStyle) putString("paletteStyle", n.paletteStyle.name)
+            if (n.contrastLevel != prev.contrastLevel) putString("contrastLevel", n.contrastLevel.name)
+            if (n.amoledBlack != prev.amoledBlack) putBoolean("amoledBlack", n.amoledBlack)
+            if (n.liquidGlass != prev.liquidGlass) putBoolean("liquidGlass", n.liquidGlass)
+            if (n.wallpaperAllScreens != prev.wallpaperAllScreens) putBoolean("wallpaperAllScreens", n.wallpaperAllScreens)
+            if (n.timetableWallpaperBlurDp != prev.timetableWallpaperBlurDp) {
+                putFloat("timetableWallpaperBlurDp", n.timetableWallpaperBlurDp)
+            }
+            if (n.otherWallpaperBlurDp != prev.otherWallpaperBlurDp) {
+                putFloat("otherWallpaperBlurDp", n.otherWallpaperBlurDp)
+            }
+            if (n.otherWallpaperDim != prev.otherWallpaperDim) putFloat("otherWallpaperDim", n.otherWallpaperDim)
+            if (n.otherCardOpacity != prev.otherCardOpacity) putFloat("otherCardOpacity", n.otherCardOpacity)
+            if (n.foregroundBlurDp != prev.foregroundBlurDp) putFloat("foregroundBlurDp", n.foregroundBlurDp)
+            if (n.expressiveColorSpec != prev.expressiveColorSpec) putBoolean("expressiveColorSpec", n.expressiveColorSpec)
+            if (n.themeScopeShell != prev.themeScopeShell) putBoolean("themeScopeShell", n.themeScopeShell)
+            if (n.themeScopeCampus != prev.themeScopeCampus) putBoolean("themeScopeCampus", n.themeScopeCampus)
+            if (n.courseColorMode != prev.courseColorMode) putString("courseColorMode", n.courseColorMode.name)
+            if (n.themeScopeWidgets != prev.themeScopeWidgets) putBoolean("themeScopeWidgets", n.themeScopeWidgets)
+            if (style != prevStyle) {
+                if (style.cornerRadiusDp != prevStyle.cornerRadiusDp) {
+                    putFloat("timetableCardCornerRadiusF", style.cornerRadiusDp)
+                }
+                if (style.cardInsetDp != prevStyle.cardInsetDp) putFloat("timetableCardInsetDp", style.cardInsetDp)
+                if (style.borderWidthDp != prevStyle.borderWidthDp) {
+                    putFloat("timetableCardBorderWidthDp", style.borderWidthDp)
+                }
+                if (style.cardOpacity != prevStyle.cardOpacity) putFloat("timetableCardOpacity", style.cardOpacity)
+                if (style.fontScale != prevStyle.fontScale) putFloat("timetableCardFontScale", style.fontScale)
+                if (style.rowHeightDp != prevStyle.rowHeightDp) putFloat("timetableCardRowHeightDp", style.rowHeightDp)
+                if (style.wallpaperUpdatedAt != prevStyle.wallpaperUpdatedAt) {
+                    putLong("timetableWallpaperUpdatedAt", style.wallpaperUpdatedAt)
+                }
+                if (style.wallpaperDim != prevStyle.wallpaperDim) putFloat("timetableWallpaperDim", style.wallpaperDim)
+                if (style.wallpaperScaleMode != prevStyle.wallpaperScaleMode) {
+                    putString("timetableWallpaperScaleMode", style.wallpaperScaleMode.name)
+                }
+                if (style.wallpaperScale != prevStyle.wallpaperScale) {
+                    putFloat("timetableWallpaperScale", style.wallpaperScale)
+                }
+                if (style.wallpaperOffsetX != prevStyle.wallpaperOffsetX) {
+                    putFloat("timetableWallpaperOffsetX", style.wallpaperOffsetX)
+                }
+                if (style.wallpaperOffsetY != prevStyle.wallpaperOffsetY) {
+                    putFloat("timetableWallpaperOffsetY", style.wallpaperOffsetY)
+                }
+                if (style.showRoom != prevStyle.showRoom) putBoolean("timetableShowRoom", style.showRoom)
+                if (style.showGridLines != prevStyle.showGridLines) {
+                    putBoolean("timetableShowGridLines", style.showGridLines)
+                }
+                if (style.showOtherWeekCourses != prevStyle.showOtherWeekCourses) {
+                    putBoolean("timetableShowOtherWeekCourses", style.showOtherWeekCourses)
+                }
+            }
+            if (n.showTeacher != prev.showTeacher) putBoolean("showTeacher", n.showTeacher)
+            if (n.showWeekend != prev.showWeekend) putBoolean("showWeekend", n.showWeekend)
+            if (n.defaultBlockMinutes != prev.defaultBlockMinutes) putInt("defaultBlockMinutes", n.defaultBlockMinutes)
+            if (n.remindCourse != prev.remindCourse) putBoolean("remindCourse", n.remindCourse)
+            if (n.courseRemindMinutes != prev.courseRemindMinutes) putInt("courseRemindMinutes", n.courseRemindMinutes)
+            if (n.courseRemindMinutesList != prev.courseRemindMinutesList) {
+                putString("courseRemindMinutesList", n.courseRemindMinutesList.joinToString(","))
+            }
+            if (n.remindExam != prev.remindExam) putBoolean("remindExam", n.remindExam)
+            if (n.examRemindMinutesList != prev.examRemindMinutesList) {
+                putString("examRemindMinutesList", n.examRemindMinutesList.joinToString(","))
+            }
+            if (n.examRemindPersistent != prev.examRemindPersistent) {
+                putBoolean("examRemindPersistent", n.examRemindPersistent)
+            }
+            if (n.remindTask != prev.remindTask) putBoolean("remindTask", n.remindTask)
+            if (n.remindEvent != prev.remindEvent) putBoolean("remindEvent", n.remindEvent)
+            if (n.dailyDigest != prev.dailyDigest) putBoolean("dailyDigest", n.dailyDigest)
+            if (n.digestHour != prev.digestHour) putInt("digestHour", n.digestHour)
+            if (n.digestMinute != prev.digestMinute) putInt("digestMinute", n.digestMinute)
+            if (n.eveningDigest != prev.eveningDigest) putBoolean("eveningDigest", n.eveningDigest)
+            if (n.eveningDigestHour != prev.eveningDigestHour) putInt("eveningDigestHour", n.eveningDigestHour)
+            if (n.eveningDigestMinute != prev.eveningDigestMinute) putInt("eveningDigestMinute", n.eveningDigestMinute)
+            if (n.quickAddNotif != prev.quickAddNotif) putBoolean("quickAddNotif", n.quickAddNotif)
+            if (n.swapSwipe != prev.swapSwipe) putBoolean("swapSwipe", n.swapSwipe)
+            if (n.hapticFeedback != prev.hapticFeedback) putBoolean("hapticFeedback", n.hapticFeedback)
+            if (n.soundFeedback != prev.soundFeedback) putBoolean("soundFeedback", n.soundFeedback)
+            if (n.autoMute != prev.autoMute) putBoolean("autoMute", n.autoMute)
+            if (n.autoBackup != prev.autoBackup) putBoolean("autoBackup", n.autoBackup)
+            if (n.backupKeep != prev.backupKeep) putInt("backupKeep", n.backupKeep)
+            if (n.parcelEnabled != prev.parcelEnabled) putBoolean("parcelEnabled", n.parcelEnabled)
+            if (n.showSmsEnabled != prev.showSmsEnabled) putBoolean("showSmsEnabled", n.showSmsEnabled)
+            if (n.weekStartsMonday != prev.weekStartsMonday) putBoolean("weekStartsMonday", n.weekStartsMonday)
+            if (n.unifiedTasks != prev.unifiedTasks) putBoolean("unifiedTasks", n.unifiedTasks)
+            if (n.examTasksMigrated != prev.examTasksMigrated) putBoolean("examTasksMigrated", n.examTasksMigrated)
+            if (n.updateInterval != prev.updateInterval) putString("updateInterval", n.updateInterval.name)
+            if (n.lastUpdateCheckAt != prev.lastUpdateCheckAt) putLong("lastUpdateCheckAt", n.lastUpdateCheckAt)
+            if (n.pendingUpdateVersion != prev.pendingUpdateVersion) {
+                putString("pendingUpdateVersion", n.pendingUpdateVersion)
+            }
+            if (n.pendingUpdateUrl != prev.pendingUpdateUrl) putString("pendingUpdateUrl", n.pendingUpdateUrl)
+            if (n.pendingUpdateNotes != prev.pendingUpdateNotes) putString("pendingUpdateNotes", n.pendingUpdateNotes)
+            if (n.pendingUpdateApkUrl != prev.pendingUpdateApkUrl) {
+                putString("pendingUpdateApkUrl", n.pendingUpdateApkUrl)
+            }
+            if (n.pendingUpdateApkSize != prev.pendingUpdateApkSize) {
+                putLong("pendingUpdateApkSize", n.pendingUpdateApkSize)
+            }
+            if (n.pendingUpdateApkSha256 != prev.pendingUpdateApkSha256) {
+                putString("pendingUpdateApkSha256", n.pendingUpdateApkSha256)
+            }
+            if (n.dismissedUpdateVersion != prev.dismissedUpdateVersion) {
+                putString("dismissedUpdateVersion", n.dismissedUpdateVersion)
+            }
+            if (n.quickRemindKeyword != prev.quickRemindKeyword) putString("quickRemindKeyword", n.quickRemindKeyword)
+            if (n.quickRemindMinutesList != prev.quickRemindMinutesList) {
+                putString("quickRemindMinutesList", n.quickRemindMinutesList.joinToString(","))
+            }
+            if (n.quickRemindPersistentMinutesList != prev.quickRemindPersistentMinutesList) {
+                putString("quickRemindPersistentMinutesList", n.quickRemindPersistentMinutesList.joinToString(","))
+            }
+            if (n.quickRemindBangPersistent != prev.quickRemindBangPersistent) {
+                putBoolean("quickRemindBangPersistent", n.quickRemindBangPersistent)
+            }
+            if (n.deferredExamKeys != prev.deferredExamKeys) {
+                putStringSet("deferredExamKeys", n.deferredExamKeys.toSet())
+            }
+            if (n.dismissedAutoDeferredExamKeys != prev.dismissedAutoDeferredExamKeys) {
+                putStringSet("dismissedAutoDeferredExamKeys", n.dismissedAutoDeferredExamKeys.toSet())
+            }
+            if (n.telemetryEnabled != prev.telemetryEnabled) putBoolean("telemetryEnabled", n.telemetryEnabled)
+            if (n.telemetryNoticeVersion != prev.telemetryNoticeVersion) {
+                putInt("telemetryNoticeVersion", n.telemetryNoticeVersion)
+            }
+            if (n.shiftPersonName != prev.shiftPersonName) putString("shiftPersonName", n.shiftPersonName)
+            if (n.workStudyHourlyWage != prev.workStudyHourlyWage) {
+                putFloat("workStudyHourlyWage", n.workStudyHourlyWage)
+            }
+            if (n.workStudyJobId != prev.workStudyJobId) putString("workStudyJobId", n.workStudyJobId)
+            if (n.workStudyOnePeriodOneHour != prev.workStudyOnePeriodOneHour) {
+                putBoolean("workStudyOnePeriodOneHour", n.workStudyOnePeriodOneHour)
+            }
+            if (n.workStudyBalanceEnabled != prev.workStudyBalanceEnabled) {
+                putBoolean("workStudyBalanceEnabled", n.workStudyBalanceEnabled)
+            }
+            if (n.workStudyWeeklyCapHours != prev.workStudyWeeklyCapHours) {
+                putFloat("workStudyWeeklyCapHours", n.workStudyWeeklyCapHours)
+            }
+            if (n.workStudyMonthlyCapHours != prev.workStudyMonthlyCapHours) {
+                putFloat("workStudyMonthlyCapHours", n.workStudyMonthlyCapHours)
+            }
+            if (n.workStudyCarryoverJson != prev.workStudyCarryoverJson) {
+                putString("workStudyCarryoverJson", n.workStudyCarryoverJson)
+            }
+            if (n.liveClassEnabled != prev.liveClassEnabled) putBoolean("liveClassEnabled", n.liveClassEnabled)
+            if (n.repairDraftPrefs != prev.repairDraftPrefs) {
+                putString("repairDraftPrefs", json.encodeToString(RepairQuickDraftPrefs.serializer(), n.repairDraftPrefs))
+            }
+            if (n.gpaScale != prev.gpaScale) putString("gpaScale", n.gpaScale.name)
+            if (n.focusAmbientSound != prev.focusAmbientSound) putString("focusAmbientSound", n.focusAmbientSound.name)
+            if (n.focusAmbientVolume != prev.focusAmbientVolume) putFloat("focusAmbientVolume", n.focusAmbientVolume)
+            if (n.focusAmbientMuteOnBreak != prev.focusAmbientMuteOnBreak) {
+                putBoolean("focusAmbientMuteOnBreak", n.focusAmbientMuteOnBreak)
+            }
         }
         _flow.value = n
     }

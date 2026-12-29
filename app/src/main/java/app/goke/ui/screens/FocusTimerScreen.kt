@@ -56,6 +56,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -690,6 +691,9 @@ fun FocusTimerScreen(
                 }
             },
             onVolumeChange = { volume ->
+                app.focusAmbientAudio.updateConfig(ambientConfig.copy(volume = volume))
+            },
+            onVolumeChangeFinished = { volume ->
                 app.settings.update { it.copy(focusAmbientVolume = volume) }
             },
             onMuteOnBreakChange = { muteOnBreak ->
@@ -997,19 +1001,30 @@ internal fun FocusAmbientSoundSheet(
     onDismiss: () -> Unit,
     onSelectSound: (FocusAmbientSound) -> Unit,
     onVolumeChange: (Float) -> Unit,
+    onVolumeChangeFinished: (Float) -> Unit,
     onMuteOnBreakChange: (Boolean) -> Unit,
     onResumeFromInterruption: () -> Unit,
     onTogglePreview: (Boolean) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     val options = FocusAmbientSound.entries
-    val volumePercent = (config.volume * 100f).roundToInt().coerceIn(0, 100)
     val volumeState = remember { SliderState(value = config.volume, trackRange = 0f..1f) }
-    LaunchedEffect(config.volume) { volumeState.value = config.volume }
+    var pendingVolume by remember { mutableStateOf<Float?>(null) }
+    val volumePercent = (volumeState.value * 100f).roundToInt().coerceIn(0, 100)
+    LaunchedEffect(config.volume) {
+        volumeState.value = config.volume
+        pendingVolume = null
+    }
 
+    val currentOnVolumeChangeFinished by rememberUpdatedState(onVolumeChangeFinished)
+    val currentOnTogglePreview by rememberUpdatedState(onTogglePreview)
     DisposableEffect(Unit) {
         onDispose {
-            onTogglePreview(false)
+            pendingVolume?.let { uncommitted ->
+                pendingVolume = null
+                currentOnVolumeChangeFinished(uncommitted)
+            }
+            currentOnTogglePreview(false)
         }
     }
 
@@ -1150,7 +1165,13 @@ internal fun FocusAmbientSoundSheet(
                     state = volumeState,
                     onValueChange = {
                         volumeState.value = it
+                        pendingVolume = it
                         onVolumeChange(it)
+                    },
+                    onValueChangeFinished = {
+                        val committed = volumeState.value
+                        pendingVolume = null
+                        onVolumeChangeFinished(committed)
                     },
                     enabled = config.sound != FocusAmbientSound.OFF,
                     modifier = Modifier.fillMaxWidth().testTag("focus_sound_volume_slider"),

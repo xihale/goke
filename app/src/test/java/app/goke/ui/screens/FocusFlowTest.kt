@@ -7,6 +7,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertContentDescriptionContains
@@ -14,8 +15,10 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.down
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.moveTo
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -24,6 +27,8 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.up
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.test.core.app.ApplicationProvider
 import app.goke.GokeApp
@@ -74,6 +79,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
 import java.time.LocalDate
+import kotlin.math.roundToInt
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -1100,6 +1106,7 @@ class FocusFlowTest {
                         onDismiss = { showSheet.value = false },
                         onSelectSound = {},
                         onVolumeChange = {},
+                        onVolumeChangeFinished = {},
                         onMuteOnBreakChange = {},
                         onResumeFromInterruption = {},
                         onTogglePreview = { active ->
@@ -1123,6 +1130,108 @@ class FocusFlowTest {
         showSheet.value = false
         rule.waitUntil(3_000) { !app.focusAmbientAudio.isPreviewActive.value && stopPreviewCalls > 0 }
         assertEquals(FocusAmbientPlaybackState.IDLE_DEFERRED, app.focusAmbientAudio.playbackState.value)
+    }
+
+    @Test
+    fun focusAmbientVolumeDragUpdatesLabelLocallyAndDefersSettingsWriteUntilRelease() {
+        val task = Task(id = "t-sound-drag", title = "概率论习题")
+        seedTasksAndClearSessions(listOf(task))
+        app.settings.update {
+            it.copy(
+                darkMode = DarkMode.LIGHT,
+                focusAmbientSound = FocusAmbientSound.SOFT_RAIN,
+                focusAmbientVolume = 0.5f,
+                focusAmbientMuteOnBreak = true,
+            )
+        }
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+
+        rule.setContent {
+            val nav = rememberNav(initialTab = Tab.TODO)
+            val scope = rememberCoroutineScope()
+            val actions = remember { Actions(app, scope, nav) }
+            GokeTheme(settings = Settings(themeSource = ThemeSource.DYNAMIC, darkMode = DarkMode.LIGHT)) {
+                CompositionLocalProvider(LocalApp provides app, LocalActions provides actions, LocalNav provides nav) {
+                    FocusTimerScreen(taskId = task.id, onBack = {})
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        rule.onNodeWithTag("focus_sound_picker_btn").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText(ctx.getString(R.string.focus_sound_volume_percent, 50)).assertExists()
+
+        // Drag slider rightward without lifting -> local label updates, SettingsStore remains unchanged
+        val slider = rule.onNodeWithTag("focus_sound_volume_slider")
+        slider.performTouchInput {
+            down(center)
+            moveTo(Offset(left + width * 0.85f, centerY))
+        }
+        rule.waitForIdle()
+        assertEquals(0.5f, app.settings.value.focusAmbientVolume, 0.001f)
+        rule.onNodeWithText(ctx.getString(R.string.focus_sound_volume_percent, 50)).assertDoesNotExist()
+
+        // Release drag -> SettingsStore persists the final volume once
+        slider.performTouchInput { up() }
+        rule.waitForIdle()
+        val persisted = app.settings.value.focusAmbientVolume
+        assertTrue("Expected persisted volume > 0.7f after dragging right, got $persisted", persisted > 0.7f)
+        val expectedPercent = (persisted * 100f).roundToInt().coerceIn(0, 100)
+        rule.onNodeWithText(ctx.getString(R.string.focus_sound_volume_percent, expectedPercent)).assertExists()
+    }
+
+    @Test
+    fun focusAmbientSoundSheetMidDragDismissalFlushesUncommittedVolume() {
+        val task = Task(id = "t-sound-flush", title = "离散数学")
+        seedTasksAndClearSessions(listOf(task))
+        app.settings.update {
+            it.copy(
+                darkMode = DarkMode.LIGHT,
+                focusAmbientSound = FocusAmbientSound.WHITE_NOISE,
+                focusAmbientVolume = 0.5f,
+                focusAmbientMuteOnBreak = true,
+            )
+        }
+        val showSheet = MutableStateFlow(true)
+        val liveVolumes = mutableListOf<Float>()
+        val committedVolumes = mutableListOf<Float>()
+
+        rule.setContent {
+            val visible by showSheet.collectAsStateWithLifecycle()
+            GokeTheme(settings = Settings(themeSource = ThemeSource.DYNAMIC, darkMode = DarkMode.LIGHT)) {
+                if (visible) {
+                    FocusAmbientSoundSheet(
+                        config = app.settings.value.focusAmbientConfig,
+                        playbackState = FocusAmbientPlaybackState.IDLE_DEFERRED,
+                        isPreviewActive = false,
+                        onDismiss = { showSheet.value = false },
+                        onSelectSound = {},
+                        onVolumeChange = { liveVolumes.add(it) },
+                        onVolumeChangeFinished = { committedVolumes.add(it) },
+                        onMuteOnBreakChange = {},
+                        onResumeFromInterruption = {},
+                        onTogglePreview = {},
+                    )
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        // Start drag without releasing
+        rule.onNodeWithTag("focus_sound_volume_slider").performTouchInput {
+            down(center)
+            moveTo(Offset(left + width * 0.2f, centerY))
+        }
+        rule.waitForIdle()
+        assertTrue("Expected live volume callbacks during drag", liveVolumes.isNotEmpty())
+        assertTrue("Expected no commit before drag ends", committedVolumes.isEmpty())
+
+        // Dismiss sheet mid-drag -> DisposableEffect flushes pending volume
+        showSheet.value = false
+        rule.waitForIdle()
+        assertEquals(1, committedVolumes.size)
+        assertEquals(liveVolumes.last(), committedVolumes.single(), 0.001f)
     }
 
     @Test

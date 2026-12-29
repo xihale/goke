@@ -3,13 +3,17 @@ package app.goke.core.export
 import app.goke.core.model.AttachmentRefs
 import app.goke.core.model.MAX_ATTACHMENT_BYTES
 import app.goke.core.model.isSafeAttachmentFileName
-import java.io.BufferedInputStream
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.util.Locale
+import java.util.zip.CRC32
+import java.util.zip.Deflater
 import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
@@ -52,6 +56,39 @@ object BackupArchive {
     const val DEFAULT_MAX_TOTAL_BYTES = 200L * 1024L * 1024L
     const val MAX_ENTRIES = 512
     private const val IO_BUFFER_SIZE = 8192
+    private val PRECOMPRESSED_EXTENSIONS =
+        setOf(
+            "jpg",
+            "jpeg",
+            "png",
+            "webp",
+            "heic",
+            "heif",
+            "gif",
+            "mp4",
+            "mov",
+            "m4a",
+            "mp3",
+            "aac",
+            "ogg",
+            "opus",
+            "pdf",
+            "docx",
+            "xlsx",
+            "pptx",
+            "zip",
+            "gz",
+            "7z",
+            "rar",
+        )
+
+    /** 判断附件文件名扩展名是否属于已压缩格式（适合以 [ZipEntry.STORED] 原样存储，避免重复 DEFLATE）。 */
+    fun isPrecompressedAttachment(fileName: String): Boolean {
+        val dot = fileName.lastIndexOf('.')
+        if (dot < 0 || dot == fileName.lastIndex) return false
+        val ext = fileName.substring(dot + 1).lowercase(Locale.ROOT)
+        return ext in PRECOMPRESSED_EXTENSIONS
+    }
 
     fun isZipHeader(bytes: ByteArray): Boolean =
         bytes.size >= 4 &&
@@ -70,7 +107,7 @@ object BackupArchive {
         return runCatching { containsBackupJsonStream(bytes.inputStream(), maxTotalBytes) }.getOrDefault(false)
     }
 
-    /** 快速检查磁盘上的 ZIP 文件中是否包含根目录 `backup.json` 条目（流式扫描，不将整包读入堆内存）。 */
+    /** 快速检查磁盘上的 ZIP 文件中是否包含根目录 `backup.json` 条目（通过 [ZipFile] 中央目录随机访问，不解压附件内容）。 */
     @JvmOverloads
     fun containsBackupJson(
         file: File,
@@ -78,20 +115,34 @@ object BackupArchive {
     ): Boolean {
         if (!file.isFile) return false
         return runCatching {
-            val header = ByteArray(4)
-            val hasHeader =
-                file.inputStream().use { input ->
-                    var read = 0
-                    while (read < header.size) {
-                        val n = input.read(header, read, header.size - read)
-                        if (n <= 0) break
-                        read += n
-                    }
-                    read == header.size && isZipHeader(header)
+            ZipFile(file).use { zip ->
+                val backupEntry = zip.getEntry(BACKUP_JSON_ENTRY)
+                if (backupEntry == null || backupEntry.isDirectory) return@use false
+                if (zip.size() > MAX_ENTRIES) return@use false
+                var entryCount = 0
+                var totalBytes = 0L
+                var discardBuf: ByteArray? = null
+                val entries = zip.entries()
+                while (entries.hasMoreElements()) {
+                    val entry = entries.nextElement()
+                    entryCount++
+                    if (entryCount > MAX_ENTRIES) return@use false
+                    val declaredSize = entry.size
+                    val entryBytes =
+                        if (declaredSize >= 0L) {
+                            if (declaredSize > (maxTotalBytes - totalBytes).coerceAtLeast(0L)) {
+                                return@use false
+                            }
+                            declaredSize
+                        } else {
+                            val buf = discardBuf ?: ByteArray(IO_BUFFER_SIZE).also { discardBuf = it }
+                            zip.getInputStream(entry).use { stream ->
+                                drainBounded(stream, maxTotalBytes - totalBytes, buf)
+                            }
+                        }
+                    totalBytes += entryBytes
                 }
-            if (!hasHeader) return@runCatching false
-            BufferedInputStream(file.inputStream()).use { stream ->
-                containsBackupJsonStream(stream, maxTotalBytes)
+                true
             }
         }.getOrDefault(false)
     }
@@ -118,15 +169,90 @@ object BackupArchive {
         }
     }
 
-    /** 流式打包 ZIP 备份：将 `backup.json` 与每个活跃引用的附件通过 8 KiB 缓冲直接写入 [output]。 */
+    private data class StoredEntryStats(
+        val size: Long,
+        val crc32: Long,
+    )
+
+    private fun measureAttachmentStream(
+        input: InputStream,
+        buf: ByteArray,
+        maxAttachmentBytes: Long,
+    ): StoredEntryStats? {
+        val crc = CRC32()
+        var total = 0L
+        while (true) {
+            val n = input.read(buf)
+            if (n <= 0) break
+            total += n
+            if (total > maxAttachmentBytes) {
+                throw BackupArchiveLimitException(
+                    "Backup archive entry exceeds size limit (${BackupArchiveLimitException.LimitKind.ATTACHMENT_BYTES})",
+                    BackupArchiveLimitException.LimitKind.ATTACHMENT_BYTES,
+                )
+            }
+            crc.update(buf, 0, n)
+        }
+        return if (total == 0L) null else StoredEntryStats(size = total, crc32 = crc.value)
+    }
+
+    private fun writeDeflatedAttachment(
+        zip: ZipOutputStream,
+        entryName: String,
+        input: InputStream,
+        buf: ByteArray,
+        maxAttachmentBytes: Long,
+        compressionLevel: Int,
+    ) {
+        val firstRead = input.read(buf)
+        if (firstRead <= 0) return
+        var written = firstRead.toLong()
+        if (written > maxAttachmentBytes) {
+            throw BackupArchiveLimitException(
+                "Backup archive entry exceeds size limit (${BackupArchiveLimitException.LimitKind.ATTACHMENT_BYTES})",
+                BackupArchiveLimitException.LimitKind.ATTACHMENT_BYTES,
+            )
+        }
+        zip.setLevel(compressionLevel)
+        try {
+            zip.putNextEntry(ZipEntry(entryName))
+            zip.write(buf, 0, firstRead)
+            while (true) {
+                val n = input.read(buf)
+                if (n <= 0) break
+                written += n
+                if (written > maxAttachmentBytes) {
+                    throw BackupArchiveLimitException(
+                        "Backup archive entry exceeds size limit (${BackupArchiveLimitException.LimitKind.ATTACHMENT_BYTES})",
+                        BackupArchiveLimitException.LimitKind.ATTACHMENT_BYTES,
+                    )
+                }
+                zip.write(buf, 0, n)
+            }
+            zip.closeEntry()
+        } finally {
+            if (compressionLevel != Deflater.DEFAULT_COMPRESSION) {
+                zip.setLevel(Deflater.DEFAULT_COMPRESSION)
+            }
+        }
+    }
+
+    /**
+     * 流式打包 ZIP 备份：将 `backup.json` 以 DEFLATE 压缩，并将每个活跃引用的附件通过 8 KiB 缓冲写入 [output]。
+     * 已压缩媒体/文档格式在 [reopenableAttachments] 为 true 时先流式计算 CRC-32 与长度后以 [ZipEntry.STORED] 写入，
+     * 否则降级为单遍 [ZipEntry.DEFLATED] + [Deflater.NO_COMPRESSION]。
+     */
+    @JvmOverloads
     fun writeZip(
         bundle: ExportBundle,
         output: OutputStream,
         openAttachment: (String) -> InputStream?,
         maxAttachmentBytes: Long = MAX_ATTACHMENT_BYTES,
+        reopenableAttachments: Boolean = true,
     ) {
         val buf = ByteArray(IO_BUFFER_SIZE)
         ZipOutputStream(output).use { zip ->
+            zip.setLevel(Deflater.DEFAULT_COMPRESSION)
             val jsonBytes = bundle.toJson(pretty = true).toByteArray(Charsets.UTF_8)
             zip.putNextEntry(ZipEntry(BACKUP_JSON_ENTRY))
             zip.write(jsonBytes)
@@ -135,32 +261,63 @@ object BackupArchive {
             val referenced = AttachmentRefs.referencedFileNames(bundle.snapshot, includeDeleted = false)
             for (fileName in referenced.sorted()) {
                 if (!isSafeAttachmentFileName(fileName)) continue
-                val stream = openAttachment(fileName) ?: continue
-                stream.use { input ->
-                    val firstRead = input.read(buf)
-                    if (firstRead <= 0) return@use
-                    var written = firstRead.toLong()
-                    if (written > maxAttachmentBytes) {
-                        throw BackupArchiveLimitException(
-                            "Backup archive entry exceeds size limit (${BackupArchiveLimitException.LimitKind.ATTACHMENT_BYTES})",
-                            BackupArchiveLimitException.LimitKind.ATTACHMENT_BYTES,
-                        )
-                    }
-                    zip.putNextEntry(ZipEntry("$ATTACHMENTS_PREFIX$fileName"))
-                    zip.write(buf, 0, firstRead)
-                    while (true) {
-                        val n = input.read(buf)
-                        if (n <= 0) break
-                        written += n
-                        if (written > maxAttachmentBytes) {
-                            throw BackupArchiveLimitException(
-                                "Backup archive entry exceeds size limit (${BackupArchiveLimitException.LimitKind.ATTACHMENT_BYTES})",
-                                BackupArchiveLimitException.LimitKind.ATTACHMENT_BYTES,
+                val entryName = "$ATTACHMENTS_PREFIX$fileName"
+                if (isPrecompressedAttachment(fileName)) {
+                    if (reopenableAttachments) {
+                        val stats =
+                            openAttachment(fileName)?.use { input ->
+                                measureAttachmentStream(input, buf, maxAttachmentBytes)
+                            } ?: continue
+                        val stream = openAttachment(fileName) ?: continue
+                        stream.use { input ->
+                            val entry =
+                                ZipEntry(entryName).apply {
+                                    method = ZipEntry.STORED
+                                    size = stats.size
+                                    compressedSize = stats.size
+                                    crc = stats.crc32
+                                }
+                            zip.putNextEntry(entry)
+                            var written = 0L
+                            while (true) {
+                                val n = input.read(buf)
+                                if (n <= 0) break
+                                written += n
+                                if (written > maxAttachmentBytes) {
+                                    throw BackupArchiveLimitException(
+                                        "Backup archive entry exceeds size limit (${BackupArchiveLimitException.LimitKind.ATTACHMENT_BYTES})",
+                                        BackupArchiveLimitException.LimitKind.ATTACHMENT_BYTES,
+                                    )
+                                }
+                                zip.write(buf, 0, n)
+                            }
+                            zip.closeEntry()
+                        }
+                    } else {
+                        val stream = openAttachment(fileName) ?: continue
+                        stream.use { input ->
+                            writeDeflatedAttachment(
+                                zip = zip,
+                                entryName = entryName,
+                                input = input,
+                                buf = buf,
+                                maxAttachmentBytes = maxAttachmentBytes,
+                                compressionLevel = Deflater.NO_COMPRESSION,
                             )
                         }
-                        zip.write(buf, 0, n)
                     }
-                    zip.closeEntry()
+                } else {
+                    val stream = openAttachment(fileName) ?: continue
+                    stream.use { input ->
+                        writeDeflatedAttachment(
+                            zip = zip,
+                            entryName = entryName,
+                            input = input,
+                            buf = buf,
+                            maxAttachmentBytes = maxAttachmentBytes,
+                            compressionLevel = Deflater.DEFAULT_COMPRESSION,
+                        )
+                    }
                 }
             }
         }
@@ -172,26 +329,31 @@ object BackupArchive {
         maxAttachmentBytes: Long = MAX_ATTACHMENT_BYTES,
     ): ByteArray {
         val baos = ByteArrayOutputStream()
+        val cache = HashMap<String, ByteArray?>()
         writeZip(
             bundle = bundle,
             output = baos,
             openAttachment = { fileName ->
-                val bytes = readAttachment(fileName)
-                if (bytes == null || bytes.isEmpty() || bytes.size.toLong() > maxAttachmentBytes) {
-                    null
-                } else {
-                    ByteArrayInputStream(bytes)
-                }
+                val bytes =
+                    if (fileName in cache) {
+                        cache[fileName]
+                    } else {
+                        readAttachment(fileName)
+                            ?.takeIf { it.isNotEmpty() && it.size.toLong() <= maxAttachmentBytes }
+                            .also { cache[fileName] = it }
+                    }
+                bytes?.let { ByteArrayInputStream(it) }
             },
             maxAttachmentBytes = maxAttachmentBytes,
+            reopenableAttachments = true,
         )
         return baos.toByteArray()
     }
 
     /**
-     * 单遍流式校验 ZIP 备份并解析 `backup.json`：
-     * 使用 8 KiB 丢弃缓冲区校验 [MAX_ENTRIES]、[maxJsonBytes]、[maxAttachmentBytes] 与 [maxTotalBytes]，
-     * 仅返回 [ExportBundle] 及校验通过的引用附件文件名集合，不在堆中保留附件字节。
+     * 通过 [ZipFile] 中央目录随机访问校验 ZIP 备份并解析 `backup.json`：
+     * 校验 [MAX_ENTRIES]、[maxJsonBytes]、[maxAttachmentBytes] 与 [maxTotalBytes]，
+     * 当附件条目元数据包含有效大小时不解压附件内容；若元数据缺失（`size < 0`）则回退为有界流计数。
      */
     fun inspectZip(
         file: File,
@@ -199,14 +361,190 @@ object BackupArchive {
         maxAttachmentBytes: Long = MAX_ATTACHMENT_BYTES,
         maxTotalBytes: Long = DEFAULT_MAX_TOTAL_BYTES,
     ): BackupArchiveSummary =
-        BufferedInputStream(file.inputStream()).use { stream ->
-            inspectZip(
-                input = stream,
+        ZipFile(file).use { zip ->
+            inspectZipFile(
+                zip = zip,
                 maxJsonBytes = maxJsonBytes,
                 maxAttachmentBytes = maxAttachmentBytes,
                 maxTotalBytes = maxTotalBytes,
             )
         }
+
+    /**
+     * 单次打开 [ZipFile] 同时完成 `backup.json` 存在性检测与预览校验：
+     * 若文件不是有效 ZIP 或根目录不含 `backup.json`，返回 null；否则执行完整校验（超限或格式错误照常抛出异常）。
+     */
+    fun inspectZipOrNull(
+        file: File,
+        maxJsonBytes: Int = DEFAULT_MAX_JSON_BYTES,
+        maxAttachmentBytes: Long = MAX_ATTACHMENT_BYTES,
+        maxTotalBytes: Long = DEFAULT_MAX_TOTAL_BYTES,
+    ): BackupArchiveSummary? {
+        if (!file.isFile) return null
+        val zip =
+            try {
+                ZipFile(file)
+            } catch (_: IOException) {
+                return null
+            }
+        return zip.use { archive ->
+            val backupEntry = archive.getEntry(BACKUP_JSON_ENTRY)
+            if (backupEntry == null || backupEntry.isDirectory) {
+                return@use null
+            }
+            inspectZipFile(
+                zip = archive,
+                maxJsonBytes = maxJsonBytes,
+                maxAttachmentBytes = maxAttachmentBytes,
+                maxTotalBytes = maxTotalBytes,
+            )
+        }
+    }
+
+    private fun inspectZipFile(
+        zip: ZipFile,
+        maxJsonBytes: Int,
+        maxAttachmentBytes: Long,
+        maxTotalBytes: Long,
+    ): BackupArchiveSummary {
+        if (zip.size() > MAX_ENTRIES) {
+            throw BackupArchiveLimitException(
+                "Backup archive exceeds maximum entry count ($MAX_ENTRIES)",
+                BackupArchiveLimitException.LimitKind.ENTRIES,
+            )
+        }
+        var jsonText: String? = null
+        val presentAttachments = LinkedHashSet<String>()
+        var totalBytes = 0L
+        var entryCount = 0
+        var discardBuf: ByteArray? = null
+
+        val entries = zip.entries()
+        while (entries.hasMoreElements()) {
+            val entry = entries.nextElement()
+            entryCount++
+            if (entryCount > MAX_ENTRIES) {
+                throw BackupArchiveLimitException(
+                    "Backup archive exceeds maximum entry count ($MAX_ENTRIES)",
+                    BackupArchiveLimitException.LimitKind.ENTRIES,
+                )
+            }
+            val name = entry.name
+            val remainingTotal = maxTotalBytes - totalBytes
+            when {
+                !entry.isDirectory && name == BACKUP_JSON_ENTRY -> {
+                    val declaredSize = entry.size
+                    if (declaredSize >= 0L) {
+                        checkEntryBudget(
+                            entrySize = declaredSize,
+                            maxEntryBytes = maxJsonBytes.toLong(),
+                            remainingTotalBytes = remainingTotal,
+                            entryLimitKind = BackupArchiveLimitException.LimitKind.JSON_BYTES,
+                        )
+                    }
+                    val bytes =
+                        zip.getInputStream(entry).use { stream ->
+                            readBounded(
+                                stream = stream,
+                                maxEntryBytes = maxJsonBytes.toLong(),
+                                remainingTotalBytes = remainingTotal,
+                                entryLimitKind = BackupArchiveLimitException.LimitKind.JSON_BYTES,
+                            )
+                        }
+                    totalBytes += bytes.size.toLong()
+                    jsonText = bytes.toString(Charsets.UTF_8)
+                }
+
+                !entry.isDirectory && name.startsWith(ATTACHMENTS_PREFIX) -> {
+                    val fileName = name.removePrefix(ATTACHMENTS_PREFIX)
+                    if (isSafeAttachmentFileName(fileName)) {
+                        val declaredSize = entry.size
+                        val entryBytes =
+                            if (declaredSize >= 0L) {
+                                checkEntryBudget(
+                                    entrySize = declaredSize,
+                                    maxEntryBytes = maxAttachmentBytes,
+                                    remainingTotalBytes = remainingTotal,
+                                    entryLimitKind = BackupArchiveLimitException.LimitKind.ATTACHMENT_BYTES,
+                                )
+                                declaredSize
+                            } else {
+                                val buf = discardBuf ?: ByteArray(IO_BUFFER_SIZE).also { discardBuf = it }
+                                zip.getInputStream(entry).use { stream ->
+                                    countBounded(
+                                        stream = stream,
+                                        buf = buf,
+                                        maxEntryBytes = maxAttachmentBytes,
+                                        remainingTotalBytes = remainingTotal,
+                                        entryLimitKind = BackupArchiveLimitException.LimitKind.ATTACHMENT_BYTES,
+                                    )
+                                }
+                            }
+                        totalBytes += entryBytes
+                        if (entryBytes > 0L) {
+                            presentAttachments.add(fileName)
+                        }
+                    } else {
+                        totalBytes +=
+                            accountOtherEntry(zip, entry, remainingTotal) {
+                                discardBuf ?: ByteArray(IO_BUFFER_SIZE).also { discardBuf = it }
+                            }
+                    }
+                }
+
+                else -> {
+                    totalBytes +=
+                        accountOtherEntry(zip, entry, remainingTotal) {
+                            discardBuf ?: ByteArray(IO_BUFFER_SIZE).also { discardBuf = it }
+                        }
+                }
+            }
+        }
+
+        val resolvedJson = jsonText ?: throw IllegalArgumentException("Backup archive missing $BACKUP_JSON_ENTRY")
+        val bundle = ExportBundle.fromJson(resolvedJson)
+        val referenced = AttachmentRefs.referencedFileNames(bundle.snapshot, includeDeleted = true)
+        val filteredNames =
+            presentAttachments.filterTo(LinkedHashSet()) { fileName ->
+                isSafeAttachmentFileName(fileName) && fileName in referenced
+            }
+        return BackupArchiveSummary(bundle = bundle, attachmentNames = filteredNames)
+    }
+
+    private fun checkEntryBudget(
+        entrySize: Long,
+        maxEntryBytes: Long,
+        remainingTotalBytes: Long,
+        entryLimitKind: BackupArchiveLimitException.LimitKind,
+    ) {
+        val cappedByTotal = remainingTotalBytes < maxEntryBytes
+        val limit = minOf(maxEntryBytes, remainingTotalBytes).coerceAtLeast(0L)
+        if (entrySize > limit) {
+            val kind = if (cappedByTotal) BackupArchiveLimitException.LimitKind.TOTAL_BYTES else entryLimitKind
+            throw BackupArchiveLimitException("Backup archive entry exceeds size limit ($kind)", kind)
+        }
+    }
+
+    private fun accountOtherEntry(
+        zip: ZipFile,
+        entry: ZipEntry,
+        remainingTotalBytes: Long,
+        getBuf: () -> ByteArray,
+    ): Long {
+        val declaredSize = entry.size
+        if (declaredSize >= 0L) {
+            if (declaredSize > remainingTotalBytes.coerceAtLeast(0L)) {
+                throw BackupArchiveLimitException(
+                    "Backup archive exceeds total size limit (${BackupArchiveLimitException.LimitKind.TOTAL_BYTES})",
+                    BackupArchiveLimitException.LimitKind.TOTAL_BYTES,
+                )
+            }
+            return declaredSize
+        }
+        return zip.getInputStream(entry).use { stream ->
+            drainBounded(stream, remainingTotalBytes, getBuf())
+        }
+    }
 
     fun inspectZip(
         input: InputStream,
@@ -242,7 +580,7 @@ object BackupArchive {
     }
 
     /**
-     * 按需从暂存的 ZIP 文件中流式提取 [targetNames] 指定的附件条目，逐个回调 [onEntry]（不关闭底层 ZIP 流）。
+     * 按需通过 [ZipFile] 直接定位并流式提取 [targetNames] 指定的附件条目，逐个回调 [onEntry]。
      * 返回写入失败或缺失的附件数量。
      */
     fun extractAttachments(
@@ -254,41 +592,49 @@ object BackupArchive {
     ): Int {
         val wanted = targetNames.filterTo(LinkedHashSet()) { isSafeAttachmentFileName(it) }
         if (wanted.isEmpty()) return 0
-        val handled = LinkedHashSet<String>()
-        val discardBuf = ByteArray(IO_BUFFER_SIZE)
         var failed = 0
         var totalBytes = 0L
-        var entryCount = 0
 
-        ZipInputStream(BufferedInputStream(file.inputStream())).use { zip ->
-            while (true) {
-                val entry = zip.nextEntry ?: break
-                entryCount++
-                if (entryCount > MAX_ENTRIES) {
-                    throw BackupArchiveLimitException(
-                        "Backup archive exceeds maximum entry count ($MAX_ENTRIES)",
-                        BackupArchiveLimitException.LimitKind.ENTRIES,
-                    )
+        ZipFile(file).use { zip ->
+            if (zip.size() > MAX_ENTRIES) {
+                throw BackupArchiveLimitException(
+                    "Backup archive exceeds maximum entry count ($MAX_ENTRIES)",
+                    BackupArchiveLimitException.LimitKind.ENTRIES,
+                )
+            }
+            for (fileName in wanted) {
+                val entry = zip.getEntry("$ATTACHMENTS_PREFIX$fileName")
+                if (entry == null || entry.isDirectory) {
+                    failed++
+                    continue
                 }
-                val name = entry.name
-                val extractedFileName =
-                    if (!entry.isDirectory && name.startsWith(ATTACHMENTS_PREFIX)) {
-                        val fileName = name.removePrefix(ATTACHMENTS_PREFIX)
-                        if (fileName in wanted && fileName !in handled) fileName else null
-                    } else {
-                        null
+                val remainingTotal = maxTotalBytes - totalBytes
+                val declaredSize = entry.size
+                if (declaredSize >= 0L) {
+                    val cappedByTotal = remainingTotal < maxAttachmentBytes
+                    val limit = minOf(maxAttachmentBytes, remainingTotal).coerceAtLeast(0L)
+                    if (declaredSize > limit) {
+                        if (cappedByTotal) {
+                            throw BackupArchiveLimitException(
+                                "Backup archive exceeds total size limit (${BackupArchiveLimitException.LimitKind.TOTAL_BYTES})",
+                                BackupArchiveLimitException.LimitKind.TOTAL_BYTES,
+                            )
+                        }
+                        failed++
+                        continue
                     }
-                if (extractedFileName != null) {
+                }
+                zip.getInputStream(entry).use { rawStream ->
                     val entryStream =
                         NonClosingBoundedInputStream(
-                            delegate = zip,
+                            delegate = rawStream,
                             maxEntryBytes = maxAttachmentBytes,
-                            remainingTotalBytes = maxTotalBytes - totalBytes,
+                            remainingTotalBytes = remainingTotal,
                         )
                     var hitTotalLimit = false
                     val ok =
                         try {
-                            onEntry(extractedFileName, entryStream)
+                            onEntry(fileName, entryStream)
                         } catch (e: BackupArchiveLimitException) {
                             if (e.limitKind == BackupArchiveLimitException.LimitKind.TOTAL_BYTES) {
                                 hitTotalLimit = true
@@ -296,27 +642,18 @@ object BackupArchive {
                             false
                         }
                     totalBytes += entryStream.bytesRead
-                    handled.add(extractedFileName)
                     if (!ok) {
                         failed++
                     }
-                    if (hitTotalLimit) {
+                    if (hitTotalLimit || entryStream.limitExceeded == BackupArchiveLimitException.LimitKind.TOTAL_BYTES) {
                         throw BackupArchiveLimitException(
                             "Backup archive exceeds total size limit (${BackupArchiveLimitException.LimitKind.TOTAL_BYTES})",
                             BackupArchiveLimitException.LimitKind.TOTAL_BYTES,
                         )
                     }
-                    if (handled.size < wanted.size) {
-                        totalBytes += drainBounded(zip, maxTotalBytes - totalBytes, discardBuf)
-                    }
-                } else {
-                    totalBytes += drainBounded(zip, maxTotalBytes - totalBytes, discardBuf)
                 }
-                if (handled.size == wanted.size) break
-                zip.closeEntry()
             }
         }
-        failed += (wanted.size - handled.size)
         return failed
     }
 
@@ -500,6 +837,8 @@ object BackupArchive {
         private val limit = minOf(maxEntryBytes, remainingTotalBytes).coerceAtLeast(0L)
         var bytesRead: Long = 0L
             private set
+        var limitExceeded: BackupArchiveLimitException.LimitKind? = null
+            private set
 
         override fun read(): Int {
             val b = delegate.read()
@@ -535,6 +874,7 @@ object BackupArchive {
                     } else {
                         BackupArchiveLimitException.LimitKind.ATTACHMENT_BYTES
                     }
+                limitExceeded = kind
                 throw BackupArchiveLimitException("Backup archive entry exceeds size limit ($kind)", kind)
             }
         }

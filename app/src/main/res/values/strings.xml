@@ -2939,9 +2939,11 @@
     <string name="webdav_backups_loading">正在加载远端快照…</string>
     <string name="webdav_backups_load_error_prefix">远端快照加载失败：%1$s</string>
     <string name="webdav_backups_empty">暂无远端历史快照，首次同步后将自动保留滚动备份</string>
+    <string name="webdav_backup_meta">%1$s · %2$s</string>
     <string name="webdav_backup_restore">回滚</string>
     <string name="webdav_backup_restore_title">回滚到此远端快照？</string>
-    <string name="webdav_backup_restore_body">将用远端快照「%1$s」覆盖本机数据并推送到云端，操作不可撤销。</string>
+    <string name="webdav_backup_restore_body">将用远端快照「%1$s」覆盖云端与本机数据。系统会先自动保存一份本地恢复前快照，可在「数据与备份」的本地备份中随时找回。</string>
+    <string name="webdav_backup_restore_body_with_time">将用远端快照「%1$s」（%2$s）覆盖云端与本机数据。系统会先自动保存一份本地恢复前快照，可在「数据与备份」的本地备份中随时找回。</string>
     <string name="webdav_backup_restore_confirm">确认回滚</string>
     <string name="webdav_backup_restored_toast">已回滚至远端快照 %1$s</string>
     <string name="webdav_backup_restore_error_prefix">回滚快照「%1$s」失败：%2$s</string>
@@ -2974,6 +2976,7 @@
     <string name="webdav_error_wrong_passphrase">加密口令错误或远端快照已损坏，本地数据未受影响</string>
     <string name="webdav_error_unsupported_format">远端快照加密格式不受当前版本支持，请更新应用</string>
     <string name="webdav_error_invalid_payload">远端快照格式无效，无法解析</string>
+    <string name="webdav_error_pre_restore_snapshot_failed">无法保存恢复前本地快照，已中止回滚，本机与云端数据未受影响</string>
     <string name="entity_focus_session">专注记录</string>
     <string name="channel_focus_timer">专注计时</string>
     <string name="channel_focus_timer_desc">进行中的番茄钟或正计时常驻状态</string>

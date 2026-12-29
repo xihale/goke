@@ -64,7 +64,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -183,7 +182,6 @@ import app.goke.ui.components.ExpressiveGroupItem
 import app.goke.ui.components.ExpressiveHeroCard
 import app.goke.ui.components.InlineTabStrip
 import app.goke.ui.components.LiquidGlassStyle
-import app.goke.ui.components.LocalLiquidGlassBackdrop
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintOverflowMenu
@@ -200,14 +198,11 @@ import app.goke.ui.components.WeekScrubberBar
 import app.goke.ui.components.courseMutedBg
 import app.goke.ui.components.courseProgressBackground
 import app.goke.ui.components.effectiveCornerRadius
-import app.goke.ui.components.liquidGlass
-import app.goke.ui.components.liquidGlassSource
 import app.goke.ui.components.mintClickable
 import app.goke.ui.components.mintPressable
 import app.goke.ui.components.outerInset
 import app.goke.ui.components.parcelCode
 import app.goke.ui.components.rememberCourseProgressFg
-import app.goke.ui.components.rememberLiquidGlassBackdrop
 import app.goke.ui.components.resolveCourseCardPalette
 import app.goke.ui.components.resolveTextStyles
 import app.goke.ui.components.verticalInset
@@ -412,7 +407,7 @@ private data class TimetableTopBarLayout(
 }
 
 @Composable
-fun TimetableScreen() {
+fun TimetableScreen(renderWallpaper: Boolean = true) {
     LocalRecompositionCounter.current?.invoke("TimetableScreen")
     val ctx = LocalContext.current
     val resources = LocalResources.current
@@ -720,7 +715,6 @@ fun TimetableScreen() {
         }
     var measuredWidthPx by remember { mutableIntStateOf(0) }
     val containerWidth = if (measuredWidthPx > 0) with(density) { measuredWidthPx.toDp() } else fallbackWidth
-    val wallpaperBackdrop = rememberLiquidGlassBackdrop()
     val hasWallpaper = settings.timetableCardStyle.hasWallpaper
     val backToThisWeekDesc = stringResource(R.string.back_to_this_week)
     val shortBackLabel = stringResource(R.string.back_to_this_week_short)
@@ -753,855 +747,849 @@ fun TimetableScreen() {
         scope.launch { if (reduce) pager.scrollToPage(currentWeek - 1) else pager.animateScrollToPage(currentWeek - 1) }
     }
     Box(Modifier.fillMaxSize()) {
-        if (hasWallpaper) {
-            Box(Modifier.fillMaxSize().liquidGlassSource(wallpaperBackdrop)) {
-                TimetableWallpaperLayer(
-                    style = settings.timetableCardStyle,
-                    blurDp = settings.timetableWallpaperBlurDp.coerceIn(0f, 36f).dp,
-                )
-            }
+        if (renderWallpaper && hasWallpaper) {
+            TimetableWallpaperLayer(
+                style = settings.timetableCardStyle,
+                blurDp = settings.timetableWallpaperBlurDp.coerceIn(0f, 36f).dp,
+            )
         }
-        CompositionLocalProvider(
-            LocalLiquidGlassBackdrop provides if (hasWallpaper) wallpaperBackdrop else LocalLiquidGlassBackdrop.current,
+        Column(
+            Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .onSizeChanged { measuredWidthPx = it.width },
         ) {
-            Column(
+            Row(
                 Modifier
-                    .fillMaxSize()
-                    .statusBarsPadding()
-                    .onSizeChanged { measuredWidthPx = it.width },
+                    .fillMaxWidth()
+                    .heightIn(min = 64.dp)
+                    .padding(start = topBarLayout.startPadding, end = topBarLayout.endPadding),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 64.dp)
-                        .padding(start = topBarLayout.startPadding, end = topBarLayout.endPadding),
+                    Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(topBarLayout.gap),
                 ) {
-                    Row(
-                        Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(topBarLayout.gap),
-                    ) {
-                        val weekChevronRotation by animateFloatAsState(
-                            targetValue = if (showWeekPicker) 180f else 0f,
-                            animationSpec = MintTheme.spec(),
-                            label = "week-picker-chevron",
-                        )
-                        AnimatedContent(
-                            targetState = pager.currentPage,
-                            modifier = Modifier.weight(1f, fill = false),
-                            transitionSpec = {
-                                val sign = if (targetState > initialState) 1 else -1
-                                (
-                                    (slideInVertically(slideSpec) { sign * it / 2 } + fadeIn(fadeSpec)) togetherWith
-                                        (slideOutVertically(slideSpec) { -sign * it / 2 } + fadeOut(fadeSpec))
-                                ).using(null)
-                            },
-                            label = "week-title",
-                        ) { p ->
-                            Column {
-                                Row(
-                                    Modifier
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .mintClickable(pressedScale = 0.97f, role = Role.Button) { showWeekPicker = true }
-                                        .padding(end = 4.dp, top = 1.dp, bottom = 1.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                                ) {
-                                    Text(
-                                        stringResource(R.string.week_n, p + 1),
-                                        modifier = Modifier.weight(1f, fill = false),
-                                        style = weekStyle,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Icon(
-                                        Icons.Rounded.ExpandMore,
-                                        contentDescription = stringResource(R.string.timetable_pick_week),
-                                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.42f),
-                                        modifier = Modifier.size(18.dp).graphicsLayer { rotationZ = weekChevronRotation },
-                                    )
-                                }
+                    val weekChevronRotation by animateFloatAsState(
+                        targetValue = if (showWeekPicker) 180f else 0f,
+                        animationSpec = MintTheme.spec(),
+                        label = "week-picker-chevron",
+                    )
+                    AnimatedContent(
+                        targetState = pager.currentPage,
+                        modifier = Modifier.weight(1f, fill = false),
+                        transitionSpec = {
+                            val sign = if (targetState > initialState) 1 else -1
+                            (
+                                (slideInVertically(slideSpec) { sign * it / 2 } + fadeIn(fadeSpec)) togetherWith
+                                    (slideOutVertically(slideSpec) { -sign * it / 2 } + fadeOut(fadeSpec))
+                            ).using(null)
+                        },
+                        label = "week-title",
+                    ) { p ->
+                        Column {
+                            Row(
+                                Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .mintClickable(pressedScale = 0.97f, role = Role.Button) { showWeekPicker = true }
+                                    .padding(end = 4.dp, top = 1.dp, bottom = 1.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
                                 Text(
-                                    stringResource(R.string.fmt_range_md, cal.weekStart(p + 1).monthValue, cal.weekStart(p + 1).dayOfMonth, cal.weekEnd(p + 1).monthValue, cal.weekEnd(p + 1).dayOfMonth),
-                                    style = dateStyle,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    stringResource(R.string.week_n, p + 1),
+                                    modifier = Modifier.weight(1f, fill = false),
+                                    style = weekStyle,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
+                                Icon(
+                                    Icons.Rounded.ExpandMore,
+                                    contentDescription = stringResource(R.string.timetable_pick_week),
+                                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.42f),
+                                    modifier = Modifier.size(18.dp).graphicsLayer { rotationZ = weekChevronRotation },
+                                )
                             }
+                            Text(
+                                stringResource(R.string.fmt_range_md, cal.weekStart(p + 1).monthValue, cal.weekStart(p + 1).dayOfMonth, cal.weekEnd(p + 1).monthValue, cal.weekEnd(p + 1).dayOfMonth),
+                                style = dateStyle,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
-                        AnimatedVisibility(
-                            visible = canReturn && actionSlots >= 1,
-                            enter = fadeIn(MintTheme.effects()) + expandHorizontally(MintTheme.spec()),
-                            exit = fadeOut(MintTheme.effects()) + shrinkHorizontally(MintTheme.spec()),
+                    }
+                    AnimatedVisibility(
+                        visible = canReturn && actionSlots >= 1,
+                        enter = fadeIn(MintTheme.effects()) + expandHorizontally(MintTheme.spec()),
+                        exit = fadeOut(MintTheme.effects()) + shrinkHorizontally(MintTheme.spec()),
+                    ) {
+                        Box(
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .semantics {
+                                    if (topBarLayout.compact) contentDescription = backToThisWeekDesc
+                                }.mintClickable(pressedScale = 0.96f, role = Role.Button) { returnToWeek() },
+                            contentAlignment = Alignment.Center,
                         ) {
                             Box(
                                 Modifier
-                                    .heightIn(min = 48.dp)
+                                    .heightIn(min = 32.dp)
                                     .clip(RoundedCornerShape(999.dp))
-                                    .semantics {
-                                        if (topBarLayout.compact) contentDescription = backToThisWeekDesc
-                                    }.mintClickable(pressedScale = 0.96f, role = Role.Button) { returnToWeek() },
+                                    .background(
+                                        if (hasWallpaper && LocalLiquidGlassEnabled.current) {
+                                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.88f)
+                                        } else {
+                                            MaterialTheme.colorScheme.primaryContainer
+                                        },
+                                    ).padding(horizontal = topBarLayout.pillPadding, vertical = 6.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Box(
-                                    Modifier
-                                        .heightIn(min = 32.dp)
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .let {
-                                            if (hasWallpaper && LocalLiquidGlassEnabled.current) {
-                                                it.liquidGlass(RoundedCornerShape(999.dp), LiquidGlassStyle.Tinted)
-                                            } else {
-                                                it.background(MaterialTheme.colorScheme.primaryContainer)
-                                            }
-                                        }.padding(horizontal = topBarLayout.pillPadding, vertical = 6.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        if (topBarLayout.compact) shortBackLabel else backToThisWeekDesc,
-                                        style = backStyle,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    if (syncDiff != null) {
-                        FilledTonalButton(
-                            onClick = {
-                                highlightDiffTarget = null
-                                app.advanced.clearSyncDiffPreview()
-                            },
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-                        ) {
-                            Text(stringResource(R.string.sync_diff_done_action), maxLines = 1)
-                        }
-                    } else if (actionSlots >= 7) {
-                        IconButton(onClick = { nav.openGlobalSearch() }) { Icon(Icons.Rounded.Search, stringResource(R.string.global_search_open)) }
-                        IconButton(onClick = { showSwitcherSheet = true }) { Icon(Icons.Rounded.SwapHoriz, stringResource(R.string.timetable_switcher_title)) }
-                        IconButton(onClick = { nav.push(Route.CourseEdit(null, semesterId = sem.id)) }) { Icon(Icons.Rounded.Add, stringResource(R.string.new_course)) }
-                        IconButton(onClick = { showImportSheet = true }) { Icon(Icons.Rounded.IosImport, stringResource(R.string.timetable_import_sheet_title)) }
-                        IconButton(onClick = { showExportSheet = true }) { Icon(Icons.Rounded.IosShare, stringResource(R.string.timetable_export_sheet_title)) }
-                        IconButton(
-                            onClick = {
-                                dayOverrideInitialDate = null
-                                showDayOverrideSheet = true
-                            },
-                        ) { Icon(Icons.Rounded.DateRange, stringResource(R.string.day_override_menu_title)) }
-                        IconButton(onClick = { showQuickSettingsSheet = true }) { Icon(Icons.Rounded.Tune, stringResource(R.string.timetable_quick_settings)) }
-                    } else {
-                        if (actionSlots >= 2) {
-                            IconButton(onClick = { nav.openGlobalSearch() }) { Icon(Icons.Rounded.Search, stringResource(R.string.global_search_open)) }
-                        }
-                        if (actionSlots >= 3) {
-                            IconButton(onClick = { nav.push(Route.CourseEdit(null, semesterId = sem.id)) }) { Icon(Icons.Rounded.Add, stringResource(R.string.new_course)) }
-                        }
-                        if (actionSlots >= 4) {
-                            IconButton(onClick = { showQuickSettingsSheet = true }) { Icon(Icons.Rounded.Tune, stringResource(R.string.timetable_quick_settings)) }
-                        }
-                        Box {
-                            IconButton(onClick = { showMoreMenu = true }) {
-                                Icon(Icons.Rounded.MoreVert, stringResource(R.string.more_options))
-                            }
-                            MintOverflowMenu(
-                                expanded = showMoreMenu,
-                                onDismissRequest = { showMoreMenu = false },
-                            ) {
-                                if (canReturn && actionSlots < 1) {
-                                    DropdownMenuItem(
-                                        text = { Text(backToThisWeekDesc) },
-                                        leadingIcon = { Icon(Icons.Rounded.CalendarToday, null) },
-                                        onClick = {
-                                            showMoreMenu = false
-                                            returnToWeek()
-                                        },
-                                    )
-                                }
-                                if (actionSlots < 2) {
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.global_search_open)) },
-                                        leadingIcon = { Icon(Icons.Rounded.Search, null) },
-                                        onClick = {
-                                            showMoreMenu = false
-                                            nav.openGlobalSearch()
-                                        },
-                                    )
-                                }
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.timetable_switcher_title)) },
-                                    leadingIcon = { Icon(Icons.Rounded.SwapHoriz, null) },
-                                    onClick = {
-                                        showMoreMenu = false
-                                        showSwitcherSheet = true
-                                    },
-                                )
-                                if (actionSlots < 3) {
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.new_course)) },
-                                        leadingIcon = { Icon(Icons.Rounded.Add, null) },
-                                        onClick = {
-                                            showMoreMenu = false
-                                            nav.push(Route.CourseEdit(null, semesterId = sem.id))
-                                        },
-                                    )
-                                }
-                                if (actionSlots < 4) {
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.timetable_quick_settings)) },
-                                        leadingIcon = { Icon(Icons.Rounded.Tune, null) },
-                                        onClick = {
-                                            showMoreMenu = false
-                                            showQuickSettingsSheet = true
-                                        },
-                                    )
-                                }
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.day_override_menu_title)) },
-                                    leadingIcon = { Icon(Icons.Rounded.DateRange, null) },
-                                    onClick = {
-                                        showMoreMenu = false
-                                        dayOverrideInitialDate = null
-                                        showDayOverrideSheet = true
-                                    },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.timetable_import_sheet_title)) },
-                                    leadingIcon = { Icon(Icons.Rounded.IosImport, null) },
-                                    onClick = {
-                                        showMoreMenu = false
-                                        showImportSheet = true
-                                    },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.timetable_export_sheet_title)) },
-                                    leadingIcon = { Icon(Icons.Rounded.IosShare, null) },
-                                    onClick = {
-                                        showMoreMenu = false
-                                        showExportSheet = true
-                                    },
+                                Text(
+                                    if (topBarLayout.compact) shortBackLabel else backToThisWeekDesc,
+                                    style = backStyle,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    maxLines = 1,
+                                    softWrap = false,
                                 )
                             }
                         }
                     }
                 }
-
-                AnimatedVisibility(
-                    visible = !isViewingPrimary,
-                    enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
-                    exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
-                ) {
-                    TimetableViewingBanner(
-                        semester = sem,
-                        hasPrimary = primarySem != null,
-                        onOpenSwitcher = { showSwitcherSheet = true },
-                        onReturnToPrimary = {
-                            nav.pendingSemesterId = null
-                            viewedSemesterId = null
+                if (syncDiff != null) {
+                    FilledTonalButton(
+                        onClick = {
+                            highlightDiffTarget = null
+                            app.advanced.clearSyncDiffPreview()
                         },
-                    )
-                }
-
-                val cachedPreviewCsState = remember { mutableStateOf(previewCs) }
-                SideEffect { if (previewCs != null) cachedPreviewCsState.value = previewCs }
-                val cachedPreviewCs = previewCs ?: cachedPreviewCsState.value
-
-                AnimatedVisibility(
-                    visible = previewCs != null,
-                    enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
-                    exit = shrinkVertically(MintTheme.tuckExit()) + fadeOut(MintTheme.fastEffects()),
-                ) {
-                    cachedPreviewCs?.let {
-                        PreviewBanner(
-                            cs = it,
-                            conflicts = previewConflicts,
-                            personSwitcher = adv.personSwitcher,
-                            onJumpToWeek = { targetWeek ->
-                                if (previewCs != null && targetWeek in 1..sem.totalWeeks) {
-                                    scope.launch {
-                                        if (reduce) pager.scrollToPage(targetWeek - 1) else pager.animateScrollToPage(targetWeek - 1)
-                                    }
-                                }
-                            },
-                            onApply = {
-                                if (previewCs != null) {
-                                    app.advanced.apply {
-                                        actions.feedback(FeedbackEvent.SUCCESS)
-                                        actions.toast(resources.getString(R.string.applied_toast, it.changes.size))
-                                    }
-                                }
-                            },
-                            onDiscard = {
-                                if (previewCs != null) {
-                                    nav.pendingSemesterId = null
-                                    app.advanced.discard()
-                                }
-                            },
-                        )
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                    ) {
+                        Text(stringResource(R.string.sync_diff_done_action), maxLines = 1)
                     }
-                }
-
-                val cachedSyncDiffState = remember { mutableStateOf(syncDiff) }
-                SideEffect { if (syncDiff != null) cachedSyncDiffState.value = syncDiff }
-                val cachedSyncDiff = syncDiff ?: cachedSyncDiffState.value
-
-                AnimatedVisibility(
-                    visible = syncDiff != null,
-                    enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
-                    exit = shrinkVertically(MintTheme.tuckExit()) + fadeOut(MintTheme.fastEffects()),
-                ) {
-                    cachedSyncDiff?.let { diff ->
-                        SyncDiffStatusStrip(
-                            preview = diff,
-                            onOpenDetail = {
-                                if (syncDiff != null) {
-                                    showSyncDiffList = true
-                                }
-                            },
-                        )
+                } else if (actionSlots >= 7) {
+                    IconButton(onClick = { nav.openGlobalSearch() }) { Icon(Icons.Rounded.Search, stringResource(R.string.global_search_open)) }
+                    IconButton(onClick = { showSwitcherSheet = true }) { Icon(Icons.Rounded.SwapHoriz, stringResource(R.string.timetable_switcher_title)) }
+                    IconButton(onClick = { nav.push(Route.CourseEdit(null, semesterId = sem.id)) }) { Icon(Icons.Rounded.Add, stringResource(R.string.new_course)) }
+                    IconButton(onClick = { showImportSheet = true }) { Icon(Icons.Rounded.IosImport, stringResource(R.string.timetable_import_sheet_title)) }
+                    IconButton(onClick = { showExportSheet = true }) { Icon(Icons.Rounded.IosShare, stringResource(R.string.timetable_export_sheet_title)) }
+                    IconButton(
+                        onClick = {
+                            dayOverrideInitialDate = null
+                            showDayOverrideSheet = true
+                        },
+                    ) { Icon(Icons.Rounded.DateRange, stringResource(R.string.day_override_menu_title)) }
+                    IconButton(onClick = { showQuickSettingsSheet = true }) { Icon(Icons.Rounded.Tune, stringResource(R.string.timetable_quick_settings)) }
+                } else {
+                    if (actionSlots >= 2) {
+                        IconButton(onClick = { nav.openGlobalSearch() }) { Icon(Icons.Rounded.Search, stringResource(R.string.global_search_open)) }
                     }
-                }
-
-                val cachedRescheduleForState = remember { mutableStateOf(pickingRescheduleFor) }
-                SideEffect { if (pickingRescheduleFor != null) cachedRescheduleForState.value = pickingRescheduleFor }
-                val cachedRescheduleFor = pickingRescheduleFor ?: cachedRescheduleForState.value
-
-                AnimatedVisibility(
-                    visible = pickingRescheduleFor != null,
-                    enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
-                    exit = shrinkVertically(MintTheme.tuckExit()) + fadeOut(MintTheme.fastEffects()),
-                ) {
-                    cachedRescheduleFor?.let { occ ->
-                        ReschedulePickBanner(
-                            courseName = occ.course.name,
-                            onCancel = {
-                                if (pickingRescheduleFor != null) {
-                                    pickingRescheduleFor = null
-                                }
-                            },
-                        )
+                    if (actionSlots >= 3) {
+                        IconButton(onClick = { nav.push(Route.CourseEdit(null, semesterId = sem.id)) }) { Icon(Icons.Rounded.Add, stringResource(R.string.new_course)) }
                     }
-                }
-
-                AnimatedVisibility(
-                    visible = !hasSemesterCourses && previewCs == null && !emptyBannerDismissed && !isViewingReference,
-                    enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
-                    exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
-                ) {
-                    EmptyTimetableBanner(
-                        loggedIn = jxfwState.loggedIn,
-                        onImportJxfw = { nav.push(Route.Jxfw()) },
-                        onOpenImportHub = { showImportSheet = true },
-                        onDismiss = { emptyBannerDismissed = true },
-                    )
-                }
-                AnimatedVisibility(
-                    visible = !hasSemesterCourses && previewCs == null && (emptyBannerDismissed || isViewingReference),
-                    enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
-                    exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
-                ) {
-                    Text(
-                        stringResource(R.string.timetable_empty_gesture_hint),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                    )
-                }
-
-                val gridWidth = containerWidth
-
-                // beyondViewportPageCount：启动后延迟开放预加载，消除切周滑入瞬间一次性组装数十个文本节点导致的卡顿
-                HorizontalPager(
-                    pager,
-                    Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                    beyondViewportPageCount = beyondViewport,
-                    key = { it },
-                ) { page ->
-                    val week = page + 1
-                    val cells =
-                        remember(diffBefore, diffAfter, week, sem.id) {
-                            weekDiffCache.getOrPut(week) { TimetableDiff.week(diffBefore, diffAfter, week, semesterId = sem.id) }
-                        }
-                    val weekStart = remember(cal, week) { cal.weekStart(week) }
-                    val weekEnd = remember(cal, week) { cal.weekEnd(week) }
-                    // 重复的待办按周展开：同一时间块每周都画（结束日到了就停）；参考课表不叠加个人待办与快递
-                    val blocks =
-                        if (isViewingReference) {
-                            emptyList()
-                        } else {
-                            remember(snap, week, listColor, weekStart, weekEnd) {
-                                weekBlocksCache.getOrPut(week) {
-                                    snap.tasks
-                                        .filter { t -> t.parentId == null && (t.blockStart ?: t.due) != null }
-                                        .flatMap { t ->
-                                            val colorIdx = if (t.listId == null && t.isExam) 2 else listColor[t.listId] ?: 1
-                                            TaskExpander
-                                                .occurrences(t, weekStart, weekEnd)
-                                                .mapNotNull { occ ->
-                                                    val at = occ.blockStart ?: occ.due ?: return@mapNotNull null
-                                                    val d = at.toLocalDate()
-                                                    if (d.isBefore(weekStart) || d.isAfter(weekEnd)) return@mapNotNull null
-                                                    BlockRow(t, colorIdx, at, occ.blockStart != null)
-                                                }
-                                        }
-                                }
-                            }
-                        }
-                    // clipToBounds:视差 translationX 会把相邻页的内容拖进本页边缘(右侧露出邻页节次列),按页裁掉
-                    val pickRescheduleTarget: (CourseOccurrence, Int, Int, Int?) -> Unit = { picking, dow, startPeriod, endPeriod ->
-                        val maxP = periods.size.coerceAtLeast(1)
-                        val sp = startPeriod.coerceIn(1, maxP)
-                        val ep =
-                            if (endPeriod != null) {
-                                endPeriod.coerceIn(sp, maxP)
-                            } else {
-                                val span = (picking.endPeriod - picking.startPeriod).coerceAtLeast(0)
-                                (sp + span).coerceAtMost(maxP)
-                            }
-                        reschedulePrefill = ReschedulePrefill(picking, week, dow.coerceIn(1, 7), sp, ep, picking.room)
-                        pickingRescheduleFor = null
+                    if (actionSlots >= 4) {
+                        IconButton(onClick = { showQuickSettingsSheet = true }) { Icon(Icons.Rounded.Tune, stringResource(R.string.timetable_quick_settings)) }
                     }
-                    val cancelledInPageWeek =
-                        remember(sem, snap.courses, snap.exceptions, week) {
-                            CourseExpander.cancelledInWeek(sem, snap.courses, snap.exceptions, week)
+                    Box {
+                        IconButton(onClick = { showMoreMenu = true }) {
+                            Icon(Icons.Rounded.MoreVert, stringResource(R.string.more_options))
                         }
-                    val cancelledGhostItems =
-                        remember(cancelledInPageWeek, cells) {
-                            cancelledInPageWeek.filter { item ->
-                                cells.none { cell ->
-                                    cell.occ.date.dayOfWeek.value == item.course.dayOfWeek &&
-                                        cell.occ.startPeriod <= item.endPeriod &&
-                                        cell.occ.endPeriod >= item.startPeriod
-                                }
-                            }
-                        }
-                    val otherWeekCourses =
-                        remember(snap.courses, sem.id, week, cells, cancelledGhostItems, settings.timetableCardStyle.showOtherWeekCourses) {
-                            if (!settings.timetableCardStyle.showOtherWeekCourses) {
-                                emptyList()
-                            } else {
-                                snap.courses.filter { c ->
-                                    c.semesterId == sem.id &&
-                                        c.deletedAt == null &&
-                                        week !in c.weeks &&
-                                        cells.none { cell ->
-                                            cell.occ.date.dayOfWeek.value == c.dayOfWeek &&
-                                                cell.occ.startPeriod <= c.endPeriod &&
-                                                cell.occ.endPeriod >= c.startPeriod
-                                        } &&
-                                        cancelledGhostItems.none { cancelled ->
-                                            cancelled.course.dayOfWeek == c.dayOfWeek &&
-                                                cancelled.startPeriod <= c.endPeriod &&
-                                                cancelled.endPeriod >= c.startPeriod
-                                        }
-                                }
-                            }
-                        }
-                    val baseShowWeekend = sem.showWeekendOverride ?: settings.showWeekend
-                    val effectiveShowWeekend =
-                        remember(baseShowWeekend, cells) {
-                            resolveEffectiveShowWeekend(baseShowWeekend, cells)
-                        }
-                    Box(Modifier.clipToBounds()) {
-                        WeekGrid(
-                            sem,
-                            cal,
-                            week,
-                            currentWeek,
-                            today,
-                            if (week == currentWeek) nowState else null,
-                            cells,
-                            blocks,
-                            settings.defaultBlockMinutes,
-                            settings.showTeacher,
-                            gridWidth,
-                            scroll,
-                            modifier =
-                                Modifier.graphicsLayer {
-                                    // 滑动视差：偏移符号与旧 calculateCurrentOffsetForPage 相反（相邻页反向平移）
-                                    val off = (pager.currentPage - page) + pager.currentPageOffsetFraction
-                                    translationX = off * 12.dp.toPx()
-                                },
-                            showWeekend = effectiveShowWeekend,
-                            periods = periods,
-                            cardStyle = settings.timetableCardStyle,
-                            otherWeekCourses = otherWeekCourses,
-                            cancelledItems = cancelledGhostItems,
-                            onCancelledClick = { item ->
-                                val picking = pickingRescheduleFor
-                                if (picking != null) {
-                                    pickRescheduleTarget(picking, item.course.dayOfWeek, item.startPeriod, null)
-                                } else {
-                                    selectedCancelled = item
-                                }
-                            },
-                            reschedulePicking = pickingRescheduleFor != null,
-                            inPreview = previewCs != null || syncDiff != null,
-                            highlightedDiffEntry = highlightDiffTarget?.first,
-                            courseTodoCounts = courseTodoCounts,
-                            onClick = { cell ->
-                                val picking = pickingRescheduleFor
-                                if (picking != null) {
-                                    pickRescheduleTarget(picking, cell.occ.date.dayOfWeek.value, cell.occ.startPeriod, null)
-                                } else {
-                                    selected = cell
-                                }
-                            },
-                            onOpenTask = {
-                                nav.openTask(it)
-                            },
-                            onSlotClick = { entries ->
-                                val picking = pickingRescheduleFor
-                                val firstCell = entries.firstOrNull()?.cell
-                                if (picking != null && firstCell != null) {
-                                    pickRescheduleTarget(picking, firstCell.occ.date.dayOfWeek.value, firstCell.occ.startPeriod, null)
-                                } else {
-                                    slotPick = SlotPick(entries)
-                                }
-                            },
-                            onAfterHoursClick = { entries ->
-                                slotPick = SlotPick(entries, isAfterHours = true)
-                            },
-                            onParcelClick = { d, list ->
-                                parcelSheet = d to list
-                            },
-                            onDayOverrideClick = { date ->
-                                dayOverrideInitialDate = date
-                                showDayOverrideSheet = true
-                            },
-                            onMoveTask = { task, s, m ->
-                                val end = s.plusMinutes(m.toLong())
-                                actions.commit(
-                                    Edits.save(
-                                        snap,
-                                        task.copy(blockStart = s, blockMinutes = m, due = end, dueHasTime = true),
-                                        resources.getString(R.string.edit_task_desc, task.title),
-                                        System.currentTimeMillis(),
-                                    ),
-                                    resources.getString(R.string.edit_task_desc, task.title),
+                        MintOverflowMenu(
+                            expanded = showMoreMenu,
+                            onDismissRequest = { showMoreMenu = false },
+                        ) {
+                            if (canReturn && actionSlots < 1) {
+                                DropdownMenuItem(
+                                    text = { Text(backToThisWeekDesc) },
+                                    leadingIcon = { Icon(Icons.Rounded.CalendarToday, null) },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        returnToWeek()
+                                    },
                                 )
-                            },
-                            onMoveCourse = { occ, targetDow, targetStart, targetEnd ->
-                                val pending = CourseDragPending(occ, week, targetDow, targetStart, targetEnd)
-                                if (occ.course.weeks.size <= 1) {
-                                    commitCourseDragAllWeeks(ctx, actions, snap, pending)
-                                } else {
-                                    pendingCourseDrag = pending
-                                }
-                            },
-                            onBoxSelect = { days, s, e ->
-                                val picking = pickingRescheduleFor
-                                if (picking != null) {
-                                    pickRescheduleTarget(picking, days.last, s, e)
-                                } else {
-                                    val startP = periods.firstOrNull { it.index == s } ?: return@WeekGrid
-                                    val endP = periods.firstOrNull { it.index == e } ?: return@WeekGrid
-                                    val dates = days.map { cal.dateOf(week, it) }
-                                    val first = dates.first()
-                                    nav.push(
-                                        Route.TodoEdit(
-                                            id = null,
-                                            date = first.toString(),
-                                            start = first.atTime(startP.start).toString(),
-                                            end = first.atTime(endP.end).toString(),
-                                            extraDates = dates.drop(1).joinToString(",") { it.toString() }.takeIf { it.isNotEmpty() },
-                                        ),
-                                    )
-                                }
-                            },
-                            onEmptySlotClick = { dow, period ->
-                                pickingRescheduleFor?.let { picking ->
-                                    pickRescheduleTarget(picking, dow, period, null)
-                                }
-                            },
-                        )
+                            }
+                            if (actionSlots < 2) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.global_search_open)) },
+                                    leadingIcon = { Icon(Icons.Rounded.Search, null) },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        nav.openGlobalSearch()
+                                    },
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.timetable_switcher_title)) },
+                                leadingIcon = { Icon(Icons.Rounded.SwapHoriz, null) },
+                                onClick = {
+                                    showMoreMenu = false
+                                    showSwitcherSheet = true
+                                },
+                            )
+                            if (actionSlots < 3) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.new_course)) },
+                                    leadingIcon = { Icon(Icons.Rounded.Add, null) },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        nav.push(Route.CourseEdit(null, semesterId = sem.id))
+                                    },
+                                )
+                            }
+                            if (actionSlots < 4) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.timetable_quick_settings)) },
+                                    leadingIcon = { Icon(Icons.Rounded.Tune, null) },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        showQuickSettingsSheet = true
+                                    },
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.day_override_menu_title)) },
+                                leadingIcon = { Icon(Icons.Rounded.DateRange, null) },
+                                onClick = {
+                                    showMoreMenu = false
+                                    dayOverrideInitialDate = null
+                                    showDayOverrideSheet = true
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.timetable_import_sheet_title)) },
+                                leadingIcon = { Icon(Icons.Rounded.IosImport, null) },
+                                onClick = {
+                                    showMoreMenu = false
+                                    showImportSheet = true
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.timetable_export_sheet_title)) },
+                                leadingIcon = { Icon(Icons.Rounded.IosShare, null) },
+                                onClick = {
+                                    showMoreMenu = false
+                                    showExportSheet = true
+                                },
+                            )
+                        }
                     }
                 }
             }
 
-            CourseSheet(
-                cell = selected,
-                prefill = reschedulePrefill,
-                sem = sem,
-                snap = snap,
-                cal = cal,
-                nowState = nowState,
-                today = today,
-                onPickOnGrid = { occ ->
-                    selected = null
-                    reschedulePrefill = null
-                    pickingRescheduleFor = occ
-                },
-                onJumpToWeek = { targetWeek ->
-                    if (targetWeek in 1..sem.totalWeeks && targetWeek != pager.currentPage + 1) {
-                        scope.launch {
-                            if (reduce) pager.scrollToPage(targetWeek - 1) else pager.animateScrollToPage(targetWeek - 1)
-                        }
-                    }
-                },
-                onDismiss = {
-                    selected = null
-                    reschedulePrefill = null
-                },
-            )
-            CourseDragConfirmSheet(
-                pending = pendingCourseDrag,
-                onOnlyThisWeek = { pending ->
-                    pendingCourseDrag = null
-                    commitCourseDragThisWeek(ctx, actions, snap, pending)
-                },
-                onAllWeeks = { pending ->
-                    pendingCourseDrag = null
-                    commitCourseDragAllWeeks(ctx, actions, snap, pending)
-                },
-                onDismiss = { pendingCourseDrag = null },
-            )
-            TimetableImportSheet(
-                visible = showImportSheet,
-                loggedIn = jxfwState.loggedIn,
-                onDismiss = { showImportSheet = false },
-                onImportJxfw = {
-                    showImportSheet = false
-                    nav.push(Route.Jxfw())
-                },
-                onImportFile = {
-                    showImportSheet = false
-                    nav.push(Route.Import(null, targetSemesterId = sem.id))
-                },
-                onImportShare = {
-                    showImportSheet = false
-                    nav.push(Route.ShareImport(targetSemesterId = sem.id))
-                },
-                onImportShift = {
-                    showImportSheet = false
-                    showShiftImport = true
-                },
-            )
-            if (showShiftImport) ShiftImportSheet(onDismiss = { showShiftImport = false }, targetSemesterId = sem.id)
-            TimetableExportSheet(
-                visible = showExportSheet,
-                onDismiss = { showExportSheet = false },
-                snap = snap,
-                st = settings,
-                week = pager.currentPage + 1,
-                semesterId = sem.id,
-                onQuickShare = {
-                    showExportSheet = false
-                    nav.push(Route.TimetableShare(semesterId = sem.id))
-                },
-            )
-            TimetableQuickSettingsSheet(
-                visible = showQuickSettingsSheet,
-                settings = settings,
-                weekendOverride = sem.showWeekendOverride,
-                onToggleWeekend = { v ->
-                    if (sem.showWeekendOverride != null) {
-                        val upd = sem.copy(showWeekendOverride = v)
-                        val desc = resources.getString(R.string.edit_semester_desc)
-                        actions.commit(Edits.save(snap, upd, desc, System.currentTimeMillis()), desc)
-                    } else {
-                        app.settings.update { it.copy(showWeekend = v) }
-                    }
-                },
-                onResetWeekendOverride = {
-                    if (sem.showWeekendOverride != null) {
-                        val upd = sem.copy(showWeekendOverride = null)
-                        val desc = resources.getString(R.string.timetable_weekend_reset_toast)
-                        actions.commit(Edits.save(snap, upd, desc, System.currentTimeMillis()), desc)
-                    }
-                },
-                onToggleTeacher = { v -> app.settings.update { it.copy(showTeacher = v) } },
-                onToggleWeekStartsMonday = { v -> app.settings.update { it.copy(weekStartsMonday = v) } },
-                onOpenStyle = {
-                    showQuickSettingsSheet = false
-                    nav.push(Route.TimetableStyle)
-                },
-                onOpenPeriods = {
-                    showQuickSettingsSheet = false
-                    nav.push(Route.Periods(semesterId = sem.id))
-                },
-                onOpenEditTimetable = {
-                    showQuickSettingsSheet = false
-                    nav.push(Route.EditTimetable(semesterId = sem.id))
-                },
-                onDismiss = { showQuickSettingsSheet = false },
-            )
-            val baseShowWeekendSetting = sem.showWeekendOverride ?: settings.showWeekend
-            DayOverrideSheet(
-                visible = showDayOverrideSheet,
-                semester = sem,
-                snapshot = snap,
-                initialDate =
-                    dayOverrideInitialDate
-                        ?: cal.dateOf((pager.currentPage + 1).coerceIn(1, sem.totalWeeks), today.dayOfWeek.value),
-                weekendsHidden = !baseShowWeekendSetting,
-                onApply = { override ->
-                    val updated = sem.copy(dayOverrides = sem.dayOverrides + override)
-                    val targetDate = override.targetDate
-                    val desc =
-                        if (override.mode == DayScheduleOverrideMode.MOVE && targetDate != null) {
-                            resources.getString(
-                                R.string.day_override_commit_move_desc,
-                                override.sourceDate.toString(),
-                                targetDate.toString(),
-                            )
-                        } else {
-                            resources.getString(
-                                R.string.day_override_commit_cancel_desc,
-                                override.sourceDate.toString(),
-                            )
-                        }
-                    actions.commit(
-                        Edits.save(snap, updated, desc, System.currentTimeMillis()),
-                        resources.getString(R.string.day_override_applied_toast),
-                    )
-                },
-                onRevert = { override ->
-                    val updated = sem.copy(dayOverrides = sem.dayOverrides.filterNot { it.id == override.id })
-                    val desc =
-                        resources.getString(
-                            R.string.day_override_commit_revert_desc,
-                            override.sourceDate.toString(),
-                        )
-                    actions.commit(
-                        Edits.save(snap, updated, desc, System.currentTimeMillis()),
-                        resources.getString(R.string.day_override_reverted_toast),
-                    )
-                },
-                onDismiss = {
-                    showDayOverrideSheet = false
-                    dayOverrideInitialDate = null
-                },
-            )
-            WeekPickerSheet(
-                visible = showWeekPicker,
-                sem = sem,
-                cal = cal,
-                selectedWeek = pager.currentPage + 1,
-                currentWeek = currentWeek,
-                onSelectWeek = { w ->
-                    showWeekPicker = false
-                    if (w in 1..sem.totalWeeks && w != pager.currentPage + 1) {
-                        scope.launch {
-                            if (reduce) pager.scrollToPage(w - 1) else pager.animateScrollToPage(w - 1)
-                        }
-                    }
-                },
-                onDismiss = { showWeekPicker = false },
-            )
-            TimetableSwitcherSheet(
-                visible = showSwitcherSheet,
-                snap = snap,
-                primarySemester = primarySem,
-                viewedSemester = sem,
-                onSelect = { target ->
-                    nav.pendingSemesterId = null
-                    viewedSemesterId = if (primarySem != null && target.id == primarySem.id) null else target.id
-                    showSwitcherSheet = false
-                },
-                onCreatedAndSelect = { created ->
-                    nav.pendingSemesterId = null
-                    viewedSemesterId = if (primarySem != null && created.id == primarySem.id) null else created.id
-                    showSwitcherSheet = false
-                },
-                onEditSemester = { target ->
-                    showSwitcherSheet = false
-                    nav.push(Route.EditTimetable(semesterId = target.id))
-                },
-                onDismiss = { showSwitcherSheet = false },
-            )
-            CancelledGhostSheet(
-                item = selectedCancelled,
-                onRestore = { item ->
-                    selectedCancelled = null
-                    restoreCancelled(item)
-                },
-                onOpenCourseDetail = { item ->
-                    selectedCancelled = null
-                    nav.push(Route.CourseEdit(item.course.id, focusWeek = item.week))
-                },
-                onAddNewAtSlot = { item ->
-                    selectedCancelled = null
-                    nav.push(
-                        Route.CourseEdit(
-                            id = null,
-                            initialDow = item.course.dayOfWeek,
-                            initialPeriod = item.startPeriod,
-                            initialWeek = item.week,
-                            semesterId = sem.id,
-                        ),
-                    )
-                },
-                onDismiss = { selectedCancelled = null },
-            )
-            if (showSyncDiffList) {
-                val sheetDensity = LocalDensity.current
-                syncDiff?.let { diff ->
-                    TimetableDiffSheet(
-                        report = diff.report,
-                        onSelectEntry = { entry ->
-                            showSyncDiffList = false
-                            val validWeeks = entry.weeks.filter { it in 1..sem.totalWeeks }.sorted()
-                            val targetWeek =
-                                when {
-                                    currentWeek in validWeeks -> currentWeek
-                                    else -> validWeeks.firstOrNull { it >= currentWeek } ?: validWeeks.firstOrNull()
-                                }
-                            val targetCells =
-                                targetWeek
-                                    ?.let { w ->
-                                        weekDiffCache.getOrPut(w) { TimetableDiff.week(diff.before, diff.after, w, semesterId = sem.id) }
-                                    }.orEmpty()
-                            val targetCell =
-                                targetCells.firstOrNull {
-                                    it.kind != CellKind.NORMAL &&
-                                        (it.occ.course.id == entry.id || it.occ.course.name == entry.courseName)
-                                }
-                            highlightDiffTarget = entry to System.currentTimeMillis()
-                            scope.launch {
-                                if (targetWeek != null && targetWeek != pager.currentPage + 1) {
+            AnimatedVisibility(
+                visible = !isViewingPrimary,
+                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
+            ) {
+                TimetableViewingBanner(
+                    semester = sem,
+                    hasPrimary = primarySem != null,
+                    onOpenSwitcher = { showSwitcherSheet = true },
+                    onReturnToPrimary = {
+                        nav.pendingSemesterId = null
+                        viewedSemesterId = null
+                    },
+                )
+            }
+
+            val cachedPreviewCsState = remember { mutableStateOf(previewCs) }
+            SideEffect { if (previewCs != null) cachedPreviewCsState.value = previewCs }
+            val cachedPreviewCs = previewCs ?: cachedPreviewCsState.value
+
+            AnimatedVisibility(
+                visible = previewCs != null,
+                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                exit = shrinkVertically(MintTheme.tuckExit()) + fadeOut(MintTheme.fastEffects()),
+            ) {
+                cachedPreviewCs?.let {
+                    PreviewBanner(
+                        cs = it,
+                        conflicts = previewConflicts,
+                        personSwitcher = adv.personSwitcher,
+                        onJumpToWeek = { targetWeek ->
+                            if (previewCs != null && targetWeek in 1..sem.totalWeeks) {
+                                scope.launch {
                                     if (reduce) pager.scrollToPage(targetWeek - 1) else pager.animateScrollToPage(targetWeek - 1)
                                 }
-                                if (targetCell != null) {
-                                    val fontScale = sheetDensity.fontScale.coerceIn(1f, 1.35f)
-                                    val rowH = settings.timetableCardStyle.rowHeightDp.dp * fontScale
-                                    val yDp = calcPeriodTop(targetCell.occ.startPeriod, periods.size, rowH) - rowH
-                                    val yPx = with(sheetDensity) { yDp.coerceAtLeast(0.dp).toPx().toInt() }
-                                    if (reduce) scroll.scrollTo(yPx) else scroll.animateScrollTo(yPx)
+                            }
+                        },
+                        onApply = {
+                            if (previewCs != null) {
+                                app.advanced.apply {
+                                    actions.feedback(FeedbackEvent.SUCCESS)
+                                    actions.toast(resources.getString(R.string.applied_toast, it.changes.size))
                                 }
                             }
                         },
-                        onDismiss = { showSyncDiffList = false },
+                        onDiscard = {
+                            if (previewCs != null) {
+                                nav.pendingSemesterId = null
+                                app.advanced.discard()
+                            }
+                        },
                     )
                 }
             }
-            SlotSheet(
-                slotPick,
-                onDismiss = { slotPick = null },
-                onOpen = { e ->
-                    slotPick = null
-                    e.cell?.let { selected = it }
-                    e.task?.let { nav.openTask(it.id) }
-                },
-            )
-            ParcelDaySheet(
-                dayParcels = parcelSheet,
-                snap = snap,
-                onDismiss = { parcelSheet = null },
-                onOpenTodoTab = {
-                    parcelSheet = null
-                    nav.tab = Tab.TODO
-                },
-                onOpenTask = {
-                    parcelSheet = null
-                    nav.openTask(it)
-                },
-            )
+
+            val cachedSyncDiffState = remember { mutableStateOf(syncDiff) }
+            SideEffect { if (syncDiff != null) cachedSyncDiffState.value = syncDiff }
+            val cachedSyncDiff = syncDiff ?: cachedSyncDiffState.value
+
+            AnimatedVisibility(
+                visible = syncDiff != null,
+                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                exit = shrinkVertically(MintTheme.tuckExit()) + fadeOut(MintTheme.fastEffects()),
+            ) {
+                cachedSyncDiff?.let { diff ->
+                    SyncDiffStatusStrip(
+                        preview = diff,
+                        onOpenDetail = {
+                            if (syncDiff != null) {
+                                showSyncDiffList = true
+                            }
+                        },
+                    )
+                }
+            }
+
+            val cachedRescheduleForState = remember { mutableStateOf(pickingRescheduleFor) }
+            SideEffect { if (pickingRescheduleFor != null) cachedRescheduleForState.value = pickingRescheduleFor }
+            val cachedRescheduleFor = pickingRescheduleFor ?: cachedRescheduleForState.value
+
+            AnimatedVisibility(
+                visible = pickingRescheduleFor != null,
+                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                exit = shrinkVertically(MintTheme.tuckExit()) + fadeOut(MintTheme.fastEffects()),
+            ) {
+                cachedRescheduleFor?.let { occ ->
+                    ReschedulePickBanner(
+                        courseName = occ.course.name,
+                        onCancel = {
+                            if (pickingRescheduleFor != null) {
+                                pickingRescheduleFor = null
+                            }
+                        },
+                    )
+                }
+            }
+
+            AnimatedVisibility(
+                visible = !hasSemesterCourses && previewCs == null && !emptyBannerDismissed && !isViewingReference,
+                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
+            ) {
+                EmptyTimetableBanner(
+                    loggedIn = jxfwState.loggedIn,
+                    onImportJxfw = { nav.push(Route.Jxfw()) },
+                    onOpenImportHub = { showImportSheet = true },
+                    onDismiss = { emptyBannerDismissed = true },
+                )
+            }
+            AnimatedVisibility(
+                visible = !hasSemesterCourses && previewCs == null && (emptyBannerDismissed || isViewingReference),
+                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
+            ) {
+                Text(
+                    stringResource(R.string.timetable_empty_gesture_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                )
+            }
+
+            val gridWidth = containerWidth
+
+            // beyondViewportPageCount：启动后延迟开放预加载，消除切周滑入瞬间一次性组装数十个文本节点导致的卡顿
+            HorizontalPager(
+                pager,
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                beyondViewportPageCount = beyondViewport,
+                key = { it },
+            ) { page ->
+                val week = page + 1
+                val cells =
+                    remember(diffBefore, diffAfter, week, sem.id) {
+                        weekDiffCache.getOrPut(week) { TimetableDiff.week(diffBefore, diffAfter, week, semesterId = sem.id) }
+                    }
+                val weekStart = remember(cal, week) { cal.weekStart(week) }
+                val weekEnd = remember(cal, week) { cal.weekEnd(week) }
+                // 重复的待办按周展开：同一时间块每周都画（结束日到了就停）；参考课表不叠加个人待办与快递
+                val blocks =
+                    if (isViewingReference) {
+                        emptyList()
+                    } else {
+                        remember(snap, week, listColor, weekStart, weekEnd) {
+                            weekBlocksCache.getOrPut(week) {
+                                snap.tasks
+                                    .filter { t -> t.parentId == null && (t.blockStart ?: t.due) != null }
+                                    .flatMap { t ->
+                                        val colorIdx = if (t.listId == null && t.isExam) 2 else listColor[t.listId] ?: 1
+                                        TaskExpander
+                                            .occurrences(t, weekStart, weekEnd)
+                                            .mapNotNull { occ ->
+                                                val at = occ.blockStart ?: occ.due ?: return@mapNotNull null
+                                                val d = at.toLocalDate()
+                                                if (d.isBefore(weekStart) || d.isAfter(weekEnd)) return@mapNotNull null
+                                                BlockRow(t, colorIdx, at, occ.blockStart != null)
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                // clipToBounds:视差 translationX 会把相邻页的内容拖进本页边缘(右侧露出邻页节次列),按页裁掉
+                val pickRescheduleTarget: (CourseOccurrence, Int, Int, Int?) -> Unit = { picking, dow, startPeriod, endPeriod ->
+                    val maxP = periods.size.coerceAtLeast(1)
+                    val sp = startPeriod.coerceIn(1, maxP)
+                    val ep =
+                        if (endPeriod != null) {
+                            endPeriod.coerceIn(sp, maxP)
+                        } else {
+                            val span = (picking.endPeriod - picking.startPeriod).coerceAtLeast(0)
+                            (sp + span).coerceAtMost(maxP)
+                        }
+                    reschedulePrefill = ReschedulePrefill(picking, week, dow.coerceIn(1, 7), sp, ep, picking.room)
+                    pickingRescheduleFor = null
+                }
+                val cancelledInPageWeek =
+                    remember(sem, snap.courses, snap.exceptions, week) {
+                        CourseExpander.cancelledInWeek(sem, snap.courses, snap.exceptions, week)
+                    }
+                val cancelledGhostItems =
+                    remember(cancelledInPageWeek, cells) {
+                        cancelledInPageWeek.filter { item ->
+                            cells.none { cell ->
+                                cell.occ.date.dayOfWeek.value == item.course.dayOfWeek &&
+                                    cell.occ.startPeriod <= item.endPeriod &&
+                                    cell.occ.endPeriod >= item.startPeriod
+                            }
+                        }
+                    }
+                val otherWeekCourses =
+                    remember(snap.courses, sem.id, week, cells, cancelledGhostItems, settings.timetableCardStyle.showOtherWeekCourses) {
+                        if (!settings.timetableCardStyle.showOtherWeekCourses) {
+                            emptyList()
+                        } else {
+                            snap.courses.filter { c ->
+                                c.semesterId == sem.id &&
+                                    c.deletedAt == null &&
+                                    week !in c.weeks &&
+                                    cells.none { cell ->
+                                        cell.occ.date.dayOfWeek.value == c.dayOfWeek &&
+                                            cell.occ.startPeriod <= c.endPeriod &&
+                                            cell.occ.endPeriod >= c.startPeriod
+                                    } &&
+                                    cancelledGhostItems.none { cancelled ->
+                                        cancelled.course.dayOfWeek == c.dayOfWeek &&
+                                            cancelled.startPeriod <= c.endPeriod &&
+                                            cancelled.endPeriod >= c.startPeriod
+                                    }
+                            }
+                        }
+                    }
+                val baseShowWeekend = sem.showWeekendOverride ?: settings.showWeekend
+                val effectiveShowWeekend =
+                    remember(baseShowWeekend, cells) {
+                        resolveEffectiveShowWeekend(baseShowWeekend, cells)
+                    }
+                Box(Modifier.clipToBounds()) {
+                    WeekGrid(
+                        sem,
+                        cal,
+                        week,
+                        currentWeek,
+                        today,
+                        if (week == currentWeek) nowState else null,
+                        cells,
+                        blocks,
+                        settings.defaultBlockMinutes,
+                        settings.showTeacher,
+                        gridWidth,
+                        scroll,
+                        modifier =
+                            Modifier.graphicsLayer {
+                                // 滑动视差：偏移符号与旧 calculateCurrentOffsetForPage 相反（相邻页反向平移）
+                                val off = (pager.currentPage - page) + pager.currentPageOffsetFraction
+                                translationX = off * 12.dp.toPx()
+                            },
+                        showWeekend = effectiveShowWeekend,
+                        periods = periods,
+                        cardStyle = settings.timetableCardStyle,
+                        otherWeekCourses = otherWeekCourses,
+                        cancelledItems = cancelledGhostItems,
+                        onCancelledClick = { item ->
+                            val picking = pickingRescheduleFor
+                            if (picking != null) {
+                                pickRescheduleTarget(picking, item.course.dayOfWeek, item.startPeriod, null)
+                            } else {
+                                selectedCancelled = item
+                            }
+                        },
+                        reschedulePicking = pickingRescheduleFor != null,
+                        inPreview = previewCs != null || syncDiff != null,
+                        highlightedDiffEntry = highlightDiffTarget?.first,
+                        courseTodoCounts = courseTodoCounts,
+                        onClick = { cell ->
+                            val picking = pickingRescheduleFor
+                            if (picking != null) {
+                                pickRescheduleTarget(picking, cell.occ.date.dayOfWeek.value, cell.occ.startPeriod, null)
+                            } else {
+                                selected = cell
+                            }
+                        },
+                        onOpenTask = {
+                            nav.openTask(it)
+                        },
+                        onSlotClick = { entries ->
+                            val picking = pickingRescheduleFor
+                            val firstCell = entries.firstOrNull()?.cell
+                            if (picking != null && firstCell != null) {
+                                pickRescheduleTarget(picking, firstCell.occ.date.dayOfWeek.value, firstCell.occ.startPeriod, null)
+                            } else {
+                                slotPick = SlotPick(entries)
+                            }
+                        },
+                        onAfterHoursClick = { entries ->
+                            slotPick = SlotPick(entries, isAfterHours = true)
+                        },
+                        onParcelClick = { d, list ->
+                            parcelSheet = d to list
+                        },
+                        onDayOverrideClick = { date ->
+                            dayOverrideInitialDate = date
+                            showDayOverrideSheet = true
+                        },
+                        onMoveTask = { task, s, m ->
+                            val end = s.plusMinutes(m.toLong())
+                            actions.commit(
+                                Edits.save(
+                                    snap,
+                                    task.copy(blockStart = s, blockMinutes = m, due = end, dueHasTime = true),
+                                    resources.getString(R.string.edit_task_desc, task.title),
+                                    System.currentTimeMillis(),
+                                ),
+                                resources.getString(R.string.edit_task_desc, task.title),
+                            )
+                        },
+                        onMoveCourse = { occ, targetDow, targetStart, targetEnd ->
+                            val pending = CourseDragPending(occ, week, targetDow, targetStart, targetEnd)
+                            if (occ.course.weeks.size <= 1) {
+                                commitCourseDragAllWeeks(ctx, actions, snap, pending)
+                            } else {
+                                pendingCourseDrag = pending
+                            }
+                        },
+                        onBoxSelect = { days, s, e ->
+                            val picking = pickingRescheduleFor
+                            if (picking != null) {
+                                pickRescheduleTarget(picking, days.last, s, e)
+                            } else {
+                                val startP = periods.firstOrNull { it.index == s } ?: return@WeekGrid
+                                val endP = periods.firstOrNull { it.index == e } ?: return@WeekGrid
+                                val dates = days.map { cal.dateOf(week, it) }
+                                val first = dates.first()
+                                nav.push(
+                                    Route.TodoEdit(
+                                        id = null,
+                                        date = first.toString(),
+                                        start = first.atTime(startP.start).toString(),
+                                        end = first.atTime(endP.end).toString(),
+                                        extraDates = dates.drop(1).joinToString(",") { it.toString() }.takeIf { it.isNotEmpty() },
+                                    ),
+                                )
+                            }
+                        },
+                        onEmptySlotClick = { dow, period ->
+                            pickingRescheduleFor?.let { picking ->
+                                pickRescheduleTarget(picking, dow, period, null)
+                            }
+                        },
+                    )
+                }
+            }
         }
+
+        CourseSheet(
+            cell = selected,
+            prefill = reschedulePrefill,
+            sem = sem,
+            snap = snap,
+            cal = cal,
+            nowState = nowState,
+            today = today,
+            onPickOnGrid = { occ ->
+                selected = null
+                reschedulePrefill = null
+                pickingRescheduleFor = occ
+            },
+            onJumpToWeek = { targetWeek ->
+                if (targetWeek in 1..sem.totalWeeks && targetWeek != pager.currentPage + 1) {
+                    scope.launch {
+                        if (reduce) pager.scrollToPage(targetWeek - 1) else pager.animateScrollToPage(targetWeek - 1)
+                    }
+                }
+            },
+            onDismiss = {
+                selected = null
+                reschedulePrefill = null
+            },
+        )
+        CourseDragConfirmSheet(
+            pending = pendingCourseDrag,
+            onOnlyThisWeek = { pending ->
+                pendingCourseDrag = null
+                commitCourseDragThisWeek(ctx, actions, snap, pending)
+            },
+            onAllWeeks = { pending ->
+                pendingCourseDrag = null
+                commitCourseDragAllWeeks(ctx, actions, snap, pending)
+            },
+            onDismiss = { pendingCourseDrag = null },
+        )
+        TimetableImportSheet(
+            visible = showImportSheet,
+            loggedIn = jxfwState.loggedIn,
+            onDismiss = { showImportSheet = false },
+            onImportJxfw = {
+                showImportSheet = false
+                nav.push(Route.Jxfw())
+            },
+            onImportFile = {
+                showImportSheet = false
+                nav.push(Route.Import(null, targetSemesterId = sem.id))
+            },
+            onImportShare = {
+                showImportSheet = false
+                nav.push(Route.ShareImport(targetSemesterId = sem.id))
+            },
+            onImportShift = {
+                showImportSheet = false
+                showShiftImport = true
+            },
+        )
+        if (showShiftImport) ShiftImportSheet(onDismiss = { showShiftImport = false }, targetSemesterId = sem.id)
+        TimetableExportSheet(
+            visible = showExportSheet,
+            onDismiss = { showExportSheet = false },
+            snap = snap,
+            st = settings,
+            week = pager.currentPage + 1,
+            semesterId = sem.id,
+            onQuickShare = {
+                showExportSheet = false
+                nav.push(Route.TimetableShare(semesterId = sem.id))
+            },
+        )
+        TimetableQuickSettingsSheet(
+            visible = showQuickSettingsSheet,
+            settings = settings,
+            weekendOverride = sem.showWeekendOverride,
+            onToggleWeekend = { v ->
+                if (sem.showWeekendOverride != null) {
+                    val upd = sem.copy(showWeekendOverride = v)
+                    val desc = resources.getString(R.string.edit_semester_desc)
+                    actions.commit(Edits.save(snap, upd, desc, System.currentTimeMillis()), desc)
+                } else {
+                    app.settings.update { it.copy(showWeekend = v) }
+                }
+            },
+            onResetWeekendOverride = {
+                if (sem.showWeekendOverride != null) {
+                    val upd = sem.copy(showWeekendOverride = null)
+                    val desc = resources.getString(R.string.timetable_weekend_reset_toast)
+                    actions.commit(Edits.save(snap, upd, desc, System.currentTimeMillis()), desc)
+                }
+            },
+            onToggleTeacher = { v -> app.settings.update { it.copy(showTeacher = v) } },
+            onToggleWeekStartsMonday = { v -> app.settings.update { it.copy(weekStartsMonday = v) } },
+            onOpenStyle = {
+                showQuickSettingsSheet = false
+                nav.push(Route.TimetableStyle)
+            },
+            onOpenPeriods = {
+                showQuickSettingsSheet = false
+                nav.push(Route.Periods(semesterId = sem.id))
+            },
+            onOpenEditTimetable = {
+                showQuickSettingsSheet = false
+                nav.push(Route.EditTimetable(semesterId = sem.id))
+            },
+            onDismiss = { showQuickSettingsSheet = false },
+        )
+        val baseShowWeekendSetting = sem.showWeekendOverride ?: settings.showWeekend
+        DayOverrideSheet(
+            visible = showDayOverrideSheet,
+            semester = sem,
+            snapshot = snap,
+            initialDate =
+                dayOverrideInitialDate
+                    ?: cal.dateOf((pager.currentPage + 1).coerceIn(1, sem.totalWeeks), today.dayOfWeek.value),
+            weekendsHidden = !baseShowWeekendSetting,
+            onApply = { override ->
+                val updated = sem.copy(dayOverrides = sem.dayOverrides + override)
+                val targetDate = override.targetDate
+                val desc =
+                    if (override.mode == DayScheduleOverrideMode.MOVE && targetDate != null) {
+                        resources.getString(
+                            R.string.day_override_commit_move_desc,
+                            override.sourceDate.toString(),
+                            targetDate.toString(),
+                        )
+                    } else {
+                        resources.getString(
+                            R.string.day_override_commit_cancel_desc,
+                            override.sourceDate.toString(),
+                        )
+                    }
+                actions.commit(
+                    Edits.save(snap, updated, desc, System.currentTimeMillis()),
+                    resources.getString(R.string.day_override_applied_toast),
+                )
+            },
+            onRevert = { override ->
+                val updated = sem.copy(dayOverrides = sem.dayOverrides.filterNot { it.id == override.id })
+                val desc =
+                    resources.getString(
+                        R.string.day_override_commit_revert_desc,
+                        override.sourceDate.toString(),
+                    )
+                actions.commit(
+                    Edits.save(snap, updated, desc, System.currentTimeMillis()),
+                    resources.getString(R.string.day_override_reverted_toast),
+                )
+            },
+            onDismiss = {
+                showDayOverrideSheet = false
+                dayOverrideInitialDate = null
+            },
+        )
+        WeekPickerSheet(
+            visible = showWeekPicker,
+            sem = sem,
+            cal = cal,
+            selectedWeek = pager.currentPage + 1,
+            currentWeek = currentWeek,
+            onSelectWeek = { w ->
+                showWeekPicker = false
+                if (w in 1..sem.totalWeeks && w != pager.currentPage + 1) {
+                    scope.launch {
+                        if (reduce) pager.scrollToPage(w - 1) else pager.animateScrollToPage(w - 1)
+                    }
+                }
+            },
+            onDismiss = { showWeekPicker = false },
+        )
+        TimetableSwitcherSheet(
+            visible = showSwitcherSheet,
+            snap = snap,
+            primarySemester = primarySem,
+            viewedSemester = sem,
+            onSelect = { target ->
+                nav.pendingSemesterId = null
+                viewedSemesterId = if (primarySem != null && target.id == primarySem.id) null else target.id
+                showSwitcherSheet = false
+            },
+            onCreatedAndSelect = { created ->
+                nav.pendingSemesterId = null
+                viewedSemesterId = if (primarySem != null && created.id == primarySem.id) null else created.id
+                showSwitcherSheet = false
+            },
+            onEditSemester = { target ->
+                showSwitcherSheet = false
+                nav.push(Route.EditTimetable(semesterId = target.id))
+            },
+            onDismiss = { showSwitcherSheet = false },
+        )
+        CancelledGhostSheet(
+            item = selectedCancelled,
+            onRestore = { item ->
+                selectedCancelled = null
+                restoreCancelled(item)
+            },
+            onOpenCourseDetail = { item ->
+                selectedCancelled = null
+                nav.push(Route.CourseEdit(item.course.id, focusWeek = item.week))
+            },
+            onAddNewAtSlot = { item ->
+                selectedCancelled = null
+                nav.push(
+                    Route.CourseEdit(
+                        id = null,
+                        initialDow = item.course.dayOfWeek,
+                        initialPeriod = item.startPeriod,
+                        initialWeek = item.week,
+                        semesterId = sem.id,
+                    ),
+                )
+            },
+            onDismiss = { selectedCancelled = null },
+        )
+        if (showSyncDiffList) {
+            val sheetDensity = LocalDensity.current
+            syncDiff?.let { diff ->
+                TimetableDiffSheet(
+                    report = diff.report,
+                    onSelectEntry = { entry ->
+                        showSyncDiffList = false
+                        val validWeeks = entry.weeks.filter { it in 1..sem.totalWeeks }.sorted()
+                        val targetWeek =
+                            when {
+                                currentWeek in validWeeks -> currentWeek
+                                else -> validWeeks.firstOrNull { it >= currentWeek } ?: validWeeks.firstOrNull()
+                            }
+                        val targetCells =
+                            targetWeek
+                                ?.let { w ->
+                                    weekDiffCache.getOrPut(w) { TimetableDiff.week(diff.before, diff.after, w, semesterId = sem.id) }
+                                }.orEmpty()
+                        val targetCell =
+                            targetCells.firstOrNull {
+                                it.kind != CellKind.NORMAL &&
+                                    (it.occ.course.id == entry.id || it.occ.course.name == entry.courseName)
+                            }
+                        highlightDiffTarget = entry to System.currentTimeMillis()
+                        scope.launch {
+                            if (targetWeek != null && targetWeek != pager.currentPage + 1) {
+                                if (reduce) pager.scrollToPage(targetWeek - 1) else pager.animateScrollToPage(targetWeek - 1)
+                            }
+                            if (targetCell != null) {
+                                val fontScale = sheetDensity.fontScale.coerceIn(1f, 1.35f)
+                                val rowH = settings.timetableCardStyle.rowHeightDp.dp * fontScale
+                                val yDp = calcPeriodTop(targetCell.occ.startPeriod, periods.size, rowH) - rowH
+                                val yPx = with(sheetDensity) { yDp.coerceAtLeast(0.dp).toPx().toInt() }
+                                if (reduce) scroll.scrollTo(yPx) else scroll.animateScrollTo(yPx)
+                            }
+                        }
+                    },
+                    onDismiss = { showSyncDiffList = false },
+                )
+            }
+        }
+        SlotSheet(
+            slotPick,
+            onDismiss = { slotPick = null },
+            onOpen = { e ->
+                slotPick = null
+                e.cell?.let { selected = it }
+                e.task?.let { nav.openTask(it.id) }
+            },
+        )
+        ParcelDaySheet(
+            dayParcels = parcelSheet,
+            snap = snap,
+            onDismiss = { parcelSheet = null },
+            onOpenTodoTab = {
+                parcelSheet = null
+                nav.tab = Tab.TODO
+            },
+            onOpenTask = {
+                parcelSheet = null
+                nav.openTask(it)
+            },
+        )
     }
 }
 

@@ -1387,28 +1387,29 @@ internal fun loadImportStream(
             } catch (e: BackupLoadException) {
                 return ImportState.Failed(backupLoadErrorMessage(ctx, e))
             }
-        if (BackupArchive.containsBackupJson(stagedFile)) {
-            return try {
-                val summary = BackupArchive.inspectZip(stagedFile, maxJsonBytes = maxBackupJsonBytes)
-                val keepFile =
-                    if (summary.attachmentNames.isEmpty()) {
-                        deleteStagedZipFile(stagedFile)
-                        null
-                    } else {
-                        stagedFile
-                    }
-                ImportState.Ready(
-                    kind = ImportState.Kind.BACKUP_ZIP,
-                    bytes = null,
-                    text = null,
-                    backupBundle = summary.bundle,
-                    stagedZipFile = keepFile,
-                    attachmentNames = summary.attachmentNames,
-                )
+        val summary =
+            try {
+                BackupArchive.inspectZipOrNull(stagedFile, maxJsonBytes = maxBackupJsonBytes)
             } catch (e: Throwable) {
                 deleteStagedZipFile(stagedFile)
-                ImportState.Failed(backupLoadErrorMessage(ctx, mapBackupParseException(e)))
+                return ImportState.Failed(backupLoadErrorMessage(ctx, mapBackupParseException(e)))
             }
+        if (summary != null) {
+            val keepFile =
+                if (summary.attachmentNames.isEmpty()) {
+                    deleteStagedZipFile(stagedFile)
+                    null
+                } else {
+                    stagedFile
+                }
+            return ImportState.Ready(
+                kind = ImportState.Kind.BACKUP_ZIP,
+                bytes = null,
+                text = null,
+                backupBundle = summary.bundle,
+                stagedZipFile = keepFile,
+                attachmentNames = summary.attachmentNames,
+            )
         }
         return try {
             if (stagedFile.length() > maxImportBytes.toLong()) {
