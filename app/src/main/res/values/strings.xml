@@ -35,6 +35,8 @@
     <string name="reminder_alert_island_important">重要提醒</string>
     <string name="shortcut_add_task">新建待办</string>
     <string name="shortcut_today">今天</string>
+    <string name="shortcut_focus">专注计时</string>
+    <string name="focus_tile_paused">已暂停</string>
     <string name="process_text_label">加到 Goke 待办</string>
     <string name="widget_empty">日光柔软，今日无安排</string>
     <string name="channel_reminder">课程与待办提醒</string>
