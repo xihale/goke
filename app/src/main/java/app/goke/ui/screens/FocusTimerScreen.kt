@@ -8,6 +8,8 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
@@ -48,6 +50,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -209,7 +212,7 @@ fun FocusTimerScreen(
                 onClick = { soundPickerOpen = true },
                 modifier = Modifier.testTag("focus_sound_picker_btn"),
             ) {
-                val (icon, tint, cdRes) =
+                val (icon, targetTint, cdRes) =
                     when (ambientPlaybackState) {
                         FocusAmbientPlaybackState.PLAYING -> {
                             Triple(
@@ -259,11 +262,25 @@ fun FocusTimerScreen(
                             )
                         }
                     }
-                Icon(
-                    imageVector = icon,
-                    contentDescription = stringResource(cdRes),
-                    tint = tint,
+                val iconTint by animateColorAsState(
+                    targetValue = targetTint,
+                    animationSpec = MintTheme.fastEffects(),
+                    label = "focus-sound-icon-tint",
                 )
+                val iconFadeSpec = MintTheme.fastEffects<Float>()
+                AnimatedContent(
+                    targetState = icon,
+                    transitionSpec = {
+                        (fadeIn(iconFadeSpec) togetherWith fadeOut(iconFadeSpec)).using(null)
+                    },
+                    label = "focus-sound-icon",
+                ) { currentIcon ->
+                    Icon(
+                        imageVector = currentIcon,
+                        contentDescription = stringResource(cdRes),
+                        tint = iconTint,
+                    )
+                }
             }
             IconButton(onClick = { nav.push(Route.FocusStats) }) {
                 Icon(Icons.Rounded.History, stringResource(R.string.focus_stats_title))
@@ -285,84 +302,101 @@ fun FocusTimerScreen(
             MintCard(
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                if (task == null) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
+                val headerEnterFade = MintTheme.effects<Float>()
+                val headerExitFade = MintTheme.fastEffects<Float>()
+                val headerSizeSpec = MintTheme.layoutSettle<IntSize>()
+                AnimatedContent(
+                    targetState = task,
+                    contentKey = { it?.id },
+                    transitionSpec = {
+                        (fadeIn(headerEnterFade) togetherWith fadeOut(headerExitFade)).using(
+                            SizeTransform(clip = false) { _, _ -> headerSizeSpec },
+                        )
+                    },
+                    label = "focus-header-card",
+                ) { currentTask ->
+                    if (currentTask == null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text =
+                                        if (isSameTaskActive) {
+                                            timerState.taskTitle.ifBlank { quickSessionTitle }
+                                        } else {
+                                            quickSessionTitle
+                                        },
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = scheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = stringResource(R.string.focus_quick_session_subtitle),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = scheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            FilledTonalButton(
+                                onClick = { taskPickerOpen = true },
+                                modifier = Modifier.testTag("focus_timer_pick_task_btn"),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.focus_pick_task),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    } else {
+                        val currentCourse =
+                            currentTask.courseId?.let { cid -> live.courses.firstOrNull { it.id == cid } }
+                        val currentFocusedMinutes = focusedMinutesMap[currentTask.id] ?: 0
                         Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Text(
-                                text =
-                                    if (isSameTaskActive) {
-                                        timerState.taskTitle.ifBlank { quickSessionTitle }
-                                    } else {
-                                        quickSessionTitle
-                                    },
+                                text = currentTask.title,
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = scheme.onSurface,
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            Text(
-                                text = stringResource(R.string.focus_quick_session_subtitle),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = scheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        FilledTonalButton(
-                            onClick = { taskPickerOpen = true },
-                            modifier = Modifier.testTag("focus_timer_pick_task_btn"),
-                        ) {
-                            Text(
-                                text = stringResource(R.string.focus_pick_task),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                } else {
-                    Column(
-                        Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            text = task.title,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = scheme.onSurface,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            if (course != null) {
-                                Tag(
-                                    text = course.name,
-                                    bg = scheme.secondaryContainer,
-                                    fg = scheme.onSecondaryContainer,
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (currentCourse != null) {
+                                    Tag(
+                                        text = currentCourse.name,
+                                        bg = scheme.secondaryContainer,
+                                        fg = scheme.onSecondaryContainer,
+                                    )
+                                }
+                                val summaryText =
+                                    currentTask.estimateMinutes?.takeIf { it > 0 }?.let { est ->
+                                        stringResource(R.string.focus_task_vs_estimate, currentFocusedMinutes, est)
+                                    } ?: stringResource(R.string.focus_task_summary, currentFocusedMinutes)
+                                Text(
+                                    text = summaryText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = scheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
                                 )
                             }
-                            val summaryText =
-                                task.estimateMinutes?.takeIf { it > 0 }?.let { est ->
-                                    stringResource(R.string.focus_task_vs_estimate, taskFocusedMinutes, est)
-                                } ?: stringResource(R.string.focus_task_summary, taskFocusedMinutes)
-                            Text(
-                                text = summaryText,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = scheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false),
-                            )
                         }
                     }
                 }
@@ -995,13 +1029,23 @@ internal fun FocusAmbientSoundSheet(
                 color = scheme.onSurface,
             )
 
-            if (config.sound != FocusAmbientSound.OFF) {
-                FocusAmbientStatusBanner(
-                    playbackState = playbackState,
-                    isPreviewActive = isPreviewActive,
-                    onResumeFromInterruption = onResumeFromInterruption,
-                    onTogglePreview = onTogglePreview,
-                )
+            val bannerKind = resolveAmbientBannerKind(config.sound, playbackState, isPreviewActive)
+            val lastBannerKindState = remember { mutableStateOf(bannerKind) }
+            SideEffect { if (bannerKind != null) lastBannerKindState.value = bannerKind }
+            val shownBannerKind = bannerKind ?: lastBannerKindState.value
+            AnimatedVisibility(
+                visible = bannerKind != null,
+                enter = expandVertically(MintTheme.expressivePop()) + fadeIn(MintTheme.effects()),
+                exit = shrinkVertically(MintTheme.tuckExit()) + fadeOut(MintTheme.fastEffects()),
+                label = "focus-ambient-status-banner",
+            ) {
+                if (shownBannerKind != null) {
+                    FocusAmbientStatusBanner(
+                        kind = shownBannerKind,
+                        onResumeFromInterruption = onResumeFromInterruption,
+                        onTogglePreview = onTogglePreview,
+                    )
+                }
             }
 
             Column(
@@ -1010,10 +1054,25 @@ internal fun FocusAmbientSoundSheet(
             ) {
                 options.forEachIndexed { index, sound ->
                     val selected = config.sound == sound
+                    val rowColor by animateColorAsState(
+                        targetValue = if (selected) scheme.secondaryContainer else scheme.surfaceContainerHigh,
+                        animationSpec = MintTheme.fastEffects(),
+                        label = "focus-sound-row-bg-${sound.name}",
+                    )
+                    val titleColor by animateColorAsState(
+                        targetValue = if (selected) scheme.onSecondaryContainer else scheme.onSurface,
+                        animationSpec = MintTheme.fastEffects(),
+                        label = "focus-sound-row-title-${sound.name}",
+                    )
+                    val descColor by animateColorAsState(
+                        targetValue = if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+                        animationSpec = MintTheme.fastEffects(),
+                        label = "focus-sound-row-desc-${sound.name}",
+                    )
                     ExpressiveGroupItem(
                         index = index,
                         count = options.size,
-                        color = if (selected) scheme.secondaryContainer else scheme.surfaceContainerHigh,
+                        color = rowColor,
                         modifier =
                             Modifier
                                 .mintClickable(pressedScale = 0.98f, role = Role.RadioButton) {
@@ -1037,19 +1096,24 @@ internal fun FocusAmbientSoundSheet(
                                     text = stringResource(soundLabelRes(sound)),
                                     style = MaterialTheme.typography.bodyLarge,
                                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = if (selected) scheme.onSecondaryContainer else scheme.onSurface,
+                                    color = titleColor,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
                                     text = stringResource(soundDescRes(sound)),
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+                                    color = descColor,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
-                            if (selected) {
+                            AnimatedVisibility(
+                                visible = selected,
+                                enter = fadeIn(MintTheme.fastEffects()) + scaleIn(initialScale = 0.6f, animationSpec = MintTheme.expressivePop()),
+                                exit = fadeOut(MintTheme.fastEffects()) + scaleOut(targetScale = 0.6f, animationSpec = MintTheme.tuckExit()),
+                                label = "focus-sound-row-check-${sound.name}",
+                            ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Check,
                                     contentDescription = null,
@@ -1104,118 +1168,144 @@ internal fun FocusAmbientSoundSheet(
     }
 }
 
-@Composable
-private fun FocusAmbientStatusBanner(
+private enum class AmbientBannerKind {
+    INTERRUPTED,
+    TRANSIENT_PAUSED,
+    MUTED_ON_BREAK,
+    PREVIEWING,
+    IDLE_DEFERRED,
+}
+
+private fun resolveAmbientBannerKind(
+    sound: FocusAmbientSound,
     playbackState: FocusAmbientPlaybackState,
     isPreviewActive: Boolean,
+): AmbientBannerKind? {
+    if (sound == FocusAmbientSound.OFF) return null
+    return when {
+        playbackState == FocusAmbientPlaybackState.INTERRUPTED -> AmbientBannerKind.INTERRUPTED
+        playbackState == FocusAmbientPlaybackState.TRANSIENT_PAUSED -> AmbientBannerKind.TRANSIENT_PAUSED
+        playbackState == FocusAmbientPlaybackState.MUTED_ON_BREAK -> AmbientBannerKind.MUTED_ON_BREAK
+        isPreviewActive -> AmbientBannerKind.PREVIEWING
+        playbackState == FocusAmbientPlaybackState.IDLE_DEFERRED -> AmbientBannerKind.IDLE_DEFERRED
+        else -> null
+    }
+}
+
+@Composable
+private fun FocusAmbientStatusBanner(
+    kind: AmbientBannerKind,
     onResumeFromInterruption: () -> Unit,
     onTogglePreview: (Boolean) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val bannerStyle =
-        when {
-            playbackState == FocusAmbientPlaybackState.INTERRUPTED -> {
-                Triple(
-                    scheme.errorContainer,
-                    scheme.onErrorContainer,
-                    R.string.focus_sound_status_interrupted,
-                )
-            }
+    val targetContainerColor =
+        when (kind) {
+            AmbientBannerKind.INTERRUPTED -> scheme.errorContainer
+            AmbientBannerKind.TRANSIENT_PAUSED -> scheme.surfaceContainerHigh
+            AmbientBannerKind.MUTED_ON_BREAK -> scheme.tertiaryContainer
+            AmbientBannerKind.PREVIEWING -> scheme.primaryContainer
+            AmbientBannerKind.IDLE_DEFERRED -> scheme.surfaceContainerHigh
+        }
+    val targetContentColor =
+        when (kind) {
+            AmbientBannerKind.INTERRUPTED -> scheme.onErrorContainer
+            AmbientBannerKind.TRANSIENT_PAUSED -> scheme.onSurfaceVariant
+            AmbientBannerKind.MUTED_ON_BREAK -> scheme.onTertiaryContainer
+            AmbientBannerKind.PREVIEWING -> scheme.onPrimaryContainer
+            AmbientBannerKind.IDLE_DEFERRED -> scheme.onSurfaceVariant
+        }
+    val containerColor by animateColorAsState(
+        targetValue = targetContainerColor,
+        animationSpec = MintTheme.effects(),
+        label = "focus-ambient-banner-container",
+    )
+    val contentColor by animateColorAsState(
+        targetValue = targetContentColor,
+        animationSpec = MintTheme.effects(),
+        label = "focus-ambient-banner-content",
+    )
+    val fadeSpec = MintTheme.fastEffects<Float>()
+    val sizeSpec = MintTheme.layoutSettle<IntSize>()
 
-            playbackState == FocusAmbientPlaybackState.TRANSIENT_PAUSED -> {
-                Triple(
-                    scheme.surfaceContainerHigh,
-                    scheme.onSurfaceVariant,
-                    R.string.focus_sound_status_transient_paused,
-                )
-            }
-
-            playbackState == FocusAmbientPlaybackState.MUTED_ON_BREAK -> {
-                Triple(
-                    scheme.tertiaryContainer,
-                    scheme.onTertiaryContainer,
-                    R.string.focus_sound_status_muted_on_break,
-                )
-            }
-
-            isPreviewActive -> {
-                Triple(
-                    scheme.primaryContainer,
-                    scheme.onPrimaryContainer,
-                    R.string.focus_sound_status_previewing,
-                )
-            }
-
-            playbackState == FocusAmbientPlaybackState.IDLE_DEFERRED -> {
-                Triple(
-                    scheme.surfaceContainerHigh,
-                    scheme.onSurfaceVariant,
-                    R.string.focus_sound_status_idle,
-                )
-            }
-
-            else -> {
-                null
-            }
-        } ?: return
-
-    val (containerColor, contentColor, messageRes) = bannerStyle
     ExpressiveHeroCard(
         containerColor = containerColor,
         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
         modifier = Modifier.fillMaxWidth().testTag("focus_sound_status_banner"),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text(
-                text = stringResource(messageRes),
-                style = MaterialTheme.typography.bodySmall,
-                color = contentColor,
-                modifier = Modifier.weight(1f),
-            )
-            when {
-                playbackState == FocusAmbientPlaybackState.INTERRUPTED -> {
-                    Button(
-                        onClick = onResumeFromInterruption,
-                        colors =
-                            ButtonDefaults.buttonColors(
-                                containerColor = scheme.error,
-                                contentColor = scheme.onError,
-                            ),
-                        modifier = Modifier.testTag("focus_sound_resume_btn"),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.focus_sound_resume),
-                            maxLines = 1,
-                        )
-                    }
+        AnimatedContent(
+            targetState = kind,
+            transitionSpec = {
+                (fadeIn(fadeSpec) togetherWith fadeOut(fadeSpec)).using(
+                    SizeTransform(clip = false) { _, _ -> sizeSpec },
+                )
+            },
+            label = "focus-ambient-banner-body",
+        ) { currentKind ->
+            val messageRes =
+                when (currentKind) {
+                    AmbientBannerKind.INTERRUPTED -> R.string.focus_sound_status_interrupted
+                    AmbientBannerKind.TRANSIENT_PAUSED -> R.string.focus_sound_status_transient_paused
+                    AmbientBannerKind.MUTED_ON_BREAK -> R.string.focus_sound_status_muted_on_break
+                    AmbientBannerKind.PREVIEWING -> R.string.focus_sound_status_previewing
+                    AmbientBannerKind.IDLE_DEFERRED -> R.string.focus_sound_status_idle
                 }
-
-                isPreviewActive -> {
-                    Button(
-                        onClick = { onTogglePreview(false) },
-                        modifier = Modifier.testTag("focus_sound_preview_btn"),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.focus_sound_preview_stop),
-                            maxLines = 1,
-                        )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = stringResource(messageRes),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = contentColor,
+                    modifier = Modifier.weight(1f),
+                )
+                when (currentKind) {
+                    AmbientBannerKind.INTERRUPTED -> {
+                        Button(
+                            onClick = onResumeFromInterruption,
+                            colors =
+                                ButtonDefaults.buttonColors(
+                                    containerColor = scheme.error,
+                                    contentColor = scheme.onError,
+                                ),
+                            modifier = Modifier.testTag("focus_sound_resume_btn"),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.focus_sound_resume),
+                                maxLines = 1,
+                            )
+                        }
                     }
-                }
 
-                playbackState == FocusAmbientPlaybackState.IDLE_DEFERRED -> {
-                    FilledTonalButton(
-                        onClick = { onTogglePreview(true) },
-                        modifier = Modifier.testTag("focus_sound_preview_btn"),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.focus_sound_preview_start),
-                            maxLines = 1,
-                        )
+                    AmbientBannerKind.PREVIEWING -> {
+                        Button(
+                            onClick = { onTogglePreview(false) },
+                            modifier = Modifier.testTag("focus_sound_preview_btn"),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.focus_sound_preview_stop),
+                                maxLines = 1,
+                            )
+                        }
                     }
+
+                    AmbientBannerKind.IDLE_DEFERRED -> {
+                        FilledTonalButton(
+                            onClick = { onTogglePreview(true) },
+                            modifier = Modifier.testTag("focus_sound_preview_btn"),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.focus_sound_preview_start),
+                                maxLines = 1,
+                            )
+                        }
+                    }
+
+                    AmbientBannerKind.TRANSIENT_PAUSED,
+                    AmbientBannerKind.MUTED_ON_BREAK,
+                    -> {}
                 }
             }
         }

@@ -231,6 +231,10 @@ fun GokeRoot(
     SideEffect { if (undoPrompt != null) undoShownState.value = undoPrompt }
     val undoShown = undoShownState.value
 
+    val focusPillShownState = remember { mutableStateOf(activeFocus?.let { it to timerState.taskTitle }) }
+    SideEffect { if (activeFocus != null) focusPillShownState.value = activeFocus to timerState.taskTitle }
+    val focusPillShown = activeFocus?.let { it to timerState.taskTitle } ?: focusPillShownState.value
+
     val onRoute = nav.onRoute
     val reduce = LocalReduceMotion.current
     val motion = remember { RouteStackMotion(nav.topEntry) }
@@ -436,7 +440,7 @@ fun GokeRoot(
                 AnimatedVisibility(
                     visible = undoVisible,
                     enter = fadeIn(MintTheme.effects()) + scaleIn(initialScale = 0.8f, animationSpec = MintTheme.spec()),
-                    exit = fadeOut(MintTheme.effects()) + scaleOut(targetScale = 0.8f, animationSpec = MintTheme.spec()),
+                    exit = fadeOut(MintTheme.fastEffects()) + scaleOut(targetScale = 0.8f, animationSpec = MintTheme.tuckExit()),
                     modifier =
                         Modifier
                             .align(Alignment.BottomStart)
@@ -465,24 +469,31 @@ fun GokeRoot(
                         animationSpec = MintTheme.spec(),
                         label = "focus-pill-lift",
                     )
+                val focusPillEndPadding by
+                    animateDpAsState(
+                        targetValue = if (!onRoute) 88.dp else 16.dp,
+                        animationSpec = MintTheme.spec(),
+                        label = "focus-pill-end-padding",
+                    )
                 AnimatedVisibility(
                     visible = showFocusPill,
                     enter = fadeIn(MintTheme.effects()) + slideInVertically(MintTheme.spec()) { it / 2 },
-                    exit = fadeOut(MintTheme.effects()) + slideOutVertically(MintTheme.spec()) { it / 2 },
+                    exit = fadeOut(MintTheme.fastEffects()) + slideOutVertically(MintTheme.tuckExit()) { it / 2 },
                     modifier =
                         Modifier
                             .align(Alignment.BottomStart)
                             .zIndex(3.2f)
                             .imePadding()
                             .navigationBarsPadding()
-                            .padding(start = 16.dp, end = if (!onRoute) 88.dp else 16.dp, bottom = focusPillAnchorBottom)
+                            .padding(start = 16.dp, end = focusPillEndPadding, bottom = focusPillAnchorBottom)
                             .graphicsLayer { translationY = -focusPillExtraLiftState.value.toPx() },
                 ) {
-                    val active = activeFocus
-                    if (active != null) {
+                    val shown = focusPillShown
+                    if (shown != null) {
+                        val (active, cachedTitle) = shown
                         FocusReturnPill(
                             active = active,
-                            taskTitle = timerState.taskTitle.ifBlank { stringResource(R.string.focus_title) },
+                            taskTitle = cachedTitle.ifBlank { stringResource(R.string.focus_title) },
                             nowMsFlow = app.focusTimer.nowMs,
                             onOpenTimer = { nav.push(Route.FocusTimer(active.taskId)) },
                             onTogglePauseResume = { app.focusTimer.togglePauseResume() },
@@ -495,7 +506,7 @@ fun GokeRoot(
                 AnimatedVisibility(
                     visible = needsTelemetryNotice && !onRoute && !nav.composerOpen && !nav.sheetOpen && undoPrompt == null && activeFocus == null,
                     enter = fadeIn(MintTheme.effects()) + slideInVertically(MintTheme.spec()) { it / 2 },
-                    exit = fadeOut(MintTheme.effects()) + slideOutVertically(MintTheme.spec()) { it / 2 },
+                    exit = fadeOut(MintTheme.fastEffects()) + slideOutVertically(MintTheme.tuckExit()) { it / 2 },
                     modifier =
                         Modifier
                             .align(Alignment.BottomCenter)
@@ -1676,7 +1687,7 @@ private fun Tabs(
         AnimatedVisibility(
             visible = !nav.composerOpen && !nav.sheetOpen,
             enter = fadeIn(MintTheme.effects()) + slideInVertically(MintTheme.spec()) { it / 2 },
-            exit = fadeOut(MintTheme.effects()) + slideOutVertically(MintTheme.spec()) { it / 2 },
+            exit = fadeOut(MintTheme.fastEffects()) + slideOutVertically(MintTheme.tuckExit()) { it / 2 },
             modifier = Modifier.align(Alignment.BottomCenter).zIndex(2f),
         ) {
             CompositionLocalProvider(LocalLiquidGlassBackdrop provides backdrop) {

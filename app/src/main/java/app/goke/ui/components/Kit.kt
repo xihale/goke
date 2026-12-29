@@ -1984,7 +1984,7 @@ fun MintFab(
     AnimatedVisibility(
         visible = visible,
         enter = fadeIn(MintTheme.effects()) + scaleIn(initialScale = 0.6f, animationSpec = MintTheme.spec()),
-        exit = fadeOut(MintTheme.effects()) + scaleOut(targetScale = 0.6f, animationSpec = MintTheme.spec()),
+        exit = fadeOut(MintTheme.fastEffects()) + scaleOut(targetScale = 0.6f, animationSpec = MintTheme.tuckExit()),
         modifier = modifier,
     ) {
         val interaction = remember { MutableInteractionSource() }
