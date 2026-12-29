@@ -70,7 +70,9 @@ import app.goke.ui.components.rememberJxfwCaptchaRecovery
 import app.goke.ui.icons.NotificationsNone
 import app.goke.ui.icons.OpenInNew
 import app.goke.ui.theme.MintTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** 「教务通知」：极简只读列表展示教务处公开公告与站内消息，点击标记已读并在外部浏览器打开原文。 */
 @Composable
@@ -84,7 +86,7 @@ fun JxfwNoticesScreen(onBack: () -> Unit) {
     val jxfwState by app.jxfw.state.collectAsStateWithLifecycle()
     val state by app.jxfw.noticesState.collectAsStateWithLifecycle()
 
-    LaunchedEffect(Unit) { app.jxfw.hydrateNotices() }
+    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { app.jxfw.hydrateNotices() } }
 
     val onRefresh: () -> Unit = {
         scope.launch {

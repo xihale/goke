@@ -96,7 +96,9 @@ import app.goke.ui.icons.Notes
 import app.goke.ui.icons.School
 import app.goke.ui.theme.LocalThemeScope
 import app.goke.ui.theme.MintTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
 import java.util.Locale
@@ -120,7 +122,7 @@ fun GradesScreen(onBack: () -> Unit) {
     var lastFailedTranscript by remember { mutableStateOf(false) }
     var pendingTranscriptAfterAuth by remember { mutableStateOf(false) }
     var localError by remember { mutableStateOf<Pair<JxfwException.Kind?, String>?>(null) }
-    LaunchedEffect(Unit) { app.jxfw.hydrateGrades() }
+    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { app.jxfw.hydrateGrades() } }
 
     val onRefresh: () -> Unit = {
         localError = null

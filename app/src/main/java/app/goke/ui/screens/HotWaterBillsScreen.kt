@@ -60,7 +60,9 @@ import app.goke.ui.components.SegmentedPill
 import app.goke.ui.components.Tag
 import app.goke.ui.components.expressiveItemShape
 import app.goke.ui.theme.MintTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private enum class HotWaterBillTab {
     CURRENT,
@@ -205,6 +207,11 @@ fun HotWaterBillsScreen(onBack: () -> Unit) {
                 )
             }
         }
+    }
+
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) { app.hotWater.ensureHydrated() }
+        localRecords = app.hotWater.cachedShowerRecords()
     }
 
     LaunchedEffect(tab) {
