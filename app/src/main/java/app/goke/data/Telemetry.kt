@@ -2,9 +2,10 @@ package app.goke.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import androidx.core.content.edit
 import app.goke.BuildConfig
-import app.goke.core.net.HttpUrlConnectionHelpers
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -29,6 +30,8 @@ import java.util.Properties
 import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.ThreadLocalRandom
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -63,6 +66,8 @@ internal interface TelemetrySink {
 
     fun enableUploads() {}
 
+    fun onAppBackgrounded() {}
+
     fun optOut()
 
     fun screen(routeKey: String)
@@ -71,6 +76,13 @@ internal interface TelemetrySink {
         event: String,
         properties: Map<String, Any>,
     )
+
+    fun captureImmediate(
+        event: String,
+        properties: Map<String, Any>,
+    ) {
+        capture(event, properties)
+    }
 
     fun captureException(
         throwable: Throwable,
@@ -91,6 +103,11 @@ internal interface TelemetrySink {
  * - 通过链式 `Thread.UncaughtExceptionHandler` 在崩溃时快速落盘脱敏 `$exception`（不做网络 I/O）。
  */
 internal class PostHogHttpTelemetrySink(
+    private val networkAvailableProvider: (() -> Boolean)? = null,
+    private val clockMs: () -> Long = { System.nanoTime() / 1_000_000L },
+    private val jitterFactor: () -> Double = { ThreadLocalRandom.current().nextDouble(0.8, 1.2) },
+    private val flushDelayMs: Long = FLUSH_DELAY_MS,
+    private val connectionFactory: ((String) -> HttpURLConnection)? = null,
     private val postTransport: ((endpoint: String, body: String) -> Int)? = null,
 ) : TelemetrySink {
     @Volatile
@@ -115,6 +132,9 @@ internal class PostHogHttpTelemetrySink(
     @Volatile
     private var proguardMapId: String? = null
 
+    @Volatile
+    private var appContext: Context? = null
+
     private var queueFile: File? = null
     private var previousExceptionHandler: Thread.UncaughtExceptionHandler? = null
     private var uncaughtHandlerInstalled: Boolean = false
@@ -122,9 +142,15 @@ internal class PostHogHttpTelemetrySink(
     private val queueLock = Any()
     private val queue = ArrayDeque<JsonObject>()
     private var diskQueueLoaded: Boolean = false
+    private var queueDirty: Boolean = false
     private val stepsLock = Any()
     private val exceptionSteps = ArrayDeque<String>()
-    private val flushScheduled = AtomicBoolean(false)
+    private val scheduleLock = Any()
+    private var pendingFlush: ScheduledFuture<*>? = null
+    private var pendingFlushImmediate: Boolean = false
+    private var pendingFlushGeneration: Long = 0L
+    private var consecutiveFailures: Int = 0
+    private var nextAllowedFlushAtMs: Long = 0L
     private val isFlushing = AtomicBoolean(false)
     private val isoFormat: DateTimeFormatter =
         DateTimeFormatter
@@ -145,6 +171,7 @@ internal class PostHogHttpTelemetrySink(
         if (isInitialized) return
         val appContext = context.applicationContext ?: context
         val trimmedHost = host.trim().trimEnd('/').ifEmpty { DEFAULT_HOST }
+        this.appContext = appContext
         this.token = token.trim()
         this.endpoint = "$trimmedHost/batch/"
         this.distinctIdValue = loadOrCreateDistinctId(appContext)
@@ -172,16 +199,39 @@ internal class PostHogHttpTelemetrySink(
         }
     }
 
+    override fun onAppBackgrounded() {
+        if (!isInitialized || !optedIn) return
+        cancelPendingFlush()
+        val hasPending = synchronized(queueLock) { queue.isNotEmpty() || queueDirty }
+        if (!hasPending) return
+        runCatching {
+            executor.execute {
+                if (!optedIn) return@execute
+                synchronized(queueLock) {
+                    if (optedIn && queueDirty) {
+                        persistQueueLocked()
+                    }
+                }
+                if (uploadsEnabled) {
+                    flushNow()
+                }
+            }
+        }
+    }
+
     override fun optOut() {
         if (!isInitialized) return
         optedIn = false
         uploadsEnabled = false
+        cancelPendingFlush()
+        resetBackoff()
         synchronized(stepsLock) {
             exceptionSteps.clear()
         }
         synchronized(queueLock) {
             queue.clear()
             diskQueueLoaded = false
+            queueDirty = false
             runCatching { queueFile?.delete() }
         }
     }
@@ -200,6 +250,14 @@ internal class PostHogHttpTelemetrySink(
     ) {
         if (!isInitialized || !optedIn) return
         enqueueEvent(event = event, properties = properties)
+    }
+
+    override fun captureImmediate(
+        event: String,
+        properties: Map<String, Any>,
+    ) {
+        if (!isInitialized || !optedIn) return
+        enqueueEvent(event = event, properties = properties, immediate = true)
     }
 
     override fun captureException(
@@ -322,13 +380,14 @@ internal class PostHogHttpTelemetrySink(
     private fun enqueueEvent(
         event: String,
         properties: Map<String, Any>,
+        immediate: Boolean = false,
     ) {
         val eventJson = buildEventJson(event, properties) ?: return
         val shouldFlushImmediately: Boolean
         synchronized(queueLock) {
             if (!optedIn) return
             appendToQueueLocked(eventJson)
-            shouldFlushImmediately = queue.size >= MAX_BATCH_SIZE
+            shouldFlushImmediately = immediate || queue.size >= MAX_BATCH_SIZE
         }
         scheduleFlush(immediate = shouldFlushImmediately)
     }
@@ -365,23 +424,97 @@ internal class PostHogHttpTelemetrySink(
             queue.removeFirst()
         }
         queue.addLast(eventJson)
+        queueDirty = true
+    }
+
+    private fun isInBackoff(): Boolean =
+        synchronized(scheduleLock) {
+            consecutiveFailures > 0 && clockMs() < nextAllowedFlushAtMs
+        }
+
+    private fun recordBackoffFailure() {
+        synchronized(scheduleLock) {
+            consecutiveFailures++
+            val shift = (consecutiveFailures - 1).coerceIn(0, 10)
+            val baseDelay = minOf(MAX_BACKOFF_MS, BASE_BACKOFF_MS shl shift)
+            val delayMs = (baseDelay * jitterFactor().coerceIn(0.5, 1.5)).toLong().coerceIn(1L, MAX_BACKOFF_MS)
+            nextAllowedFlushAtMs = clockMs() + delayMs
+            pendingFlushGeneration++
+            pendingFlush?.cancel(false)
+            pendingFlush = null
+            pendingFlushImmediate = false
+        }
+    }
+
+    private fun resetBackoff() {
+        synchronized(scheduleLock) {
+            consecutiveFailures = 0
+            nextAllowedFlushAtMs = 0L
+        }
+    }
+
+    private fun cancelPendingFlush() {
+        synchronized(scheduleLock) {
+            pendingFlushGeneration++
+            pendingFlush?.cancel(false)
+            pendingFlush = null
+            pendingFlushImmediate = false
+        }
+    }
+
+    private fun isNetworkAvailable(): Boolean {
+        networkAvailableProvider?.let { provider ->
+            return runCatching { provider() }.getOrDefault(false)
+        }
+        if (postTransport != null) return true
+        val context = appContext ?: return true
+        return runCatching {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return@runCatching true
+            val network = cm.activeNetwork ?: return@runCatching false
+            val caps = cm.getNetworkCapabilities(network) ?: return@runCatching false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        }.getOrDefault(false)
     }
 
     private fun scheduleFlush(immediate: Boolean) {
         if (!optedIn || !uploadsEnabled) return
-        if (!flushScheduled.compareAndSet(false, true)) return
-        val delayMs = if (immediate) 0L else FLUSH_DELAY_MS
-        runCatching {
-            executor.schedule(
-                {
-                    flushScheduled.set(false)
-                    flushNow()
-                },
-                delayMs,
-                TimeUnit.MILLISECONDS,
-            )
-        }.onFailure {
-            flushScheduled.set(false)
+        val generation: Long
+        val delayMs = if (immediate) 0L else flushDelayMs
+        synchronized(scheduleLock) {
+            if (consecutiveFailures > 0 && clockMs() < nextAllowedFlushAtMs) return
+            val existing = pendingFlush
+            if (existing != null && !existing.isDone) {
+                if (!immediate || pendingFlushImmediate) return
+                existing.cancel(false)
+            }
+            generation = ++pendingFlushGeneration
+            pendingFlushImmediate = immediate
+            pendingFlush =
+                runCatching {
+                    executor.schedule(
+                        {
+                            val stillCurrent =
+                                synchronized(scheduleLock) {
+                                    if (pendingFlushGeneration != generation) {
+                                        false
+                                    } else {
+                                        pendingFlush = null
+                                        pendingFlushImmediate = false
+                                        true
+                                    }
+                                }
+                            if (stillCurrent) {
+                                flushNow()
+                            }
+                        },
+                        delayMs,
+                        TimeUnit.MILLISECONDS,
+                    )
+                }.getOrElse {
+                    pendingFlushImmediate = false
+                    null
+                }
         }
     }
 
@@ -392,10 +525,20 @@ internal class PostHogHttpTelemetrySink(
             while (optedIn) {
                 val batch =
                     synchronized(queueLock) {
-                        if (!optedIn || queue.isEmpty()) return
+                        if (!optedIn) return
+                        if (queue.isEmpty()) {
+                            if (queueDirty) persistQueueLocked()
+                            return
+                        }
                         val count = minOf(MAX_BATCH_SIZE, queue.size)
                         List(count) { queue.elementAt(it) }
                     }
+                if (isInBackoff() || !isNetworkAvailable()) {
+                    synchronized(queueLock) {
+                        if (optedIn && queueDirty) persistQueueLocked()
+                    }
+                    return
+                }
                 val payload =
                     buildJsonObject {
                         put("api_key", token)
@@ -403,14 +546,33 @@ internal class PostHogHttpTelemetrySink(
                     }.toString()
                 val status = postBatch(payload)
                 when {
-                    status in 200..299 || (status in 400..499 && status != 429) -> {
+                    status in 200..299 -> {
+                        resetBackoff()
                         synchronized(queueLock) {
-                            repeat(minOf(batch.size, queue.size)) { queue.removeFirst() }
+                            if (!optedIn) return
+                            val removeCount = minOf(batch.size, queue.size)
+                            if (removeCount > 0) {
+                                repeat(removeCount) { queue.removeFirst() }
+                                queueDirty = true
+                            }
+                            persistQueueLocked()
+                        }
+                    }
+
+                    status in 400..499 && status != 429 -> {
+                        synchronized(queueLock) {
+                            if (!optedIn) return
+                            val removeCount = minOf(batch.size, queue.size)
+                            if (removeCount > 0) {
+                                repeat(removeCount) { queue.removeFirst() }
+                                queueDirty = true
+                            }
                             persistQueueLocked()
                         }
                     }
 
                     else -> {
+                        recordBackoffFailure()
                         synchronized(queueLock) {
                             if (optedIn) persistQueueLocked()
                         }
@@ -435,32 +597,40 @@ internal class PostHogHttpTelemetrySink(
         body: String,
     ): Int {
         var connection: HttpURLConnection? = null
-        var statusCode = -1
-        var failed = false
+        var streamDrained = false
         return try {
-            val url = URL(targetEndpoint)
-            connection =
-                (url.openConnection() as HttpURLConnection).apply {
+            val conn =
+                (connectionFactory?.invoke(targetEndpoint) ?: (URL(targetEndpoint).openConnection() as HttpURLConnection)).apply {
                     requestMethod = "POST"
                     connectTimeout = CONNECT_TIMEOUT_MS
                     readTimeout = READ_TIMEOUT_MS
                     doOutput = true
                     setRequestProperty("Content-Type", "application/json; charset=utf-8")
                 }
+            connection = conn
             val bytes = body.toByteArray(Charsets.UTF_8)
-            connection.outputStream.use { it.write(bytes) }
-            connection.responseCode.also { statusCode = it }
-        } catch (_: Throwable) {
-            failed = true
-            -1
-        } finally {
-            connection?.let { conn ->
-                if (failed || statusCode <= 0) {
-                    conn.disconnect()
-                } else {
-                    HttpUrlConnectionHelpers.drainAndClose(conn, statusCode)
+            conn.outputStream.use { it.write(bytes) }
+            val status = conn.responseCode
+            if (status >= 0) {
+                val responseStream = if (status < 400) conn.inputStream else conn.errorStream
+                if (responseStream != null) {
+                    responseStream.use { stream ->
+                        val buffer = ByteArray(1024)
+                        while (stream.read(buffer) != -1) {
+                            // Drain response body so HttpURLConnection can return the socket to the keep-alive pool.
+                        }
+                    }
                 }
+                streamDrained = true
+            } else {
+                runCatching { conn.disconnect() }
             }
+            status
+        } catch (_: Throwable) {
+            if (!streamDrained) {
+                runCatching { connection?.disconnect() }
+            }
+            -1
         }
     }
 
@@ -478,29 +648,56 @@ internal class PostHogHttpTelemetrySink(
                 if (!optedIn) return
                 val existing = queue.toList()
                 queue.clear()
+                var truncated = false
                 for (element in parsed) {
-                    if (queue.size >= MAX_QUEUE_SIZE) break
+                    if (queue.size >= MAX_QUEUE_SIZE) {
+                        truncated = true
+                        break
+                    }
                     queue.addLast(element.jsonObject)
                 }
+                queueDirty = truncated
                 for (event in existing) {
                     appendToQueueLocked(event)
                 }
             }
         }.onFailure {
             runCatching { file.delete() }
+            synchronized(queueLock) {
+                if (queue.isNotEmpty()) queueDirty = true
+            }
         }
     }
 
     private fun persistQueueLocked() {
+        if (!queueDirty) return
         val file = queueFile ?: return
         if (queue.isEmpty()) {
-            runCatching { file.delete() }
+            if (file.exists()) {
+                runCatching { file.delete() }
+            }
+            queueDirty = false
             return
         }
         runCatching {
             val serialized = buildJsonArray { queue.forEach { add(it) } }.toString()
             file.writeText(serialized, Charsets.UTF_8)
+        }.onSuccess {
+            queueDirty = false
         }
+    }
+
+    internal val hasPendingFlushForTesting: Boolean
+        get() = synchronized(scheduleLock) { pendingFlush?.let { !it.isDone } == true }
+
+    internal val consecutiveFailuresForTesting: Int
+        get() = synchronized(scheduleLock) { consecutiveFailures }
+
+    internal val nextAllowedFlushAtMsForTesting: Long
+        get() = synchronized(scheduleLock) { nextAllowedFlushAtMs }
+
+    internal fun awaitIdleForTesting(timeoutMs: Long = 5_000L) {
+        executor.submit {}.get(timeoutMs, TimeUnit.MILLISECONDS)
     }
 
     private fun loadOrCreateDistinctId(context: Context): String {
@@ -588,7 +785,9 @@ internal class PostHogHttpTelemetrySink(
         private const val MAX_FRAMES_PER_EXCEPTION = 60
         private const val CONNECT_TIMEOUT_MS = 5_000
         private const val READ_TIMEOUT_MS = 10_000
-        private const val FLUSH_DELAY_MS = 5_000L
+        internal const val FLUSH_DELAY_MS = 60_000L
+        internal const val BASE_BACKOFF_MS = 30_000L
+        internal const val MAX_BACKOFF_MS = 30 * 60 * 1_000L
     }
 }
 
@@ -679,6 +878,14 @@ object Telemetry {
         synchronized(lock) {
             if (!enabled || !sink.isInitialized) return
             sink.enableUploads()
+        }
+    }
+
+    /** 应用退到后台时取消待执行的延迟定时器、持久化脏队列并在在线且未退避时触发一次上报。 */
+    fun onAppBackgrounded() {
+        synchronized(lock) {
+            if (!enabled || !sink.isInitialized) return
+            sink.onAppBackgrounded()
         }
     }
 
@@ -791,7 +998,7 @@ object Telemetry {
         val sanitized = TelemetryFilters.sanitizeSensitiveText(note.trim(), MAX_FEEDBACK_NOTE_CHARS)
         if (sanitized.isEmpty()) return FeedbackResult.EmptyNote
         val props = TelemetryFilters.sanitizeProperties(mapOf("note" to sanitized))
-        sink.capture("user_feedback", props)
+        sink.captureImmediate("user_feedback", props)
         val shortCode = TelemetryFilters.anonymousShortCode(sink.distinctId()) ?: FALLBACK_SHORT_CODE
         return FeedbackResult.Success(shortCode)
     }

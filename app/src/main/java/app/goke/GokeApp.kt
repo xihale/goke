@@ -372,11 +372,13 @@ open class GokeApp : Application() {
             }
             // 回到前台才做遥测上报、系统日历监听与教务抓取；后台拉起的进程（小组件 tick / 开机）不碰网络
             launch {
+                var wasActive = false
                 uiActive.collect { active ->
                     if (active || calendarSyncLazy.isInitialized) {
                         calendarSync.updateObserving(active)
                     }
                     if (active) {
+                        wasActive = true
                         Telemetry.enableForegroundFlush()
                         calendarSync.requestSync(delayMs = 1200, respectResumeCooldown = true)
                         launch { calendarSubscriptions.refreshAll(dueOnly = true) }
@@ -402,6 +404,9 @@ open class GokeApp : Application() {
                                 }
                             }
                         }
+                    } else if (wasActive) {
+                        wasActive = false
+                        Telemetry.onAppBackgrounded()
                     }
                 }
             }
