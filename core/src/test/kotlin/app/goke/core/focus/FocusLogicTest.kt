@@ -512,14 +512,77 @@ class FocusLogicTest {
     }
 
     @Test
+    fun `summarize classifies linked tasks quick focus sessions and deleted tasks distinctly`() {
+        val zone = ZoneOffset.UTC
+        val today = LocalDate.of(2026, 11, 20)
+        val nowMs = today.atTime(18, 0).toInstant(zone).toEpochMilli()
+
+        val liveTask = Task(id = "t-live", title = "高等数学作业", estimateMinutes = 60)
+        val sessions =
+            listOf(
+                FocusSession(
+                    id = "s-quick",
+                    taskId = "",
+                    mode = FocusMode.POMODORO,
+                    startedAt = nowMs - 25 * 60_000L,
+                    endedAt = nowMs,
+                    focusedMinutes = 25,
+                    status = FocusSessionStatus.COMPLETED,
+                ),
+                FocusSession(
+                    id = "s-deleted",
+                    taskId = "t-removed",
+                    mode = FocusMode.STOPWATCH,
+                    startedAt = nowMs - 60 * 60_000L,
+                    endedAt = nowMs - 40 * 60_000L,
+                    focusedMinutes = 20,
+                    status = FocusSessionStatus.COMPLETED,
+                ),
+                FocusSession(
+                    id = "s-live",
+                    taskId = liveTask.id,
+                    mode = FocusMode.POMODORO,
+                    startedAt = nowMs - 100 * 60_000L,
+                    endedAt = nowMs - 65 * 60_000L,
+                    focusedMinutes = 35,
+                    status = FocusSessionStatus.COMPLETED,
+                ),
+            )
+        val snap = Snapshot(tasks = listOf(liveTask), focusSessions = sessions)
+        val summary = FocusAnalytics.summarize(snap, nowMs, zone, range = FocusRange.WEEK)
+
+        assertEquals(3, summary.taskSummaries.size)
+        val liveSummary = summary.taskSummaries.first { it.taskId == liveTask.id }
+        assertEquals(FocusTaskLinkState.LINKED, liveSummary.taskLinkState)
+        assertEquals("高等数学作业", liveSummary.taskTitle)
+
+        val quickSummary = summary.taskSummaries.first { it.taskId == "" }
+        assertEquals(FocusTaskLinkState.QUICK_FOCUS, quickSummary.taskLinkState)
+        assertEquals("", quickSummary.taskTitle)
+        assertEquals(25, quickSummary.focusedMinutes)
+
+        val deletedSummary = summary.taskSummaries.first { it.taskId == "t-removed" }
+        assertEquals(FocusTaskLinkState.DELETED_TASK, deletedSummary.taskLinkState)
+        assertEquals("", deletedSummary.taskTitle)
+        assertEquals(20, deletedSummary.focusedMinutes)
+
+        val timelineById = summary.timeline.associateBy { it.session.id }
+        assertEquals(FocusTaskLinkState.QUICK_FOCUS, timelineById.getValue("s-quick").taskLinkState)
+        assertNull(timelineById.getValue("s-quick").taskTitle)
+        assertEquals(FocusTaskLinkState.DELETED_TASK, timelineById.getValue("s-deleted").taskLinkState)
+        assertNull(timelineById.getValue("s-deleted").taskTitle)
+        assertEquals(FocusTaskLinkState.LINKED, timelineById.getValue("s-live").taskLinkState)
+        assertEquals("高等数学作业", timelineById.getValue("s-live").taskTitle)
+    }
+
+    @Test
     fun `buildManualSession validates inputs computes endedAt and supports in-place editing`() {
         val zone = ZoneOffset.UTC
         val today = LocalDate.of(2026, 11, 20)
         val nowMs = today.atTime(16, 0).toInstant(zone).toEpochMilli()
 
-        // Missing task
-        assertEquals(
-            FocusSessionBuildResult.Invalid(FocusSessionValidationError.MISSING_TASK),
+        // Blank or null taskId normalizes to "" for Quick Focus sessions
+        val blankTaskRes =
             FocusAnalytics.buildManualSession(
                 taskId = " ",
                 courseId = null,
@@ -527,11 +590,32 @@ class FocusLogicTest {
                 date = today,
                 startTime = LocalTime.of(14, 0),
                 focusedMinutes = 30,
+                note = "自由学习",
+                nowMs = nowMs,
+                zone = zone,
+                ids = fixedIds,
+            )
+        assertTrue(blankTaskRes is FocusSessionBuildResult.Valid)
+        val quickFromBlank = (blankTaskRes as FocusSessionBuildResult.Valid).session
+        assertEquals("", quickFromBlank.taskId)
+        assertEquals(30, quickFromBlank.focusedMinutes)
+        assertEquals("自由学习", quickFromBlank.note)
+
+        val nullTaskRes =
+            FocusAnalytics.buildManualSession(
+                taskId = null,
+                courseId = null,
+                mode = FocusMode.STOPWATCH,
+                date = today,
+                startTime = LocalTime.of(13, 0),
+                focusedMinutes = 20,
                 note = null,
                 nowMs = nowMs,
                 zone = zone,
-            ),
-        )
+                ids = fixedIds,
+            )
+        assertTrue(nullTaskRes is FocusSessionBuildResult.Valid)
+        assertEquals("", (nullTaskRes as FocusSessionBuildResult.Valid).session.taskId)
 
         // Duration below 1 or above 480
         assertEquals(
@@ -600,10 +684,10 @@ class FocusLogicTest {
         assertEquals(created.startedAt + 45 * 60_000L, created.endedAt)
         assertEquals("刷完第 4 章", created.note)
 
-        // Editing preserves id and normalizes blank note to null
+        // Editing preserves id, supports unlinking to Quick Focus (""), and normalizes blank note to null
         val editedRes =
             FocusAnalytics.buildManualSession(
-                taskId = "t1",
+                taskId = "",
                 courseId = "c2",
                 mode = FocusMode.STOPWATCH,
                 date = today,
@@ -617,6 +701,7 @@ class FocusLogicTest {
         assertTrue(editedRes is FocusSessionBuildResult.Valid)
         val edited = (editedRes as FocusSessionBuildResult.Valid).session
         assertEquals("fs-1", edited.id)
+        assertEquals("", edited.taskId)
         assertEquals("c2", edited.courseId)
         assertEquals(FocusMode.STOPWATCH, edited.mode)
         assertEquals(60, edited.focusedMinutes)

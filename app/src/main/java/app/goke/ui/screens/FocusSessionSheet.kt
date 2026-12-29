@@ -35,6 +35,7 @@ import app.goke.core.model.Task
 import app.goke.ui.components.DatePickerDlg
 import app.goke.ui.components.DiscardChangesDialog
 import app.goke.ui.components.EmptyState
+import app.goke.ui.components.FlatOptionRow
 import app.goke.ui.components.ExpressiveGroupItem
 import app.goke.ui.components.FocusSessionFormSnapshot
 import app.goke.ui.components.MintBottomSheet
@@ -97,7 +98,7 @@ internal fun FocusSessionEditorSheet(
 
     val initialSnapshot =
         remember(initialSession, defaultStartDateTime) {
-            val initTaskId = initialSession?.taskId ?: sortedTasks.firstOrNull { !it.done }?.id ?: sortedTasks.firstOrNull()?.id
+            val initTaskId = (initialSession?.taskId ?: sortedTasks.firstOrNull { !it.done }?.id ?: sortedTasks.firstOrNull()?.id)?.trim()
             val initCourseId =
                 if (initialSession != null) {
                     initialSession.courseId ?: tasksById[initialSession.taskId]?.courseId
@@ -115,7 +116,7 @@ internal fun FocusSessionEditorSheet(
             )
         }
 
-    var selectedTaskId by remember(initialSession) { mutableStateOf(initialSnapshot.taskId) }
+    var selectedTaskId by remember(initialSession) { mutableStateOf(initialSnapshot.taskId ?: "") }
     var selectedCourseId by remember(initialSession) { mutableStateOf(initialSnapshot.courseId) }
     var courseManuallyOverridden by remember(initialSession) { mutableStateOf(initialSession != null) }
     var timeManuallyEdited by remember(initialSession) { mutableStateOf(initialSession != null) }
@@ -163,12 +164,12 @@ internal fun FocusSessionEditorSheet(
         }
     }
 
-    val selectedTask = selectedTaskId?.let { tasksById[it] }
+    val selectedTask = selectedTaskId.takeIf { it.isNotBlank() }?.let { tasksById[it] }
     val taskLabel =
         when {
             selectedTask != null -> selectedTask.title
-            selectedTaskId != null -> stringResource(R.string.focus_stats_deleted_task)
-            else -> stringResource(R.string.focus_session_pick_task_placeholder)
+            selectedTaskId.isBlank() -> stringResource(R.string.focus_quick_session_title)
+            else -> stringResource(R.string.focus_stats_deleted_task)
         }
     val courseLabel =
         selectedCourseId?.let { coursesById[it]?.name } ?: stringResource(R.string.focus_session_course_none)
@@ -213,7 +214,6 @@ internal fun FocusSessionEditorSheet(
                         label = stringResource(R.string.focus_session_field_task),
                         value = taskLabel,
                         onClick = { taskPickerOpen = true },
-                        valueColor = if (selectedTaskId == null) scheme.onSurfaceVariant else scheme.onSurface,
                     )
                 }
                 ExpressiveGroupItem(
@@ -387,9 +387,9 @@ internal fun FocusSessionEditorSheet(
             selectedTaskId = selectedTaskId,
             onDismiss = { taskPickerOpen = false },
             onSelect = { picked ->
-                selectedTaskId = picked.id
+                selectedTaskId = picked?.id.orEmpty()
                 if (!courseManuallyOverridden) {
-                    selectedCourseId = picked.courseId
+                    selectedCourseId = picked?.courseId
                 }
                 errorResId = null
                 taskPickerOpen = false
@@ -453,42 +453,73 @@ internal fun FocusSessionEditorSheet(
 private fun FocusSessionTaskPickerDialog(
     tasks: List<Task>,
     coursesById: Map<String, Course>,
-    selectedTaskId: String?,
+    selectedTaskId: String,
     onDismiss: () -> Unit,
-    onSelect: (Task) -> Unit,
+    onSelect: (Task?) -> Unit,
     onCreateTask: () -> Unit,
 ) {
     val doneTag = stringResource(R.string.focus_session_task_done_tag)
+    val quickLabel = stringResource(R.string.focus_quick_session_title)
     val options =
-        remember(tasks, coursesById, doneTag) {
-            tasks.map { task ->
-                val courseName = task.courseId?.let { coursesById[it]?.name }
-                val detail = listOfNotNull(courseName, if (task.done) doneTag else null).joinToString(" · ").ifEmpty { null }
-                OptionPickerItem(
-                    value = task.id,
-                    label = task.title,
-                    detail = detail,
-                    testTag = "focus_sheet_task_option_${task.id}",
-                )
+        remember(tasks, coursesById, doneTag, quickLabel) {
+            buildList<OptionPickerItem<String?>> {
+                if (tasks.isNotEmpty()) {
+                    add(
+                        OptionPickerItem(
+                            value = null,
+                            label = quickLabel,
+                            testTag = "focus_sheet_task_option_quick",
+                        ),
+                    )
+                }
+                tasks.forEach { task ->
+                    val courseName = task.courseId?.let { coursesById[it]?.name }
+                    val detail = listOfNotNull(courseName, if (task.done) doneTag else null).joinToString(" · ").ifEmpty { null }
+                    add(
+                        OptionPickerItem(
+                            value = task.id,
+                            label = task.title,
+                            detail = detail,
+                            testTag = "focus_sheet_task_option_${task.id}",
+                        ),
+                    )
+                }
             }
         }
     val tasksById = remember(tasks) { tasks.associateBy { it.id } }
     OptionPickerSheet(
         title = stringResource(R.string.focus_session_pick_task_dialog),
         options = options,
-        selected = selectedTaskId,
+        selected = selectedTaskId.ifBlank { null },
         onSelect = { pickedId ->
-            tasksById[pickedId]?.let(onSelect)
+            if (pickedId == null) {
+                onSelect(null)
+            } else {
+                tasksById[pickedId]?.let(onSelect)
+            }
         },
         onDismiss = onDismiss,
-        itemKey = { it.value },
-        emptyContent = {
-            EmptyState(
-                title = stringResource(R.string.focus_picker_no_tasks),
-                icon = Icons.Rounded.Checklist,
-                actionLabel = stringResource(R.string.focus_picker_create_task),
-                onAction = onCreateTask,
-            )
+        itemKey = { it.value ?: "quick" },
+        emptyContent = if (tasks.isEmpty()) {
+            {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    FlatOptionRow(
+                        label = quickLabel,
+                        selected = selectedTaskId.isBlank(),
+                        onClick = { onSelect(null) },
+                        modifier = Modifier.testTag("focus_sheet_task_option_quick"),
+                    )
+                    EmptyState(
+                        title = stringResource(R.string.focus_picker_no_tasks),
+                        icon = Icons.Rounded.Checklist,
+                        actionLabel = stringResource(R.string.focus_picker_create_task),
+                        onAction = onCreateTask,
+                        actionModifier = Modifier.testTag("focus_sheet_task_create_btn"),
+                    )
+                }
+            }
+        } else {
+            null
         },
     )
 }
