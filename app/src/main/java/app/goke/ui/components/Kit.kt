@@ -15,6 +15,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -51,6 +52,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.progressSemantics
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
@@ -76,11 +78,15 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ProgressIndicatorDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.PullToRefreshState
+import androidx.compose.material3.pulltorefresh.pullToRefresh
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -172,7 +178,107 @@ import java.time.YearMonth
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/** 统一顶栏刷新按钮：空闲时展示 `Icons.Rounded.Refresh`，刷新中禁用并切换为 `18.dp` 环形进度条。 */
+/**
+ * 统一的不确定环形进度指示器：正常动效下复用 Material 3 [CircularProgressIndicator]，
+ * 开启 [LocalReduceMotion] 时退化为固定 270° 静态圆弧，保留尺寸、线宽、色彩与无障碍进度语义。
+ */
+@Composable
+fun MintProgressIndicator(
+    modifier: Modifier = Modifier,
+    color: Color = ProgressIndicatorDefaults.circularColor,
+    strokeWidth: Dp = ProgressIndicatorDefaults.CircularStrokeWidth,
+    trackColor: Color = ProgressIndicatorDefaults.circularIndeterminateTrackColor,
+    strokeCap: StrokeCap = ProgressIndicatorDefaults.CircularIndeterminateStrokeCap,
+) {
+    if (LocalReduceMotion.current) {
+        val resolvedTrackColor = if (trackColor == Color.Transparent) color.copy(alpha = 0.2f) else trackColor
+        Canvas(modifier = modifier.progressSemantics().size(40.dp)) {
+            val strokePx = strokeWidth.toPx()
+            val arcDimen = size.minDimension - strokePx
+            if (arcDimen <= 0f) return@Canvas
+            val topLeft = Offset((size.width - arcDimen) / 2f, (size.height - arcDimen) / 2f)
+            val arcSize = Size(arcDimen, arcDimen)
+            val stroke = Stroke(width = strokePx, cap = strokeCap)
+            drawArc(
+                color = resolvedTrackColor,
+                startAngle = 0f,
+                sweepAngle = 360f,
+                useCenter = false,
+                topLeft = topLeft,
+                size = arcSize,
+                style = stroke,
+            )
+            drawArc(
+                color = color,
+                startAngle = -90f,
+                sweepAngle = 270f,
+                useCenter = false,
+                topLeft = topLeft,
+                size = arcSize,
+                style = stroke,
+            )
+        }
+    } else {
+        // ui-lint-ok: MintProgressIndicator 已按 LocalReduceMotion 降级为静态圆弧
+        CircularProgressIndicator(
+            modifier = modifier,
+            color = color,
+            strokeWidth = strokeWidth,
+            trackColor = trackColor,
+            strokeCap = strokeCap,
+        )
+    }
+}
+
+/**
+ * 统一的下拉刷新指示器：正常动效下委托 [PullToRefreshDefaults.Indicator]，
+ * 开启 [LocalReduceMotion] 时以静态圆形容器展示 [MintProgressIndicator] 或静态刷新图标。
+ */
+@Composable
+fun MintPullToRefreshIndicator(
+    state: PullToRefreshState,
+    isRefreshing: Boolean,
+    modifier: Modifier = Modifier,
+    containerColor: Color = PullToRefreshDefaults.indicatorContainerColor,
+    color: Color = PullToRefreshDefaults.indicatorColor,
+) {
+    if (LocalReduceMotion.current) {
+        if (!isRefreshing && state.distanceFraction <= 0f) return
+        Surface(
+            modifier = modifier.padding(top = 16.dp).size(40.dp),
+            shape = CircleShape,
+            color = containerColor,
+            tonalElevation = 3.dp,
+        ) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                if (isRefreshing) {
+                    MintProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        color = color,
+                        strokeWidth = 2.dp,
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = null,
+                        tint = color,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        }
+    } else {
+        PullToRefreshDefaults.Indicator(
+            state = state,
+            isRefreshing = isRefreshing,
+            modifier = modifier,
+            containerColor = containerColor,
+            color = color,
+        )
+    }
+}
+
+/** 统一顶栏刷新按钮：空闲时展示 `Icons.Rounded.Refresh`，刷新中禁用并经 [MintContentSwap] 切换为 `18.dp` 环形进度条。 */
 @Composable
 fun MintRefreshAction(
     onClick: () -> Unit,
@@ -187,17 +293,23 @@ fun MintRefreshAction(
         enabled = enabled && !isRefreshing,
         modifier = modifier.size(48.dp).semantics { this.contentDescription = contentDescription },
     ) {
-        if (isRefreshing) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(18.dp),
-                strokeWidth = 2.dp,
-            )
-        } else {
-            Icon(
-                imageVector = Icons.Rounded.Refresh,
-                contentDescription = null,
-                tint = tint,
-            )
+        MintContentSwap(
+            targetState = isRefreshing,
+            contentAlignment = Alignment.Center,
+            label = "mint-refresh-action",
+        ) { refreshing ->
+            if (refreshing) {
+                MintProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp,
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Rounded.Refresh,
+                    contentDescription = null,
+                    tint = tint,
+                )
+            }
         }
     }
 }
@@ -273,17 +385,32 @@ fun MintScreen(
                 }
             }
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
-                Box(Modifier.fillMaxHeight().widthIn(max = maxContentWidth).fillMaxWidth()) {
-                    if (onRefresh != null) {
-                        PullToRefreshBox(
+                val pullState = if (onRefresh != null) rememberPullToRefreshState() else null
+                val pullModifier =
+                    if (pullState != null) {
+                        Modifier.pullToRefresh(
                             isRefreshing = isRefreshing,
+                            state = pullState,
+                            enabled = refreshEnabled,
                             onRefresh = triggerRefresh,
-                            modifier = Modifier.fillMaxSize(),
-                        ) {
-                            content()
-                        }
+                        )
                     } else {
-                        content()
+                        Modifier
+                    }
+                Box(
+                    Modifier
+                        .fillMaxHeight()
+                        .widthIn(max = maxContentWidth)
+                        .fillMaxWidth()
+                        .then(pullModifier),
+                ) {
+                    content()
+                    if (pullState != null) {
+                        MintPullToRefreshIndicator(
+                            state = pullState,
+                            isRefreshing = isRefreshing,
+                            modifier = Modifier.align(Alignment.TopCenter),
+                        )
                     }
                 }
             }
