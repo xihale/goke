@@ -57,22 +57,22 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
         appWidgetId: Int,
         newOptions: Bundle,
     ) {
-        val optionsCopy = Bundle(newOptions)
-        WidgetKit.runAsyncAfterRepoReady(this, context) { appCtx, snap, st ->
-            val now = LocalDateTime.now()
-            val miniRows =
+        WidgetKit.onOptionsChangedAfterRepoReady(
+            receiver = this,
+            ctx = context,
+            manager = appWidgetManager,
+            appWidgetId = appWidgetId,
+            newOptions = newOptions,
+            listViewId = R.id.sched_list,
+            prepare = { appCtx, snap, st, now ->
                 lazy(LazyThreadSafetyMode.NONE) {
                     buildRows(snap, st, now, seatSuffix = appCtx.getString(R.string.widget_exam_seat_suffix))
                 }
-            appWidgetManager.updateAppWidget(
-                appWidgetId,
-                WidgetKit.buildResponsive(appCtx, optionsCopy) { size ->
-                    build(appCtx, appWidgetId, snap, st, now = now, size = size, miniRows = miniRows)
-                },
-            )
-            @Suppress("DEPRECATION")
-            appWidgetManager.notifyAppWidgetViewDataChanged(intArrayOf(appWidgetId), R.id.sched_list)
-        }
+            },
+            build = { appCtx, snap, st, now, size, miniRows ->
+                build(appCtx, appWidgetId, snap, st, now = now, size = size, miniRows = miniRows)
+            },
+        )
     }
 
     override fun onDisabled(context: Context) {

@@ -42,27 +42,28 @@ class WeeklyTimetableWidgetProvider : AppWidgetProvider() {
         appWidgetId: Int,
         newOptions: Bundle,
     ) {
-        val optionsCopy = Bundle(newOptions)
-        WidgetKit.runAsyncAfterRepoReady(this, context) { appCtx, snap, st ->
-            val now = LocalDateTime.now()
-            val offset = readWeekOffset(appCtx, appWidgetId)
-            val launcherPkgs = resolveLauncherPackages(appCtx)
-            appWidgetManager.updateAppWidget(
-                appWidgetId,
-                WidgetKit.buildResponsive(appCtx, optionsCopy) { size ->
-                    build(
-                        appCtx,
-                        appWidgetId,
-                        snap,
-                        st,
-                        now = now,
-                        size = size,
-                        weekOffset = offset,
-                        launcherPkgs = launcherPkgs,
-                    )
-                },
-            )
-        }
+        WidgetKit.onOptionsChangedAfterRepoReady(
+            receiver = this,
+            ctx = context,
+            manager = appWidgetManager,
+            appWidgetId = appWidgetId,
+            newOptions = newOptions,
+            prepare = { appCtx, _, _, _ ->
+                readWeekOffset(appCtx, appWidgetId) to resolveLauncherPackages(appCtx)
+            },
+            build = { appCtx, snap, st, now, size, (offset, launcherPkgs) ->
+                build(
+                    appCtx,
+                    appWidgetId,
+                    snap,
+                    st,
+                    now = now,
+                    size = size,
+                    weekOffset = offset,
+                    launcherPkgs = launcherPkgs,
+                )
+            },
+        )
     }
 
     override fun onDeleted(

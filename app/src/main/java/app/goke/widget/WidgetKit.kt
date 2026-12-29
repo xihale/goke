@@ -163,6 +163,34 @@ internal object WidgetKit {
         }
     }
 
+    /** 仓库就绪型小组件的 `onAppWidgetOptionsChanged` 共享实现：同步拷贝尺寸参数、等待仓库水合、响应式更新并按需刷新列表。 */
+    internal fun <S> onOptionsChangedAfterRepoReady(
+        receiver: BroadcastReceiver,
+        ctx: Context,
+        manager: AppWidgetManager,
+        appWidgetId: Int,
+        newOptions: Bundle,
+        listViewId: Int? = null,
+        prepare: (appCtx: Context, snap: Snapshot, st: Settings, now: LocalDateTime) -> S,
+        build: (appCtx: Context, snap: Snapshot, st: Settings, now: LocalDateTime, size: SizeClass, state: S) -> RemoteViews,
+    ) {
+        val optionsCopy = Bundle(newOptions)
+        runAsyncAfterRepoReady(receiver, ctx) { appCtx, snap, st ->
+            val now = LocalDateTime.now()
+            val state = prepare(appCtx, snap, st, now)
+            manager.updateAppWidget(
+                appWidgetId,
+                buildResponsive(appCtx, optionsCopy) { size ->
+                    build(appCtx, snap, st, now, size, state)
+                },
+            )
+            if (listViewId != null) {
+                @Suppress("DEPRECATION")
+                manager.notifyAppWidgetViewDataChanged(intArrayOf(appWidgetId), listViewId)
+            }
+        }
+    }
+
     /** 直读型小组件的批量更新共享实现：不等待 `runAsyncAfterRepoReady`，更新后按需刷新列表并同步闹钟。 */
     internal fun <S> updateDirectWidgets(
         ctx: Context,

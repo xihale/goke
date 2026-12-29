@@ -46,19 +46,18 @@ class TodoWidgetProvider : AppWidgetProvider() {
         appWidgetId: Int,
         newOptions: Bundle,
     ) {
-        val optionsCopy = Bundle(newOptions)
-        WidgetKit.runAsyncAfterRepoReady(this, context) { appCtx, _, _ ->
-            val now = LocalDateTime.now()
-            val rowsByRange = HashMap<TodoWidgetRange, Pair<List<Row>, Int>>()
-            appWidgetManager.updateAppWidget(
-                appWidgetId,
-                WidgetKit.buildResponsive(appCtx, optionsCopy) { s ->
-                    build(appCtx, appWidgetId, now = now, size = s, precomputedRowsByRange = rowsByRange)
-                },
-            )
-            @Suppress("DEPRECATION")
-            appWidgetManager.notifyAppWidgetViewDataChanged(intArrayOf(appWidgetId), R.id.widget_list)
-        }
+        WidgetKit.onOptionsChangedAfterRepoReady(
+            receiver = this,
+            ctx = context,
+            manager = appWidgetManager,
+            appWidgetId = appWidgetId,
+            newOptions = newOptions,
+            listViewId = R.id.widget_list,
+            prepare = { _, _, _, _ -> HashMap<TodoWidgetRange, Pair<List<Row>, Int>>() },
+            build = { appCtx, _, _, now, size, rowsByRange ->
+                build(appCtx, appWidgetId, now = now, size = size, precomputedRowsByRange = rowsByRange)
+            },
+        )
     }
 
     override fun onDeleted(
