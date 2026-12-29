@@ -132,6 +132,7 @@ import app.goke.notify.Notifications
 import app.goke.notify.ReminderScheduler
 import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
+import app.goke.ui.LocalRecompositionCounter
 import app.goke.ui.LocalTabVisible
 import app.goke.ui.Route
 import app.goke.ui.Tab
@@ -1410,13 +1411,25 @@ private fun GradesNavRow(onOpen: () -> Unit) {
 }
 
 @Composable
-private fun ExamsNavRow(onOpen: () -> Unit) {
+internal fun ExamsNavRow(onOpen: () -> Unit) {
+    val recompositionCounter = LocalRecompositionCounter.current
+    recompositionCounter?.invoke("ExamsNavRow")
     val app = LocalApp.current
-    val snap by app.repo.snapshot.collectAsStateWithLifecycle()
+    val snap = liveSnapshot()
     val st by app.settings.flow.collectAsStateWithLifecycle()
     val gradesState by app.jxfw.gradesState.collectAsStateWithLifecycle()
     val upcomingCount =
-        remember(snap, st.deferredExamKeys, st.dismissedAutoDeferredExamKeys, gradesState.grades) {
+        remember(
+            snap.semesters,
+            snap.courses,
+            snap.exceptions,
+            snap.events,
+            snap.tasks,
+            st.deferredExamKeys,
+            st.dismissedAutoDeferredExamKeys,
+            gradesState.grades,
+        ) {
+            recompositionCounter?.invoke("ExamsNavRowCompute")
             ExamSchedule
                 .build(
                     snap = snap,
@@ -1442,11 +1455,13 @@ private fun ExamsNavRow(onOpen: () -> Unit) {
 }
 
 @Composable
-private fun CountdownsNavRow(onOpen: () -> Unit) {
-    val app = LocalApp.current
-    val snap by app.repo.snapshot.collectAsStateWithLifecycle()
+internal fun CountdownsNavRow(onOpen: () -> Unit) {
+    val recompositionCounter = LocalRecompositionCounter.current
+    recompositionCounter?.invoke("CountdownsNavRow")
+    val snap = liveSnapshot()
     val upcomingCount =
-        remember(snap) {
+        remember(snap.events) {
+            recompositionCounter?.invoke("CountdownsNavRowCompute")
             CountdownSchedule.build(snap = snap, today = LocalDate.now()).upcoming.size
         }
     val trailing =
@@ -1483,9 +1498,11 @@ private fun PhysicalTestNavRow(onOpen: () -> Unit) {
 }
 
 @Composable
-private fun WorkStudyNavRow(onOpen: () -> Unit) {
+internal fun WorkStudyNavRow(onOpen: () -> Unit) {
+    val recompositionCounter = LocalRecompositionCounter.current
+    recompositionCounter?.invoke("WorkStudyNavRow")
     val app = LocalApp.current
-    val snap by app.repo.snapshot.collectAsStateWithLifecycle()
+    val snap = liveSnapshot()
     val st by app.settings.flow.collectAsStateWithLifecycle()
     val wsState by app.workStudy.state.collectAsStateWithLifecycle()
     LaunchedEffect(app.workStudy.isSupported) {
@@ -1496,7 +1513,15 @@ private fun WorkStudyNavRow(onOpen: () -> Unit) {
     val syncedBrief = wsState.monthCache(currentMonthStr)?.brief
     val hourlyWage = syncedBrief?.hourlyWage?.takeIf { it > 0.0 } ?: st.workStudyHourlyWage.toDouble()
     val summary =
-        remember(snap, currentMonth, hourlyWage, st.workStudyOnePeriodOneHour) {
+        remember(
+            snap.semesters,
+            snap.courses,
+            snap.exceptions,
+            currentMonth,
+            hourlyWage,
+            st.workStudyOnePeriodOneHour,
+        ) {
+            recompositionCounter?.invoke("WorkStudyNavRowCompute")
             WorkStudyLogic.summarizeMonth(
                 snapshot = snap,
                 month = currentMonth,
