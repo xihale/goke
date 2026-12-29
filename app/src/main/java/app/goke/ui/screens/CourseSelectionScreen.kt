@@ -162,6 +162,8 @@ import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
 import java.util.Locale
 
+internal const val XK_MAX_AUTO_FETCH_PAGES = 3
+
 private enum class XkTab { AVAILABLE, WISHLIST, ENROLLED }
 
 private enum class XkConfirmMode { ENROLL, DROP }
@@ -169,6 +171,22 @@ private enum class XkConfirmMode { ENROLL, DROP }
 private data class XkConfirmRequest(
     val item: XkCourseItem,
     val mode: XkConfirmMode,
+)
+
+private data class XkAutoFetchContext(
+    val onlyHasSeats: Boolean,
+    val onlyNoConflict: Boolean,
+    val searchKey: String,
+    val searchValue: String,
+)
+
+private data class XkAutoFetchSession(
+    val targetMinVisible: Int,
+    val dispatchedPages: Int,
+    val awaitingAfterPage: Int,
+    val awaitingAfterSize: Int,
+    val sawLoadingMore: Boolean = false,
+    val initialError: String? = null,
 )
 
 /** 「选课」：直连广工教务选课门户，支持窗口状态、学分钱包、时间冲突检测与选退课。 */
@@ -234,10 +252,11 @@ fun CourseSelectionScreen(onBack: () -> Unit) {
         },
         onLoadMore = {
             scope.launch {
+                val current = app.jxfw.xkState.value
                 app.jxfw.loadCourseSelection(
-                    searchKey = xkState.searchKey.ifBlank { "kcmc" },
-                    searchValue = xkState.searchValue,
-                    page = xkState.currentPage + 1,
+                    searchKey = current.searchKey.ifBlank { "kcmc" },
+                    searchValue = current.searchValue,
+                    page = current.currentPage + 1,
                 )
             }
         },
@@ -338,6 +357,8 @@ internal fun CourseSelectionContent(
     var selectedItem by remember { mutableStateOf<XkCourseItem?>(null) }
     var confirmRequest by remember { mutableStateOf<XkConfirmRequest?>(null) }
     var showClearWishlistConfirm by remember { mutableStateOf(false) }
+    var autoFetchSession by remember { mutableStateOf<XkAutoFetchSession?>(null) }
+    var autoAttemptedContext by remember { mutableStateOf<XkAutoFetchContext?>(null) }
 
     val wishlistById =
         remember(xkState.wishlist) {
@@ -351,8 +372,23 @@ internal fun CourseSelectionContent(
             searchKeyState.value = xkState.searchKey
         }
         searchQueryState.value = xkState.searchValue
+        if (autoFetchSession != null) {
+            autoFetchSession = null
+        }
     }
 
+    val hasActiveFilters = onlyHasSeats || onlyNoConflict
+    val currentFilterContext =
+        if (hasActiveFilters) {
+            XkAutoFetchContext(
+                onlyHasSeats = onlyHasSeats,
+                onlyNoConflict = onlyNoConflict,
+                searchKey = xkState.searchKey,
+                searchValue = xkState.searchValue,
+            )
+        } else {
+            null
+        }
     val visibleAvailable =
         remember(xkState.available, onlyHasSeats, onlyNoConflict) {
             xkState.available.filter { item ->
@@ -360,6 +396,117 @@ internal fun CourseSelectionContent(
                     (!onlyNoConflict || !item.hasConflict)
             }
         }
+    val shouldStartAutoFetch =
+        loggedIn &&
+            xkState.window != null &&
+            tab == XkTab.AVAILABLE &&
+            hasActiveFilters &&
+            visibleAvailable.isEmpty() &&
+            xkState.hasMore &&
+            xkState.lastError == null &&
+            !xkState.loading &&
+            !xkState.loadingMore &&
+            autoFetchSession == null &&
+            autoAttemptedContext != currentFilterContext
+    val isFetchingMore = xkState.loadingMore || autoFetchSession != null || shouldStartAutoFetch
+
+    LaunchedEffect(
+        loggedIn,
+        xkState.window != null,
+        tab,
+        hasActiveFilters,
+        currentFilterContext,
+        visibleAvailable.size,
+        xkState.available.size,
+        xkState.currentPage,
+        xkState.hasMore,
+        xkState.loading,
+        xkState.loadingMore,
+        xkState.lastError,
+        autoFetchSession,
+    ) {
+        if (!loggedIn || xkState.window == null || tab != XkTab.AVAILABLE || !hasActiveFilters) {
+            if (autoFetchSession != null) {
+                autoFetchSession = null
+            }
+            if (!hasActiveFilters && autoAttemptedContext != null) {
+                autoAttemptedContext = null
+            }
+            return@LaunchedEffect
+        }
+
+        val session = autoFetchSession
+        if (session != null) {
+            if (xkState.loading) {
+                autoFetchSession = null
+                return@LaunchedEffect
+            }
+            if (xkState.loadingMore) {
+                if (!session.sawLoadingMore || (session.initialError != null && xkState.lastError == null)) {
+                    autoFetchSession =
+                        session.copy(
+                            sawLoadingMore = true,
+                            initialError = xkState.lastError,
+                        )
+                }
+                return@LaunchedEffect
+            }
+
+            val errorOccurred =
+                xkState.lastError != null &&
+                    (session.initialError == null || xkState.lastError != session.initialError || session.sawLoadingMore)
+            if (errorOccurred) {
+                autoFetchSession = null
+                return@LaunchedEffect
+            }
+
+            val pageAdvanced =
+                xkState.currentPage != session.awaitingAfterPage ||
+                    xkState.available.size != session.awaitingAfterSize
+            if (!pageAdvanced) {
+                if (session.sawLoadingMore) {
+                    autoFetchSession = null
+                }
+                return@LaunchedEffect
+            }
+
+            if (
+                visibleAvailable.size >= session.targetMinVisible ||
+                !xkState.hasMore ||
+                session.dispatchedPages >= XK_MAX_AUTO_FETCH_PAGES
+            ) {
+                autoFetchSession = null
+                return@LaunchedEffect
+            }
+
+            autoFetchSession =
+                XkAutoFetchSession(
+                    targetMinVisible = session.targetMinVisible,
+                    dispatchedPages = session.dispatchedPages + 1,
+                    awaitingAfterPage = xkState.currentPage,
+                    awaitingAfterSize = xkState.available.size,
+                    sawLoadingMore = false,
+                    initialError = null,
+                )
+            onLoadMore()
+            return@LaunchedEffect
+        }
+
+        if (shouldStartAutoFetch) {
+            autoAttemptedContext = currentFilterContext
+            autoFetchSession =
+                XkAutoFetchSession(
+                    targetMinVisible = 1,
+                    dispatchedPages = 1,
+                    awaitingAfterPage = xkState.currentPage,
+                    awaitingAfterSize = xkState.available.size,
+                    sawLoadingMore = false,
+                    initialError = null,
+                )
+            onLoadMore()
+        }
+    }
+
     val availableKeys = remember(visibleAvailable) { buildCourseItemKeys("avail", visibleAvailable) }
     val enrolledKeys = remember(xkState.enrolled) { buildCourseItemKeys("enrolled", xkState.enrolled) }
 
@@ -375,8 +522,72 @@ internal fun CourseSelectionContent(
                 }
             }
         }
-    val onToggleHasSeats = remember { { onlyHasSeats = !onlyHasSeats } }
-    val onToggleNoConflict = remember { { onlyNoConflict = !onlyNoConflict } }
+    val onSearchDraftChanged =
+        remember {
+            {
+                if (autoFetchSession != null) {
+                    autoFetchSession = null
+                }
+            }
+        }
+    val onSearchSubmit =
+        remember(onSearch) {
+            { key: String, value: String ->
+                autoFetchSession = null
+                autoAttemptedContext = null
+                onSearch(key, value)
+            }
+        }
+    val onRefreshAll =
+        remember(onRefresh) {
+            {
+                autoFetchSession = null
+                autoAttemptedContext = null
+                onRefresh()
+            }
+        }
+    val onToggleHasSeats =
+        remember {
+            {
+                autoFetchSession = null
+                autoAttemptedContext = null
+                onlyHasSeats = !onlyHasSeats
+            }
+        }
+    val onToggleNoConflict =
+        remember {
+            {
+                autoFetchSession = null
+                autoAttemptedContext = null
+                onlyNoConflict = !onlyNoConflict
+            }
+        }
+    val onClearFilters =
+        remember {
+            {
+                autoFetchSession = null
+                autoAttemptedContext = null
+                onlyHasSeats = false
+                onlyNoConflict = false
+            }
+        }
+    val triggerLoadMore = {
+        if (!xkState.loading && !xkState.loadingMore && autoFetchSession == null) {
+            if (hasActiveFilters) {
+                autoAttemptedContext = currentFilterContext
+                autoFetchSession =
+                    XkAutoFetchSession(
+                        targetMinVisible = visibleAvailable.size + 1,
+                        dispatchedPages = 1,
+                        awaitingAfterPage = xkState.currentPage,
+                        awaitingAfterSize = xkState.available.size,
+                        sawLoadingMore = false,
+                        initialError = xkState.lastError,
+                    )
+            }
+            onLoadMore()
+        }
+    }
 
     MintScreen(
         title = stringResource(R.string.xk_title),
@@ -388,7 +599,7 @@ internal fun CourseSelectionContent(
                 fg = MaterialTheme.colorScheme.onTertiaryContainer,
             )
         },
-        onRefresh = if (loggedIn) onRefresh else null,
+        onRefresh = if (loggedIn) onRefreshAll else null,
         isRefreshing = xkState.loading,
         refreshContentDescription = stringResource(R.string.xk_refresh_cd),
     ) {
@@ -436,14 +647,14 @@ internal fun CourseSelectionContent(
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         item(key = "debug-banner") {
-                            DebugHooks.CourseSelectionDebugBanner(onRefresh = onRefresh)
+                            DebugHooks.CourseSelectionDebugBanner(onRefresh = onRefreshAll)
                         }
                         if (xkState.lastError != null) {
                             item(key = "error") {
                                 Box(Modifier.padding(bottom = 8.dp)) {
                                     XkErrorBanner(
                                         xkState = xkState,
-                                        onRetry = onRefresh,
+                                        onRetry = onRefreshAll,
                                         onOpenJxfw = onOpenJxfw,
                                         onStartCaptcha = onStartCaptcha,
                                         onPortalSelfCheck = onPortalSelfCheck,
@@ -515,21 +726,89 @@ internal fun CourseSelectionContent(
                                             searchQueryState = searchQueryState,
                                             onlyHasSeats = onlyHasSeats,
                                             onlyNoConflict = onlyNoConflict,
-                                            onSearch = onSearch,
+                                            onSearch = onSearchSubmit,
+                                            onSearchDraftChanged = onSearchDraftChanged,
                                             onToggleHasSeats = onToggleHasSeats,
                                             onToggleNoConflict = onToggleNoConflict,
                                         )
                                     }
                                 }
 
-                                if (visibleAvailable.isEmpty() && !xkState.loading) {
-                                    item(key = "available-empty", contentType = "empty-state") {
-                                        EmptyState(
-                                            title = stringResource(R.string.xk_empty_available_title),
-                                            hint = stringResource(R.string.xk_empty_available_hint),
-                                            icon = Icons.Rounded.Checklist,
-                                            modifier = Modifier.padding(top = 12.dp),
-                                        )
+                                if (visibleAvailable.isEmpty()) {
+                                    if (isFetchingMore) {
+                                        item(key = "available-loading-more", contentType = "loading-more") {
+                                            XkInlineLoadingMoreIndicator(
+                                                filtered = hasActiveFilters,
+                                                modifier = Modifier.padding(top = 12.dp),
+                                            )
+                                        }
+                                    } else if (!xkState.loading) {
+                                        item(key = "available-empty", contentType = "empty-state") {
+                                            val isFilteredEmpty = hasActiveFilters && xkState.available.isNotEmpty()
+                                            val displayTotal = maxOf(xkState.availableTotal, xkState.available.size)
+                                            when {
+                                                isFilteredEmpty && xkState.hasMore -> {
+                                                    EmptyState(
+                                                        title = stringResource(R.string.xk_empty_filtered_title),
+                                                        hint =
+                                                            stringResource(
+                                                                R.string.xk_empty_filtered_hint_more,
+                                                                xkState.available.size,
+                                                                displayTotal,
+                                                            ),
+                                                        icon = Icons.Rounded.Checklist,
+                                                        actionLabel = stringResource(R.string.xk_load_more),
+                                                        onAction = triggerLoadMore,
+                                                        secondaryLabel = stringResource(R.string.xk_clear_filters),
+                                                        onSecondary = onClearFilters,
+                                                        modifier = Modifier.padding(top = 12.dp),
+                                                    )
+                                                }
+
+                                                isFilteredEmpty -> {
+                                                    EmptyState(
+                                                        title = stringResource(R.string.xk_empty_filtered_title),
+                                                        hint =
+                                                            stringResource(
+                                                                R.string.xk_empty_filtered_hint_all,
+                                                                xkState.available.size,
+                                                                displayTotal,
+                                                            ),
+                                                        icon = Icons.Rounded.Checklist,
+                                                        actionLabel = stringResource(R.string.xk_clear_filters),
+                                                        onAction = onClearFilters,
+                                                        modifier = Modifier.padding(top = 12.dp),
+                                                    )
+                                                }
+
+                                                xkState.hasMore -> {
+                                                    EmptyState(
+                                                        title = stringResource(R.string.xk_empty_available_title),
+                                                        hint = stringResource(R.string.xk_empty_available_hint),
+                                                        icon = Icons.Rounded.Checklist,
+                                                        actionLabel = stringResource(R.string.xk_load_more),
+                                                        onAction = triggerLoadMore,
+                                                        secondaryLabel =
+                                                            if (hasActiveFilters) {
+                                                                stringResource(R.string.xk_clear_filters)
+                                                            } else {
+                                                                null
+                                                            },
+                                                        onSecondary = if (hasActiveFilters) onClearFilters else null,
+                                                        modifier = Modifier.padding(top = 12.dp),
+                                                    )
+                                                }
+
+                                                else -> {
+                                                    EmptyState(
+                                                        title = stringResource(R.string.xk_empty_available_title),
+                                                        hint = stringResource(R.string.xk_empty_available_hint),
+                                                        icon = Icons.Rounded.Checklist,
+                                                        modifier = Modifier.padding(top = 12.dp),
+                                                    )
+                                                }
+                                            }
+                                        }
                                     }
                                 } else {
                                     itemsIndexed(
@@ -565,11 +844,11 @@ internal fun CourseSelectionContent(
                                                 contentAlignment = Alignment.Center,
                                             ) {
                                                 FilledTonalButton(
-                                                    onClick = onLoadMore,
-                                                    enabled = !xkState.loadingMore && !xkState.loading,
+                                                    onClick = triggerLoadMore,
+                                                    enabled = !isFetchingMore && !xkState.loading,
                                                     modifier = Modifier.heightIn(min = 48.dp),
                                                 ) {
-                                                    if (xkState.loadingMore) {
+                                                    if (isFetchingMore) {
                                                         MintProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                                                         Spacer(Modifier.width(8.dp))
                                                         Text(stringResource(R.string.xk_loading_more))
@@ -1056,12 +1335,33 @@ private fun buildCourseItemKeys(
 }
 
 @Composable
+private fun XkInlineLoadingMoreIndicator(
+    filtered: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier.fillMaxWidth().padding(vertical = 28.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        MintProgressIndicator()
+        Text(
+            text = stringResource(if (filtered) R.string.xk_auto_fetching_more else R.string.xk_loading_more),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+    }
+}
+
+@Composable
 private fun XkSearchAndFilterPanel(
     searchKeyState: MutableState<String>,
     searchQueryState: MutableState<String>,
     onlyHasSeats: Boolean,
     onlyNoConflict: Boolean,
     onSearch: (String, String) -> Unit,
+    onSearchDraftChanged: () -> Unit,
     onToggleHasSeats: () -> Unit,
     onToggleNoConflict: () -> Unit,
 ) {
@@ -1074,7 +1374,10 @@ private fun XkSearchAndFilterPanel(
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         MintSearchBar(
             value = searchQuery,
-            onValueChange = { searchQueryState.value = it },
+            onValueChange = {
+                searchQueryState.value = it
+                onSearchDraftChanged()
+            },
             placeholder = stringResource(R.string.xk_search_placeholder),
             contentDescription = searchLabel,
             clearContentDescription = stringResource(R.string.xk_search_clear_cd),
@@ -1101,7 +1404,10 @@ private fun XkSearchAndFilterPanel(
                 InlineTabItem(
                     label = stringResource(labelRes),
                     selected = searchKey == key,
-                    onClick = { searchKeyState.value = key },
+                    onClick = {
+                        searchKeyState.value = key
+                        onSearchDraftChanged()
+                    },
                 )
             }
             item(key = "filter-divider") {
