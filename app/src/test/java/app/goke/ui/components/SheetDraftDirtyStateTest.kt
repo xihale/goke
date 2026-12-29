@@ -1,6 +1,8 @@
 package app.goke.ui.components
 
 import app.goke.core.model.DayScheduleOverrideMode
+import app.goke.core.model.FocusMode
+import app.goke.core.model.Freq
 import app.goke.core.model.HabitCheckInMode
 import app.goke.core.model.HabitCheckInStatus
 import app.goke.core.model.HabitScheduleType
@@ -468,5 +470,184 @@ class SheetDraftDirtyStateTest {
                 initialNote = "",
             ),
         )
+    }
+
+    @Test
+    fun focusSessionDraftDirtyDetectsEditsAndRespectsAutoStartTime() {
+        val baseline =
+            FocusSessionFormSnapshot(
+                taskId = "t1",
+                courseId = "c1",
+                mode = FocusMode.POMODORO,
+                date = LocalDate.of(2026, 6, 1),
+                startTime = LocalTime.of(14, 0),
+                durationText = "25",
+                note = "复习第三章",
+            )
+
+        assertFalse(isFocusSessionDraftDirty(baseline, baseline))
+        assertFalse(
+            isFocusSessionDraftDirty(
+                current = baseline.copy(durationText = " 25 ", note = "  复习第三章  "),
+                baseline = baseline,
+            ),
+        )
+        // Auto-recalculated start time on a new session does not trigger false dirty state
+        assertFalse(
+            isFocusSessionDraftDirty(
+                current =
+                    baseline.copy(
+                        date = LocalDate.of(2026, 6, 2),
+                        startTime = LocalTime.of(14, 1),
+                    ),
+                baseline = baseline,
+                compareStartDateTime = false,
+            ),
+        )
+        // Manual edit to date or start time triggers dirty state
+        assertTrue(
+            isFocusSessionDraftDirty(
+                current = baseline.copy(date = LocalDate.of(2026, 6, 2)),
+                baseline = baseline,
+                compareStartDateTime = true,
+            ),
+        )
+        assertTrue(
+            isFocusSessionDraftDirty(
+                current = baseline.copy(startTime = LocalTime.of(14, 30)),
+                baseline = baseline,
+                compareStartDateTime = true,
+            ),
+        )
+        assertTrue(isFocusSessionDraftDirty(baseline.copy(taskId = "t2"), baseline))
+        assertTrue(isFocusSessionDraftDirty(baseline.copy(courseId = null), baseline))
+        assertTrue(isFocusSessionDraftDirty(baseline.copy(mode = FocusMode.STOPWATCH), baseline))
+        assertTrue(isFocusSessionDraftDirty(baseline.copy(durationText = "45"), baseline))
+        assertTrue(isFocusSessionDraftDirty(baseline.copy(note = "完成习题"), baseline))
+    }
+
+    @Test
+    fun createTimetableDraftDirtyDetectsChangesAndIgnoresWhitespaceOnly() {
+        val baseline =
+            CreateTimetableFormSnapshot(
+                name = "",
+                week1 = LocalDate.of(2026, 9, 7),
+                totalWeeks = 20,
+                isReference = true,
+                accentColorIndex = null,
+                weekendOverride = null,
+            )
+
+        assertFalse(isCreateTimetableDraftDirty(baseline, baseline))
+        assertFalse(isCreateTimetableDraftDirty(baseline.copy(name = "   "), baseline))
+        assertTrue(isCreateTimetableDraftDirty(baseline.copy(name = "2026 秋季学期"), baseline))
+        assertTrue(isCreateTimetableDraftDirty(baseline.copy(week1 = LocalDate.of(2026, 9, 14)), baseline))
+        assertTrue(isCreateTimetableDraftDirty(baseline.copy(totalWeeks = 18), baseline))
+        assertTrue(isCreateTimetableDraftDirty(baseline.copy(isReference = false), baseline))
+        assertTrue(isCreateTimetableDraftDirty(baseline.copy(accentColorIndex = 3), baseline))
+        assertTrue(isCreateTimetableDraftDirty(baseline.copy(weekendOverride = true), baseline))
+    }
+
+    @Test
+    fun slotEditorDraftDirtyDetectsChangesAndIgnoresWhitespaceOnly() {
+        val baseline =
+            SlotEditorFormSnapshot(
+                dayOfWeek = 1,
+                startPeriod = 1,
+                endPeriod = 2,
+                weeks = (1..16).toSet(),
+                room = "教1-201",
+                teacher = null,
+                startTime = null,
+                endTime = null,
+            )
+
+        assertFalse(isSlotEditorDraftDirty(baseline, baseline))
+        assertFalse(
+            isSlotEditorDraftDirty(
+                current = baseline.copy(room = "  教1-201 ", teacher = "   "),
+                baseline = baseline,
+            ),
+        )
+        assertTrue(isSlotEditorDraftDirty(baseline.copy(dayOfWeek = 3), baseline))
+        assertTrue(isSlotEditorDraftDirty(baseline.copy(startPeriod = 3, endPeriod = 4), baseline))
+        assertTrue(isSlotEditorDraftDirty(baseline.copy(weeks = (1..8).toSet()), baseline))
+        assertTrue(isSlotEditorDraftDirty(baseline.copy(room = "教2-301"), baseline))
+        assertTrue(isSlotEditorDraftDirty(baseline.copy(teacher = "张老师"), baseline))
+        assertTrue(
+            isSlotEditorDraftDirty(
+                current = baseline.copy(startTime = LocalTime.of(8, 30), endTime = LocalTime.of(10, 5)),
+                baseline = baseline,
+            ),
+        )
+    }
+
+    @Test
+    fun whenPanelDraftDirtyDetectsScheduleReminderAndRecurrenceChanges() {
+        val baseDate = LocalDate.of(2026, 10, 12)
+        val baseline =
+            WhenPanelFormSnapshot(
+                date = baseDate,
+                datePicked = false,
+                startMin = -1,
+                minutes = null,
+                remindMinutesList = emptyList(),
+                remindPersistent = false,
+                freq = null,
+                interval = 1,
+                until = null,
+                byDays = emptySet(),
+                byMonths = emptySet(),
+            )
+
+        assertFalse(isWhenPanelDraftDirty(baseline, baseline))
+        // Irrelevant sub-fields (duration when startMin < 0, persistent when remind list empty, recurrence details when freq == null)
+        assertFalse(
+            isWhenPanelDraftDirty(
+                current =
+                    baseline.copy(
+                        minutes = 60,
+                        remindPersistent = true,
+                        interval = 2,
+                        until = baseDate.plusWeeks(2),
+                        byDays = setOf(1, 3),
+                        byMonths = setOf(10),
+                    ),
+                baseline = baseline,
+            ),
+        )
+        assertTrue(isWhenPanelDraftDirty(baseline.copy(datePicked = true), baseline))
+        assertTrue(isWhenPanelDraftDirty(baseline.copy(date = baseDate.plusDays(1)), baseline))
+        assertTrue(isWhenPanelDraftDirty(baseline.copy(startMin = 9 * 60), baseline))
+
+        val timedBaseline = baseline.copy(datePicked = true, startMin = 9 * 60, minutes = 60)
+        assertTrue(isWhenPanelDraftDirty(timedBaseline.copy(minutes = 90), timedBaseline))
+        assertTrue(isWhenPanelDraftDirty(timedBaseline.copy(minutes = null), timedBaseline))
+
+        val remindBaseline = timedBaseline.copy(remindMinutesList = listOf(15, 5), remindPersistent = false)
+        assertFalse(
+            isWhenPanelDraftDirty(
+                current = remindBaseline.copy(remindMinutesList = listOf(5, 15, 5)),
+                baseline = remindBaseline,
+            ),
+        )
+        assertTrue(isWhenPanelDraftDirty(remindBaseline.copy(remindMinutesList = listOf(15)), remindBaseline))
+        assertTrue(isWhenPanelDraftDirty(remindBaseline.copy(remindPersistent = true), remindBaseline))
+
+        val weeklyBaseline =
+            timedBaseline.copy(
+                freq = Freq.WEEKLY,
+                interval = 1,
+                until = baseDate.plusWeeks(4),
+                byDays = setOf(1, 3),
+            )
+        assertFalse(isWhenPanelDraftDirty(weeklyBaseline.copy(byMonths = setOf(10)), weeklyBaseline))
+        assertTrue(isWhenPanelDraftDirty(weeklyBaseline.copy(freq = Freq.DAILY), weeklyBaseline))
+        assertTrue(isWhenPanelDraftDirty(weeklyBaseline.copy(interval = 2), weeklyBaseline))
+        assertTrue(isWhenPanelDraftDirty(weeklyBaseline.copy(until = baseDate.plusWeeks(8)), weeklyBaseline))
+        assertTrue(isWhenPanelDraftDirty(weeklyBaseline.copy(byDays = setOf(1, 3, 5)), weeklyBaseline))
+
+        val yearlyBaseline = weeklyBaseline.copy(freq = Freq.YEARLY, byMonths = setOf(10))
+        assertTrue(isWhenPanelDraftDirty(yearlyBaseline.copy(byMonths = setOf(10, 11)), yearlyBaseline))
     }
 }

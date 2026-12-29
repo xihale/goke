@@ -886,7 +886,8 @@ fun TodoEditScreen(
     }
 
     val hasDraftContent =
-        title.isNotBlank() || draftSubs.isNotEmpty() || newSub.isNotBlank() ||
+        title.isNotBlank() || note.isNotBlank() || location.isNotBlank() ||
+            draftSubs.isNotEmpty() || newSub.isNotBlank() ||
             tags.isNotEmpty() || newTag.isNotBlank() || !pendingListName.isNullOrBlank() ||
             attachments.isNotEmpty()
     val dirty = if (existing != null) hasChanges else hasDraftContent

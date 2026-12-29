@@ -6,12 +6,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasProgressBarRangeInfo
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -35,6 +41,7 @@ import app.goke.ui.Nav
 import app.goke.ui.Tab
 import app.goke.ui.theme.GokeTheme
 import app.goke.ui.theme.LocalReduceMotion
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -297,6 +304,175 @@ class GestureAndDialMotionTest {
         rule.mainClock.advanceTimeBy(32L)
         rule.waitForIdle()
         rule.onNodeWithText("Reduced error").assertDoesNotExist()
+    }
+
+    @Test
+    fun sliderCaptchaShowsInlineRecoveryAndAvoidsDuplicateErrorOnLoadFailure() {
+        val app = ApplicationProvider.getApplicationContext<GokeApp>()
+        val retryLabel = app.getString(R.string.jxfw_retry)
+        val fallbackError = app.getString(R.string.jxfw_captcha_load_failed)
+        var error by mutableStateOf<String?>("Network timeout")
+        var refreshCount = 0
+
+        rule.setContent {
+            GokeTheme(settings = lightSettings) {
+                CompositionLocalProvider(LocalReduceMotion provides true) {
+                    SliderCaptchaSheet(
+                        challenge = null,
+                        loading = false,
+                        verifying = false,
+                        error = error,
+                        onSubmit = { _, _, _ -> },
+                        onRefresh = { refreshCount++ },
+                        onDismiss = {},
+                    )
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        rule.onAllNodesWithText("Network timeout").assertCountEquals(1)
+        rule.onNodeWithText("Network timeout").assertIsDisplayed()
+        rule
+            .onNodeWithText(retryLabel)
+            .assertIsDisplayed()
+            .assertIsEnabled()
+            .performClick()
+        rule.waitForIdle()
+        assertEquals(1, refreshCount)
+
+        // When error is null, inline recovery panel falls back to localized load-failed copy.
+        error = null
+        rule.waitForIdle()
+        rule.onNodeWithText(fallbackError).assertIsDisplayed()
+        rule
+            .onNodeWithText(retryLabel)
+            .assertIsDisplayed()
+            .assertIsEnabled()
+            .performClick()
+        rule.waitForIdle()
+        assertEquals(2, refreshCount)
+    }
+
+    @Test
+    fun sliderCaptchaShowsProgressAndDisablesDragWhileDecoding() {
+        val app = ApplicationProvider.getApplicationContext<GokeApp>()
+        val hint = app.getString(R.string.jxfw_captcha_hint)
+        val loadingLabel = app.getString(R.string.jxfw_captcha_loading)
+        val decodingHint = app.getString(R.string.jxfw_captcha_decoding_hint)
+        val challenge = sampleChallenge()
+        val decodeGate = CompletableDeferred<Unit>()
+        var submitCount = 0
+
+        rule.setContent {
+            GokeTheme(settings = lightSettings) {
+                CompositionLocalProvider(LocalReduceMotion provides true) {
+                    SliderCaptchaSheetContent(
+                        challenge = challenge,
+                        loading = false,
+                        verifying = false,
+                        error = null,
+                        onSubmit = { _, _, _ -> submitCount++ },
+                        onRefresh = {},
+                        onDismiss = {},
+                        decodeImages = { current ->
+                            decodeGate.await()
+                            decodeCaptchaImages(current)
+                        },
+                    )
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        rule.onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate)).assertIsDisplayed()
+        rule.onNodeWithText(loadingLabel).assertIsDisplayed()
+        rule.onNodeWithText(decodingHint).assertIsDisplayed()
+
+        val thumb = rule.onNodeWithContentDescription(hint)
+        thumb.assertIsNotEnabled()
+        thumb.performTouchInput {
+            down(center)
+            moveBy(Offset(300f, 0f))
+            up()
+        }
+        rule.waitForIdle()
+        assertEquals("Drag must be ignored while decoding", 0, submitCount)
+
+        // Release decode gate: handle activates and drag submits.
+        decodeGate.complete(Unit)
+        rule.waitUntil(timeoutMillis = 5_000L) {
+            rule.onAllNodesWithText(hint).fetchSemanticsNodes().isNotEmpty()
+        }
+        rule.waitForIdle()
+
+        thumb.assertIsEnabled()
+        thumb.performTouchInput {
+            down(center)
+            moveBy(Offset(300f, 0f))
+            up()
+        }
+        rule.waitForIdle()
+        assertEquals(1, submitCount)
+    }
+
+    @Test
+    fun sliderCaptchaShowsDecodeFailureRecoveryAndBlocksDrag() {
+        val app = ApplicationProvider.getApplicationContext<GokeApp>()
+        val hint = app.getString(R.string.jxfw_captcha_hint)
+        val decodeFailedLabel = app.getString(R.string.jxfw_captcha_decode_failed)
+        val decodeFailedHint = app.getString(R.string.jxfw_captcha_decode_failed_hint)
+        val retryLabel = app.getString(R.string.jxfw_retry)
+        val corruptChallenge =
+            JxfwSliderChallenge(
+                canvasLength = 280,
+                canvasHeight = 155,
+                background = byteArrayOf(1, 2, 3, 4),
+                piece = byteArrayOf(),
+            )
+        var submitCount = 0
+        var refreshCount = 0
+
+        rule.setContent {
+            GokeTheme(settings = lightSettings) {
+                CompositionLocalProvider(LocalReduceMotion provides true) {
+                    SliderCaptchaSheet(
+                        challenge = corruptChallenge,
+                        loading = false,
+                        verifying = false,
+                        error = null,
+                        onSubmit = { _, _, _ -> submitCount++ },
+                        onRefresh = { refreshCount++ },
+                        onDismiss = {},
+                    )
+                }
+            }
+        }
+        rule.waitUntil(timeoutMillis = 5_000L) {
+            rule.onAllNodesWithText(decodeFailedLabel).fetchSemanticsNodes().isNotEmpty()
+        }
+        rule.waitForIdle()
+
+        rule.onNodeWithText(decodeFailedLabel).assertIsDisplayed()
+        rule.onNodeWithText(decodeFailedHint).assertIsDisplayed()
+
+        val thumb = rule.onNodeWithContentDescription(hint)
+        thumb.assertIsNotEnabled()
+        thumb.performTouchInput {
+            down(center)
+            moveBy(Offset(300f, 0f))
+            up()
+        }
+        rule.waitForIdle()
+        assertEquals("Drag must be blocked after decode failure", 0, submitCount)
+
+        rule
+            .onNodeWithText(retryLabel)
+            .assertIsDisplayed()
+            .assertIsEnabled()
+            .performClick()
+        rule.waitForIdle()
+        assertEquals(1, refreshCount)
     }
 
     @Test

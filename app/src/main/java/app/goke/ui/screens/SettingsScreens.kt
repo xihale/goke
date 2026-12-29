@@ -53,7 +53,6 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -146,6 +145,8 @@ import app.goke.ui.components.InlineTabStrip
 import app.goke.ui.components.LiquidGlassStyle
 import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintContentSwap
+import app.goke.ui.components.MintLinearProgressIndicator
+import app.goke.ui.components.MintProgressIndicator
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.NavListInset
 import app.goke.ui.components.NavRow
@@ -2583,7 +2584,7 @@ fun AboutScreen(onBack: () -> Unit) {
                             style = MaterialTheme.typography.bodyLarge,
                         )
                         if (checking) {
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            MintProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                         } else {
                             Icon(
                                 Icons.AutoMirrored.Rounded.KeyboardArrowRight,
@@ -3010,7 +3011,7 @@ internal fun UpdateAvailableDialog(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 } else {
-                                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                    MintLinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                                     Text(
                                         text = formatMiB(downloadState.bytesRead),
                                         style = MaterialTheme.typography.bodySmall,
