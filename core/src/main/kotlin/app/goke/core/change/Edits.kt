@@ -127,7 +127,7 @@ object Edits {
         r: Record,
     ): List<Record> = listOf(r) + trashedDependents(s, r)
 
-    /** 一键习惯打卡：根据习惯模式（二元/自动累加/手动）计算并提交单日打卡记录。 */
+    /** 一键习惯打卡：根据习惯模式（二元/自动累加/手动）计算并提交单日打卡记录；取消已达成打卡时软删除当日记录。 */
     fun quickCheckInHabit(
         s: Snapshot,
         habit: Habit,
@@ -136,15 +136,38 @@ object Edits {
         now: Long,
         ids: IdGenerator = Ids,
     ): ChangeSet {
-        val existing =
+        val existingForDay =
             s
                 .live()
                 .habitCheckIns
                 .filter { it.habitId == habit.id && it.date == date }
-                .maxByOrNull { it.updatedAt }
+        val existing = existingForDay.maxByOrNull { it.updatedAt }
         val next = HabitLogic.nextQuickCheckIn(habit, existing, date, now, ids)
-        val change = if (existing == null) Change.Add(next) else Change.Modify(existing, next)
-        return ChangeSet(ids.next(), description, Source.MANUAL, now, listOf(change))
+        val changes =
+            when {
+                next == null -> existingForDay.map { Change.Remove(it) }
+                existing == null -> listOf(Change.Add(next))
+                else -> listOf(Change.Modify(existing, next))
+            }
+        return ChangeSet(ids.next(), description, Source.MANUAL, now, changes)
+    }
+
+    /** 清除指定习惯在指定日期的打卡记录（软删除为 tombstone，可单步撤销，且不进入回收站顶层列表）。 */
+    fun clearHabitCheckIn(
+        s: Snapshot,
+        habit: Habit,
+        date: LocalDate,
+        description: String,
+        now: Long,
+        ids: IdGenerator = Ids,
+    ): ChangeSet {
+        val changes =
+            s
+                .live()
+                .habitCheckIns
+                .filter { it.habitId == habit.id && it.date == date }
+                .map { Change.Remove(it) }
+        return ChangeSet(ids.next(), description, Source.MANUAL, now, changes)
     }
 
     /** 手动/补签习惯打卡：设置指定日期的状态、定量数值与备注。 */
