@@ -12,6 +12,7 @@ import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.TextUtils
+import androidx.compose.material3.ColorScheme
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.graphics.ColorUtils
 import androidx.core.graphics.createBitmap
@@ -30,6 +31,7 @@ import app.goke.data.WallpaperScaleMode
 import app.goke.share.TimetableImage
 import app.goke.share.TimetableLaneLayout
 import app.goke.ui.formatRooms
+import app.goke.ui.theme.MintColors
 import app.goke.ui.theme.resolveColorScheme
 import app.goke.ui.weekdayShort
 import java.io.File
@@ -220,7 +222,13 @@ internal object WeeklyTimetableRenderer {
         ctx: Context,
         settings: Settings,
         hasWallpaper: Boolean,
-    ): RenderPalette {
+    ): RenderPalette = resolvePaletteWithScheme(ctx, settings, hasWallpaper).first
+
+    private fun resolvePaletteWithScheme(
+        ctx: Context,
+        settings: Settings,
+        hasWallpaper: Boolean,
+    ): Pair<RenderPalette, ColorScheme?> {
         val dark = WidgetKit.isSystemDark(ctx)
         return if (settings.themeScopeWidgets) {
             val scheme = resolveColorScheme(ctx, settings, dark, preferSystemDynamic = true)
@@ -236,7 +244,7 @@ internal object WeeklyTimetableRenderer {
                 gridLineColor = ColorUtils.setAlphaComponent(outline, if (dark) 28 else 52),
                 headerAccent = scheme.onSurface.toArgb(),
                 dark = dark,
-            )
+            ) to scheme
         } else {
             val muted = ctx.getColor(R.color.widget_muted)
             val accent = ctx.getColor(R.color.widget_accent)
@@ -251,7 +259,7 @@ internal object WeeklyTimetableRenderer {
                 gridLineColor = ColorUtils.setAlphaComponent(muted, 44),
                 headerAccent = accent,
                 dark = dark,
-            )
+            ) to null
         }
     }
 
@@ -271,7 +279,7 @@ internal object WeeklyTimetableRenderer {
         val pxPerDp = minOf(bmpW / effectiveWDp, bmpH / effectiveHDp).coerceAtLeast(0.6f)
 
         // 桌面小组件统一不绘制课表背景图，保持原生简洁质感与系统动态取色
-        val palette = resolvePalette(ctx, settings, hasWallpaper = false)
+        val (palette, colorScheme) = resolvePaletteWithScheme(ctx, settings, hasWallpaper = false)
 
         val bmp = createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
@@ -442,31 +450,33 @@ internal object WeeklyTimetableRenderer {
                 palette = palette,
                 pxPerDp = pxPerDp,
             )
-        } else if (mode == LayoutMode.COMPACT_MINIMAP) {
-            drawMinimapBlocks(
-                ctx = ctx,
-                canvas = canvas,
-                paint = paint,
-                placements = placements,
-                settings = settings,
-                cardStyle = cardStyle,
-                now = now,
-                pxPerDp = pxPerDp,
-            )
         } else {
-            drawGridBlocks(
-                ctx = ctx,
-                canvas = canvas,
-                paint = paint,
-                tp = textPaint,
-                placements = placements,
-                mode = mode,
-                settings = settings,
-                cardStyle = cardStyle,
-                palette = palette,
-                now = now,
-                pxPerDp = pxPerDp,
-            )
+            val coursePalette = WidgetKit.resolveCoursePalette(ctx, settings, preResolvedScheme = colorScheme)
+            if (mode == LayoutMode.COMPACT_MINIMAP) {
+                drawMinimapBlocks(
+                    canvas = canvas,
+                    paint = paint,
+                    placements = placements,
+                    coursePalette = coursePalette,
+                    cardStyle = cardStyle,
+                    now = now,
+                    pxPerDp = pxPerDp,
+                )
+            } else {
+                drawGridBlocks(
+                    ctx = ctx,
+                    canvas = canvas,
+                    paint = paint,
+                    tp = textPaint,
+                    placements = placements,
+                    mode = mode,
+                    coursePalette = coursePalette,
+                    cardStyle = cardStyle,
+                    palette = palette,
+                    now = now,
+                    pxPerDp = pxPerDp,
+                )
+            }
         }
 
         return RenderResult(
@@ -661,11 +671,10 @@ internal object WeeklyTimetableRenderer {
     }
 
     private fun drawMinimapBlocks(
-        ctx: Context,
         canvas: Canvas,
         paint: Paint,
         placements: List<BlockPlacement>,
-        settings: Settings,
+        coursePalette: MintColors,
         cardStyle: TimetableCardStyle,
         now: LocalDateTime,
         pxPerDp: Float,
@@ -674,7 +683,7 @@ internal object WeeklyTimetableRenderer {
             val occ = placement.occurrence
             val r = placement.rect
             val phase = WidgetKit.timePhase(occ.start, occ.end, now)
-            val (bg, fg) = WidgetKit.courseColors(ctx, occ.course.colorIndex, settings, customColor = occ.course.customColor)
+            val (bg, fg) = WidgetKit.resolveCourseArgb(coursePalette, occ.course.colorIndex, occ.course.customColor)
             val baseAlpha = if (phase == WidgetKit.TimePhase.FINISHED) 0.48f else 0.92f
             val alpha = (baseAlpha * cardStyle.cardOpacity * 255f).roundToInt().coerceIn(32, 255)
             val corner = minOf(r.width() * 0.5f, 6f * pxPerDp)
@@ -705,7 +714,7 @@ internal object WeeklyTimetableRenderer {
         tp: TextPaint,
         placements: List<BlockPlacement>,
         mode: LayoutMode,
-        settings: Settings,
+        coursePalette: MintColors,
         cardStyle: TimetableCardStyle,
         palette: RenderPalette,
         now: LocalDateTime,
@@ -718,7 +727,7 @@ internal object WeeklyTimetableRenderer {
             val occ = placement.occurrence
             val r = placement.rect
             val phase = WidgetKit.timePhase(occ.start, occ.end, now)
-            val (rawBg, rawFg) = WidgetKit.courseColors(ctx, occ.course.colorIndex, settings, customColor = occ.course.customColor)
+            val (rawBg, rawFg) = WidgetKit.resolveCourseArgb(coursePalette, occ.course.colorIndex, occ.course.customColor)
             val isFinished = phase == WidgetKit.TimePhase.FINISHED
             val isOngoing = phase == WidgetKit.TimePhase.ONGOING
 

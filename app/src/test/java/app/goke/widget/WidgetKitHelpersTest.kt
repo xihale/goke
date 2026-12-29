@@ -5,9 +5,11 @@ import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.RemoteViews
+import androidx.compose.ui.graphics.toArgb
 import androidx.test.core.app.ApplicationProvider
 import app.goke.GokeApp
 import app.goke.R
@@ -26,6 +28,12 @@ import app.goke.core.model.TaskList
 import app.goke.core.subscription.SubscribedEvent
 import app.goke.data.CourseColorMode
 import app.goke.data.Settings
+import app.goke.data.ThemeContrast
+import app.goke.data.ThemePaletteStyle
+import app.goke.data.ThemeSource
+import app.goke.ui.theme.mintColors
+import app.goke.ui.theme.resolveColorScheme
+import app.goke.ui.theme.resolveCustomCourseColors
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -595,8 +603,8 @@ class WidgetKitHelpersTest {
         val am = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val shadowAm = Shadows.shadowOf(am)
 
-        shadowMgr.createWidget(TodayHabitsWidgetProvider::class.java, R.layout.widget_habit_today)
-        awaitAsyncBroadcast(count = 1) {
+        awaitAsyncBroadcast(count = 2) {
+            shadowMgr.createWidget(TodayHabitsWidgetProvider::class.java, R.layout.widget_habit_today)
             shadowMgr.createWidget(ScheduleWidgetProvider::class.java, R.layout.widget_schedule)
         }
         WidgetKit.cancelTickAlarm(ctx)
@@ -896,6 +904,217 @@ class WidgetKitHelpersTest {
             assertTrue(WidgetKit.WidgetTarget.TODO in fullGapPlan.targets)
         } finally {
             app.clearImmediateSyncState()
+        }
+    }
+
+    private fun contextWithNightMode(dark: Boolean): Context {
+        val cfg =
+            Configuration(ctx.resources.configuration).apply {
+                uiMode =
+                    (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or
+                    if (dark) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
+            }
+        return ctx.createConfigurationContext(cfg)
+    }
+
+    @Test
+    fun courseColorsMatchesUncachedResolutionAcrossModesThemesAndCustomColor() {
+        val settingsVariants =
+            listOf(
+                Settings(courseColorMode = CourseColorMode.PLANT_CLASSIC, themeScopeWidgets = true),
+                Settings(courseColorMode = CourseColorMode.THEME_HARMONIZED, themeScopeWidgets = true, themeSource = ThemeSource.DYNAMIC),
+                Settings(courseColorMode = CourseColorMode.MONET_TONAL, themeScopeWidgets = true, themeSource = ThemeSource.DYNAMIC),
+                Settings(courseColorMode = CourseColorMode.MONET_TONAL, themeScopeWidgets = false, themeSource = ThemeSource.DYNAMIC),
+                Settings(
+                    courseColorMode = CourseColorMode.MONET_TONAL,
+                    themeScopeWidgets = true,
+                    themeSource = ThemeSource.CUSTOM,
+                    seedColor = 0xFFD97706.toInt(),
+                ),
+                Settings(
+                    courseColorMode = CourseColorMode.THEME_HARMONIZED,
+                    themeScopeWidgets = true,
+                    themeSource = ThemeSource.CUSTOM,
+                    seedColor = 0xFF2E9E6B.toInt(),
+                    amoledBlack = true,
+                ),
+            )
+        val customColors = listOf(0xFFE55353.toInt(), 0xFF2E9E6B.toInt())
+
+        try {
+            WidgetKit.invalidateCoursePaletteCache()
+            for (dark in listOf(false, true)) {
+                val modeCtx = contextWithNightMode(dark)
+                for (st in settingsVariants) {
+                    val effectiveMode = if (st.themeScopeWidgets) st.courseColorMode else CourseColorMode.PLANT_CLASSIC
+                    val expectedScheme =
+                        if (effectiveMode == CourseColorMode.PLANT_CLASSIC) {
+                            null
+                        } else {
+                            resolveColorScheme(modeCtx, st, dark, preferSystemDynamic = true)
+                        }
+                    val expectedPalette = mintColors(dark, expectedScheme, effectiveMode)
+                    for (idx in 0 until 8) {
+                        val expected =
+                            expectedPalette.resolveBg(idx, null).toArgb() to expectedPalette.resolveFg(idx, null).toArgb()
+                        val actual = WidgetKit.courseColors(modeCtx, idx, st)
+                        assertEquals("Mismatch for dark=$dark, st=$st, idx=$idx", expected, actual)
+                    }
+                    val cachedPalette = WidgetKit.resolveCoursePalette(modeCtx, st)
+                    for (customArgb in customColors) {
+                        val (rawBg, rawFg) = resolveCustomCourseColors(customArgb, dark)
+                        val expectedCustom = rawBg.toArgb() to rawFg.toArgb()
+                        assertEquals(expectedCustom, WidgetKit.courseColors(modeCtx, 0, st, customColor = customArgb))
+                        assertEquals(expectedCustom, WidgetKit.resolveCourseArgb(cachedPalette, 0, customColor = customArgb))
+                    }
+                }
+            }
+        } finally {
+            WidgetKit.invalidateCoursePaletteCache()
+        }
+    }
+
+    @Test
+    fun courseColorsCachesPaletteAndInvalidatesOnThemeDarkModeOrDynamicSeedChange() {
+        val lightCtx = contextWithNightMode(dark = false)
+        val darkCtx = contextWithNightMode(dark = true)
+        var builds = 0
+        var dynamicSeed = 0xFF2B6CB0.toInt()
+
+        try {
+            WidgetKit.invalidateCoursePaletteCache()
+            WidgetKit.onBuildCoursePaletteForTest = { builds++ }
+            WidgetKit.systemDynamicSeedProviderForTest = { dynamicSeed }
+
+            val base =
+                Settings(
+                    themeSource = ThemeSource.DYNAMIC,
+                    courseColorMode = CourseColorMode.MONET_TONAL,
+                    themeScopeWidgets = true,
+                    paletteStyle = ThemePaletteStyle.TONAL_SPOT,
+                    contrastLevel = ThemeContrast.DEFAULT,
+                    amoledBlack = false,
+                )
+
+            // Non-null customColor short-circuits without building a palette
+            WidgetKit.courseColors(lightCtx, 0, base, customColor = 0xFFE55353.toInt())
+            assertEquals("customColor must not build a course palette", 0, builds)
+
+            // Repeated calls across all 8 color indices reuse the single cached palette
+            for (idx in 0 until 8) {
+                WidgetKit.courseColors(lightCtx, idx, base)
+            }
+            assertEquals(1, builds)
+
+            // Changing courseColorMode invalidates cache
+            val harmonized = base.copy(courseColorMode = CourseColorMode.THEME_HARMONIZED)
+            WidgetKit.courseColors(lightCtx, 0, harmonized)
+            WidgetKit.courseColors(lightCtx, 1, harmonized)
+            assertEquals(2, builds)
+
+            // Disabling themeScopeWidgets invalidates cache
+            val scopeOff = harmonized.copy(themeScopeWidgets = false)
+            WidgetKit.courseColors(lightCtx, 0, scopeOff)
+            WidgetKit.courseColors(lightCtx, 2, scopeOff)
+            assertEquals(3, builds)
+
+            // Switching to CUSTOM themeSource invalidates cache
+            val customSource = base.copy(themeSource = ThemeSource.CUSTOM, seedColor = 0xFF2B6CB0.toInt())
+            WidgetKit.courseColors(lightCtx, 0, customSource)
+            WidgetKit.courseColors(lightCtx, 3, customSource)
+            assertEquals(4, builds)
+
+            // Changing seedColor invalidates cache
+            val newSeed = customSource.copy(seedColor = 0xFFD97706.toInt())
+            WidgetKit.courseColors(lightCtx, 0, newSeed)
+            assertEquals(5, builds)
+
+            // Changing paletteStyle invalidates cache
+            val newStyle = newSeed.copy(paletteStyle = ThemePaletteStyle.VIBRANT)
+            WidgetKit.courseColors(lightCtx, 0, newStyle)
+            assertEquals(6, builds)
+
+            // Changing contrastLevel invalidates cache
+            val newContrast = newStyle.copy(contrastLevel = ThemeContrast.HIGH)
+            WidgetKit.courseColors(lightCtx, 0, newContrast)
+            assertEquals(7, builds)
+
+            // Changing amoledBlack invalidates cache
+            val amoled = newContrast.copy(amoledBlack = true)
+            WidgetKit.courseColors(darkCtx, 0, amoled)
+            assertEquals(8, builds)
+
+            // Switching back to DYNAMIC in light mode
+            WidgetKit.courseColors(lightCtx, 0, base)
+            assertEquals(9, builds)
+
+            // Changing dark mode invalidates cache
+            WidgetKit.courseColors(darkCtx, 0, base)
+            WidgetKit.courseColors(darkCtx, 4, base)
+            assertEquals(10, builds)
+
+            // Changing Android 12+ system dynamic seed invalidates cache
+            dynamicSeed = 0xFF2E9E6B.toInt()
+            WidgetKit.courseColors(darkCtx, 0, base)
+            WidgetKit.courseColors(darkCtx, 5, base)
+            assertEquals(11, builds)
+        } finally {
+            WidgetKit.onBuildCoursePaletteForTest = null
+            WidgetKit.systemDynamicSeedProviderForTest = null
+            WidgetKit.invalidateCoursePaletteCache()
+        }
+    }
+
+    @Test
+    fun weeklyTimetableRendererHoistsCoursePaletteOncePerRender() {
+        val sem = Semester(id = "sem1", name = "2026 Fall", week1Monday = LocalDate.of(2026, 9, 7))
+        val courses =
+            (0 until 10).map { i ->
+                Course(
+                    id = "c$i",
+                    semesterId = "sem1",
+                    name = "Course $i",
+                    dayOfWeek = (i % 5) + 1,
+                    startPeriod = if (i < 5) 1 else 5,
+                    endPeriod = if (i < 5) 2 else 6,
+                    weeks = setOf(1),
+                    colorIndex = i % 8,
+                    customColor = if (i == 9) 0xFFE55353.toInt() else null,
+                )
+            }
+        val snap = Snapshot(semesters = listOf(sem), courses = courses)
+        val settings = Settings(themeSource = ThemeSource.DYNAMIC, courseColorMode = CourseColorMode.MONET_TONAL, themeScopeWidgets = true)
+        val now = LocalDate.of(2026, 9, 8).atTime(10, 0)
+        var builds = 0
+
+        try {
+            WidgetKit.invalidateCoursePaletteCache()
+            WidgetKit.onBuildCoursePaletteForTest = { builds++ }
+
+            val tallResult =
+                WeeklyTimetableRenderer.render(
+                    ctx = ctx,
+                    snap = snap,
+                    settings = settings,
+                    size = WidgetKit.sizeClassFor(widthDp = 320, heightDp = 360),
+                    now = now,
+                )
+            assertEquals(10, tallResult.placements.size)
+            assertEquals("10-block render must build course palette at most once", 1, builds)
+
+            val minimapResult =
+                WeeklyTimetableRenderer.render(
+                    ctx = ctx,
+                    snap = snap,
+                    settings = settings,
+                    size = WidgetKit.sizeClassFor(widthDp = 150, heightDp = 120),
+                    now = now,
+                )
+            assertEquals(10, minimapResult.placements.size)
+            assertEquals("Second render with identical theme must reuse cached palette", 1, builds)
+        } finally {
+            WidgetKit.onBuildCoursePaletteForTest = null
+            WidgetKit.invalidateCoursePaletteCache()
         }
     }
 }

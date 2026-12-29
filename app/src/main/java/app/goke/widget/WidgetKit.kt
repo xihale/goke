@@ -15,6 +15,7 @@ import android.util.SizeF
 import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
+import androidx.compose.material3.ColorScheme
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.content.edit
 import androidx.core.graphics.ColorUtils
@@ -40,12 +41,18 @@ import app.goke.core.recurrence.CourseOccurrence
 import app.goke.core.time.SemesterCalendar
 import app.goke.data.CourseColorMode
 import app.goke.data.Settings
+import app.goke.data.ThemeContrast
+import app.goke.data.ThemePaletteStyle
+import app.goke.data.ThemeSource
 import app.goke.gokeApp
 import app.goke.hotwater.HotWaterSchedule
 import app.goke.notify.ReminderScheduler
 import app.goke.ui.EmptyPoetry
+import app.goke.ui.theme.DefaultBlueSeed
+import app.goke.ui.theme.MintColors
 import app.goke.ui.theme.mintColors
 import app.goke.ui.theme.resolveColorScheme
+import app.goke.ui.theme.resolveCustomCourseColors
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -81,6 +88,40 @@ internal object WidgetKit {
     internal var onAsyncBroadcastFinishedForTest: ((BroadcastReceiver) -> Unit)? = null
     internal var onComputeStateSignatureForTest: (() -> Unit)? = null
     internal var onQueryActiveWidgetsForTest: (() -> Unit)? = null
+    internal var onBuildCoursePaletteForTest: (() -> Unit)? = null
+    internal var systemDynamicSeedProviderForTest: ((Context) -> Int)? = null
+
+    private data class CoursePaletteKey(
+        val dark: Boolean,
+        val effectiveMode: CourseColorMode,
+        val themeSource: ThemeSource,
+        val seedColor: Int,
+        val paletteStyle: ThemePaletteStyle,
+        val contrastLevel: ThemeContrast,
+        val amoledBlack: Boolean,
+        val dynamicSeedColor: Int,
+    )
+
+    private class CoursePaletteCacheEntry(
+        val key: CoursePaletteKey,
+        val palette: MintColors,
+    )
+
+    @Volatile
+    private var coursePaletteCache: CoursePaletteCacheEntry? = null
+
+    internal fun invalidateCoursePaletteCache() {
+        coursePaletteCache = null
+    }
+
+    private fun resolveSystemDynamicSeed(ctx: Context): Int =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            runCatching {
+                ctx.getColor(android.R.color.system_accent1_500)
+            }.getOrDefault(DefaultBlueSeed.toArgb())
+        } else {
+            DefaultBlueSeed.toArgb()
+        }
 
     private class ActiveWidgetsCache(
         val appCtxRef: WeakReference<Context>,
@@ -1143,6 +1184,65 @@ internal object WidgetKit {
     }
 
     /**
+     * 解析并缓存当前小组件主题对应的课程色板 [MintColors]：
+     * - 缓存键包含深浅色、有效配色模式、主题源与全部调色板参数，以及 Android 12+ 系统动态种子色；
+     * - 同一主题键下复用同一份 [MintColors]，避免逐项渲染时重复执行 `dynamicColorScheme` 与列表分配；
+     * - 若调用方已提前解析过 [ColorScheme]（如周课表渲染器），可通过 [preResolvedScheme] 复用。
+     */
+    internal fun resolveCoursePalette(
+        ctx: Context,
+        settings: Settings = (ctx.applicationContext as? GokeApp)?.settings?.value ?: Settings(),
+        preResolvedScheme: ColorScheme? = null,
+    ): MintColors {
+        val dark = isSystemDark(ctx)
+        val effectiveMode = if (settings.themeScopeWidgets) settings.courseColorMode else CourseColorMode.PLANT_CLASSIC
+        val dynamicSeedColor =
+            if (settings.themeSource == ThemeSource.DYNAMIC) {
+                (systemDynamicSeedProviderForTest ?: ::resolveSystemDynamicSeed)(ctx)
+            } else {
+                0
+            }
+        val key =
+            CoursePaletteKey(
+                dark = dark,
+                effectiveMode = effectiveMode,
+                themeSource = settings.themeSource,
+                seedColor = settings.seedColor,
+                paletteStyle = settings.paletteStyle,
+                contrastLevel = settings.contrastLevel,
+                amoledBlack = settings.amoledBlack,
+                dynamicSeedColor = dynamicSeedColor,
+            )
+        val cached = coursePaletteCache
+        if (cached != null && cached.key == key) {
+            return cached.palette
+        }
+        onBuildCoursePaletteForTest?.invoke()
+        val scheme =
+            if (effectiveMode == CourseColorMode.PLANT_CLASSIC) {
+                null
+            } else {
+                preResolvedScheme ?: resolveColorScheme(ctx, settings, dark, preferSystemDynamic = true)
+            }
+        val palette = mintColors(dark, scheme, effectiveMode)
+        coursePaletteCache = CoursePaletteCacheEntry(key, palette)
+        return palette
+    }
+
+    /** 从已解析的课程色板或自定义色直接取 (bg, fg) ARGB 对；自定义色仅计算一次。 */
+    internal fun resolveCourseArgb(
+        palette: MintColors,
+        colorIndex: Int,
+        customColor: Int? = null,
+    ): Pair<Int, Int> =
+        if (customColor != null) {
+            val (bg, fg) = resolveCustomCourseColors(customColor, palette.dark)
+            bg.toArgb() to fg.toArgb()
+        } else {
+            palette.bg(colorIndex).toArgb() to palette.fg(colorIndex).toArgb()
+        }
+
+    /**
      * 解析课程/日程色块 (bg, fg)（ARGB Int）：
      * - 跟随 App 外观设置的 `courseColorMode`（植物原色 / 莫奈调和 / 莫奈同色系）与当前主题源；
      * - 当用户关闭「桌面小组件跟随主题」（`themeScopeWidgets == false`）时，回退 8 组植物原色。
@@ -1154,15 +1254,12 @@ internal object WidgetKit {
         customColor: Int? = null,
     ): Pair<Int, Int> {
         val dark = isSystemDark(ctx)
-        val effectiveMode = if (settings.themeScopeWidgets) settings.courseColorMode else CourseColorMode.PLANT_CLASSIC
-        val scheme =
-            if (effectiveMode == CourseColorMode.PLANT_CLASSIC) {
-                null
-            } else {
-                resolveColorScheme(ctx, settings, dark, preferSystemDynamic = true)
-            }
-        val palette = mintColors(dark, scheme, effectiveMode)
-        return palette.resolveBg(colorIndex, customColor).toArgb() to palette.resolveFg(colorIndex, customColor).toArgb()
+        if (customColor != null) {
+            val (bg, fg) = resolveCustomCourseColors(customColor, dark)
+            return bg.toArgb() to fg.toArgb()
+        }
+        val palette = resolveCoursePalette(ctx, settings)
+        return palette.bg(colorIndex).toArgb() to palette.fg(colorIndex).toArgb()
     }
 
     fun courseFg(
