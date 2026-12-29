@@ -1,5 +1,19 @@
 package app.goke.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,6 +47,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -59,6 +74,7 @@ import app.goke.ui.Route
 import app.goke.ui.components.EmptyState
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
+import app.goke.ui.components.MintContentSwap
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.Tag
 import app.goke.ui.components.TonalField
@@ -66,6 +82,7 @@ import app.goke.ui.components.mintClickable
 import app.goke.ui.liveSnapshot
 import app.goke.ui.rememberNowGatedState
 import app.goke.ui.rememberTodayGated
+import app.goke.ui.theme.LocalReduceMotion
 import app.goke.ui.theme.MintTheme
 import java.time.LocalDate
 
@@ -103,136 +120,169 @@ fun HabitsScreen(onBack: () -> Unit) {
             }
         },
     ) {
-        if (active.isEmpty() && archived.isEmpty()) {
-            EmptyState(
-                title = stringResource(R.string.habit_empty_title),
-                hint = stringResource(R.string.habit_empty_hint),
-                actionLabel = stringResource(R.string.habit_add_action),
-                onAction = { nav.push(Route.HabitEdit()) },
-            )
-        } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                item(key = "summary") {
-                    MintCard(contentPadding = PaddingValues(16.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
+        MintContentSwap(
+            targetState = active.isEmpty() && archived.isEmpty(),
+            modifier = Modifier.fillMaxSize(),
+            label = "habits-content",
+        ) { isEmpty ->
+            if (isEmpty) {
+                EmptyState(
+                    title = stringResource(R.string.habit_empty_title),
+                    hint = stringResource(R.string.habit_empty_hint),
+                    actionLabel = stringResource(R.string.habit_add_action),
+                    onAction = { nav.push(Route.HabitEdit()) },
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    item(key = "summary") {
+                        MintCard(
+                            modifier =
+                                Modifier.animateItem(
+                                    fadeInSpec = MintTheme.effects(),
+                                    placementSpec = MintTheme.spec(),
+                                    fadeOutSpec = MintTheme.fastEffects(),
+                                ),
+                            contentPadding = PaddingValues(16.dp),
                         ) {
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(
+                                        text = stringResource(R.string.habit_today_progress, completedTodayCount, active.size),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.habit_today_hint),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                TextButton(onClick = { nav.push(Route.HabitEdit()) }) {
+                                    Text(stringResource(R.string.habit_add_action))
+                                }
+                            }
+                        }
+                    }
+
+                    items(active, key = { it.id }) { habit ->
+                        val checkIn =
+                            remember(snap.habitCheckIns, habit.id, today) {
+                                HabitLogic.checkInMapFor(habit.id, snap.habitCheckIns)[today]
+                            }
+                        val streak =
+                            remember(snap.habitCheckIns, habit.id, today) {
+                                HabitLogic.currentStreak(habit, snap.habitCheckIns, today)
+                            }
+                        HabitRowCard(
+                            habit = habit,
+                            checkIn = checkIn,
+                            streak = streak,
+                            onOpenDetail = { nav.push(Route.HabitDetail(habit.id)) },
+                            onQuickCheckIn = {
+                                if (habit.checkInMode == HabitCheckInMode.MANUAL) {
+                                    manualTarget = habit
+                                } else {
+                                    actions.commit(
+                                        Edits.quickCheckInHabit(
+                                            s = snap,
+                                            habit = habit,
+                                            date = today,
+                                            description = resources.getString(R.string.habit_checkin_desc, habit.name),
+                                            now = System.currentTimeMillis(),
+                                        ),
+                                    )
+                                }
+                            },
+                            modifier =
+                                Modifier.animateItem(
+                                    fadeInSpec = MintTheme.effects(),
+                                    placementSpec = MintTheme.spec(),
+                                    fadeOutSpec = MintTheme.fastEffects(),
+                                ),
+                        )
+                    }
+
+                    if (archived.isNotEmpty()) {
+                        item(key = "archived-header") {
+                            Row(
+                                modifier =
+                                    Modifier
+                                        .animateItem(
+                                            fadeInSpec = MintTheme.effects(),
+                                            placementSpec = MintTheme.spec(),
+                                            fadeOutSpec = MintTheme.fastEffects(),
+                                        ).fillMaxWidth()
+                                        .padding(top = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
                                 Text(
-                                    text = stringResource(R.string.habit_today_progress, completedTodayCount, active.size),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                                Text(
-                                    text = stringResource(R.string.habit_today_hint),
-                                    style = MaterialTheme.typography.bodySmall,
+                                    text = stringResource(R.string.habit_archived_section, archived.size),
+                                    style = MaterialTheme.typography.labelLarge,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
-                            }
-                            TextButton(onClick = { nav.push(Route.HabitEdit()) }) {
-                                Text(stringResource(R.string.habit_add_action))
-                            }
-                        }
-                    }
-                }
-
-                items(active, key = { it.id }) { habit ->
-                    val checkIn =
-                        remember(snap.habitCheckIns, habit.id, today) {
-                            HabitLogic.checkInMapFor(habit.id, snap.habitCheckIns)[today]
-                        }
-                    val streak =
-                        remember(snap.habitCheckIns, habit.id, today) {
-                            HabitLogic.currentStreak(habit, snap.habitCheckIns, today)
-                        }
-                    HabitRowCard(
-                        habit = habit,
-                        checkIn = checkIn,
-                        streak = streak,
-                        onOpenDetail = { nav.push(Route.HabitDetail(habit.id)) },
-                        onQuickCheckIn = {
-                            if (habit.checkInMode == HabitCheckInMode.MANUAL) {
-                                manualTarget = habit
-                            } else {
-                                actions.commit(
-                                    Edits.quickCheckInHabit(
-                                        s = snap,
-                                        habit = habit,
-                                        date = today,
-                                        description = resources.getString(R.string.habit_checkin_desc, habit.name),
-                                        now = System.currentTimeMillis(),
-                                    ),
-                                )
-                            }
-                        },
-                    )
-                }
-
-                if (archived.isNotEmpty()) {
-                    item(key = "archived-header") {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(
-                                text = stringResource(R.string.habit_archived_section, archived.size),
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            TextButton(onClick = { showArchived = !showArchived }) {
-                                Text(
-                                    stringResource(
-                                        if (showArchived) R.string.habit_hide_archived else R.string.habit_show_archived,
-                                    ),
-                                )
+                                TextButton(onClick = { showArchived = !showArchived }) {
+                                    Text(
+                                        stringResource(
+                                            if (showArchived) R.string.habit_hide_archived else R.string.habit_show_archived,
+                                        ),
+                                    )
+                                }
                             }
                         }
-                    }
-                    if (showArchived) {
-                        items(archived, key = { "arch-${it.id}" }) { habit ->
-                            MintCard(
-                                onClick = { nav.push(Route.HabitDetail(habit.id)) },
-                                contentPadding = PaddingValues(14.dp),
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
+                        if (showArchived) {
+                            items(archived, key = { "arch-${it.id}" }) { habit ->
+                                MintCard(
+                                    onClick = { nav.push(Route.HabitDetail(habit.id)) },
+                                    modifier =
+                                        Modifier.animateItem(
+                                            fadeInSpec = MintTheme.effects(),
+                                            placementSpec = MintTheme.spec(),
+                                            fadeOutSpec = MintTheme.fastEffects(),
+                                        ),
+                                    contentPadding = PaddingValues(14.dp),
                                 ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = habit.name,
-                                            style = MaterialTheme.typography.bodyLarge,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        Text(
-                                            text = stringResource(R.string.habit_archived_badge),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                    TextButton(
-                                        onClick = {
-                                            actions.commit(
-                                                Edits.save(
-                                                    s = snap,
-                                                    r = habit.copy(archived = false, updatedAt = System.currentTimeMillis()),
-                                                    description = resources.getString(R.string.habit_unarchive_desc, habit.name),
-                                                    now = System.currentTimeMillis(),
-                                                ),
-                                            )
-                                        },
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
                                     ) {
-                                        Text(stringResource(R.string.habit_unarchive_action))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = habit.name,
+                                                style = MaterialTheme.typography.bodyLarge,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Text(
+                                                text = stringResource(R.string.habit_archived_badge),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                        TextButton(
+                                            onClick = {
+                                                actions.commit(
+                                                    Edits.save(
+                                                        s = snap,
+                                                        r = habit.copy(archived = false, updatedAt = System.currentTimeMillis()),
+                                                        description = resources.getString(R.string.habit_unarchive_desc, habit.name),
+                                                        now = System.currentTimeMillis(),
+                                                    ),
+                                                )
+                                            },
+                                        ) {
+                                            Text(stringResource(R.string.habit_unarchive_action))
+                                        }
                                     }
                                 }
                             }
@@ -280,6 +330,7 @@ private fun HabitRowCard(
     streak: Int,
     onOpenDetail: () -> Unit,
     onQuickCheckIn: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val mintColors = MintTheme.colors
     val accent = mintColors.fg(habit.colorIndex)
@@ -290,9 +341,26 @@ private fun HabitRowCard(
     val currentAmt = HabitLogic.effectiveAmount(habit, checkIn)
     val target = habit.effectiveTarget
     val progress = HabitLogic.progressRatio(habit, checkIn)
+    val reduce = LocalReduceMotion.current
+    val checkBg by animateColorAsState(
+        targetValue = if (achieved) accent else accentBg,
+        animationSpec = MintTheme.effects(),
+        label = "habit-check-bg",
+    )
+    val animatedProgress by animateFloatAsState(
+        targetValue = progress,
+        animationSpec = MintTheme.spec(),
+        label = "habit-progress",
+    )
+    val enterFade = MintTheme.effects<Float>()
+    val exitFade = MintTheme.fastEffects<Float>()
+    val popSpec = MintTheme.expressivePop<Float>()
+    var lastPositiveStreak by remember { mutableIntStateOf(streak.coerceAtLeast(1)) }
+    if (streak > 0) lastPositiveStreak = streak
 
     MintCard(
         onClick = onOpenDetail,
+        modifier = modifier,
         contentPadding = PaddingValues(14.dp),
     ) {
         Row(
@@ -306,28 +374,41 @@ private fun HabitRowCard(
                     Modifier
                         .size(48.dp)
                         .clip(CircleShape)
-                        .background(
-                            if (achieved) accent else accentBg,
-                        ),
+                        .background(checkBg),
             ) {
-                if (achieved) {
-                    Icon(
-                        imageVector = Icons.Rounded.Check,
-                        contentDescription = stringResource(R.string.habit_checkin_action),
-                        tint = MaterialTheme.colorScheme.surface,
-                    )
-                } else {
-                    Text(
-                        text =
-                            if (habit.checkInMode == HabitCheckInMode.AUTO_INCREMENT) {
-                                "+${habit.effectiveIncrement}"
+                AnimatedContent(
+                    targetState = achieved,
+                    transitionSpec = {
+                        val transition =
+                            if (reduce) {
+                                EnterTransition.None togetherWith ExitTransition.None
                             } else {
-                                ""
-                            },
-                        style = MaterialTheme.typography.labelMedium,
-                        color = accent,
-                        fontWeight = FontWeight.Bold,
-                    )
+                                (fadeIn(enterFade) + scaleIn(popSpec, initialScale = 0.8f)) togetherWith fadeOut(exitFade)
+                            }
+                        transition.using(null)
+                    },
+                    contentAlignment = Alignment.Center,
+                    label = "habit-check-icon",
+                ) { isAchieved ->
+                    if (isAchieved) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = stringResource(R.string.habit_checkin_action),
+                            tint = MaterialTheme.colorScheme.surface,
+                        )
+                    } else {
+                        Text(
+                            text =
+                                if (habit.checkInMode == HabitCheckInMode.AUTO_INCREMENT) {
+                                    "+${habit.effectiveIncrement}"
+                                } else {
+                                    ""
+                                },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = accent,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
                 }
             }
 
@@ -344,14 +425,22 @@ private fun HabitRowCard(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
-                    if (streak > 0) {
+                    AnimatedVisibility(
+                        visible = streak > 0,
+                        enter = fadeIn(MintTheme.effects()) + expandHorizontally(MintTheme.spec()),
+                        exit = fadeOut(MintTheme.fastEffects()) + shrinkHorizontally(MintTheme.tuckExit()),
+                    ) {
                         Tag(
-                            text = stringResource(R.string.habit_streak_short, streak),
+                            text = stringResource(R.string.habit_streak_short, lastPositiveStreak),
                             fg = accent,
                             bg = accentBg,
                         )
                     }
-                    if (skipped) {
+                    AnimatedVisibility(
+                        visible = skipped,
+                        enter = fadeIn(MintTheme.effects()) + expandHorizontally(MintTheme.spec()),
+                        exit = fadeOut(MintTheme.fastEffects()) + shrinkHorizontally(MintTheme.tuckExit()),
+                    ) {
                         Tag(
                             text = stringResource(R.string.habit_status_skipped),
                             fg = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -387,7 +476,7 @@ private fun HabitRowCard(
                 )
                 if (habit.effectiveTarget > 1) {
                     LinearProgressIndicator(
-                        progress = { progress },
+                        progress = { animatedProgress },
                         modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)),
                         color = accent,
                         trackColor = accentBg,
@@ -537,8 +626,13 @@ fun HabitCheckInSheet(
                 }
             }
 
-            if (habit.checkInMode != HabitCheckInMode.COMPLETE_ALL &&
-                (status == HabitCheckInStatus.COMPLETED || status == HabitCheckInStatus.PARTIAL)
+            val showAmountField =
+                habit.checkInMode != HabitCheckInMode.COMPLETE_ALL &&
+                    (status == HabitCheckInStatus.COMPLETED || status == HabitCheckInStatus.PARTIAL)
+            AnimatedVisibility(
+                visible = showAmountField,
+                enter = fadeIn(MintTheme.effects()) + expandVertically(MintTheme.spec()),
+                exit = fadeOut(MintTheme.fastEffects()) + shrinkVertically(MintTheme.tuckExit()),
             ) {
                 TonalField(
                     label =
@@ -595,8 +689,16 @@ internal fun HabitOptionPill(
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val bg = if (selected) scheme.primaryContainer else scheme.surfaceContainerHigh
-    val fg = if (selected) scheme.onPrimaryContainer else scheme.onSurfaceVariant
+    val bg by animateColorAsState(
+        targetValue = if (selected) scheme.primaryContainer else scheme.surfaceContainerHigh,
+        animationSpec = MintTheme.fastEffects(),
+        label = "habit-pill-bg",
+    )
+    val fg by animateColorAsState(
+        targetValue = if (selected) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+        animationSpec = MintTheme.fastEffects(),
+        label = "habit-pill-fg",
+    )
     Box(
         modifier =
             modifier

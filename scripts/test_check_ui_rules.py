@@ -1271,6 +1271,105 @@ class CheckUiRulesMotionTokensTest(unittest.TestCase):
         )
         self.assertEqual(screen_level_not_flagged, [])
 
+    def test_flags_unguarded_predictive_back_handler(self) -> None:
+        violations = self._check_motion(
+            """
+            @Composable
+            fun Demo(enabled: Boolean, reduce: Boolean) {
+                PredictiveBackHandler(enabled = enabled) { progress ->
+                    try {
+                        progress.collect { event ->
+                            predictiveProgress.snapTo(event.progress)
+                        }
+                        onDismiss()
+                    } catch (e: CancellationException) {
+                        if (!reduce) predictiveProgress.animateTo(0f, MintTheme.pressSpec(reduce))
+                        throw e
+                    }
+                }
+            }
+            """
+        )
+        self.assertEqual([v[0] for v in violations], ["no-unguarded-predictive-back"])
+
+    def test_allows_guarded_predictive_back_handler_and_opt_out(self) -> None:
+        violations = self._check_motion(
+            """
+            @Composable
+            fun Demo(enabled: Boolean, currentReduce: Boolean) {
+                PredictiveBackHandler(enabled = enabled) { progress ->
+                    progress.collect { event ->
+                        if (currentReduce) {
+                            predictiveProgress.snapTo(0f)
+                        } else {
+                            predictiveProgress.snapTo(event.progress)
+                        }
+                    }
+                    onDismiss()
+                }
+                PredictiveBackHandler(enabled = enabled) { progress ->
+                    if (!currentReduce) {
+                        progress.collect { event ->
+                            predictiveProgress.snapTo(event.progress)
+                        }
+                    }
+                    onDismiss()
+                }
+                // ui-lint-ok: intentional custom back handling
+                PredictiveBackHandler(enabled = enabled) { progress ->
+                    progress.collect { event ->
+                        predictiveProgress.snapTo(event.progress)
+                    }
+                    onDismiss()
+                }
+            }
+            """
+        )
+        self.assertEqual(violations, [])
+
+    def test_flags_bare_default_spec_compose_animations(self) -> None:
+        violations = self._check_motion(
+            """
+            @Composable
+            fun Demo(active: Boolean, color: Color) {
+                val a by animateFloatAsState(if (active) 1f else 0f, label = "a")
+                val c by animateColorAsState(color)
+                val d by animateDpAsState(targetValue = 12.dp)
+                Box(Modifier.animateContentSize())
+                Crossfade(targetState = active) { Text("$it") }
+                val enter = fadeIn() + scaleIn(initialScale = 0.9f) + expandVertically(expandFrom = Alignment.Top)
+                val exit = fadeOut(targetAlpha = 0f) + slideOutHorizontally(targetOffsetX = { it })
+                LaunchedEffect(active) {
+                    progress.animateTo(1f)
+                }
+            }
+            """
+        )
+        rules = [v[0] for v in violations]
+        self.assertEqual(rules.count("no-bare-animation-spec"), 11)
+
+    def test_allows_explicit_spec_compose_animations_and_opt_out(self) -> None:
+        violations = self._check_motion(
+            """
+            @Composable
+            fun Demo(active: Boolean, color: Color) {
+                val a by animateFloatAsState(if (active) 1f else 0f, MintTheme.spec(), label = "a")
+                val c by animateColorAsState(targetValue = color, animationSpec = MintTheme.fastEffects())
+                val d by animateDpAsState(12.dp, MintTheme.spec())
+                Box(Modifier.animateContentSize(MintTheme.spec()))
+                Crossfade(targetState = active, animationSpec = MintTheme.effects()) { Text("$it") }
+                val enter = fadeIn(MintTheme.fastEffects()) + scaleIn(MintTheme.spec(), initialScale = 0.9f)
+                val exit = fadeOut(animationSpec = MintTheme.fastEffects()) + slideOutHorizontally(MintTheme.spec())
+                LaunchedEffect(active) {
+                    progress.animateTo(1f, MintTheme.spec())
+                }
+                // ui-lint-ok: test exemption
+                val exempted by animateFloatAsState(if (active) 1f else 0f)
+            }
+            """
+        )
+        self.assertEqual(violations, [])
+
 
 class CheckUiRulesTonalSurfaceAndCardNestingTest(unittest.TestCase):
     def _check_snippet(

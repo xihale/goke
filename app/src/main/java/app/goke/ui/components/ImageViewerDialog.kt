@@ -222,7 +222,11 @@ internal fun ImageViewerDialog(
         PredictiveBackHandler(enabled = !dismissing) { backProgress ->
             try {
                 backProgress.collect { event ->
-                    predictiveProgress.snapTo(event.progress.coerceIn(0f, 1f))
+                    if (currentReduce) {
+                        if (predictiveProgress.value != 0f) predictiveProgress.snapTo(0f)
+                    } else {
+                        predictiveProgress.snapTo(event.progress.coerceIn(0f, 1f))
+                    }
                 }
                 requestDismiss()
             } catch (e: CancellationException) {
