@@ -348,6 +348,11 @@ internal fun handleJxfwLoginSuccess(
         onReturnToCaller()
         return
     }
+    val skippedReason = plan?.skippedReason
+    if (skippedReason != null) {
+        showToast(skippedReason)
+        return
+    }
     if (plan != null && !plan.isNoop) {
         val report = TimetableDiff.fromChangeSet(beforeSnap, plan.changeSet)
         val message =
@@ -360,7 +365,7 @@ internal fun handleJxfwLoginSuccess(
         plan.targetSemesterId?.let { nav.pendingSemesterId = it }
         nav.tab = Tab.TIMETABLE
         nav.clearToRoot()
-    } else if (plan != null && plan.skippedReason == null) {
+    } else if (plan != null) {
         showToast(ctx.getString(R.string.jxfw_done_toast))
         plan.targetSemesterId?.let { nav.pendingSemesterId = it }
         nav.tab = Tab.TIMETABLE
@@ -397,7 +402,9 @@ private fun LoginPanel(
                     app.jxfw.login(user.trim(), password)
                 }
             password = ""
-            actions.feedback(FeedbackEvent.SUCCESS)
+            if (returnToCaller || plan?.skippedReason == null) {
+                actions.feedback(FeedbackEvent.SUCCESS)
+            }
             handleJxfwLoginSuccess(
                 beforeSnap = beforeSnap,
                 plan = plan,
@@ -571,6 +578,11 @@ private fun AccountPanel(
                 } else {
                     app.jxfw.weeklySync()
                 }
+            val skippedReason = plan?.skippedReason
+            if (skippedReason != null) {
+                actions.toast(skippedReason)
+                return
+            }
             actions.feedback(FeedbackEvent.SUCCESS)
             val report = plan?.takeIf { !it.isNoop }?.let { TimetableDiff.fromChangeSet(beforeSnap, it.changeSet) }
             if (plan != null && report != null && !report.isEmpty) {

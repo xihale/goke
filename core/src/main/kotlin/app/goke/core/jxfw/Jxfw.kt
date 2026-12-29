@@ -265,6 +265,7 @@ object JxfwParse {
         Json {
             ignoreUnknownKeys = true
             isLenient = true
+            coerceInputValues = true
         }
 
     /**
