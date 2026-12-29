@@ -1632,7 +1632,9 @@
     <string name="semester_delete_confirm">删除「%1$s」？该学期下的课程也会一并移入回收站。</string>
     <string name="semester_deleted_toast">已删除学期「%1$s」</string>
     <string name="semester_name_required">请填写学期名称</string>
+    <string name="semester_name_kept_previous_toast">学期名称不能为空，已保留原名称</string>
     <string name="period_time_invalid">结束时间须晚于开始时间</string>
+    <string name="period_add_midnight_limit">已临近当天结束，无法继续增加节次</string>
     <string name="parcel_task_added">已加入待办</string>
     <string name="todo_reschedule_bulk_desc">批量改期（%1$d 项）</string>
     <string name="todo_drop_bulk_desc">批量放弃（%1$d 项）</string>
