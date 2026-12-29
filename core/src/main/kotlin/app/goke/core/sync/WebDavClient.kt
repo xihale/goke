@@ -31,6 +31,7 @@ import java.net.URL
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.time.Instant
+import java.time.LocalDateTime
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Base64
@@ -120,6 +121,8 @@ interface WebDavTransport {
 data class RemoteBackupInfo(
     val fileName: String,
     val url: String,
+    val timestampMillis: Long? = null,
+    val sizeBytes: Long? = null,
 )
 
 data class WebDavSyncOutcome(
@@ -608,6 +611,28 @@ class WebDavClient(
         if (resp.statusCode == 404) return emptyList()
         if (resp.statusCode !in 200..299) throw mapErrorStatus(resp.statusCode)
         val xml = resp.body.toString(Charsets.UTF_8)
+        val sizeByName = mutableMapOf<String, Long>()
+        RESPONSE_BLOCK_REGEX.findAll(xml).forEach { blockMatch ->
+            val block = blockMatch.value
+            val name =
+                HREF_REGEX
+                    .find(block)
+                    ?.groupValues
+                    ?.getOrNull(1)
+                    ?.let { href -> BACKUP_NAME_REGEX.find(href)?.value }
+                    ?: BACKUP_NAME_REGEX.find(block)?.value
+                    ?: return@forEach
+            val size =
+                CONTENT_LENGTH_REGEX
+                    .find(block)
+                    ?.groupValues
+                    ?.getOrNull(1)
+                    ?.toLongOrNull()
+                    ?.takeIf { it >= 0L }
+            if (size != null && name !in sizeByName) {
+                sizeByName[name] = size
+            }
+        }
         val matches =
             BACKUP_NAME_REGEX
                 .findAll(xml)
@@ -615,7 +640,14 @@ class WebDavClient(
                 .distinct()
                 .sortedDescending()
                 .toList()
-        return matches.map { name -> RemoteBackupInfo(fileName = name, url = "$backupsUrl$name") }
+        return matches.map { name ->
+            RemoteBackupInfo(
+                fileName = name,
+                url = "$backupsUrl$name",
+                timestampMillis = parseBackupTimestampMillis(name),
+                sizeBytes = sizeByName[name],
+            )
+        }
     }
 
     fun fetchRemoteBackup(
@@ -1215,6 +1247,24 @@ class WebDavClient(
         const val MAX_CONFLICT_RETRIES = 3
         private val BACKUP_STAMP_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")
         private val BACKUP_NAME_REGEX = Regex("backup-[0-9]{8}-[0-9]{6}\\.json")
+        private val BACKUP_NAME_CAPTURE_REGEX = Regex("^backup-([0-9]{8}-[0-9]{6})\\.json$")
         private val HREF_REGEX = Regex("<(?:[A-Za-z0-9_-]+:)?href>([^<]+)</(?:[A-Za-z0-9_-]+:)?href>", RegexOption.IGNORE_CASE)
+        private val RESPONSE_BLOCK_REGEX =
+            Regex(
+                "<(?:[A-Za-z0-9_-]+:)?response\\b[^>]*>.*?</(?:[A-Za-z0-9_-]+:)?response>",
+                setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
+            )
+        private val CONTENT_LENGTH_REGEX =
+            Regex(
+                "<(?:[A-Za-z0-9_-]+:)?getcontentlength\\b[^>]*>\\s*([0-9]+)\\s*</(?:[A-Za-z0-9_-]+:)?getcontentlength>",
+                RegexOption.IGNORE_CASE,
+            )
+
+        fun parseBackupTimestampMillis(fileName: String): Long? {
+            val stamp = BACKUP_NAME_CAPTURE_REGEX.matchEntire(fileName)?.groupValues?.getOrNull(1) ?: return null
+            return runCatching {
+                LocalDateTime.parse(stamp, BACKUP_STAMP_FMT).toInstant(ZoneOffset.UTC).toEpochMilli()
+            }.getOrNull()
+        }
     }
 }

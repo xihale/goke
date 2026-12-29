@@ -26,6 +26,7 @@ import org.junit.jupiter.api.Test
 import java.io.ByteArrayOutputStream
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.ZoneOffset
 import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
@@ -1640,4 +1641,95 @@ class WebDavSyncCoreTest {
             assertArrayEquals("dl-2".toByteArray(Charsets.UTF_8), localFiles["dl-2.bin"])
             assertArrayEquals("dl-3".toByteArray(Charsets.UTF_8), localFiles["dl-3.bin"])
         }
+
+    @Test
+    fun `listRemoteBackups parses UTC timestampMillis and per-response getcontentlength sizeBytes gracefully`() {
+        val propfindXml =
+            """
+            <d:multistatus xmlns:d="DAV:" xmlns:lp1="DAV:">
+              <d:response>
+                <d:href>/goke-sync/backups/</d:href>
+                <d:propstat>
+                  <d:prop><d:getcontentlength>0</d:getcontentlength></d:prop>
+                </d:propstat>
+              </d:response>
+              <d:response>
+                <d:href>/goke-sync/backups/backup-20260905-103045.json</d:href>
+                <d:propstat>
+                  <d:prop><d:getcontentlength>4096</d:getcontentlength></d:prop>
+                </d:propstat>
+              </d:response>
+              <D:response>
+                <D:href>/goke-sync/backups/backup-20260904-081500.json</D:href>
+                <D:propstat>
+                  <D:prop><lp1:getcontentlength> 123456 </lp1:getcontentlength></D:prop>
+                </D:propstat>
+              </D:response>
+              <response>
+                <href>/goke-sync/backups/backup-20260903-000000.json</href>
+                <propstat>
+                  <prop></prop>
+                </propstat>
+              </response>
+              <d:response>
+                <d:href>/goke-sync/backups/backup-20260902-235959.json</d:href>
+                <d:propstat>
+                  <d:prop><d:getcontentlength>not-a-number</d:getcontentlength></d:prop>
+                </d:propstat>
+              </d:response>
+            </d:multistatus>
+            """.trimIndent()
+
+        var requestCount = 0
+        val transport =
+            object : WebDavTransport {
+                override fun execute(request: WebDavHttpRequest): WebDavHttpResponse {
+                    requestCount++
+                    assertEquals("PROPFIND", request.method)
+                    assertEquals("1", request.headers["Depth"])
+                    return WebDavHttpResponse(207, body = propfindXml.toByteArray(Charsets.UTF_8))
+                }
+            }
+
+        val client = WebDavClient(transport = transport)
+        val backups = client.listRemoteBackups(WebDavConfig("https://dav.example.com", "u", "p"))
+
+        assertEquals(1, requestCount)
+        assertEquals(4, backups.size)
+
+        assertEquals("backup-20260905-103045.json", backups[0].fileName)
+        assertEquals(
+            LocalDateTime.of(2026, 9, 5, 10, 30, 45).toInstant(ZoneOffset.UTC).toEpochMilli(),
+            backups[0].timestampMillis,
+        )
+        assertEquals(4096L, backups[0].sizeBytes)
+
+        assertEquals("backup-20260904-081500.json", backups[1].fileName)
+        assertEquals(
+            LocalDateTime.of(2026, 9, 4, 8, 15, 0).toInstant(ZoneOffset.UTC).toEpochMilli(),
+            backups[1].timestampMillis,
+        )
+        assertEquals(123456L, backups[1].sizeBytes)
+
+        assertEquals("backup-20260903-000000.json", backups[2].fileName)
+        assertEquals(
+            LocalDateTime.of(2026, 9, 3, 0, 0, 0).toInstant(ZoneOffset.UTC).toEpochMilli(),
+            backups[2].timestampMillis,
+        )
+        assertNull(backups[2].sizeBytes)
+
+        assertEquals("backup-20260902-235959.json", backups[3].fileName)
+        assertEquals(
+            LocalDateTime.of(2026, 9, 2, 23, 59, 59).toInstant(ZoneOffset.UTC).toEpochMilli(),
+            backups[3].timestampMillis,
+        )
+        assertNull(backups[3].sizeBytes)
+
+        // Backwards-compatible default constructor and invalid timestamp handling
+        val legacy = RemoteBackupInfo(fileName = "backup-20260901-000000.json", url = "https://dav.example.com/x")
+        assertNull(legacy.timestampMillis)
+        assertNull(legacy.sizeBytes)
+        assertNull(WebDavClient.parseBackupTimestampMillis("backup-20261399-999999.json"))
+        assertNull(WebDavClient.parseBackupTimestampMillis("not-a-backup.json"))
+    }
 }

@@ -1,6 +1,7 @@
 package app.goke.ui.screens
 
 import android.Manifest
+import android.text.format.Formatter
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -46,6 +47,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -57,6 +59,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.R
 import app.goke.calendar.SystemCalendarSync
+import app.goke.core.sync.WebDavClient
 import app.goke.sync.RemoteBackupsState
 import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
@@ -81,8 +84,15 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 private val SYNC_STAMP: DateTimeFormatter = DateTimeFormatter.ofPattern("M月d日 HH:mm")
+private val REMOTE_BACKUP_TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
 
 private fun syncStamp(ms: Long): String = LocalDateTime.ofInstant(Instant.ofEpochMilli(ms), ZoneId.systemDefault()).format(SYNC_STAMP)
+
+private fun formatRemoteBackupTimestamp(millis: Long): String =
+    Instant
+        .ofEpochMilli(millis)
+        .atZone(ZoneId.systemDefault())
+        .format(REMOTE_BACKUP_TIME_FORMATTER)
 
 /** 「同步设置」：WebDAV 加密云同步与系统日历双向同步统一设置页（从设置主页进入）。 */
 @Composable
@@ -748,20 +758,58 @@ private fun WebDavSyncSection() {
                                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
                                     )
                                 } else {
+                                    val context = LocalContext.current
                                     Column(Modifier.fillMaxWidth()) {
                                         activeBackupsState.backups.forEach { backup ->
+                                            val timeLabel =
+                                                remember(backup.timestampMillis) {
+                                                    backup.timestampMillis?.let(::formatRemoteBackupTimestamp)
+                                                }
+                                            val sizeLabel =
+                                                remember(backup.sizeBytes, context) {
+                                                    backup.sizeBytes?.let { Formatter.formatShortFileSize(context, it) }
+                                                }
+                                            val metaLabel =
+                                                when {
+                                                    timeLabel != null && sizeLabel != null -> {
+                                                        stringResource(R.string.webdav_backup_meta, timeLabel, sizeLabel)
+                                                    }
+
+                                                    timeLabel != null -> {
+                                                        timeLabel
+                                                    }
+
+                                                    sizeLabel != null -> {
+                                                        sizeLabel
+                                                    }
+
+                                                    else -> {
+                                                        null
+                                                    }
+                                                }
                                             Row(
                                                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.SpaceBetween,
                                             ) {
-                                                Text(
-                                                    backup.fileName,
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.weight(1f),
-                                                )
+                                                Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                                                    Text(
+                                                        text = backup.fileName,
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                    if (metaLabel != null) {
+                                                        Text(
+                                                            text = metaLabel,
+                                                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                        )
+                                                    }
+                                                }
                                                 TextButton(
                                                     enabled = !state.syncing && !isRestoringBackup,
                                                     onClick = { pendingRestoreBackupFileName = backup.fileName },
@@ -799,9 +847,22 @@ private fun WebDavSyncSection() {
     }
 
     pendingRestoreBackupFileName?.let { target ->
+        val loadedBackups = (state.backupsState as? RemoteBackupsState.Loaded)?.backups
+        val targetTimestamp =
+            remember(target, loadedBackups) {
+                val ts =
+                    loadedBackups?.firstOrNull { it.fileName == target }?.timestampMillis
+                        ?: WebDavClient.parseBackupTimestampMillis(target)
+                ts?.let(::formatRemoteBackupTimestamp)
+            }
         ConfirmDialog(
             title = stringResource(R.string.webdav_backup_restore_title),
-            text = stringResource(R.string.webdav_backup_restore_body, target),
+            text =
+                if (targetTimestamp != null) {
+                    stringResource(R.string.webdav_backup_restore_body_with_time, target, targetTimestamp)
+                } else {
+                    stringResource(R.string.webdav_backup_restore_body, target)
+                },
             confirm = stringResource(R.string.webdav_backup_restore_confirm),
             danger = true,
             onConfirm = {
