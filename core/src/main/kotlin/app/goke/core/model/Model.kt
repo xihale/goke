@@ -414,6 +414,7 @@ data class FocusSession(
     override val updatedAt: Long = 0,
     override val deletedAt: Long? = null,
     override val userId: String? = null,
+    val note: String? = null,
 ) : Record {
     override fun withMeta(
         updatedAt: Long,

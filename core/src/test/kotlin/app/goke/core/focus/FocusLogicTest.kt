@@ -4,6 +4,7 @@ import app.goke.core.model.Course
 import app.goke.core.model.FocusMode
 import app.goke.core.model.FocusSession
 import app.goke.core.model.FocusSessionStatus
+import app.goke.core.model.Semester
 import app.goke.core.model.Snapshot
 import app.goke.core.model.Task
 import app.goke.core.sync.SyncCodec
@@ -19,6 +20,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.ZoneOffset
 
 class FocusLogicTest {
@@ -318,5 +320,254 @@ class FocusLogicTest {
 
         val emptyTotals = FocusAnalytics.todayTotals(Snapshot(), nowMs, zone)
         assertEquals(TodayFocusTotals(todayMinutes = 0, todaySessions = 0), emptyTotals)
+    }
+
+    @Test
+    fun `focus session note round trips and legacy payload without note decodes to null`() {
+        val withNote =
+            FocusSession(
+                id = "fs-note-1",
+                taskId = "task-1",
+                courseId = "course-1",
+                mode = FocusMode.POMODORO,
+                startedAt = 1_700_000_000_000L,
+                endedAt = 1_700_002_700_000L,
+                focusedMinutes = 45,
+                status = FocusSessionStatus.COMPLETED,
+                updatedAt = 1_700_002_700_000L,
+                note = "完成第3章习题与错题复盘",
+            )
+        val decodedWithNote = SyncCodec.decode(SyncCodec.encode(withNote)) as? FocusSession
+        assertEquals(withNote, decodedWithNote)
+        assertEquals("完成第3章习题与错题复盘", decodedWithNote?.note)
+
+        val legacyWire =
+            WireRecord(
+                id = "fs-legacy-1",
+                kind = "FocusSession",
+                data =
+                    buildJsonObject {
+                        put("_t", "focusSession")
+                        put("id", "fs-legacy-1")
+                        put("taskId", "task-legacy")
+                        put("mode", "POMODORO")
+                        put("startedAt", 1_700_000_000_000L)
+                        put("endedAt", 1_700_001_500_000L)
+                        put("focusedMinutes", 25)
+                        put("status", "COMPLETED")
+                        put("updatedAt", 1_700_001_500_000L)
+                    },
+                updatedAt = 1_700_001_500_000L,
+            )
+        val decodedLegacy = SyncCodec.decode(legacyWire) as? FocusSession
+        assertNotNull(decodedLegacy)
+        assertEquals("fs-legacy-1", decodedLegacy!!.id)
+        assertNull(decodedLegacy.note)
+    }
+
+    @Test
+    fun `summarize filters totals trend buckets courses tasks and timeline across ranges`() {
+        val zone = ZoneOffset.UTC
+        val today = LocalDate.of(2026, 11, 20)
+        val nowMs = today.atTime(18, 0).toInstant(zone).toEpochMilli()
+
+        val semester =
+            Semester(
+                id = "sem-fall",
+                name = "2026 秋",
+                week1Monday = LocalDate.of(2026, 9, 7),
+                totalWeeks = 18,
+                isCurrent = true,
+            )
+        val cMath = Course(id = "c-math", semesterId = semester.id, name = "高等数学", dayOfWeek = 1, startPeriod = 1, endPeriod = 2, weeks = setOf(1))
+        val cCs = Course(id = "c-cs", semesterId = semester.id, name = "操作系统", dayOfWeek = 2, startPeriod = 3, endPeriod = 4, weeks = setOf(1))
+        val tWeek = Task(id = "t-week", title = "本周作业", courseId = cMath.id, estimateMinutes = 60)
+        val tMonth = Task(id = "t-month", title = "月内实验", courseId = cCs.id, estimateMinutes = 90)
+        val tSem = Task(id = "t-sem", title = "期中复习", courseId = cMath.id, estimateMinutes = 120)
+        val tOld = Task(id = "t-old", title = "上学期整理", courseId = cCs.id)
+
+        fun sessionAt(
+            id: String,
+            task: Task,
+            daysAgo: Long,
+            minutes: Int,
+        ): FocusSession {
+            val start =
+                today
+                    .minusDays(daysAgo)
+                    .atTime(10, 0)
+                    .toInstant(zone)
+                    .toEpochMilli()
+            return FocusSession(
+                id = id,
+                taskId = task.id,
+                courseId = task.courseId,
+                mode = FocusMode.POMODORO,
+                startedAt = start,
+                endedAt = start + minutes * 60_000L,
+                focusedMinutes = minutes,
+                status = FocusSessionStatus.COMPLETED,
+            )
+        }
+
+        val snap =
+            Snapshot(
+                semesters = listOf(semester),
+                courses = listOf(cMath, cCs),
+                tasks = listOf(tWeek, tMonth, tSem, tOld),
+                focusSessions =
+                    listOf(
+                        sessionAt("s-week", tWeek, daysAgo = 2, minutes = 25),
+                        sessionAt("s-month", tMonth, daysAgo = 15, minutes = 40),
+                        sessionAt("s-sem", tSem, daysAgo = 50, minutes = 55),
+                        sessionAt("s-old", tOld, daysAgo = 150, minutes = 30),
+                    ),
+            )
+
+        val weekSummary = FocusAnalytics.summarize(snap, nowMs, zone, range = FocusRange.WEEK)
+        assertEquals(FocusRange.WEEK, weekSummary.range)
+        assertEquals(25, weekSummary.periodMinutes)
+        assertEquals(1, weekSummary.periodSessions)
+        assertEquals(150, weekSummary.totalMinutes)
+        assertEquals(4, weekSummary.totalSessions)
+        assertEquals(7, weekSummary.trendBuckets.size)
+        assertEquals(25, weekSummary.trendBuckets.sumOf { it.focusedMinutes })
+        assertEquals(listOf("s-week"), weekSummary.timeline.map { it.session.id })
+        assertEquals(listOf("c-math"), weekSummary.courseSummaries.map { it.courseId })
+        assertEquals(listOf("t-week"), weekSummary.taskSummaries.map { it.taskId })
+
+        val monthSummary = FocusAnalytics.summarize(snap, nowMs, zone, range = FocusRange.MONTH)
+        assertEquals(65, monthSummary.periodMinutes)
+        assertEquals(2, monthSummary.periodSessions)
+        assertEquals(65, monthSummary.trendBuckets.sumOf { it.focusedMinutes })
+        assertEquals(listOf("s-week", "s-month"), monthSummary.timeline.map { it.session.id })
+        assertEquals(2, monthSummary.courseSummaries.size)
+        assertEquals(2, monthSummary.taskSummaries.size)
+
+        val semSummary = FocusAnalytics.summarize(snap, nowMs, zone, range = FocusRange.SEMESTER)
+        assertEquals(120, semSummary.periodMinutes)
+        assertEquals(3, semSummary.periodSessions)
+        assertEquals(120, semSummary.trendBuckets.sumOf { it.focusedMinutes })
+        assertEquals(listOf("s-week", "s-month", "s-sem"), semSummary.timeline.map { it.session.id })
+        assertEquals(80, semSummary.courseSummaries.first { it.courseId == "c-math" }.focusedMinutes)
+
+        val allSummary = FocusAnalytics.summarize(snap, nowMs, zone, range = FocusRange.ALL)
+        assertEquals(150, allSummary.periodMinutes)
+        assertEquals(4, allSummary.periodSessions)
+        assertEquals(150, allSummary.trendBuckets.sumOf { it.focusedMinutes })
+        assertEquals(listOf("s-week", "s-month", "s-sem", "s-old"), allSummary.timeline.map { it.session.id })
+    }
+
+    @Test
+    fun `buildManualSession validates inputs computes endedAt and supports in-place editing`() {
+        val zone = ZoneOffset.UTC
+        val today = LocalDate.of(2026, 11, 20)
+        val nowMs = today.atTime(16, 0).toInstant(zone).toEpochMilli()
+
+        // Missing task
+        assertEquals(
+            FocusSessionBuildResult.Invalid(FocusSessionValidationError.MISSING_TASK),
+            FocusAnalytics.buildManualSession(
+                taskId = " ",
+                courseId = null,
+                mode = FocusMode.POMODORO,
+                date = today,
+                startTime = LocalTime.of(14, 0),
+                focusedMinutes = 30,
+                note = null,
+                nowMs = nowMs,
+                zone = zone,
+            ),
+        )
+
+        // Duration below 1 or above 480
+        assertEquals(
+            FocusSessionBuildResult.Invalid(FocusSessionValidationError.INVALID_DURATION),
+            FocusAnalytics.buildManualSession(
+                taskId = "t1",
+                courseId = null,
+                mode = FocusMode.POMODORO,
+                date = today,
+                startTime = LocalTime.of(14, 0),
+                focusedMinutes = 0,
+                note = null,
+                nowMs = nowMs,
+                zone = zone,
+            ),
+        )
+        assertEquals(
+            FocusSessionBuildResult.Invalid(FocusSessionValidationError.INVALID_DURATION),
+            FocusAnalytics.buildManualSession(
+                taskId = "t1",
+                courseId = null,
+                mode = FocusMode.POMODORO,
+                date = today,
+                startTime = LocalTime.of(6, 0),
+                focusedMinutes = 481,
+                note = null,
+                nowMs = nowMs,
+                zone = zone,
+            ),
+        )
+
+        // Future start or end timestamp rejected
+        assertEquals(
+            FocusSessionBuildResult.Invalid(FocusSessionValidationError.FUTURE_TIMESTAMP),
+            FocusAnalytics.buildManualSession(
+                taskId = "t1",
+                courseId = null,
+                mode = FocusMode.STOPWATCH,
+                date = today,
+                startTime = LocalTime.of(15, 45),
+                focusedMinutes = 30,
+                note = null,
+                nowMs = nowMs,
+                zone = zone,
+            ),
+        )
+
+        // Valid creation trims note and computes endedAt = startedAt + focusedMinutes
+        val createdRes =
+            FocusAnalytics.buildManualSession(
+                taskId = "t1",
+                courseId = "c1",
+                mode = FocusMode.POMODORO,
+                date = today,
+                startTime = LocalTime.of(14, 15),
+                focusedMinutes = 45,
+                note = "  刷完第 4 章  ",
+                nowMs = nowMs,
+                zone = zone,
+                ids = fixedIds,
+            )
+        assertTrue(createdRes is FocusSessionBuildResult.Valid)
+        val created = (createdRes as FocusSessionBuildResult.Valid).session
+        assertEquals("fs-1", created.id)
+        assertEquals(45, created.focusedMinutes)
+        assertEquals(created.startedAt + 45 * 60_000L, created.endedAt)
+        assertEquals("刷完第 4 章", created.note)
+
+        // Editing preserves id and normalizes blank note to null
+        val editedRes =
+            FocusAnalytics.buildManualSession(
+                taskId = "t1",
+                courseId = "c2",
+                mode = FocusMode.STOPWATCH,
+                date = today,
+                startTime = LocalTime.of(13, 0),
+                focusedMinutes = 60,
+                note = "   ",
+                nowMs = nowMs,
+                zone = zone,
+                existing = created,
+            )
+        assertTrue(editedRes is FocusSessionBuildResult.Valid)
+        val edited = (editedRes as FocusSessionBuildResult.Valid).session
+        assertEquals("fs-1", edited.id)
+        assertEquals("c2", edited.courseId)
+        assertEquals(FocusMode.STOPWATCH, edited.mode)
+        assertEquals(60, edited.focusedMinutes)
+        assertEquals(edited.startedAt + 60 * 60_000L, edited.endedAt)
+        assertNull(edited.note)
     }
 }
