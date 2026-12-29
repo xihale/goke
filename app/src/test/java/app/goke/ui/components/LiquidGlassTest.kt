@@ -11,15 +11,21 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.dp
 import app.goke.SmokeTestApp
 import app.goke.data.DarkMode
 import app.goke.data.Settings
 import app.goke.data.ThemeSource
+import app.goke.ui.Tab
 import app.goke.ui.theme.GokeTheme
 import app.goke.ui.theme.LocalLiquidGlassEnabled
 import app.goke.ui.theme.LocalReduceMotion
@@ -347,5 +353,137 @@ class LiquidGlassTest {
         rule.onRoot().captureToImage()
         assertFalse(target.hasRecording)
         assertEquals(genAfterResume, target.recordingGeneration)
+    }
+
+    @Test
+    fun resolvePillDragReleaseProjectsFastFlickAndClampsVelocity() {
+        val rightFlick =
+            resolvePillDragRelease(
+                currentIndex = 0.15f,
+                velocityPxPerSec = 1200f,
+                slotWidthPx = 200f,
+                lastIndex = 3,
+                reduceMotion = false,
+            )
+        assertEquals(1, rightFlick.targetIndex)
+        assertEquals(6f, rightFlick.initialSlotVelocity, 0.001f)
+
+        val leftFlick =
+            resolvePillDragRelease(
+                currentIndex = 1.85f,
+                velocityPxPerSec = -1200f,
+                slotWidthPx = 200f,
+                lastIndex = 3,
+                reduceMotion = false,
+            )
+        assertEquals(1, leftFlick.targetIndex)
+        assertEquals(-6f, leftFlick.initialSlotVelocity, 0.001f)
+
+        val slowDrag =
+            resolvePillDragRelease(
+                currentIndex = 0.25f,
+                velocityPxPerSec = 100f,
+                slotWidthPx = 200f,
+                lastIndex = 3,
+                reduceMotion = false,
+            )
+        assertEquals(0, slowDrag.targetIndex)
+        assertEquals(0.5f, slowDrag.initialSlotVelocity, 0.001f)
+
+        val clamped =
+            resolvePillDragRelease(
+                currentIndex = 0.2f,
+                velocityPxPerSec = 50_000f,
+                slotWidthPx = 200f,
+                lastIndex = 2,
+                reduceMotion = false,
+            )
+        assertEquals(2, clamped.targetIndex)
+        assertEquals(12f, clamped.initialSlotVelocity, 0.001f)
+
+        val reduced =
+            resolvePillDragRelease(
+                currentIndex = 0.15f,
+                velocityPxPerSec = 1200f,
+                slotWidthPx = 200f,
+                lastIndex = 3,
+                reduceMotion = true,
+            )
+        assertEquals(0, reduced.targetIndex)
+        assertEquals(0f, reduced.initialSlotVelocity, 0.001f)
+    }
+
+    @Test
+    fun segmentedPillFastShortFlickAdvancesSlotAndReduceMotionIgnoresFlick() {
+        var selected by mutableStateOf("A")
+        var reduceMotion by mutableStateOf(false)
+        val options = listOf("A" to "Alpha", "B" to "Beta", "C" to "Gamma")
+
+        rule.setContent {
+            GokeTheme(settings = liquidGlassSettings) {
+                CompositionLocalProvider(LocalReduceMotion provides reduceMotion) {
+                    SegmentedPill(
+                        options = options,
+                        selected = selected,
+                        onSelect = { selected = it },
+                        modifier = Modifier.testTag("segmented-pill"),
+                    )
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        // Short fast flick (< half a slot width) advances from A -> B.
+        rule.onNodeWithTag("segmented-pill").performTouchInput {
+            swipe(
+                start = Offset(left + 40f, centerY),
+                end = Offset(left + 160f, centerY),
+                durationMillis = 40L,
+            )
+        }
+        rule.waitForIdle()
+        assertEquals("B", selected)
+
+        // Under reduceMotion, the same short flick does not project to C.
+        reduceMotion = true
+        rule.waitForIdle()
+        rule.onNodeWithTag("segmented-pill").performTouchInput {
+            swipe(
+                start = Offset(centerX, centerY),
+                end = Offset(centerX + 100f, centerY),
+                durationMillis = 40L,
+            )
+        }
+        rule.waitForIdle()
+        assertEquals("B", selected)
+    }
+
+    @Test
+    fun floatingNavBarFastShortFlickAdvancesTab() {
+        var currentTab by mutableStateOf(Tab.TODAY)
+
+        rule.setContent {
+            GokeTheme(settings = liquidGlassSettings) {
+                CompositionLocalProvider(LocalReduceMotion provides false) {
+                    FloatingNavBar(
+                        tab = currentTab,
+                        onTab = { currentTab = it },
+                        modifier = Modifier.testTag("floating-nav"),
+                    )
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        // Short fast flick inside the padded island (< half a tab slot) advances from TODAY -> TIMETABLE.
+        rule.onNodeWithTag("floating-nav").performTouchInput {
+            swipe(
+                start = Offset(left + 80f, centerY),
+                end = Offset(left + 170f, centerY),
+                durationMillis = 40L,
+            )
+        }
+        rule.waitForIdle()
+        assertEquals(Tab.TIMETABLE, currentTab)
     }
 }

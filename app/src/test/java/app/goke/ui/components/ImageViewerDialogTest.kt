@@ -11,6 +11,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeLeft
 import androidx.test.core.app.ApplicationProvider
 import app.goke.GokeApp
@@ -30,6 +31,7 @@ import app.goke.ui.Tab
 import app.goke.ui.theme.GokeTheme
 import app.goke.ui.theme.LocalReduceMotion
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -290,5 +292,117 @@ class ImageViewerDialogTest {
         rule.mainClock.advanceTimeBy(1_000L)
         rule.waitForIdle()
         rule.onNodeWithText("2 / 2").assertIsDisplayed()
+    }
+
+    @Test
+    fun verticalDismissDecisionHonorsDistanceAndDirectionalVelocity() {
+        // Distance past threshold dismisses regardless of velocity.
+        assertTrue(shouldDismissImageByVerticalDrag(offsetY = 120f, velocityY = 0f, dismissThresholdPx = 110f, velocityThresholdPxPerSec = 650f))
+        assertTrue(shouldDismissImageByVerticalDrag(offsetY = -120f, velocityY = 0f, dismissThresholdPx = 110f, velocityThresholdPxPerSec = 650f))
+
+        // Short fast flick in drag direction dismisses.
+        assertTrue(shouldDismissImageByVerticalDrag(offsetY = 40f, velocityY = 900f, dismissThresholdPx = 110f, velocityThresholdPxPerSec = 650f))
+        assertTrue(shouldDismissImageByVerticalDrag(offsetY = -40f, velocityY = -900f, dismissThresholdPx = 110f, velocityThresholdPxPerSec = 650f))
+
+        // Fast reversal opposite to drag offset does not dismiss.
+        assertFalse(shouldDismissImageByVerticalDrag(offsetY = 40f, velocityY = -900f, dismissThresholdPx = 110f, velocityThresholdPxPerSec = 650f))
+
+        // Slow short drag below both thresholds does not dismiss.
+        assertFalse(shouldDismissImageByVerticalDrag(offsetY = 40f, velocityY = 300f, dismissThresholdPx = 110f, velocityThresholdPxPerSec = 650f))
+    }
+
+    @Test
+    fun rubberBandImageScaleAppliesBoundedResistanceAndRespectsReduceMotion() {
+        assertEquals(1f, rubberBandImageScale(1f), 0.0001f)
+        assertEquals(2.5f, rubberBandImageScale(2.5f), 0.0001f)
+        assertEquals(5f, rubberBandImageScale(5f), 0.0001f)
+
+        val under = rubberBandImageScale(0.5f, reduceMotion = false)
+        assertTrue("Expected soft underscroll in (0.72, 1.0), got $under", under > IMAGE_MIN_RUBBER_SCALE && under < IMAGE_MIN_SCALE)
+
+        val over = rubberBandImageScale(7.0f, reduceMotion = false)
+        assertTrue("Expected soft overscroll in (5.0, 5.65), got $over", over > IMAGE_MAX_SCALE && over < IMAGE_MAX_RUBBER_SCALE)
+
+        assertEquals(IMAGE_MIN_SCALE, rubberBandImageScale(0.5f, reduceMotion = true), 0.0001f)
+        assertEquals(IMAGE_MAX_SCALE, rubberBandImageScale(7.0f, reduceMotion = true), 0.0001f)
+    }
+
+    @Test
+    fun fastShortVerticalFlickDismissesDialogWithoutDoubleDismiss() {
+        val counts = mutableMapOf<String, Int>()
+        val attachment = Attachment(name = "photo.jpg", file = "viewer_flick_dismiss.jpg", mime = "image/jpeg")
+        var dismissCount = 0
+
+        rule.mainClock.autoAdvance = false
+        mountViewer(
+            images = listOf(attachment),
+            counts = counts,
+            reduceMotion = false,
+            onDismiss = { dismissCount++ },
+        )
+        rule.mainClock.advanceTimeBy(1_000L)
+        rule.waitForIdle()
+
+        // Short fast downward flick: 180px (60dp < 110dp at xxhdpi) over 50ms -> ~3600 px/s.
+        rule.onNode(isDialog()).performTouchInput {
+            swipe(
+                start = Offset(centerX, centerY),
+                end = Offset(centerX, centerY + 180f),
+                durationMillis = 50L,
+            )
+        }
+        rule.mainClock.advanceTimeBy(16L)
+        rule.waitForIdle()
+        assertEquals("Exit animation should still be running at 16ms", 0, dismissCount)
+
+        rule.mainClock.advanceTimeBy(1_000L)
+        rule.waitForIdle()
+        assertEquals("Fast short vertical flick should dismiss exactly once", 1, dismissCount)
+    }
+
+    @Test
+    fun pinchOverscrollSpringsBackInsideBoundsOnRelease() {
+        val counts = mutableMapOf<String, Int>()
+        val attachment = Attachment(name = "photo.jpg", file = "viewer_rubber_band.jpg", mime = "image/jpeg")
+
+        rule.mainClock.autoAdvance = false
+        mountViewer(images = listOf(attachment), counts = counts, reduceMotion = false)
+        rule.mainClock.advanceTimeBy(1_000L)
+        rule.waitForIdle()
+
+        // Zoom to 2.5x first.
+        rule.onNode(isDialog()).performTouchInput {
+            doubleClick(center)
+        }
+        rule.mainClock.advanceTimeBy(1_000L)
+        rule.waitForIdle()
+        rule.onNodeWithText("2.5×").assertIsDisplayed()
+
+        // Over-pinch past 5.0x (4x multiplier from 2.5x -> raw 10x -> rubber-banded > 5.0x).
+        rule.onNode(isDialog()).performTouchInput {
+            pinch(
+                start0 = Offset(centerX - 40f, centerY),
+                end0 = Offset(centerX - 180f, centerY),
+                start1 = Offset(centerX + 40f, centerY),
+                end1 = Offset(centerX + 180f, centerY),
+                durationMillis = 200L,
+            )
+        }
+        rule.mainClock.advanceTimeBy(1_000L)
+        rule.waitForIdle()
+        rule.onNodeWithText("5.0×").assertIsDisplayed()
+    }
+
+    @Test
+    fun clampImageOffsetRespectsZoomBounds() {
+        assertEquals(Offset.Zero, clampImageOffset(Offset(100f, 100f), scale = 1f, widthPx = 400f, heightPx = 800f))
+        assertEquals(
+            Offset(200f, -400f),
+            clampImageOffset(Offset(500f, -900f), scale = 2f, widthPx = 400f, heightPx = 800f),
+        )
+        assertEquals(
+            Offset(50f, -80f),
+            clampImageOffset(Offset(50f, -80f), scale = 2f, widthPx = 400f, heightPx = 800f),
+        )
     }
 }

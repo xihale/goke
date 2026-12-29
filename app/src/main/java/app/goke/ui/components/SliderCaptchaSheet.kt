@@ -5,8 +5,10 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -335,8 +337,8 @@ fun SliderCaptchaSheet(
             }
             AnimatedVisibility(
                 visible = !error.isNullOrBlank(),
-                enter = fadeIn(MintTheme.fastEffects()),
-                exit = fadeOut(MintTheme.fastEffects()),
+                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.fastEffects()),
+                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
             ) {
                 Column {
                     Spacer(Modifier.height(6.dp))
