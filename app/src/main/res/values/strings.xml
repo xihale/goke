@@ -3141,7 +3141,6 @@
     <string name="focus_add_session_title">补记专注</string>
     <string name="focus_edit_session_title">编辑专注记录</string>
     <string name="focus_session_field_task">关联任务</string>
-    <string name="focus_session_pick_task_placeholder">请选择任务</string>
     <string name="focus_session_field_course">关联课程</string>
     <string name="focus_session_course_none">不关联课程</string>
     <string name="focus_session_field_mode">专注模式</string>
