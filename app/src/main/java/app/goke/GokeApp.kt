@@ -503,42 +503,56 @@ open class GokeApp : Application() {
                         prevGrades = grades
                         prevSubscribedEvents = subscribedEvents
                         skippedInitialBackgroundSweep = true
+                        clearImmediateSyncState()
                         return@collect
                     }
                     val runForegroundSweep = skippedInitialBackgroundSweep && inForeground
                     if (runForegroundSweep) {
                         skippedInitialBackgroundSweep = false
                     }
-                    val snapshotOrSettingsChanged = isInitial || runForegroundSweep || prevSnap != snap || prevSettings != st
-                    val subscribedEventsChanged = prevSubscribedEvents != subscribedEvents
-                    val gradesChanged = prevGrades != grades
-                    if (!snapshotOrSettingsChanged && !subscribedEventsChanged && !gradesChanged) {
+                    val synced = consumeImmediateSyncState()
+                    val decision =
+                        evaluateDebouncedSync(
+                            isInitial = isInitial,
+                            runForegroundSweep = runForegroundSweep,
+                            prevSnap = prevSnap,
+                            currSnap = snap,
+                            prevSettings = prevSettings,
+                            currSettings = st,
+                            prevGrades = prevGrades,
+                            currGrades = grades,
+                            prevSubscribedEvents = prevSubscribedEvents,
+                            currSubscribedEvents = subscribedEvents,
+                            immediateSync = synced,
+                        )
+                    if (!decision.hasWork) {
+                        prevSnap = snap
+                        prevSettings = st
+                        prevGrades = grades
+                        prevSubscribedEvents = subscribedEvents
                         return@collect
                     }
-                    if (snapshotOrSettingsChanged || subscribedEventsChanged) {
+                    if (decision.runReminders) {
                         reminders.reschedule(snap, st, subscribedEvents = subscribedEvents)
                     }
-                    if (snapshotOrSettingsChanged) {
+                    if (decision.runSideEffects) {
                         LiveClassNotifier.refresh(this@GokeApp, snap, st.liveClassEnabled)
                         launch(Dispatchers.IO) { AutoBackup.maybeRun(this@GokeApp, snap, st) }
                     }
-                    val previousSnap = if (runForegroundSweep) null else prevSnap
-                    val previousSettings = if (runForegroundSweep) null else prevSettings
-                    val previousGrades = if (runForegroundSweep) null else prevGrades
                     prevSnap = snap
                     prevSettings = st
                     prevGrades = grades
                     prevSubscribedEvents = subscribedEvents
-                    if (WidgetKit.hasActiveWidgets(this@GokeApp)) {
+                    if (decision.runWidgets && WidgetKit.hasActiveWidgets(this@GokeApp)) {
                         withContext(Dispatchers.Default) {
                             val refreshPlan =
                                 WidgetKit.planRefresh(
                                     ctx = this@GokeApp,
-                                    prevSnap = previousSnap,
+                                    prevSnap = decision.widgetPrevSnap,
                                     currSnap = snap,
-                                    prevSettings = previousSettings,
+                                    prevSettings = decision.widgetPrevSettings,
                                     currSettings = st,
-                                    prevGrades = previousGrades,
+                                    prevGrades = decision.widgetPrevGrades,
                                     currGrades = grades,
                                 )
                             if (!refreshPlan.isEmpty) {
@@ -547,6 +561,97 @@ open class GokeApp : Application() {
                         }
                     }
                 }
+        }
+    }
+
+    private val immediateSyncLock = Any()
+    private var lastImmediateSync: ImmediateSyncState? = null
+
+    private fun consumeImmediateSyncState(): ImmediateSyncState? =
+        synchronized(immediateSyncLock) {
+            lastImmediateSync.also { lastImmediateSync = null }
+        }
+
+    internal fun clearImmediateSyncState() {
+        synchronized(immediateSyncLock) {
+            lastImmediateSync = null
+        }
+    }
+
+    internal fun peekImmediateSyncStateForTest(): ImmediateSyncState? =
+        synchronized(immediateSyncLock) {
+            lastImmediateSync
+        }
+
+    /**
+     * 快捷操作（小组件勾选/通知栏操作/桌面悬浮层提交）完成后立即执行定向刷新，
+     * 并记录即时同步状态供 800ms 防抖观察器去重。
+     */
+    internal suspend fun syncAfterQuickAction(
+        prevSnap: Snapshot,
+        currSnap: Snapshot,
+        rescheduleReminders: Boolean = true,
+    ): WidgetKit.WidgetRefreshPlan {
+        val st = settings.value
+        val subscribedEvents =
+            if (rescheduleReminders) {
+                calendarSubscriptions.enabledOverlayEvents().also { events ->
+                    reminders.reschedule(currSnap, st, subscribedEvents = events)
+                }
+            } else {
+                null
+            }
+        val plan =
+            withContext(Dispatchers.Default) {
+                val grades =
+                    jxfwFlow.value
+                        ?.gradesState
+                        ?.value
+                        ?.grades
+                WidgetKit.refreshAffectedWidgets(
+                    ctx = this@GokeApp,
+                    prevSnap = prevSnap,
+                    currSnap = currSnap,
+                    st = st,
+                    grades = grades,
+                )
+            }
+        recordImmediateSync(
+            prevSnap = prevSnap,
+            currSnap = currSnap,
+            settings = st,
+            subscribedEvents = subscribedEvents,
+            remindersSynced = rescheduleReminders,
+            widgetsSynced = true,
+        )
+        return plan
+    }
+
+    internal fun recordImmediateSync(
+        prevSnap: Snapshot,
+        currSnap: Snapshot,
+        settings: Settings,
+        subscribedEvents: List<SubscribedEvent>?,
+        remindersSynced: Boolean,
+        widgetsSynced: Boolean,
+    ) {
+        synchronized(immediateSyncLock) {
+            val previous = lastImmediateSync
+            val chainedBaseSnap =
+                if (previous != null && previous.widgetsSynced && previous.snap == prevSnap && previous.settings == settings) {
+                    previous.widgetBaseSnap
+                } else {
+                    prevSnap
+                }
+            lastImmediateSync =
+                ImmediateSyncState(
+                    widgetBaseSnap = chainedBaseSnap,
+                    snap = currSnap,
+                    settings = settings,
+                    subscribedEvents = subscribedEvents,
+                    remindersSynced = remindersSynced,
+                    widgetsSynced = widgetsSynced,
+                )
         }
     }
 
@@ -869,6 +974,96 @@ open class GokeApp : Application() {
         private const val JXFW_NOTIFY_ID = 7422
         internal const val KEY_CHANNELS_VERSION_CODE = "channels_version_code"
         internal const val KEY_SHORTCUTS_VERSION_CODE = "shortcuts_version_code"
+
+        internal data class ImmediateSyncState(
+            val widgetBaseSnap: Snapshot?,
+            val snap: Snapshot,
+            val settings: Settings,
+            val subscribedEvents: List<SubscribedEvent>?,
+            val remindersSynced: Boolean,
+            val widgetsSynced: Boolean,
+        )
+
+        internal data class DebouncedSyncDecision(
+            val runReminders: Boolean,
+            val runSideEffects: Boolean,
+            val runWidgets: Boolean,
+            val widgetPrevSnap: Snapshot?,
+            val widgetPrevSettings: Settings?,
+            val widgetPrevGrades: List<JxfwGrade>?,
+        ) {
+            val hasWork: Boolean get() = runReminders || runSideEffects || runWidgets
+        }
+
+        internal fun evaluateDebouncedSync(
+            isInitial: Boolean,
+            runForegroundSweep: Boolean,
+            prevSnap: Snapshot?,
+            currSnap: Snapshot,
+            prevSettings: Settings?,
+            currSettings: Settings,
+            prevGrades: List<JxfwGrade>?,
+            currGrades: List<JxfwGrade>,
+            prevSubscribedEvents: List<SubscribedEvent>?,
+            currSubscribedEvents: List<SubscribedEvent>,
+            immediateSync: ImmediateSyncState?,
+        ): DebouncedSyncDecision {
+            val snapshotOrSettingsChanged =
+                isInitial || runForegroundSweep || prevSnap != currSnap || prevSettings != currSettings
+            val subscribedEventsChanged = prevSubscribedEvents != currSubscribedEvents
+            val gradesChanged = prevGrades != currGrades
+            if (!snapshotOrSettingsChanged && !subscribedEventsChanged && !gradesChanged) {
+                return DebouncedSyncDecision(
+                    runReminders = false,
+                    runSideEffects = false,
+                    runWidgets = false,
+                    widgetPrevSnap = prevSnap,
+                    widgetPrevSettings = prevSettings,
+                    widgetPrevGrades = prevGrades,
+                )
+            }
+
+            val remindersAlreadySynced =
+                !isInitial &&
+                    !runForegroundSweep &&
+                    immediateSync != null &&
+                    immediateSync.remindersSynced &&
+                    immediateSync.snap == currSnap &&
+                    immediateSync.settings == currSettings &&
+                    immediateSync.subscribedEvents == currSubscribedEvents
+            val runReminders = (snapshotOrSettingsChanged || subscribedEventsChanged) && !remindersAlreadySynced
+
+            val widgetChainMatches =
+                !isInitial &&
+                    !runForegroundSweep &&
+                    immediateSync != null &&
+                    immediateSync.widgetsSynced &&
+                    immediateSync.widgetBaseSnap == prevSnap &&
+                    immediateSync.settings == prevSettings
+            val widgetsAlreadySynced =
+                widgetChainMatches &&
+                    immediateSync.snap == currSnap &&
+                    immediateSync.settings == currSettings &&
+                    !gradesChanged
+
+            val widgetPrevSnap =
+                when {
+                    runForegroundSweep -> null
+                    widgetChainMatches -> immediateSync.snap
+                    else -> prevSnap
+                }
+            val widgetPrevSettings = if (runForegroundSweep) null else prevSettings
+            val widgetPrevGrades = if (runForegroundSweep) null else prevGrades
+
+            return DebouncedSyncDecision(
+                runReminders = runReminders,
+                runSideEffects = snapshotOrSettingsChanged,
+                runWidgets = !widgetsAlreadySynced,
+                widgetPrevSnap = widgetPrevSnap,
+                widgetPrevSettings = widgetPrevSettings,
+                widgetPrevGrades = widgetPrevGrades,
+            )
+        }
     }
 }
 

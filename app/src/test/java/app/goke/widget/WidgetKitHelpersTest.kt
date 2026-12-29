@@ -9,17 +9,21 @@ import android.view.View
 import android.widget.FrameLayout
 import android.widget.RemoteViews
 import androidx.test.core.app.ApplicationProvider
+import app.goke.GokeApp
 import app.goke.R
 import app.goke.SmokeTestApp
 import app.goke.core.model.Course
 import app.goke.core.model.CourseException
 import app.goke.core.model.Event
 import app.goke.core.model.ExceptionType
+import app.goke.core.model.Habit
+import app.goke.core.model.HabitCheckIn
 import app.goke.core.model.Semester
 import app.goke.core.model.Snapshot
 import app.goke.core.model.Source
 import app.goke.core.model.Task
 import app.goke.core.model.TaskList
+import app.goke.core.subscription.SubscribedEvent
 import app.goke.data.CourseColorMode
 import app.goke.data.Settings
 import org.junit.Assert.assertEquals
@@ -583,5 +587,315 @@ class WidgetKitHelpersTest {
         factory.onDataSetChanged()
         assertEquals(0, factory.count)
         factory.onDestroy()
+    }
+
+    @Test
+    fun refreshAffectedWidgetsTargetsOnlyHabitWidgetsOnHabitCheckInWithoutTickReschedule() {
+        val shadowMgr = Shadows.shadowOf(AppWidgetManager.getInstance(ctx))
+        val am = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val shadowAm = Shadows.shadowOf(am)
+
+        shadowMgr.createWidget(TodayHabitsWidgetProvider::class.java, R.layout.widget_habit_today)
+        awaitAsyncBroadcast(count = 1) {
+            shadowMgr.createWidget(ScheduleWidgetProvider::class.java, R.layout.widget_schedule)
+        }
+        WidgetKit.cancelTickAlarm(ctx)
+        assertEquals(0, shadowAm.scheduledAlarms.size)
+
+        val habit = Habit(id = "h1", name = "Drink Water")
+        val prevSnap = Snapshot(habits = listOf(habit))
+        val currSnap =
+            prevSnap.copy(
+                habitCheckIns =
+                    listOf(
+                        HabitCheckIn(
+                            id = "c1",
+                            habitId = habit.id,
+                            date = LocalDate.of(2026, 9, 14),
+                        ),
+                    ),
+            )
+
+        val plan = WidgetKit.refreshAffectedWidgets(ctx, prevSnap, currSnap, Settings())
+        assertEquals(
+            setOf(WidgetKit.WidgetTarget.HABIT_TODAY, WidgetKit.WidgetTarget.HABIT_HEATMAP),
+            plan.targets,
+        )
+        assertFalse("Habit check-in must not reschedule the shared widget tick alarm", plan.rescheduleTick)
+        assertEquals(0, shadowAm.scheduledAlarms.size)
+    }
+
+    @Test
+    fun refreshAffectedWidgetsTargetsOnlyAffectedWidgetsOnTaskCompletion() {
+        val shadowMgr = Shadows.shadowOf(AppWidgetManager.getInstance(ctx))
+        shadowMgr.createWidget(TodoWidgetProvider::class.java, R.layout.widget_todo)
+        awaitAsyncBroadcast(count = 1) {
+            shadowMgr.createWidget(ScheduleWidgetProvider::class.java, R.layout.widget_schedule)
+        }
+
+        val regularTask = Task(id = "t1", title = "Submit report", done = false)
+        val parcelTask =
+            Task(
+                id = "p1",
+                title = "取件 8-12",
+                source = Source.PARCEL,
+                extra = mapOf("code" to "8-12"),
+                done = false,
+            )
+        val baseSnap = Snapshot(tasks = listOf(regularTask, parcelTask))
+
+        val taskPlan = WidgetKit.refreshAffectedWidgets(ctx, baseSnap, baseSnap.put(regularTask.copy(done = true)), Settings())
+        assertEquals(
+            setOf(
+                WidgetKit.WidgetTarget.TODO,
+                WidgetKit.WidgetTarget.TODAY,
+                WidgetKit.WidgetTarget.NEXT,
+                WidgetKit.WidgetTarget.EXAM,
+            ),
+            taskPlan.targets,
+        )
+        assertTrue(taskPlan.rescheduleTick)
+
+        val parcelPlan = WidgetKit.refreshAffectedWidgets(ctx, baseSnap, baseSnap.put(parcelTask.copy(done = true)), Settings())
+        assertEquals(
+            setOf(
+                WidgetKit.WidgetTarget.PARCEL,
+                WidgetKit.WidgetTarget.TODO,
+                WidgetKit.WidgetTarget.TODAY,
+                WidgetKit.WidgetTarget.NEXT,
+            ),
+            parcelPlan.targets,
+        )
+        assertTrue(parcelPlan.rescheduleTick)
+    }
+
+    @Test
+    fun evaluateDebouncedSyncDeduplicatesQuickActionAndPreservesSideEffectsAndForegroundSweep() {
+        val st = Settings()
+        val habit = Habit(id = "h1", name = "Read")
+        val s0 = Snapshot(habits = listOf(habit))
+        val s1 =
+            s0.copy(
+                habitCheckIns =
+                    listOf(
+                        HabitCheckIn(id = "hc1", habitId = habit.id, date = LocalDate.of(2026, 9, 14)),
+                    ),
+            )
+
+        // 1. Quick action with reminders + widgets synced -> collector skips both, keeps side effects
+        val fullImmediate =
+            GokeApp.Companion.ImmediateSyncState(
+                widgetBaseSnap = s0,
+                snap = s1,
+                settings = st,
+                subscribedEvents = emptyList(),
+                remindersSynced = true,
+                widgetsSynced = true,
+            )
+        val dedupFull =
+            GokeApp.evaluateDebouncedSync(
+                isInitial = false,
+                runForegroundSweep = false,
+                prevSnap = s0,
+                currSnap = s1,
+                prevSettings = st,
+                currSettings = st,
+                prevGrades = emptyList(),
+                currGrades = emptyList(),
+                prevSubscribedEvents = emptyList(),
+                currSubscribedEvents = emptyList(),
+                immediateSync = fullImmediate,
+            )
+        assertFalse(dedupFull.runReminders)
+        assertTrue(dedupFull.runSideEffects)
+        assertFalse(dedupFull.runWidgets)
+
+        // 2. Overlay commit without reminder reschedule -> collector still runs reminders, skips widgets
+        val overlayImmediate =
+            GokeApp.Companion.ImmediateSyncState(
+                widgetBaseSnap = s0,
+                snap = s1,
+                settings = st,
+                subscribedEvents = null,
+                remindersSynced = false,
+                widgetsSynced = true,
+            )
+        val dedupOverlay =
+            GokeApp.evaluateDebouncedSync(
+                isInitial = false,
+                runForegroundSweep = false,
+                prevSnap = s0,
+                currSnap = s1,
+                prevSettings = st,
+                currSettings = st,
+                prevGrades = emptyList(),
+                currGrades = emptyList(),
+                prevSubscribedEvents = emptyList(),
+                currSubscribedEvents = emptyList(),
+                immediateSync = overlayImmediate,
+            )
+        assertTrue(dedupOverlay.runReminders)
+        assertTrue(dedupOverlay.runSideEffects)
+        assertFalse(dedupOverlay.runWidgets)
+
+        // 3. Foreground sweep after background quick action must still run full sweep
+        val sweepDecision =
+            GokeApp.evaluateDebouncedSync(
+                isInitial = false,
+                runForegroundSweep = true,
+                prevSnap = s0,
+                currSnap = s1,
+                prevSettings = st,
+                currSettings = st,
+                prevGrades = emptyList(),
+                currGrades = emptyList(),
+                prevSubscribedEvents = emptyList(),
+                currSubscribedEvents = emptyList(),
+                immediateSync = fullImmediate,
+            )
+        assertTrue(sweepDecision.runReminders)
+        assertTrue(sweepDecision.runSideEffects)
+        assertTrue(sweepDecision.runWidgets)
+        assertNull(sweepDecision.widgetPrevSnap)
+        assertNull(sweepDecision.widgetPrevSettings)
+        assertNull(sweepDecision.widgetPrevGrades)
+
+        // 4. Subscribed events change during debounce window still triggers reminders without re-rendering widgets
+        val subEvent =
+            SubscribedEvent(
+                subscriptionId = "feed-1",
+                subscriptionTitle = "Holidays",
+                event =
+                    Event(
+                        id = "sub-1",
+                        title = "Holiday",
+                        start = LocalDate.of(2026, 9, 15).atStartOfDay(),
+                        end = LocalDate.of(2026, 9, 16).atStartOfDay(),
+                        allDay = true,
+                    ),
+            )
+        val subChangedDecision =
+            GokeApp.evaluateDebouncedSync(
+                isInitial = false,
+                runForegroundSweep = false,
+                prevSnap = s0,
+                currSnap = s1,
+                prevSettings = st,
+                currSettings = st,
+                prevGrades = emptyList(),
+                currGrades = emptyList(),
+                prevSubscribedEvents = emptyList(),
+                currSubscribedEvents = listOf(subEvent),
+                immediateSync = fullImmediate,
+            )
+        assertTrue(subChangedDecision.runReminders)
+        assertFalse(subChangedDecision.runWidgets)
+    }
+
+    @Test
+    fun rapidBackToBackCommitsChainOrDiffFromLastImmediatelySyncedSnapshot() {
+        val app = ctx as SmokeTestApp
+        val st = Settings()
+        val habit = Habit(id = "h1", name = "Meditate")
+        val task = Task(id = "t1", title = "Finish lab", done = false)
+        val s0 = Snapshot(habits = listOf(habit), tasks = listOf(task))
+        val s1 =
+            s0.copy(
+                habitCheckIns =
+                    listOf(
+                        HabitCheckIn(id = "hc1", habitId = habit.id, date = LocalDate.of(2026, 9, 14)),
+                    ),
+            )
+        val s2 = s1.put(task.copy(done = true))
+
+        try {
+            // 1. Two consecutive quick actions S0 -> S1 -> S2 chain widgetBaseSnap to S0 and deduplicate fully
+            app.clearImmediateSyncState()
+            app.recordImmediateSync(s0, s1, st, emptyList(), remindersSynced = true, widgetsSynced = true)
+            app.recordImmediateSync(s1, s2, st, emptyList(), remindersSynced = true, widgetsSynced = true)
+            val chained = app.peekImmediateSyncStateForTest()
+            assertEquals(s0, chained?.widgetBaseSnap)
+            assertEquals(s2, chained?.snap)
+
+            val chainedDecision =
+                GokeApp.evaluateDebouncedSync(
+                    isInitial = false,
+                    runForegroundSweep = false,
+                    prevSnap = s0,
+                    currSnap = s2,
+                    prevSettings = st,
+                    currSettings = st,
+                    prevGrades = emptyList(),
+                    currGrades = emptyList(),
+                    prevSubscribedEvents = emptyList(),
+                    currSubscribedEvents = emptyList(),
+                    immediateSync = chained,
+                )
+            assertFalse(chainedDecision.runReminders)
+            assertTrue(chainedDecision.runSideEffects)
+            assertFalse(chainedDecision.runWidgets)
+
+            // 2. Quick action S0 -> S1 followed by normal commit S1 -> S2 diffs widgets from S1 -> S2 only
+            app.clearImmediateSyncState()
+            app.recordImmediateSync(s0, s1, st, emptyList(), remindersSynced = true, widgetsSynced = true)
+            val afterFirstOnly = app.peekImmediateSyncStateForTest()
+            val followUpDecision =
+                GokeApp.evaluateDebouncedSync(
+                    isInitial = false,
+                    runForegroundSweep = false,
+                    prevSnap = s0,
+                    currSnap = s2,
+                    prevSettings = st,
+                    currSettings = st,
+                    prevGrades = emptyList(),
+                    currGrades = emptyList(),
+                    prevSubscribedEvents = emptyList(),
+                    currSubscribedEvents = emptyList(),
+                    immediateSync = afterFirstOnly,
+                )
+            assertTrue(followUpDecision.runReminders)
+            assertTrue(followUpDecision.runSideEffects)
+            assertTrue(followUpDecision.runWidgets)
+            assertEquals(s1, followUpDecision.widgetPrevSnap)
+
+            val deltaPlan = WidgetKit.planRefresh(followUpDecision.widgetPrevSnap, s2, st, st)
+            assertEquals(
+                setOf(
+                    WidgetKit.WidgetTarget.TODO,
+                    WidgetKit.WidgetTarget.TODAY,
+                    WidgetKit.WidgetTarget.NEXT,
+                    WidgetKit.WidgetTarget.EXAM,
+                ),
+                deltaPlan.targets,
+            )
+
+            // 3. Normal commit S0 -> S1 followed by quick action S1 -> S2 preserves S0 -> S1 diff so no widget update is lost
+            app.clearImmediateSyncState()
+            app.recordImmediateSync(s1, s2, st, emptyList(), remindersSynced = true, widgetsSynced = true)
+            val gapped = app.peekImmediateSyncStateForTest()
+            val gappedDecision =
+                GokeApp.evaluateDebouncedSync(
+                    isInitial = false,
+                    runForegroundSweep = false,
+                    prevSnap = s0,
+                    currSnap = s2,
+                    prevSettings = st,
+                    currSettings = st,
+                    prevGrades = emptyList(),
+                    currGrades = emptyList(),
+                    prevSubscribedEvents = emptyList(),
+                    currSubscribedEvents = emptyList(),
+                    immediateSync = gapped,
+                )
+            assertFalse(gappedDecision.runReminders)
+            assertTrue(gappedDecision.runWidgets)
+            assertEquals(s0, gappedDecision.widgetPrevSnap)
+
+            val fullGapPlan = WidgetKit.planRefresh(gappedDecision.widgetPrevSnap, s2, st, st)
+            assertTrue(WidgetKit.WidgetTarget.HABIT_TODAY in fullGapPlan.targets)
+            assertTrue(WidgetKit.WidgetTarget.TODO in fullGapPlan.targets)
+        } finally {
+            app.clearImmediateSyncState()
+        }
     }
 }

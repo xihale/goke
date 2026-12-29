@@ -1081,6 +1081,36 @@ internal object WidgetKit {
         }
     }
 
+    /** 对比前后快照差异，仅刷新受影响的活跃小组件，并在需要时重算共享边界闹钟。 */
+    fun refreshAffectedWidgets(
+        ctx: Context,
+        prevSnap: Snapshot?,
+        currSnap: Snapshot,
+        st: Settings,
+        now: LocalDateTime = LocalDateTime.now(),
+        grades: List<JxfwGrade>? = null,
+    ): WidgetRefreshPlan {
+        if (!hasActiveWidgets(ctx)) {
+            return WidgetRefreshPlan(targets = emptySet(), rescheduleTick = false)
+        }
+        val resolvedGrades = grades ?: readCachedGrades(ctx)
+        val plan =
+            planRefresh(
+                ctx = ctx,
+                prevSnap = prevSnap,
+                currSnap = currSnap,
+                prevSettings = st,
+                currSettings = st,
+                now = now,
+                prevGrades = resolvedGrades,
+                currGrades = resolvedGrades,
+            )
+        if (!plan.isEmpty) {
+            applyRefreshPlan(ctx, plan, currSnap, st, now = now, grades = resolvedGrades)
+        }
+        return plan
+    }
+
     /** 刷新全部活跃的时间敏感型小组件并统一协调一次共享边界闹钟。 */
     fun refreshActiveTimeAwareWidgets(
         ctx: Context,
