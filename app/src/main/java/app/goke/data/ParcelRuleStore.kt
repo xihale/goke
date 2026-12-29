@@ -104,6 +104,9 @@ class ParcelRuleStore(
             ),
         )
 
+    /** 仅恢复内置规则：重新启用全部内置规则，保留用户自定义规则与噪声词。 */
+    fun restoreBuiltinDefaults() = write(value.copy(disabledBuiltins = emptySet()))
+
     /** 恢复默认：清空用户规则、重新启用全部内置、噪声词复位。 */
     fun restoreDefaults() = write(ParcelRuleConfig())
 

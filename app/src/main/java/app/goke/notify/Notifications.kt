@@ -258,7 +258,8 @@ object Notifications {
         chronometerBaseMs: Long?,
         pauseResumeLabel: String,
         pauseResumeIntent: PendingIntent,
-        stopIntent: PendingIntent,
+        secondaryActionLabel: String,
+        secondaryActionIntent: PendingIntent,
     ): Notification {
         val open =
             PendingIntent.getActivity(
@@ -280,7 +281,7 @@ object Notifications {
                 .setSilent(true)
                 .setPriority(NotificationCompat.PRIORITY_LOW)
                 .addAction(0, pauseResumeLabel, pauseResumeIntent)
-                .addAction(0, ctx.getString(R.string.focus_notif_stop), stopIntent)
+                .addAction(0, secondaryActionLabel, secondaryActionIntent)
         if (isRunning && chronometerBaseMs != null) {
             builder
                 .setShowWhen(true)

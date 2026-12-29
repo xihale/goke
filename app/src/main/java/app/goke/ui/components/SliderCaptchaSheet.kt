@@ -13,18 +13,21 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -54,7 +57,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import app.goke.R
@@ -101,16 +107,84 @@ fun SliderCaptchaSheet(
     onRefresh: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    SliderCaptchaSheetContent(
+        challenge = challenge,
+        loading = loading,
+        verifying = verifying,
+        error = error,
+        onSubmit = onSubmit,
+        onRefresh = onRefresh,
+        onDismiss = onDismiss,
+        decodeImages = { current -> withContext(Dispatchers.IO) { decodeCaptchaImages(current) } },
+    )
+}
+
+@Composable
+internal fun SliderCaptchaSheetContent(
+    challenge: JxfwSliderChallenge?,
+    loading: Boolean,
+    verifying: Boolean,
+    error: String?,
+    onSubmit: (canvasLength: Int, moveLength: Int, tracks: List<JxfwSliderTrack>) -> Unit,
+    onRefresh: () -> Unit,
+    onDismiss: () -> Unit,
+    decodeImages: suspend (JxfwSliderChallenge) -> CaptchaImages?,
+) {
     val submit = rememberUpdatedState(onSubmit)
+    val latestDecodeImages by rememberUpdatedState(decodeImages)
     val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current.density
     val reduce = LocalReduceMotion.current
     val currentReduce by rememberUpdatedState(reduce)
     val scope = rememberCoroutineScope()
     val hint = stringResource(R.string.jxfw_captcha_hint)
-    val images by produceState<CaptchaImages?>(initialValue = null, key1 = challenge) {
-        value = challenge?.let { withContext(Dispatchers.IO) { decodeCaptchaImages(it) } }
+    val decodeState by produceState<CaptchaDecodeState>(
+        initialValue = if (challenge == null) CaptchaDecodeState.Idle else CaptchaDecodeState.Decoding,
+        key1 = challenge,
+    ) {
+        val current = challenge
+        if (current == null) {
+            value = CaptchaDecodeState.Idle
+            return@produceState
+        }
+        value = CaptchaDecodeState.Decoding
+        val decoded = latestDecodeImages(current)
+        value =
+            if (decoded != null) {
+                CaptchaDecodeState.Ready(current, decoded)
+            } else {
+                CaptchaDecodeState.DecodeFailed(current)
+            }
     }
+    val effectiveDecodeState =
+        when {
+            challenge == null -> CaptchaDecodeState.Idle
+            decodeState is CaptchaDecodeState.Ready && (decodeState as CaptchaDecodeState.Ready).challenge === challenge -> decodeState
+            decodeState is CaptchaDecodeState.DecodeFailed && (decodeState as CaptchaDecodeState.DecodeFailed).challenge === challenge -> decodeState
+            else -> CaptchaDecodeState.Decoding
+        }
+    val contentState =
+        when {
+            loading -> {
+                SliderCaptchaContentState.Loading
+            }
+
+            challenge == null -> {
+                SliderCaptchaContentState.LoadFailed
+            }
+
+            else -> {
+                when (effectiveDecodeState) {
+                    is CaptchaDecodeState.Ready -> SliderCaptchaContentState.Ready(challenge, effectiveDecodeState.images)
+
+                    is CaptchaDecodeState.DecodeFailed -> SliderCaptchaContentState.DecodeFailed(challenge)
+
+                    CaptchaDecodeState.Idle,
+                    CaptchaDecodeState.Decoding,
+                    -> SliderCaptchaContentState.Decoding(challenge)
+                }
+            }
+        }
     // 换图（challenge 变化）时整体重建：位移与轨迹一并归零。
     val drag = remember(challenge) { SliderCaptchaDragState() }
     var wasVerifying by remember(drag) { mutableStateOf(false) }
@@ -134,8 +208,9 @@ fun SliderCaptchaSheet(
         }
     }
 
+    val showBottomError = !error.isNullOrBlank() && contentState !is SliderCaptchaContentState.LoadFailed
     var lastError by remember { mutableStateOf("") }
-    if (!error.isNullOrBlank()) lastError = error
+    if (showBottomError) lastError = error.orEmpty()
 
     MintBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -165,55 +240,104 @@ fun SliderCaptchaSheet(
             val contentFadeSpec = MintTheme.fastEffects<Float>()
             val contentSizeSpec = MintTheme.spec<IntSize>()
             AnimatedContent(
-                targetState = challenge,
+                targetState = contentState,
                 transitionSpec = {
                     (fadeIn(contentFadeSpec) togetherWith fadeOut(contentFadeSpec)).using(
                         if (reduce) null else SizeTransform(clip = true) { _, _ -> contentSizeSpec },
                     )
                 },
-                contentKey = { it != null },
+                contentKey = { it.contentKey },
                 label = "slider-captcha-content",
-            ) { current ->
-                if (current == null) {
-                    Box(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .height(LOADING_PLACEHOLDER_HEIGHT),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (loading) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                MintProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.dp)
-                                Spacer(Modifier.height(12.dp))
-                                Text(
-                                    text = stringResource(R.string.jxfw_captcha_loading),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+            ) { state ->
+                when (state) {
+                    SliderCaptchaContentState.Loading -> {
+                        Box(
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .height(LOADING_PLACEHOLDER_HEIGHT),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CaptchaLoadingPlaceholder()
+                        }
+                    }
+
+                    SliderCaptchaContentState.LoadFailed -> {
+                        Box(
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .height(LOADING_PLACEHOLDER_HEIGHT),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CaptchaRecoveryPanel(
+                                message = error?.takeIf { it.isNotBlank() } ?: stringResource(R.string.jxfw_captcha_load_failed),
+                                retryEnabled = !verifying && !loading,
+                                onRetry = onRefresh,
+                            )
+                        }
+                    }
+
+                    is SliderCaptchaContentState.Decoding -> {
+                        Box(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(
+                                modifier =
+                                    Modifier
+                                        .width(state.challenge.canvasLength.dp)
+                                        .height(state.challenge.canvasHeight.dp)
+                                        .clipToBounds(),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                CaptchaLoadingPlaceholder()
+                            }
+                        }
+                    }
+
+                    is SliderCaptchaContentState.DecodeFailed -> {
+                        Box(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(
+                                modifier =
+                                    Modifier
+                                        .width(state.challenge.canvasLength.dp)
+                                        .height(state.challenge.canvasHeight.dp)
+                                        .clipToBounds(),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                CaptchaRecoveryPanel(
+                                    message = stringResource(R.string.jxfw_captcha_decode_failed),
+                                    retryEnabled = !verifying && !loading,
+                                    onRetry = onRefresh,
                                 )
                             }
                         }
                     }
-                } else {
-                    Column(modifier = Modifier.fillMaxWidth()) {
+
+                    is SliderCaptchaContentState.Ready -> {
                         Box(
-                            modifier =
-                                Modifier
-                                    .align(Alignment.CenterHorizontally)
-                                    .width(current.canvasLength.dp)
-                                    .height(current.canvasHeight.dp)
-                                    .clipToBounds(),
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.Center,
                         ) {
-                            val image = images
-                            if (image != null) {
+                            Box(
+                                modifier =
+                                    Modifier
+                                        .width(state.challenge.canvasLength.dp)
+                                        .height(state.challenge.canvasHeight.dp)
+                                        .clipToBounds(),
+                            ) {
                                 Image(
-                                    bitmap = image.background,
+                                    bitmap = state.images.background,
                                     contentDescription = null,
-                                    modifier = Modifier.size((current.canvasLength - 2).dp, current.canvasHeight.dp),
+                                    modifier = Modifier.size((state.challenge.canvasLength - 2).dp, state.challenge.canvasHeight.dp),
                                     contentScale = ContentScale.FillBounds,
                                 )
                                 Image(
-                                    bitmap = image.piece,
+                                    bitmap = state.images.piece,
                                     contentDescription = null,
                                     modifier =
                                         Modifier
@@ -221,121 +345,146 @@ fun SliderCaptchaSheet(
                                                 translationX =
                                                     drag.offset.value.dp
                                                         .toPx()
-                                            }.size(image.pieceWidth.dp, current.canvasHeight.dp),
+                                            }.size(state.images.pieceWidth.dp, state.challenge.canvasHeight.dp),
                                     contentScale = ContentScale.FillBounds,
                                 )
                             }
                         }
-                        Spacer(Modifier.height(14.dp))
-                        val maxTravel = (current.canvasLength - SLIDER_HANDLE_WIDTH).coerceAtLeast(0)
-                        val trackFillColor = MaterialTheme.colorScheme.primaryContainer
-                        Box(
-                            modifier =
-                                Modifier
-                                    .align(Alignment.CenterHorizontally)
-                                    .width(current.canvasLength.dp)
-                                    .height(SLIDER_TRACK_HEIGHT.dp)
-                                    .clip(RoundedCornerShape(SLIDER_TRACK_HEIGHT.dp / 2))
-                                    .background(MaterialTheme.colorScheme.surfaceContainerHighest)
-                                    .drawBehind {
-                                        val fillWidth =
-                                            drag.offset.value
-                                                .coerceAtLeast(0f)
-                                                .dp
-                                                .toPx()
-                                                .coerceIn(0f, size.width)
-                                        if (fillWidth > 0f) {
-                                            drawRect(
-                                                color = trackFillColor,
-                                                size = Size(fillWidth, size.height),
-                                            )
-                                        }
-                                    },
-                        ) {
-                            Box(
-                                modifier =
-                                    Modifier
-                                        .graphicsLayer {
-                                            translationX =
-                                                drag.offset.value.dp
-                                                    .toPx()
-                                        }.size(SLIDER_HANDLE_WIDTH.dp, SLIDER_TRACK_HEIGHT.dp)
-                                        .clip(RoundedCornerShape(SLIDER_TRACK_HEIGHT.dp / 2))
-                                        .background(MaterialTheme.colorScheme.primary)
-                                        .semantics { contentDescription = hint }
-                                        .pointerInput(current, verifying, density) {
-                                            if (verifying) return@pointerInput
-                                            val limit = maxTravel.toFloat()
-                                            detectDragGestures(
-                                                onDragStart = {
-                                                    drag.dragging = true
-                                                    drag.activeOffset = 0f
-                                                    drag.cumulativeY = 0f
-                                                    scope.launch { drag.offset.snapTo(0f) }
-                                                    drag.recorder.begin(System.currentTimeMillis())
-                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                },
-                                                onDrag = { change, dragAmount ->
-                                                    change.consume()
-                                                    drag.cumulativeY += dragAmount.y / density
-                                                    val next = (drag.activeOffset + dragAmount.x / density).coerceIn(0f, limit)
-                                                    drag.activeOffset = next
-                                                    scope.launch { drag.offset.snapTo(next) }
-                                                    drag.recorder.onMove(
-                                                        next,
-                                                        drag.cumulativeY,
-                                                        System.currentTimeMillis(),
-                                                    )
-                                                },
-                                                onDragEnd = {
-                                                    drag.dragging = false
-                                                    val finalOffset = drag.activeOffset
-                                                    val tracks =
-                                                        drag.recorder.end(
-                                                            finalOffset,
-                                                            drag.cumulativeY,
-                                                            System.currentTimeMillis(),
-                                                        )
-                                                    val moveLength = finalOffset.roundToInt()
-                                                    drag.cumulativeY = 0f
-                                                    submit.value(current.canvasLength, moveLength, tracks)
-                                                },
-                                                onDragCancel = {
-                                                    drag.dragging = false
-                                                    drag.activeOffset = 0f
-                                                    drag.cumulativeY = 0f
-                                                    scope.launch {
-                                                        val r = currentReduce
-                                                        if (r) {
-                                                            drag.offset.snapTo(0f)
-                                                        } else {
-                                                            drag.offset.animateTo(0f, MintTheme.gestureSettleSpec(r))
-                                                        }
-                                                    }
-                                                },
-                                            )
-                                        },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onPrimary,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            }
-                        }
-                        Spacer(Modifier.height(10.dp))
-                        Text(
-                            text = if (verifying) stringResource(R.string.jxfw_captcha_verifying) else hint,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
                     }
                 }
             }
+            val activeChallenge = contentState.challengeOrNull
+            if (activeChallenge != null) {
+                val canDrag = !loading && !verifying && effectiveDecodeState is CaptchaDecodeState.Ready
+                val maxTravel = (activeChallenge.canvasLength - SLIDER_HANDLE_WIDTH).coerceAtLeast(0)
+                val trackFillColor = MaterialTheme.colorScheme.primaryContainer
+                val handleContainerColor =
+                    if (canDrag) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
+                    }
+                val handleIconTint =
+                    if (canDrag) {
+                        MaterialTheme.colorScheme.onPrimary
+                    } else {
+                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                    }
+                val helperText =
+                    when {
+                        verifying -> stringResource(R.string.jxfw_captcha_verifying)
+                        contentState is SliderCaptchaContentState.Decoding -> stringResource(R.string.jxfw_captcha_decoding_hint)
+                        contentState is SliderCaptchaContentState.DecodeFailed -> stringResource(R.string.jxfw_captcha_decode_failed_hint)
+                        else -> hint
+                    }
+                Spacer(Modifier.height(14.dp))
+                Box(
+                    modifier =
+                        Modifier
+                            .align(Alignment.CenterHorizontally)
+                            .width(activeChallenge.canvasLength.dp)
+                            .height(SLIDER_TRACK_HEIGHT.dp)
+                            .clip(RoundedCornerShape(SLIDER_TRACK_HEIGHT.dp / 2))
+                            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                            .drawBehind {
+                                val fillWidth =
+                                    drag.offset.value
+                                        .coerceAtLeast(0f)
+                                        .dp
+                                        .toPx()
+                                        .coerceIn(0f, size.width)
+                                if (fillWidth > 0f) {
+                                    drawRect(
+                                        color = trackFillColor,
+                                        size = Size(fillWidth, size.height),
+                                    )
+                                }
+                            },
+                ) {
+                    Box(
+                        modifier =
+                            Modifier
+                                .graphicsLayer {
+                                    translationX =
+                                        drag.offset.value.dp
+                                            .toPx()
+                                }.size(SLIDER_HANDLE_WIDTH.dp, SLIDER_TRACK_HEIGHT.dp)
+                                .clip(RoundedCornerShape(SLIDER_TRACK_HEIGHT.dp / 2))
+                                .background(handleContainerColor)
+                                .semantics {
+                                    contentDescription = hint
+                                    if (!canDrag) disabled()
+                                }.pointerInput(activeChallenge, canDrag, density) {
+                                    if (!canDrag) return@pointerInput
+                                    val limit = maxTravel.toFloat()
+                                    detectDragGestures(
+                                        onDragStart = {
+                                            drag.dragging = true
+                                            drag.activeOffset = 0f
+                                            drag.cumulativeY = 0f
+                                            scope.launch { drag.offset.snapTo(0f) }
+                                            drag.recorder.begin(System.currentTimeMillis())
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        },
+                                        onDrag = { change, dragAmount ->
+                                            change.consume()
+                                            drag.cumulativeY += dragAmount.y / density
+                                            val next = (drag.activeOffset + dragAmount.x / density).coerceIn(0f, limit)
+                                            drag.activeOffset = next
+                                            scope.launch { drag.offset.snapTo(next) }
+                                            drag.recorder.onMove(
+                                                next,
+                                                drag.cumulativeY,
+                                                System.currentTimeMillis(),
+                                            )
+                                        },
+                                        onDragEnd = {
+                                            drag.dragging = false
+                                            val finalOffset = drag.activeOffset
+                                            val tracks =
+                                                drag.recorder.end(
+                                                    finalOffset,
+                                                    drag.cumulativeY,
+                                                    System.currentTimeMillis(),
+                                                )
+                                            val moveLength = finalOffset.roundToInt()
+                                            drag.cumulativeY = 0f
+                                            submit.value(activeChallenge.canvasLength, moveLength, tracks)
+                                        },
+                                        onDragCancel = {
+                                            drag.dragging = false
+                                            drag.activeOffset = 0f
+                                            drag.cumulativeY = 0f
+                                            scope.launch {
+                                                val r = currentReduce
+                                                if (r) {
+                                                    drag.offset.snapTo(0f)
+                                                } else {
+                                                    drag.offset.animateTo(0f, MintTheme.gestureSettleSpec(r))
+                                                }
+                                            }
+                                        },
+                                    )
+                                },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = handleIconTint,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = helperText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             AnimatedVisibility(
-                visible = !error.isNullOrBlank(),
+                visible = showBottomError,
                 enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.fastEffects()),
                 exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
             ) {
@@ -349,6 +498,100 @@ fun SliderCaptchaSheet(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun CaptchaLoadingPlaceholder() {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        MintProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.dp)
+        Spacer(Modifier.height(12.dp))
+        Text(
+            text = stringResource(R.string.jxfw_captcha_loading),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun CaptchaRecoveryPanel(
+    message: String,
+    retryEnabled: Boolean,
+    onRetry: () -> Unit,
+) {
+    Column(
+        modifier = Modifier.padding(horizontal = 16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Text(
+            text = message,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            maxLines = 3,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(12.dp))
+        FilledTonalButton(
+            onClick = onRetry,
+            enabled = retryEnabled,
+            modifier = Modifier.heightIn(min = 48.dp),
+        ) {
+            Text(stringResource(R.string.jxfw_retry))
+        }
+    }
+}
+
+private sealed interface CaptchaDecodeState {
+    data object Idle : CaptchaDecodeState
+
+    data object Decoding : CaptchaDecodeState
+
+    data class Ready(
+        val challenge: JxfwSliderChallenge,
+        val images: CaptchaImages,
+    ) : CaptchaDecodeState
+
+    data class DecodeFailed(
+        val challenge: JxfwSliderChallenge,
+    ) : CaptchaDecodeState
+}
+
+private sealed interface SliderCaptchaContentState {
+    val contentKey: String
+    val challengeOrNull: JxfwSliderChallenge?
+        get() = null
+
+    data object Loading : SliderCaptchaContentState {
+        override val contentKey: String = "loading"
+    }
+
+    data object LoadFailed : SliderCaptchaContentState {
+        override val contentKey: String = "load-failed"
+    }
+
+    data class Decoding(
+        val challenge: JxfwSliderChallenge,
+    ) : SliderCaptchaContentState {
+        override val contentKey: String = "decoding"
+        override val challengeOrNull: JxfwSliderChallenge = challenge
+    }
+
+    data class Ready(
+        val challenge: JxfwSliderChallenge,
+        val images: CaptchaImages,
+    ) : SliderCaptchaContentState {
+        override val contentKey: String = "ready"
+        override val challengeOrNull: JxfwSliderChallenge = challenge
+    }
+
+    data class DecodeFailed(
+        val challenge: JxfwSliderChallenge,
+    ) : SliderCaptchaContentState {
+        override val contentKey: String = "decode-failed"
+        override val challengeOrNull: JxfwSliderChallenge = challenge
     }
 }
 
@@ -414,7 +657,7 @@ private class SliderTrackRecorder {
 }
 
 /** 解码后的验证码图片与按官方口径换算出的拼图块绘制宽度。 */
-private class CaptchaImages(
+internal class CaptchaImages(
     val background: ImageBitmap,
     val piece: ImageBitmap,
     /** 拼图块绘制宽度 = `round(原始宽 * canvasLength / 背景原始宽) - 2`。 */
@@ -422,7 +665,7 @@ private class CaptchaImages(
 )
 
 /** 解码背景图与拼图块，并按官方口径算出拼图块绘制宽度；失败返回 null。 */
-private fun decodeCaptchaImages(challenge: JxfwSliderChallenge): CaptchaImages? {
+internal fun decodeCaptchaImages(challenge: JxfwSliderChallenge): CaptchaImages? {
     val bgBytes = challenge.background
     if (bgBytes.isEmpty()) return null
     val bgBounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }

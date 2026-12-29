@@ -60,7 +60,6 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -142,6 +141,7 @@ import app.goke.ui.components.JxfwErrorBanner
 import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
+import app.goke.ui.components.MintLinearProgressIndicator
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.MintSearchBar
 import app.goke.ui.components.Tag
@@ -858,7 +858,7 @@ fun ClassroomScreen(
                 exit = fadeOut(fadeSpec),
                 modifier = Modifier.align(Alignment.TopCenter),
             ) {
-                LinearProgressIndicator(
+                MintLinearProgressIndicator(
                     modifier = Modifier.fillMaxWidth().height(2.dp),
                     trackColor = Color.Transparent,
                 )
@@ -1316,6 +1316,7 @@ private fun CompactWeekCapsule(
                     color = scheme.onSurface,
                     maxLines = 1,
                     softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
             Box(

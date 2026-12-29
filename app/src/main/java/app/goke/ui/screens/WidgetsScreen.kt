@@ -644,6 +644,7 @@ private fun WidgetItemBlock(
     }
 }
 
+// ui-lint-ok: static widget preview illustration badge
 @Composable
 private fun PreviewAddPill() {
     val scheme = MaterialTheme.colorScheme

@@ -29,7 +29,6 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -62,10 +61,11 @@ import app.goke.R
 import app.goke.core.change.Change
 import app.goke.core.change.ChangeSet
 import app.goke.core.change.Edits
+import app.goke.core.change.SemesterEditDraft
+import app.goke.core.change.TimetableEditGuards
 import app.goke.core.change.apply
 import app.goke.core.model.Course
 import app.goke.core.model.GdutPeriods
-import app.goke.core.model.PeriodTime
 import app.goke.core.model.Semester
 import app.goke.core.model.Snapshot
 import app.goke.core.model.Source
@@ -89,6 +89,7 @@ import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintEditorScreen
 import app.goke.ui.components.MintOverflowMenu
+import app.goke.ui.components.MintProgressIndicator
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.NavRow
 import app.goke.ui.components.SectionLabel
@@ -111,14 +112,6 @@ import app.goke.ui.weekdayShort
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
-
-private data class SemesterEditDraft(
-    val name: String,
-    val week1Monday: LocalDate,
-    val totalWeeks: Int,
-    val accentColorIndex: Int?,
-    val showWeekendOverride: Boolean?,
-)
 
 @Composable
 fun EditTimetableScreen(
@@ -172,32 +165,33 @@ fun EditTimetableScreen(
     )
     val semNow by rememberUpdatedState(sem)
 
-    fun flushPendingSemesterEdit(): Pair<Snapshot, Semester> {
-        val trimmed = name.trim()
-        val monday = week1.with(java.time.DayOfWeek.MONDAY)
-        val changed =
-            trimmed != sem.name ||
-                monday != sem.week1Monday ||
-                total != sem.totalWeeks ||
-                accentColorIndex != sem.accentColorIndex ||
-                weekendOverride != sem.showWeekendOverride
-        if (trimmed.isNotBlank() && changed) {
-            val upd =
-                sem.copy(
-                    name = trimmed,
-                    week1Monday = monday,
-                    totalWeeks = total,
-                    accentColorIndex = accentColorIndex,
-                    showWeekendOverride = weekendOverride,
-                )
-            val desc = resources.getString(R.string.edit_semester_desc)
-            val nowMs = System.currentTimeMillis()
-            val cs = Edits.save(snap, upd, desc, nowMs)
-            actions.commit(cs, desc)
-            skipDisposeFlush = true
-            return snap.apply(cs, nowMs) to upd
+    fun commitSemesterDraft(
+        baseSnap: Snapshot,
+        targetSem: Semester,
+        draft: SemesterEditDraft,
+    ): Pair<Snapshot, Semester> {
+        val resolution = TimetableEditGuards.resolveSemesterDraft(targetSem, draft)
+        if (resolution.keptPreviousName) {
+            actions.toast(resources.getString(R.string.semester_name_kept_previous_toast))
         }
-        return snap to sem
+        val upd = resolution.updated ?: return baseSnap to targetSem
+        val desc = resources.getString(R.string.edit_semester_desc)
+        val nowMs = System.currentTimeMillis()
+        val cs = Edits.save(baseSnap, upd, desc, nowMs)
+        actions.commit(cs, desc)
+        return baseSnap.apply(cs, nowMs) to upd
+    }
+
+    fun flushPendingSemesterEdit(): Pair<Snapshot, Semester> {
+        val draft = latest
+        val result = commitSemesterDraft(snap, sem, draft)
+        if (result.second != sem) {
+            skipDisposeFlush = true
+        }
+        if (draft.name.isBlank() && sem.name.isNotBlank()) {
+            name = sem.name
+        }
+        return result
     }
 
     DisposableEffect(sem.id) {
@@ -207,27 +201,7 @@ fun EditTimetableScreen(
                 app.repo.snapshot.value
                     .live()
             val s = liveSnap.semesters.firstOrNull { it.id == semNow.id && it.deletedAt == null } ?: return@onDispose
-            val draft = latest
-            val trimmed = draft.name.trim()
-            val monday = draft.week1Monday.with(java.time.DayOfWeek.MONDAY)
-            val changed =
-                trimmed != s.name ||
-                    monday != s.week1Monday ||
-                    draft.totalWeeks != s.totalWeeks ||
-                    draft.accentColorIndex != s.accentColorIndex ||
-                    draft.showWeekendOverride != s.showWeekendOverride
-            if (trimmed.isNotBlank() && changed) {
-                val upd =
-                    s.copy(
-                        name = trimmed,
-                        week1Monday = monday,
-                        totalWeeks = draft.totalWeeks,
-                        accentColorIndex = draft.accentColorIndex,
-                        showWeekendOverride = draft.showWeekendOverride,
-                    )
-                val desc = resources.getString(R.string.edit_semester_desc)
-                actions.commit(Edits.save(liveSnap, upd, desc, System.currentTimeMillis()), desc)
-            }
+            commitSemesterDraft(liveSnap, s, latest)
         }
     }
 
@@ -644,9 +618,14 @@ private fun JxfwSyncCard(sem: Semester) {
     fun runFullSync(allowAutoCaptcha: Boolean) {
         scope.launch {
             try {
-                app.jxfw.fullSync(termCode = sem.academicTerm)
-                actions.feedback(FeedbackEvent.SUCCESS)
-                actions.toast(resources.getString(R.string.jxfw_done_toast))
+                val plan = app.jxfw.fullSync(termCode = sem.academicTerm)
+                dispatchJxfwSyncFeedback(
+                    plan = plan,
+                    fallbackSkipMessage = app.jxfw.state.value.lastResult,
+                    onSuccessFeedback = { actions.feedback(FeedbackEvent.SUCCESS) },
+                    showToast = actions::toast,
+                    successToast = resources.getString(R.string.jxfw_done_toast),
+                )
             } catch (e: JxfwException) {
                 if (e.kind == JxfwException.Kind.CAPTCHA && allowAutoCaptcha && captchaUsername.isNotEmpty()) {
                     triggerCaptcha?.invoke()
@@ -704,7 +683,7 @@ private fun JxfwSyncCard(sem: Semester) {
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                    MintProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
                     Text(
                         state.progress ?: lastProgress,
                         style = MaterialTheme.typography.bodySmall,
@@ -863,6 +842,10 @@ fun PeriodsScreen(
             val s = liveSnap.semesters.firstOrNull { it.id == semNow.id && it.deletedAt == null } ?: return@onDispose
             val next = latest
             if (next != s.periods) {
+                if (!TimetableEditGuards.areValidPeriods(next)) {
+                    actions.toast(resources.getString(R.string.period_time_invalid))
+                    return@onDispose
+                }
                 val desc = resources.getString(R.string.edit_periods_op)
                 actions.commit(Edits.save(liveSnap, s.copy(periods = next), desc, System.currentTimeMillis()), desc)
             }
@@ -953,8 +936,12 @@ fun PeriodsScreen(
                             .clip(RoundedCornerShape(12.dp))
                             .background(MaterialTheme.colorScheme.surfaceContainerHighest)
                             .mintClickable(pressedScale = 0.96f, role = Role.Button) {
-                                val last = periods.last()
-                                periods = periods + PeriodTime(last.index + 1, last.end.plusMinutes(5), last.end.plusMinutes(50))
+                                val nextPeriod = TimetableEditGuards.nextPeriodCandidate(periods)
+                                if (nextPeriod != null) {
+                                    periods = periods + nextPeriod
+                                } else {
+                                    actions.toast(resources.getString(R.string.period_add_midnight_limit))
+                                }
                             }.padding(horizontal = 12.dp, vertical = 10.dp),
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically,

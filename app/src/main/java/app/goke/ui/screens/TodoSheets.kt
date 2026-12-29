@@ -369,6 +369,7 @@ internal fun MorningSheet(
     }
 }
 
+// ui-lint-ok: overdue tidy action button in sheet
 @Composable
 private fun TidyActionPill(
     label: String,

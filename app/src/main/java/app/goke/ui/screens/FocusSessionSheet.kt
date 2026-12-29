@@ -4,16 +4,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Button
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -26,9 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.goke.R
 import app.goke.core.focus.FocusAnalytics
@@ -40,8 +33,10 @@ import app.goke.core.model.FocusSession
 import app.goke.core.model.Snapshot
 import app.goke.core.model.Task
 import app.goke.ui.components.DatePickerDlg
+import app.goke.ui.components.DiscardChangesDialog
 import app.goke.ui.components.EmptyState
 import app.goke.ui.components.ExpressiveGroupItem
+import app.goke.ui.components.FocusSessionFormSnapshot
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.OptionPickerItem
 import app.goke.ui.components.OptionPickerSheet
@@ -49,6 +44,7 @@ import app.goke.ui.components.SegmentedPill
 import app.goke.ui.components.TimePickerDlg
 import app.goke.ui.components.TonalField
 import app.goke.ui.components.ValueRow
+import app.goke.ui.components.isFocusSessionDraftDirty
 import app.goke.ui.icons.Checklist
 import java.time.Instant
 import java.time.LocalDate
@@ -99,26 +95,34 @@ internal fun FocusSessionEditorSheet(
             }
         }
 
-    var selectedTaskId by remember(initialSession) {
-        mutableStateOf(initialSession?.taskId ?: sortedTasks.firstOrNull { !it.done }?.id ?: sortedTasks.firstOrNull()?.id)
-    }
-    var selectedCourseId by remember(initialSession) {
-        val initialCourse =
-            if (initialSession != null) {
-                initialSession.courseId ?: tasksById[initialSession.taskId]?.courseId
-            } else {
-                selectedTaskId?.let { tasksById[it]?.courseId }
-            }
-        mutableStateOf(initialCourse)
-    }
+    val initialSnapshot =
+        remember(initialSession, defaultStartDateTime) {
+            val initTaskId = initialSession?.taskId ?: sortedTasks.firstOrNull { !it.done }?.id ?: sortedTasks.firstOrNull()?.id
+            val initCourseId =
+                if (initialSession != null) {
+                    initialSession.courseId ?: tasksById[initialSession.taskId]?.courseId
+                } else {
+                    initTaskId?.let { tasksById[it]?.courseId }
+                }
+            FocusSessionFormSnapshot(
+                taskId = initTaskId,
+                courseId = initCourseId,
+                mode = initialSession?.mode ?: FocusMode.POMODORO,
+                date = defaultStartDateTime.toLocalDate(),
+                startTime = defaultStartDateTime.toLocalTime(),
+                durationText = (initialSession?.focusedMinutes ?: DEFAULT_MANUAL_MINUTES).toString(),
+                note = initialSession?.note.orEmpty(),
+            )
+        }
+
+    var selectedTaskId by remember(initialSession) { mutableStateOf(initialSnapshot.taskId) }
+    var selectedCourseId by remember(initialSession) { mutableStateOf(initialSnapshot.courseId) }
     var courseManuallyOverridden by remember(initialSession) { mutableStateOf(initialSession != null) }
     var timeManuallyEdited by remember(initialSession) { mutableStateOf(initialSession != null) }
-    var mode by remember(initialSession) { mutableStateOf(initialSession?.mode ?: FocusMode.POMODORO) }
-    var date by remember(initialSession) { mutableStateOf(defaultStartDateTime.toLocalDate()) }
-    var startTime by remember(initialSession) { mutableStateOf(defaultStartDateTime.toLocalTime()) }
-    var durationText by remember(initialSession) {
-        mutableStateOf((initialSession?.focusedMinutes ?: DEFAULT_MANUAL_MINUTES).toString())
-    }
+    var mode by remember(initialSession) { mutableStateOf(initialSnapshot.mode) }
+    var date by remember(initialSession) { mutableStateOf(initialSnapshot.date) }
+    var startTime by remember(initialSession) { mutableStateOf(initialSnapshot.startTime) }
+    var durationText by remember(initialSession) { mutableStateOf(initialSnapshot.durationText) }
 
     fun syncAutoStartTime(minutes: Int?) {
         if (!isEdit && !timeManuallyEdited && minutes != null && minutes in FocusAnalytics.MIN_MANUAL_MINUTES..FocusAnalytics.MAX_MANUAL_MINUTES) {
@@ -127,13 +131,37 @@ internal fun FocusSessionEditorSheet(
             startTime = autoStart.toLocalTime()
         }
     }
-    var noteText by remember(initialSession) { mutableStateOf(initialSession?.note.orEmpty()) }
+    var noteText by remember(initialSession) { mutableStateOf(initialSnapshot.note) }
     var errorResId by remember(initialSession) { mutableStateOf<Int?>(null) }
 
     var taskPickerOpen by remember { mutableStateOf(false) }
     var coursePickerOpen by remember { mutableStateOf(false) }
     var datePickerOpen by remember { mutableStateOf(false) }
     var timePickerOpen by remember { mutableStateOf(false) }
+    var showDiscardConfirm by remember(initialSession) { mutableStateOf(false) }
+
+    val isDirty =
+        isFocusSessionDraftDirty(
+            current =
+                FocusSessionFormSnapshot(
+                    taskId = selectedTaskId,
+                    courseId = selectedCourseId,
+                    mode = mode,
+                    date = date,
+                    startTime = startTime,
+                    durationText = durationText,
+                    note = noteText,
+                ),
+            baseline = initialSnapshot,
+            compareStartDateTime = isEdit || timeManuallyEdited,
+        )
+    val requestDismiss = {
+        if (isDirty) {
+            showDiscardConfirm = true
+        } else {
+            onDismiss()
+        }
+    }
 
     val selectedTask = selectedTaskId?.let { tasksById[it] }
     val taskLabel =
@@ -153,7 +181,11 @@ internal fun FocusSessionEditorSheet(
             }
         }
 
-    MintBottomSheet(onDismissRequest = onDismiss) {
+    MintBottomSheet(
+        onDismissRequest = onDismiss,
+        needsConfirmOnDismiss = isDirty,
+        onDismissConfirmRequest = { showDiscardConfirm = true },
+    ) {
         Column(
             modifier =
                 Modifier
@@ -302,7 +334,7 @@ internal fun FocusSessionEditorSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 TextButton(
-                    onClick = onDismiss,
+                    onClick = requestDismiss,
                     modifier = Modifier.testTag("focus_sheet_cancel_btn"),
                 ) {
                     Text(stringResource(R.string.cancel))
@@ -403,6 +435,16 @@ internal fun FocusSessionEditorSheet(
                 timeManuallyEdited = true
                 errorResId = null
             },
+        )
+    }
+
+    if (showDiscardConfirm) {
+        DiscardChangesDialog(
+            onConfirm = {
+                showDiscardConfirm = false
+                onDismiss()
+            },
+            onDismiss = { showDiscardConfirm = false },
         )
     }
 }

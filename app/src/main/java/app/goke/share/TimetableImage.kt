@@ -71,11 +71,10 @@ object TimetableImage {
     )
 
     internal fun visibleDays(st: Settings): List<Int> =
-        when {
-            !st.showWeekend -> listOf(1, 2, 3, 4, 5)
-            st.weekStartsMonday -> listOf(1, 2, 3, 4, 5, 6, 7)
-            else -> listOf(7, 1, 2, 3, 4, 5, 6)
-        }
+        resolveTimetableVisibleDays(
+            showWeekend = st.showWeekend,
+            weekStartsMonday = st.weekStartsMonday,
+        )
 
     internal fun resolveDarkMode(
         ctx: Context,
