@@ -1264,26 +1264,27 @@ internal fun EveningDigestPreviewCard(
 
 @Composable
 private fun CalendarSyncNavRow(onOpen: () -> Unit) {
-    val app = LocalApp.current
-    val calState by app.calendarSync.state.collectAsStateWithLifecycle()
-    val subState by app.calendarSubscriptions.state.collectAsStateWithLifecycle()
-    val webDavState by app.webDavSync.state.collectAsStateWithLifecycle()
-    val webDavActive = webDavState.prefs.enabled && webDavState.prefs.isConfigured
-    val activeSubCount = subState.subscriptions.count { it.enabled }
-    val calCount = calState.prefs.selectedCalendarIds.size
-    val status =
-        formatCalendarSyncStatus(
-            webDavActive = webDavActive,
-            activeSubCount = activeSubCount,
-            calEnabled = calState.prefs.enabled,
-            calCount = calCount,
-        )
+    val status = calendarSyncStatusSummary()
     NavRow(
         stringResource(R.string.cal_sync_title),
         null,
         Icons.Rounded.CalendarMonth,
         trailing = status,
         onClick = onOpen,
+    )
+}
+
+@Composable
+internal fun calendarSyncStatusSummary(): String {
+    val app = LocalApp.current
+    val calState by app.calendarSync.state.collectAsStateWithLifecycle()
+    val subState by app.calendarSubscriptions.state.collectAsStateWithLifecycle()
+    val webDavState by app.webDavSync.state.collectAsStateWithLifecycle()
+    return formatCalendarSyncStatus(
+        webDavActive = webDavState.prefs.enabled && webDavState.prefs.isConfigured,
+        activeSubCount = subState.subscriptions.count { it.enabled },
+        calEnabled = calState.prefs.enabled,
+        calCount = calState.prefs.selectedCalendarIds.size,
     )
 }
 
