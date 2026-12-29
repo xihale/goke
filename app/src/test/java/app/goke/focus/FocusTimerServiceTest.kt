@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -248,5 +249,97 @@ class FocusTimerServiceTest {
         assertNotNull(fgNotif)
         val text = fgNotif?.extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString()
         assertEquals(app.getString(R.string.focus_notif_running_long_break, "Long break study"), text)
+        val actions = fgNotif?.actions.orEmpty()
+        assertEquals(2, actions.size)
+        assertEquals(app.getString(R.string.focus_skip_break), actions[1].title?.toString())
+        assertEquals(
+            FocusTimerService.ACTION_SKIP_BREAK,
+            shadowOf(actions[1].actionIntent).savedIntent?.action,
+        )
+    }
+
+    @Test
+    fun actionSkipBreakTransitionsShortBreakToWorkAndUpdatesNotificationWithoutStoppingService() {
+        app.focusTimer.start(
+            taskId = "task-skip-break-svc",
+            taskTitle = "Operating Systems",
+            courseId = null,
+            courseName = null,
+            mode = FocusMode.POMODORO,
+            workMinutes = 25,
+            breakMinutes = 5,
+            longBreakMinutes = 15,
+            longBreakInterval = 4,
+            phase = FocusPhase.BREAK,
+            completedPomodorosInCycle = 2,
+        )
+
+        val controller = Robolectric.buildService(FocusTimerService::class.java).create()
+        val service = controller.get()
+        val result =
+            service.onStartCommand(
+                Intent(app, FocusTimerService::class.java).setAction(FocusTimerService.ACTION_SKIP_BREAK),
+                0,
+                6,
+            )
+
+        assertEquals(Service.START_STICKY, result)
+        assertFalse("Service must stay running after skipping break", shadowOf(service).isStoppedBySelf)
+        val active = requireNotNull(app.focusTimer.state.value.active)
+        assertEquals(FocusPhase.WORK, active.phase)
+        assertEquals(2, active.completedPomodorosInCycle)
+        assertTrue(
+            "Skipping break must not persist a FocusSession",
+            app.repo.snapshot.value.focusSessions
+                .isEmpty(),
+        )
+        assertNull(
+            "Skipping break must not post stop feedback notification",
+            shadowOf(notificationManager).getNotification(Notifications.NOTIFY_FOCUS_STATUS_ID),
+        )
+
+        val fgNotif = shadowOf(service).lastForegroundNotification
+        assertNotNull(fgNotif)
+        val text = fgNotif?.extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString()
+        assertEquals(app.getString(R.string.focus_notif_running_pomodoro, "Operating Systems"), text)
+        val actions = fgNotif?.actions.orEmpty()
+        assertEquals(2, actions.size)
+        assertEquals(app.getString(R.string.focus_notif_stop), actions[1].title?.toString())
+        assertEquals(
+            FocusTimerService.ACTION_STOP,
+            shadowOf(actions[1].actionIntent).savedIntent?.action,
+        )
+    }
+
+    @Test
+    fun actionSkipBreakOnLongBreakResetsCycleAndUpdatesNotification() {
+        app.focusTimer.start(
+            taskId = "task-skip-long-break-svc",
+            taskTitle = "Algorithms",
+            courseId = null,
+            courseName = null,
+            mode = FocusMode.POMODORO,
+            workMinutes = 25,
+            breakMinutes = 5,
+            longBreakMinutes = 15,
+            longBreakInterval = 4,
+            phase = FocusPhase.LONG_BREAK,
+            completedPomodorosInCycle = 4,
+        )
+
+        val controller = Robolectric.buildService(FocusTimerService::class.java).create()
+        val service = controller.get()
+        val result =
+            service.onStartCommand(
+                Intent(app, FocusTimerService::class.java).setAction(FocusTimerService.ACTION_SKIP_BREAK),
+                0,
+                7,
+            )
+
+        assertEquals(Service.START_STICKY, result)
+        assertFalse(shadowOf(service).isStoppedBySelf)
+        val active = requireNotNull(app.focusTimer.state.value.active)
+        assertEquals(FocusPhase.WORK, active.phase)
+        assertEquals(0, active.completedPomodorosInCycle)
     }
 }
