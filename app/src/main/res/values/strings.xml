@@ -3056,6 +3056,8 @@
     <string name="focus_resume">继续</string>
     <string name="focus_stop_save">结束并保存</string>
     <string name="focus_cancel">放弃</string>
+    <string name="focus_skip_break">跳过休息</string>
+    <string name="focus_end_break">结束休息</string>
     <string name="focus_mode_pomodoro">番茄钟</string>
     <string name="focus_mode_stopwatch">正计时</string>
     <string name="focus_phase_work">专注中</string>

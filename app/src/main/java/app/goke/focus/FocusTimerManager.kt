@@ -290,6 +290,35 @@ class FocusTimerManager(
     }
 
     /**
+     * Skips an active Pomodoro short or long break and transitions directly into the next
+     * [FocusPhase.WORK] session via [FocusTimerState.nextPhaseState] without persisting a
+     * [FocusSession] or posting completion/discard alerts.
+     */
+    fun skipBreak(): Boolean {
+        val nextState =
+            synchronized(completionLock) {
+                val cur = _state.value
+                val active = cur.active
+                if (active == null || !active.phase.isBreak || completingTimer == active) {
+                    return false
+                }
+                val now = clock()
+                val next = active.nextPhaseState(now)
+                applyActiveTransitionLocked(
+                    nextState = next,
+                    taskTitle = cur.taskTitle,
+                    courseName = cur.courseName,
+                    nowMs = now,
+                )
+                next
+            }
+        syncAmbientAudio(nextState)
+        FocusTimerService.startOrUpdate(context)
+        refreshFocusWidgets()
+        return true
+    }
+
+    /**
      * Stops the current timer and persists a [FocusSession] if it was a WORK session
      * lasting at least 1 minute. Sessions < 1 minute are discarded so they do not pollute stats.
      * Returns the saved [FocusSession] or null if discarded/break.
