@@ -1262,7 +1262,6 @@ def check_motion_rules(path: pathlib.Path, violations: list[tuple[str, str, int,
                     )
                 )
 
-
     # 15. no-unguarded-predictive-back
     for _name, start, call in iter_calls(text, ("PredictiveBackHandler",)):
         call_start_line = text[:start].count("\n") + 1
