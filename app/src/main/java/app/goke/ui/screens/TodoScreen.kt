@@ -16,8 +16,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -37,6 +35,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.MoreVert
@@ -72,7 +71,6 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -102,7 +100,9 @@ import app.goke.ui.Route
 import app.goke.ui.Tab
 import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.EmptyState
+import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.ExpressiveGroupItem
+import app.goke.ui.components.FlatOptionRow
 import app.goke.ui.components.HoldDragMenu
 import app.goke.ui.components.HoldDragOption
 import app.goke.ui.components.InlineTabStrip
@@ -1537,6 +1537,7 @@ private fun TodoFilterBar(
     }
 }
 
+// ui-lint-ok: toolbar filter trigger capsule
 @Composable
 private fun FilterPill(
     icon: ImageVector,
@@ -1590,6 +1591,7 @@ private fun FilterPill(
                 color = labelColor,
                 maxLines = 1,
                 softWrap = false,
+                overflow = TextOverflow.Ellipsis,
             )
             if (showChevron) {
                 Icon(
@@ -1603,7 +1605,6 @@ private fun FilterPill(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TodoViewOptionsSheet(
     groupBy: TodoGroupBy,
@@ -1620,8 +1621,10 @@ private fun TodoViewOptionsSheet(
             modifier =
                 Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
                     .padding(horizontal = 20.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1640,86 +1643,32 @@ private fun TodoViewOptionsSheet(
                     }
                 }
             }
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = stringResource(R.string.todo_view_options_group_by),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = scheme.onSurfaceVariant,
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    TodoGroupBy.entries.forEach { option ->
-                        ViewOptionChip(
+            ExpressiveGroup(
+                title = stringResource(R.string.todo_view_options_group_by),
+            ) {
+                TodoGroupBy.entries.forEach { option ->
+                    item {
+                        FlatOptionRow(
                             label = stringResource(groupByRes(option)),
-                            isSelected = option == groupBy,
+                            selected = option == groupBy,
                             onClick = { onSelectGroupBy(option) },
                         )
                     }
                 }
             }
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = stringResource(R.string.todo_view_options_sort_by),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = scheme.onSurfaceVariant,
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    TodoSortBy.entries.forEach { option ->
-                        ViewOptionChip(
+            ExpressiveGroup(
+                title = stringResource(R.string.todo_view_options_sort_by),
+            ) {
+                TodoSortBy.entries.forEach { option ->
+                    item {
+                        FlatOptionRow(
                             label = stringResource(sortByRes(option)),
-                            isSelected = option == sortBy,
+                            selected = option == sortBy,
                             onClick = { onSelectSortBy(option) },
                         )
                     }
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun ViewOptionChip(
-    label: String,
-    isSelected: Boolean,
-    onClick: () -> Unit,
-) {
-    val scheme = MaterialTheme.colorScheme
-    val bg by animateColorAsState(
-        if (isSelected) scheme.primaryContainer else scheme.surfaceContainerHigh,
-        MintTheme.fastEffects(),
-        label = "view-option-chip-bg",
-    )
-    val fg by animateColorAsState(
-        if (isSelected) scheme.onPrimaryContainer else scheme.onSurface,
-        MintTheme.fastEffects(),
-        label = "view-option-chip-fg",
-    )
-    Box(
-        modifier =
-            Modifier
-                .heightIn(min = 48.dp)
-                .clip(CircleShape)
-                .semantics { selected = isSelected }
-                .mintClickable(pressedScale = 0.96f, role = Role.RadioButton, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-            color = fg,
-            maxLines = 1,
-            softWrap = false,
-            modifier =
-                Modifier
-                    .clip(CircleShape)
-                    .background(bg)
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-        )
     }
 }

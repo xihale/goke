@@ -42,7 +42,6 @@ import app.goke.core.model.Freq
 import app.goke.data.DarkMode
 import app.goke.data.Settings
 import app.goke.data.ThemeSource
-import app.goke.ui.screens.HabitOptionPill
 import app.goke.ui.screens.RepeatPickDialog
 import app.goke.ui.theme.GokeTheme
 import app.goke.ui.weekdayShort
@@ -303,7 +302,7 @@ class UnifiedPickersTest {
     }
 
     @Test
-    fun compactStepperRespectsBoundsAndRepeatDialogExposesPillSemantics() {
+    fun compactStepperRespectsBounds() {
         val downDesc = ctx.getString(R.string.repeat_interval_down)
         val upDesc = ctx.getString(R.string.repeat_interval_up)
         var stepValue = 1
@@ -311,30 +310,17 @@ class UnifiedPickersTest {
         rule.setContent {
             GokeTheme(Settings(themeSource = ThemeSource.CUSTOM, darkMode = DarkMode.LIGHT)) {
                 var v by remember { mutableIntStateOf(1) }
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    CompactStepper(
-                        value = v,
-                        min = 1,
-                        max = 3,
-                        onChange = {
-                            v = it
-                            stepValue = it
-                        },
-                        decreaseContentDescription = downDesc,
-                        increaseContentDescription = upDesc,
-                    )
-                    HabitOptionPill(
-                        label = "OptionA",
-                        selected = true,
-                        onClick = {},
-                    )
-                    HabitOptionPill(
-                        label = "CheckB",
-                        selected = false,
-                        role = Role.Checkbox,
-                        onClick = {},
-                    )
-                }
+                CompactStepper(
+                    value = v,
+                    min = 1,
+                    max = 3,
+                    onChange = {
+                        v = it
+                        stepValue = it
+                    },
+                    decreaseContentDescription = downDesc,
+                    increaseContentDescription = upDesc,
+                )
             }
         }
 
@@ -352,9 +338,6 @@ class UnifiedPickersTest {
         rule.waitForIdle()
         assertEquals(3, stepValue)
         rule.onNodeWithContentDescription(upDesc).assertIsNotEnabled()
-
-        rule.onNodeWithText("OptionA").assert(hasRole(Role.RadioButton)).assertIsSelected()
-        rule.onNodeWithText("CheckB").assert(hasRole(Role.Checkbox)).assertIsNotSelected()
     }
 
     @Test

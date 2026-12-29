@@ -1,13 +1,19 @@
 package app.goke.ui.screens
 
 import android.content.Context
+import android.os.Looper
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasSetTextAction
@@ -25,7 +31,9 @@ import app.goke.R
 import app.goke.SmokeTestApp
 import app.goke.core.jxfw.JxfwGrade
 import app.goke.core.parcel.ParcelRule
+import app.goke.core.parcel.ParcelRuleEngine
 import app.goke.core.repair.RepairLocationPreset
+import app.goke.data.ParcelRuleConfig
 import app.goke.data.ParcelRuleStore
 import app.goke.data.Settings
 import app.goke.jxfw.JxfwGradesState
@@ -36,6 +44,7 @@ import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
 import app.goke.ui.campus.RepairProfilesSheet
 import app.goke.ui.components.ConfirmDialog
+import app.goke.ui.components.ProvideMintModalScope
 import app.goke.ui.rememberNav
 import app.goke.ui.theme.GokeTheme
 import org.junit.Assert.assertEquals
@@ -45,7 +54,9 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowToast
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w411dp-h915dp-xxhdpi", application = SmokeTestApp::class)
@@ -115,6 +126,113 @@ class DestructiveConfirmGrammarTest {
             assertTrue(dismissed)
         } finally {
             store.remove(customRule.id)
+        }
+    }
+
+    @Test
+    fun parcelRulesSectionSeparatesBuiltinRestoreFromConfirmedFullReset() {
+        val store = ParcelRuleStore(ctx)
+        store.restoreDefaults()
+        val feedbackEvents = mutableListOf<FeedbackEvent>()
+        val customRule1 = ParcelRule(id = "rule-reset-1", name = "菜鸟驿站", template = "取件码{code}")
+        val customRule2 = ParcelRule(id = "rule-reset-2", name = "丰巢快递柜", template = "凭{code}取件")
+        val builtinId = ParcelRuleEngine.BUILTIN.first().id
+        val customRejects = listOf("广告", "营销")
+
+        try {
+            rule.setContent {
+                val nav = rememberNav()
+                val scope = rememberCoroutineScope()
+                val actions = remember { Actions(app, scope, nav) }
+                GokeTheme(Settings()) {
+                    CompositionLocalProvider(
+                        LocalApp provides app,
+                        LocalActions provides actions,
+                        LocalNav provides nav,
+                    ) {
+                        ProvideMintModalScope {
+                            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                                ParcelRulesSection(
+                                    store = store,
+                                    onFeedback = { feedbackEvents.add(it) },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            rule.waitForIdle()
+
+            // Default state hides both built-in restore and destructive full reset
+            rule.onAllNodesWithText(ctx.getString(R.string.parcel_rules_restore_builtin)).assertCountEquals(0)
+            rule.onAllNodesWithText(ctx.getString(R.string.parcel_rules_restore)).assertCountEquals(0)
+
+            // Mutate custom rules, built-in toggle, and noise words
+            store.upsert(customRule1)
+            store.upsert(customRule2)
+            store.setBuiltinEnabled(builtinId, false)
+            store.setRejects(customRejects)
+            rule.waitForIdle()
+
+            // Built-in restore only re-enables built-ins and preserves custom rules & noise words
+            rule
+                .onNodeWithText(ctx.getString(R.string.parcel_rules_restore_builtin))
+                .performScrollTo()
+                .performClick()
+            rule.waitForIdle()
+            assertTrue(store.value.disabledBuiltins.isEmpty())
+            assertEquals(listOf(customRule1, customRule2), store.value.user)
+            assertEquals(customRejects, store.value.rejects)
+            assertTrue(feedbackEvents.isEmpty())
+            rule.onAllNodesWithText(ctx.getString(R.string.parcel_rules_restore_builtin)).assertCountEquals(0)
+
+            // Disable a built-in again so all three impact counts are non-zero
+            store.setBuiltinEnabled(builtinId, false)
+            rule.waitForIdle()
+
+            // Tap full reset -> ConfirmDialog opens with exact counts; state stays intact
+            rule
+                .onNodeWithText(ctx.getString(R.string.parcel_rules_restore))
+                .performScrollTo()
+                .performClick()
+            rule.waitForIdle()
+            rule.onNodeWithText(ctx.getString(R.string.parcel_rules_reset_confirm_title)).assertIsDisplayed()
+            rule
+                .onNodeWithText(ctx.getString(R.string.parcel_rules_reset_confirm_body, 2, 1, 2))
+                .assertIsDisplayed()
+            assertEquals(2, store.value.user.size)
+            assertEquals(setOf(builtinId), store.value.disabledBuiltins)
+            assertEquals(customRejects, store.value.rejects)
+            assertTrue(feedbackEvents.isEmpty())
+
+            // Cancel preserves all state and emits no DELETE feedback
+            rule.onNodeWithText(ctx.getString(R.string.cancel)).performClick()
+            rule.waitForIdle()
+            assertEquals(listOf(customRule1, customRule2), store.value.user)
+            assertEquals(setOf(builtinId), store.value.disabledBuiltins)
+            assertEquals(customRejects, store.value.rejects)
+            assertTrue(feedbackEvents.isEmpty())
+
+            // Confirm full reset -> wipes custom rules, re-enables built-ins, resets noise words, emits feedback & toast
+            rule
+                .onNodeWithText(ctx.getString(R.string.parcel_rules_restore))
+                .performScrollTo()
+                .performClick()
+            rule.waitForIdle()
+            rule.onNodeWithText(ctx.getString(R.string.parcel_rules_reset_confirm_action)).performClick()
+            rule.waitForIdle()
+            shadowOf(Looper.getMainLooper()).idle()
+
+            assertEquals(ParcelRuleConfig(), store.value)
+            assertTrue(store.value.user.isEmpty())
+            assertTrue(store.value.disabledBuiltins.isEmpty())
+            assertEquals(ParcelRuleEngine.DEFAULT_REJECTS, store.value.rejects)
+            assertEquals(listOf(FeedbackEvent.DELETE), feedbackEvents)
+            assertEquals(ctx.getString(R.string.parcel_rules_reset_toast), ShadowToast.getTextOfLatestToast())
+            rule.onAllNodesWithText(ctx.getString(R.string.parcel_rules_restore_builtin)).assertCountEquals(0)
+            rule.onAllNodesWithText(ctx.getString(R.string.parcel_rules_restore)).assertCountEquals(0)
+        } finally {
+            store.restoreDefaults()
         }
     }
 

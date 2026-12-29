@@ -1,13 +1,16 @@
 package app.goke.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -18,6 +21,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -41,7 +47,7 @@ fun WeekdaySelector(
     )
 }
 
-/** 星期多选 7 列行（周一至周日，暴露 `Role.Checkbox` 与 `selected` 语义；可选保底至少选中一天）。 */
+/** 星期多选 7 列行（周一至周日，暴露 `Role.Checkbox` 与 `ToggleableState` / `selected` 语义；可选保底至少选中一天）。 */
 @Composable
 fun WeekdaySelector(
     selectedDays: Set<Int>,
@@ -88,28 +94,63 @@ private fun WeekdaySelectorContent(
                 modifier = Modifier.padding(start = 2.dp),
             )
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            for (d in 1..7) {
-                val on = isSelected(d)
-                Box(
-                    Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .clip(CircleShape)
-                        .background(if (on) scheme.primary else scheme.surfaceContainerHighest)
-                        .mintClickable(pressedScale = 0.96f, role = role, selected = on) {
-                            onDayClick(d)
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        ctx.weekdayShort(d),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = if (on) scheme.onPrimary else scheme.onSurfaceVariant,
-                        fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val wideEnoughForSpacedWeight = maxWidth >= 372.dp
+            val wideEnoughWithoutScroll = maxWidth >= 336.dp
+            val rowModifier =
+                if (wideEnoughWithoutScroll) {
+                    Modifier.fillMaxWidth()
+                } else {
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+                }
+            val arrangement =
+                when {
+                    wideEnoughForSpacedWeight -> Arrangement.spacedBy(6.dp)
+                    wideEnoughWithoutScroll -> Arrangement.SpaceBetween
+                    else -> Arrangement.spacedBy(4.dp)
+                }
+            Row(rowModifier, horizontalArrangement = arrangement, verticalAlignment = Alignment.CenterVertically) {
+                for (d in 1..7) {
+                    val on = isSelected(d)
+                    val toggleSemantics =
+                        if (role == Role.Checkbox) {
+                            Modifier.semantics { toggleableState = ToggleableState(on) }
+                        } else {
+                            Modifier
+                        }
+                    val cellModifier =
+                        if (wideEnoughForSpacedWeight) {
+                            Modifier.weight(1f)
+                        } else {
+                            Modifier
+                        }
+                    Box(
+                        cellModifier
+                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                            .clip(CircleShape)
+                            .then(toggleSemantics)
+                            .mintClickable(pressedScale = 0.96f, role = role, selected = on) {
+                                onDayClick(d)
+                            }.padding(2.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            Modifier
+                                .sizeIn(minWidth = 44.dp, minHeight = 44.dp)
+                                .clip(CircleShape)
+                                .background(if (on) scheme.primary else scheme.surfaceContainerHighest),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                ctx.weekdayShort(d),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (on) scheme.onPrimary else scheme.onSurfaceVariant,
+                                fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                 }
             }
         }

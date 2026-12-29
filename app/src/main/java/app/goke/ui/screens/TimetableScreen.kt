@@ -166,6 +166,9 @@ import app.goke.core.util.Ids
 import app.goke.data.Settings
 import app.goke.data.TimetableCardStyle
 import app.goke.share.Sharing
+import app.goke.share.resolveBoxSelectedDays
+import app.goke.share.resolveCourseDragTargetDay
+import app.goke.share.resolveTimetableVisibleDays
 import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
@@ -853,6 +856,7 @@ fun TimetableScreen(renderWallpaper: Boolean = true) {
                                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                                     maxLines = 1,
                                     softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                         }
@@ -1216,6 +1220,7 @@ fun TimetableScreen(renderWallpaper: Boolean = true) {
                                 translationX = off * 12.dp.toPx()
                             },
                         showWeekend = effectiveShowWeekend,
+                        weekStartsMonday = settings.weekStartsMonday,
                         periods = periods,
                         cardStyle = settings.timetableCardStyle,
                         otherWeekCourses = otherWeekCourses,
@@ -1285,12 +1290,12 @@ fun TimetableScreen(renderWallpaper: Boolean = true) {
                         onBoxSelect = { days, s, e ->
                             val picking = pickingRescheduleFor
                             if (picking != null) {
-                                pickRescheduleTarget(picking, days.last, s, e)
+                                pickRescheduleTarget(picking, days.last(), s, e)
                             } else {
                                 val startP = periods.firstOrNull { it.index == s } ?: return@WeekGrid
                                 val endP = periods.firstOrNull { it.index == e } ?: return@WeekGrid
                                 val dates = days.map { cal.dateOf(week, it) }
-                                val first = dates.first()
+                                val first = dates.firstOrNull() ?: return@WeekGrid
                                 nav.push(
                                     Route.TodoEdit(
                                         id = null,
@@ -2106,6 +2111,7 @@ internal fun WeekGrid(
     scroll: androidx.compose.foundation.ScrollState,
     modifier: Modifier = Modifier,
     showWeekend: Boolean = true,
+    weekStartsMonday: Boolean = true,
     periods: List<PeriodTime> = remember(sem) { sem.periods.sortedBy { it.index } },
     cardStyle: TimetableCardStyle = TimetableCardStyle.Default,
     showRoom: Boolean = cardStyle.showRoom,
@@ -2127,7 +2133,7 @@ internal fun WeekGrid(
     onDayOverrideClick: (LocalDate) -> Unit = {},
     onMoveTask: (Task, LocalDateTime, Int) -> Unit = { _, _, _ -> },
     onMoveCourse: (CourseOccurrence, Int, Int, Int) -> Unit = { _, _, _, _ -> },
-    onBoxSelect: (days: IntRange, startPeriod: Int, endPeriod: Int) -> Unit = { _, _, _ -> },
+    onBoxSelect: (days: List<Int>, startPeriod: Int, endPeriod: Int) -> Unit = { _, _, _ -> },
     onEmptySlotClick: (dow: Int, period: Int) -> Unit = { _, _ -> },
 ) {
     val ctx = LocalContext.current
@@ -2135,7 +2141,15 @@ internal fun WeekGrid(
     LocalRecompositionCounter.current?.invoke("WeekGrid:$week")
     val gridDensity = LocalDensity.current
     val fontScale = gridDensity.fontScale.coerceIn(1f, 1.35f)
-    val dayCount = if (showWeekend) 7 else 5
+    val visibleDays =
+        remember(showWeekend, weekStartsMonday) {
+            resolveTimetableVisibleDays(showWeekend = showWeekend, weekStartsMonday = weekStartsMonday)
+        }
+    val dayToCol =
+        remember(visibleDays) {
+            visibleDays.withIndex().associate { (col, dow) -> dow to col }
+        }
+    val dayCount = visibleDays.size
     val rowH = cardStyle.rowHeightDp.dp * fontScale
     val timeColW = BaseTimeColW * fontScale
     val colW = (gridWidth - timeColW) / dayCount
@@ -2181,15 +2195,15 @@ internal fun WeekGrid(
     val taskTimeStyle = cardTextStyles.taskTime
     val titleMeasurer = rememberTextMeasurer()
     val visibleCells =
-        remember(cells, dayCount) {
-            if (dayCount == 7) cells else cells.filter { it.occ.date.dayOfWeek.value in 1..dayCount }
+        remember(cells, dayToCol) {
+            if (dayToCol.size == 7) cells else cells.filter { it.occ.date.dayOfWeek.value in dayToCol }
         }
     // 主网格只画真正占住专注时间的块：无具体时刻、取件待办、跨度 >3 小时的柔性时间窗一律不拉色柱；
     // 开始时刻不早于最后一节结束的「课后」安排单独画在网格底部，避免全被挤进最后一节造成假冲突。
     val allTimedBlocks =
-        remember(blocks, defaultBlockMinutes, dayCount) {
+        remember(blocks, defaultBlockMinutes, dayToCol) {
             blocks.filter { b ->
-                b.start.dayOfWeek.value in 1..dayCount &&
+                b.start.dayOfWeek.value in dayToCol &&
                     b.timed && b.task.parcelCode() == null && (b.task.blockMinutes ?: defaultBlockMinutes) <= 180
             }
         }
@@ -2228,10 +2242,10 @@ internal fun WeekGrid(
             }
         }
     val hasWeekHeaderBadge =
-        remember(parcelsByDay, sourceOverridesByDate, targetOverridesByDate, week, dayCount, cal) {
+        remember(parcelsByDay, sourceOverridesByDate, targetOverridesByDate, week, visibleDays, cal) {
             parcelsByDay.isNotEmpty() ||
-                (1..dayCount).any { d ->
-                    val date = cal.dateOf(week, d)
+                visibleDays.any { dow ->
+                    val date = cal.dateOf(week, dow)
                     date in sourceOverridesByDate || date in targetOverridesByDate
                 }
         }
@@ -2316,8 +2330,8 @@ internal fun WeekGrid(
     Column(modifier.fillMaxSize()) {
         // 星期头：今天垫一块 primaryContainer 并换强调色文字；有待取快递或节假日调课的日期在列顶渲染紧凑胶囊。
         Row(Modifier.fillMaxWidth().heightIn(min = HeaderH).padding(start = timeColW)) {
-            for (d in 1..dayCount) {
-                val date = cal.dateOf(week, d)
+            for (dow in visibleDays) {
+                val date = cal.dateOf(week, dow)
                 val isToday = date == today
                 val dayTextColor = if (isToday) onPrimaryContainer else variantColor
                 val dayParcels = parcelsByDay[date].orEmpty()
@@ -2407,7 +2421,7 @@ internal fun WeekGrid(
                         modifier = dateClickMod,
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Text(weekdayShorts[d - 1], style = labelStyle, color = dayTextColor)
+                        Text(weekdayShorts[dow - 1], style = labelStyle, color = dayTextColor)
                         Text("${date.monthValue}/${date.dayOfMonth}", style = headerDateStyle, color = dayTextColor)
                     }
                     if (overrideBadgeText != null || dayParcels.isNotEmpty()) {
@@ -2451,6 +2465,7 @@ internal fun WeekGrid(
                                         color = badgeFg,
                                         maxLines = 1,
                                         softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
                             }
@@ -2509,7 +2524,7 @@ internal fun WeekGrid(
                 var box by remember { mutableStateOf<BoxSel?>(null) }
                 val tapModifier =
                     if (interactive) {
-                        Modifier.pointerInput(n, dayCount, timeColW, rowH, visibleCells, gridBlocks, outerInset) {
+                        Modifier.pointerInput(n, visibleDays, dayToCol, timeColW, rowH, visibleCells, gridBlocks, outerInset) {
                             val timeColPx = timeColW.toPx()
                             val colPx = (size.width - timeColPx) / dayCount.toFloat()
                             val rowPx = rowH.toPx()
@@ -2517,7 +2532,7 @@ internal fun WeekGrid(
                             val shiftXPx = minOf(StackFrontShiftX, outerInset).toPx()
                             val cardWPx = (colPx - blockInsetPx * 2f).coerceAtLeast(16.dp.toPx())
 
-                            fun colOf(x: Float): Int = (((x - timeColPx) / colPx).toInt().coerceIn(0, dayCount - 1)) + 1
+                            fun colIndexOf(x: Float): Int = ((x - timeColPx) / colPx).toInt().coerceIn(0, dayCount - 1)
 
                             fun slotOf(y: Float): Int {
                                 for (p in 1..n) {
@@ -2530,12 +2545,13 @@ internal fun WeekGrid(
                             detectTapGestures(
                                 onTap = { off ->
                                     if (box == null && off.x >= timeColPx) {
-                                        val d = colOf(off.x)
+                                        val d = visibleDays[colIndexOf(off.x)]
                                         val p = slotOf(off.y)
                                         val hitPeek =
                                             currentSlotLayout.peeks
                                                 .filter { pk ->
-                                                    val frontLeft = timeColPx + colPx * (pk.day - 1) + blockInsetPx - shiftXPx
+                                                    val peekCol = dayToCol[pk.day] ?: return@filter false
+                                                    val frontLeft = timeColPx + colPx * peekCol + blockInsetPx - shiftXPx
                                                     val (dxDp, dyDp) = stackPeekOffset(pk.depth, pk.clusterMaxDepth)
                                                     val peekLeft = frontLeft + dxDp.toPx()
                                                     val peekTop = pk.top.toPx() + dyDp.toPx()
@@ -2569,12 +2585,12 @@ internal fun WeekGrid(
                     }
                 val dragModifier =
                     if (interactive) {
-                        Modifier.pointerInput(n, dayCount, timeColW, rowH) {
+                        Modifier.pointerInput(n, visibleDays, timeColW, rowH) {
                             val timeColPx = timeColW.toPx()
                             val colPx = (size.width - timeColPx) / dayCount.toFloat()
                             val rowPx = rowH.toPx()
 
-                            fun colOf(x: Float): Int = (((x - timeColPx) / colPx).toInt().coerceIn(0, dayCount - 1)) + 1
+                            fun colIndexOf(x: Float): Int = ((x - timeColPx) / colPx).toInt().coerceIn(0, dayCount - 1)
 
                             fun slotOf(y: Float): Int {
                                 for (p in 1..n) {
@@ -2583,33 +2599,38 @@ internal fun WeekGrid(
                                 }
                                 return n
                             }
-                            var anchorDay = 1
+                            var anchorCol = 0
                             var anchorSlot = 1
                             detectDragGesturesAfterLongPress(
                                 onDragStart = { off ->
                                     if (off.x >= timeColPx) {
-                                        anchorDay = colOf(off.x)
+                                        anchorCol = colIndexOf(off.x)
                                         anchorSlot = slotOf(off.y)
                                         gridHaptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        box = BoxSel(anchorDay, anchorDay, anchorSlot, anchorSlot)
+                                        box = BoxSel(anchorCol, anchorCol, anchorSlot, anchorSlot)
                                     }
                                 },
                                 onDrag = { change, _ ->
                                     val b = box ?: return@detectDragGesturesAfterLongPress
                                     change.consume()
-                                    val d = colOf(change.position.x)
+                                    val c = colIndexOf(change.position.x)
                                     val e = slotOf(change.position.y).coerceIn(1, n)
                                     val first = minOf(anchorSlot, e)
                                     val last = maxOf(anchorSlot, e)
                                     box =
                                         if (currentReschedulePicking) {
-                                            b.copy(day1 = d, day2 = d, first = first, last = last)
+                                            b.copy(col1 = c, col2 = c, first = first, last = last)
                                         } else {
-                                            b.copy(day2 = d, first = first, last = last)
+                                            b.copy(col2 = c, first = first, last = last)
                                         }
                                 },
                                 onDragEnd = {
-                                    box?.let { b -> onBoxSelect(minOf(b.day1, b.day2)..maxOf(b.day1, b.day2), b.first, b.last) }
+                                    box?.let { b ->
+                                        val selectedDays = resolveBoxSelectedDays(visibleDays, b.col1, b.col2)
+                                        if (selectedDays.isNotEmpty()) {
+                                            onBoxSelect(selectedDays, b.first, b.last)
+                                        }
+                                    }
                                     box = null
                                 },
                                 onDragCancel = { box = null },
@@ -2691,7 +2712,8 @@ internal fun WeekGrid(
                                     }
 
                                 peeksByDepth.forEach { p ->
-                                    val colLeftPx = (timeColW + colW * (p.day - 1)).toPx()
+                                    val peekCol = dayToCol[p.day] ?: return@forEach
+                                    val colLeftPx = (timeColW + colW * peekCol).toPx()
                                     val frontLeft = colLeftPx + blockInsetPx - shiftXPx
                                     val frontTop = p.frontTop.toPx()
                                     val frontH = (p.frontBottom - p.frontTop).toPx().coerceAtLeast(0f)
@@ -2830,24 +2852,25 @@ internal fun WeekGrid(
                             textAlign = TextAlign.Center,
                         )
                     }
-                    val todayColIndex =
-                        remember(week, currentWeek, today, cal, dayCount) {
-                            if (week == currentWeek) (1..dayCount).firstOrNull { cal.dateOf(week, it) == today } else null
+                    val todayDow =
+                        remember(week, currentWeek, today, cal, visibleDays) {
+                            if (week == currentWeek) visibleDays.firstOrNull { cal.dateOf(week, it) == today } else null
                         }
+                    val todayColIndex = todayDow?.let { dayToCol[it] }
                     val todayNowBlocks =
-                        remember(geoms, slotLayout, todayColIndex, timeColW, colW, gridDensity, totalH, cardStyle) {
-                            if (todayColIndex == null) {
+                        remember(geoms, slotLayout, todayDow, todayColIndex, timeColW, colW, gridDensity, totalH, cardStyle) {
+                            if (todayDow == null || todayColIndex == null) {
                                 emptyList()
                             } else {
                                 with(gridDensity) {
-                                    val colLeftDp = timeColW + colW * (todayColIndex - 1)
+                                    val colLeftDp = timeColW + colW * todayColIndex
                                     val cardW = (colW - outerInset * 2).coerceAtLeast(16.dp)
                                     val shiftX = minOf(StackFrontShiftX, outerInset)
                                     buildList {
                                         val allBoxes = geoms.first + geoms.second.map { it.second }
                                         allBoxes.forEachIndexed { idx, box ->
                                             val slot = slotLayout.slots[idx]
-                                            if (box.day == todayColIndex && !slot.hidden) {
+                                            if (box.day == todayDow && !slot.hidden) {
                                                 val (offsetX, blockW) = slotBlockSpan(colW, slot, outerInset)
                                                 val left = colLeftDp + offsetX
                                                 val cornerPx = cardStyle.effectiveCornerRadius(box.bottom - box.top, blockW).toPx()
@@ -2864,7 +2887,7 @@ internal fun WeekGrid(
                                             }
                                         }
                                         slotLayout.peeks.forEach { p ->
-                                            if (p.day == todayColIndex) {
+                                            if (p.day == todayDow) {
                                                 val (dx, dy) = stackPeekOffset(p.depth, p.clusterMaxDepth)
                                                 val left = colLeftDp + outerInset - shiftX + dx
                                                 val top = p.top + dy
@@ -2897,7 +2920,7 @@ internal fun WeekGrid(
                         val ghostBorder = scheme.outlineVariant.copy(alpha = 0.65f)
                         val ghostFg = scheme.onSurfaceVariant.copy(alpha = 0.78f)
                         otherWeekCourses.forEach { course ->
-                            if (course.dayOfWeek !in 1..dayCount) return@forEach
+                            val colIdx = dayToCol[course.dayOfWeek] ?: return@forEach
                             val sp = course.startPeriod.coerceIn(1, n)
                             val ep = course.endPeriod.coerceIn(sp, n)
                             val top = periodTop(sp, n) + vInset
@@ -2909,7 +2932,7 @@ internal fun WeekGrid(
                             val ghostRoom = if (showRoom && course.room.isNotBlank()) ctx.formatRooms(course.room) else ""
                             Box(
                                 Modifier
-                                    .absoluteOffset(timeColW + colW * (course.dayOfWeek - 1) + outerInset, top)
+                                    .absoluteOffset(timeColW + colW * colIdx + outerInset, top)
                                     .width(blockW)
                                     .height(blockH)
                                     .clip(ghostShape)
@@ -2952,7 +2975,7 @@ internal fun WeekGrid(
                         val dashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f) }
                         cancelledItems.forEach { item ->
                             val course = item.course
-                            if (course.dayOfWeek !in 1..dayCount) return@forEach
+                            val colIdx = dayToCol[course.dayOfWeek] ?: return@forEach
                             val sp = item.startPeriod.coerceIn(1, n)
                             val ep = item.endPeriod.coerceIn(sp, n)
                             val top = periodTop(sp, n) + vInset
@@ -2971,7 +2994,7 @@ internal fun WeekGrid(
                                 }
                             Box(
                                 Modifier
-                                    .absoluteOffset(timeColW + colW * (course.dayOfWeek - 1) + outerInset, top)
+                                    .absoluteOffset(timeColW + colW * colIdx + outerInset, top)
                                     .width(blockW)
                                     .height(blockH)
                                     .clip(ghostShape)
@@ -3026,6 +3049,7 @@ internal fun WeekGrid(
                         val slot = slotLayout.slots[ci]
                         if (slot.hidden) return@forEachIndexed
                         val o = cell.occ
+                        val colIdx = dayToCol[o.date.dayOfWeek.value] ?: return@forEachIndexed
                         val top = periodTop(o.startPeriod.coerceAtMost(n), n) + vInset
                         val bottom = periodTop(o.endPeriod.coerceIn(o.startPeriod, n), n) + rowH - vInset
                         val blockH = (bottom - top).coerceAtLeast(16.dp)
@@ -3090,7 +3114,7 @@ internal fun WeekGrid(
                                 interactive = interactive,
                                 allowDrag = interactive && !reschedulePicking && !inPreview && cell.kind == CellKind.NORMAL,
                                 periodCount = n,
-                                maxDay = dayCount,
+                                visibleDays = visibleDays,
                                 colWidthPx = colWPx,
                                 rowHeightPx = rowHPx,
                                 onDragCommit = { targetDow, targetStart, targetEnd ->
@@ -3113,7 +3137,7 @@ internal fun WeekGrid(
                                 textMeasurer = titleMeasurer,
                                 modifier =
                                     Modifier
-                                        .absoluteOffset(timeColW + colW * (o.date.dayOfWeek.value - 1) + offsetX, top)
+                                        .absoluteOffset(timeColW + colW * colIdx + offsetX, top)
                                         .width(blockW)
                                         .height(blockH)
                                         .then(
@@ -3155,6 +3179,7 @@ internal fun WeekGrid(
                         if (slot.hidden) return@forEachIndexed
                         val t = b.task
                         val s = b.start
+                        val colIdx = dayToCol[s.dayOfWeek.value] ?: return@forEachIndexed
                         val (offsetX, blockW) = slotBlockSpan(colW, slot, outerInset)
                         val blockH = (tbox.bottom - tbox.top).coerceAtLeast(16.dp)
                         val minutes = b.minutes
@@ -3198,7 +3223,7 @@ internal fun WeekGrid(
                                 textMeasurer = titleMeasurer,
                                 modifier =
                                     Modifier
-                                        .absoluteOffset(timeColW + colW * (s.dayOfWeek.value - 1) + offsetX, tbox.top)
+                                        .absoluteOffset(timeColW + colW * colIdx + offsetX, tbox.top)
                                         .then(if (inPreview) Modifier.graphicsLayer { alpha = 0.32f } else Modifier)
                                         .width(blockW)
                                         .height(blockH),
@@ -3224,7 +3249,7 @@ internal fun WeekGrid(
                                 .fillMaxSize()
                                 .drawBehind {
                                     val nowTimeY = calcTimetableNowY(periods, nowState.value.toLocalTime(), rowH) ?: return@drawBehind
-                                    val colLeft = (timeColW + colW * (todayColIndex - 1)).toPx()
+                                    val colLeft = (timeColW + colW * todayColIndex).toPx()
                                     val colRight = (colLeft + colW.toPx()).coerceAtMost(size.width)
                                     val y = nowTimeY.toPx().coerceIn(0f, size.height)
                                     val outerInsetPx = NowBarOuterInset.toPx()
@@ -3254,13 +3279,13 @@ internal fun WeekGrid(
                         val boxAlpha by animateFloatAsState(if (box != null) 1f else 0f, MintTheme.effects(), label = "box-sel")
                         val top = periodTop(b.first, n) + 2.dp
                         val bottom = periodTop(b.last, n) + rowH - 2.dp
-                        val d1 = minOf(b.day1, b.day2)
-                        val d2 = maxOf(b.day1, b.day2)
+                        val c1 = minOf(b.col1, b.col2)
+                        val c2 = maxOf(b.col1, b.col2)
                         Box(
                             Modifier
                                 .graphicsLayer { alpha = boxAlpha }
-                                .absoluteOffset(timeColW + colW * (d1 - 1) + 1.5.dp, top)
-                                .width(colW * (d2 - d1 + 1) - 3.dp)
+                                .absoluteOffset(timeColW + colW * c1 + 1.5.dp, top)
+                                .width(colW * (c2 - c1 + 1) - 3.dp)
                                 .height(bottom - top)
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.3f))
@@ -3271,7 +3296,7 @@ internal fun WeekGrid(
                 }
                 if (afterHoursByDay.isNotEmpty()) {
                     AfterHoursRow(
-                        dayCount = dayCount,
+                        visibleDays = visibleDays,
                         timeColW = timeColW,
                         outerInset = outerInset,
                         afterHoursByDay = afterHoursByDay,
@@ -3362,10 +3387,10 @@ internal data class BlockRow(
     val minutes: Int get() = task.blockMinutes ?: 60
 }
 
-/** 课表框选：day 1-7，first/last 为节次序号（升序）。 */
+/** 课表框选：col1/col2 为可视列下标（0 until visibleDays.size），first/last 为节次序号（升序）。 */
 private data class BoxSel(
-    val day1: Int,
-    val day2: Int,
+    val col1: Int,
+    val col2: Int,
     val first: Int,
     val last: Int,
 )
@@ -4006,7 +4031,7 @@ private fun OverlapBadge(
 /** 课表底部「课后」带：收容晚于最后一节下课的待办，避免被硬夹进最后一节制造假冲突。 */
 @Composable
 private fun AfterHoursRow(
-    dayCount: Int,
+    visibleDays: List<Int>,
     timeColW: Dp,
     outerInset: Dp,
     afterHoursByDay: Map<Int, List<BlockRow>>,
@@ -4057,8 +4082,8 @@ private fun AfterHoursRow(
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis,
             )
-            for (d in 1..dayCount) {
-                val items = afterHoursByDay[d].orEmpty()
+            for (dow in visibleDays) {
+                val items = afterHoursByDay[dow].orEmpty()
                 Box(
                     Modifier
                         .weight(1f)
@@ -4205,7 +4230,7 @@ private fun CourseBlock(
     interactive: Boolean = true,
     allowDrag: Boolean = false,
     periodCount: Int = 12,
-    maxDay: Int = 7,
+    visibleDays: List<Int> = resolveTimetableVisibleDays(showWeekend = true, weekStartsMonday = true),
     colWidthPx: Float = 0f,
     rowHeightPx: Float = 0f,
     onDragStart: () -> Unit = {},
@@ -4299,6 +4324,7 @@ private fun CourseBlock(
     var dragPeriodDelta by remember { mutableIntStateOf(0) }
     val dragActive = dragMode != 0
     val origDow = o.date.dayOfWeek.value
+    val origCol = visibleDays.indexOf(origDow)
     val origStart = o.startPeriod
     val origEnd = o.endPeriod
     val stepRowPx = rowHeightPx.takeIf { it > 0f } ?: (hPx / rows.toFloat().coerceAtLeast(1f))
@@ -4334,7 +4360,7 @@ private fun CourseBlock(
         }
     val dragGestureMod =
         if (allowDrag && colWidthPx > 0f && stepRowPx > 0f) {
-            Modifier.pointerInput(origDow, origStart, origEnd, periodCount, maxDay, colWidthPx, stepRowPx, allowDrag) {
+            Modifier.pointerInput(origDow, origCol, origStart, origEnd, periodCount, visibleDays, colWidthPx, stepRowPx, allowDrag) {
                 val minResizePx = 48.dp.toPx()
                 val edgePx = minOf(16.dp.toPx(), hPx * 0.25f)
                 var accX = 0f
@@ -4362,8 +4388,8 @@ private fun CourseBlock(
                         accX += amount.x
                         accY += amount.y
                         val nextDay =
-                            if (dragMode == 1) {
-                                (accX / colWidthPx).roundToInt().coerceIn(1 - origDow, maxDay - origDow)
+                            if (dragMode == 1 && origCol >= 0) {
+                                (accX / colWidthPx).roundToInt().coerceIn(-origCol, visibleDays.lastIndex - origCol)
                             } else {
                                 0
                             }
@@ -4390,9 +4416,21 @@ private fun CourseBlock(
                         dragPeriodDelta = 0
                         if (dDelta != 0 || pDelta != 0) {
                             when (m) {
-                                1 -> onDragCommit(origDow + dDelta, origStart + pDelta, origEnd + pDelta)
-                                2 -> onDragCommit(origDow, origStart + pDelta, origEnd)
-                                3 -> onDragCommit(origDow, origStart, origEnd + pDelta)
+                                1 -> {
+                                    onDragCommit(
+                                        resolveCourseDragTargetDay(visibleDays, origDow, dDelta),
+                                        origStart + pDelta,
+                                        origEnd + pDelta,
+                                    )
+                                }
+
+                                2 -> {
+                                    onDragCommit(origDow, origStart + pDelta, origEnd)
+                                }
+
+                                3 -> {
+                                    onDragCommit(origDow, origStart, origEnd + pDelta)
+                                }
                             }
                         }
                     },
@@ -4953,7 +4991,14 @@ internal fun TimetableQuickSettingsSheet(
                 item {
                     SwitchRow(
                         title = stringResource(R.string.timetable_week_starts_monday),
+                        subtitle =
+                            if (!effectiveShowWeekend) {
+                                stringResource(R.string.timetable_week_starts_monday_weekend_hidden_hint)
+                            } else {
+                                null
+                            },
                         checked = settings.weekStartsMonday,
+                        enabled = effectiveShowWeekend,
                         onChange = onToggleWeekStartsMonday,
                     )
                 }

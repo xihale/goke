@@ -63,12 +63,15 @@ import app.goke.core.model.Freq
 import app.goke.core.model.Reminders
 import app.goke.ui.components.CompactStepper
 import app.goke.ui.components.DatePickerDlg
+import app.goke.ui.components.DiscardChangesDialog
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MinutesDialSheet
 import app.goke.ui.components.MonthPager
 import app.goke.ui.components.SwitchRow
 import app.goke.ui.components.TimeDialSheet
 import app.goke.ui.components.WeekdaySelector
+import app.goke.ui.components.WhenPanelFormSnapshot
+import app.goke.ui.components.isWhenPanelDraftDirty
 import app.goke.ui.components.mintClickable
 import app.goke.ui.hm
 import app.goke.ui.icons.Alarm
@@ -178,25 +181,67 @@ internal fun WhenPanel(
 ) {
     val ctx = LocalContext.current
     val normInitialRemind = remember(initialRemind, initialRemindList) { Reminders.normalize(initialRemind, initialRemindList) }
-    var date by remember { mutableStateOf(initial?.date ?: defaultDate) }
-    var startMin by remember { mutableIntStateOf(initial?.start?.let { it.hour * 60 + it.minute } ?: -1) }
-    var minutes by remember { mutableStateOf(initial?.minutes) }
-    var remindList by remember { mutableStateOf(normInitialRemind) }
-    var persistent by remember { mutableStateOf(initialPersistent && normInitialRemind.isNotEmpty()) }
-    var freq by remember { mutableStateOf(initialFreq) }
-    var interval by remember { mutableIntStateOf(initialInterval) }
-    var until by remember { mutableStateOf(initialUntil) }
-    var byDays by remember { mutableStateOf(initialByDays) }
-    var byMonths by remember { mutableStateOf(initialByMonths) }
-    var datePicked by remember { mutableStateOf(initial != null) }
+    val initialSnapshot =
+        remember {
+            WhenPanelFormSnapshot(
+                date = initial?.date ?: defaultDate,
+                datePicked = initial != null,
+                startMin = initial?.start?.let { it.hour * 60 + it.minute } ?: -1,
+                minutes = initial?.minutes,
+                remindMinutesList = normInitialRemind,
+                remindPersistent = initialPersistent && normInitialRemind.isNotEmpty(),
+                freq = initialFreq,
+                interval = initialInterval,
+                until = initialUntil,
+                byDays = initialByDays,
+                byMonths = initialByMonths,
+            )
+        }
+    var date by remember { mutableStateOf(initialSnapshot.date) }
+    var startMin by remember { mutableIntStateOf(initialSnapshot.startMin) }
+    var minutes by remember { mutableStateOf(initialSnapshot.minutes) }
+    var remindList by remember { mutableStateOf(initialSnapshot.remindMinutesList) }
+    var persistent by remember { mutableStateOf(initialSnapshot.remindPersistent) }
+    var freq by remember { mutableStateOf(initialSnapshot.freq) }
+    var interval by remember { mutableIntStateOf(initialSnapshot.interval) }
+    var until by remember { mutableStateOf(initialSnapshot.until) }
+    var byDays by remember { mutableStateOf(initialSnapshot.byDays) }
+    var byMonths by remember { mutableStateOf(initialSnapshot.byMonths) }
+    var datePicked by remember { mutableStateOf(initialSnapshot.datePicked) }
     var timeDlg by remember { mutableStateOf(false) }
     var durDlg by remember { mutableStateOf(false) }
     var remindDlg by remember { mutableStateOf(false) }
     var repeatDlg by remember { mutableStateOf(false) }
     var endDlg by remember { mutableStateOf(false) }
+    var showDiscardConfirm by remember { mutableStateOf(false) }
     val today = LocalDate.now()
     val start = if (startMin >= 0) LocalTime.of(startMin / 60 % 24, startMin % 60) else null
     val result = WhenPick(date, start, minutes.takeIf { start != null })
+    val isDirty =
+        isWhenPanelDraftDirty(
+            current =
+                WhenPanelFormSnapshot(
+                    date = date,
+                    datePicked = datePicked,
+                    startMin = startMin,
+                    minutes = minutes,
+                    remindMinutesList = remindList,
+                    remindPersistent = persistent,
+                    freq = freq,
+                    interval = interval,
+                    until = until,
+                    byDays = byDays,
+                    byMonths = byMonths,
+                ),
+            baseline = initialSnapshot,
+        )
+    val requestDismiss = {
+        if (isDirty) {
+            showDiscardConfirm = true
+        } else {
+            onDismiss()
+        }
+    }
 
     fun close(whenPick: WhenPick?) {
         onPick(
@@ -234,7 +279,11 @@ internal fun WhenPanel(
             else -> stringResource(R.string.minutes_n, m)
         }
 
-    MintBottomSheet(onDismissRequest = onDismiss) {
+    MintBottomSheet(
+        onDismissRequest = onDismiss,
+        needsConfirmOnDismiss = isDirty,
+        onDismissConfirmRequest = { showDiscardConfirm = true },
+    ) {
         Column(
             Modifier
                 .fillMaxHeight(0.92f)
@@ -332,7 +381,7 @@ internal fun WhenPanel(
                     }
                 }
                 Spacer(Modifier.weight(1f))
-                TextButton(onClick = onDismiss) {
+                TextButton(onClick = requestDismiss) {
                     Text(stringResource(R.string.cancel), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 TextButton(onClick = { close(result) }) {
@@ -383,6 +432,16 @@ internal fun WhenPanel(
             endDlg = false
         }
     }
+
+    if (showDiscardConfirm) {
+        DiscardChangesDialog(
+            onConfirm = {
+                showDiscardConfirm = false
+                onDismiss()
+            },
+            onDismiss = { showDiscardConfirm = false },
+        )
+    }
 }
 
 /** 下一个周一（今天就是周一则顺延一周）。 */
@@ -393,6 +452,7 @@ private fun nextMonday(today: LocalDate): LocalDate {
 
 /** 快捷芯片：图标在上、文字在下，选中染主题色。 */
 @Composable
+// ui-lint-ok: event time quick preset tile outside Todo/Habit migration scope
 private fun QuickChip(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
@@ -1088,6 +1148,7 @@ private fun PillRow(
     }
 }
 
+// ui-lint-ok: event time picker day cell outside Todo/Habit migration scope
 @Composable
 private fun DayPill(
     label: String,

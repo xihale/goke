@@ -80,13 +80,16 @@ import app.goke.ui.LocalActions
 import app.goke.ui.LocalNav
 import app.goke.ui.Route
 import app.goke.ui.components.AttachmentEditor
+import app.goke.ui.components.DiscardChangesDialog
 import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintEditorScreen
+import app.goke.ui.components.SlotEditorFormSnapshot
 import app.goke.ui.components.TonalField
 import app.goke.ui.components.ValueRow
 import app.goke.ui.components.WeekdaySelector
+import app.goke.ui.components.isSlotEditorDraftDirty
 import app.goke.ui.components.mintClickable
 import app.goke.ui.components.rememberFileAttachmentPicker
 import app.goke.ui.components.rememberImageAttachmentPicker
@@ -945,8 +948,38 @@ internal fun SlotEditorSheet(
 ) {
     val scheme = MaterialTheme.colorScheme
     var draft by remember(slot) { mutableStateOf(slot) }
+    var showDiscardConfirm by remember(slot) { mutableStateOf(false) }
+    val isDirty =
+        isSlotEditorDraftDirty(
+            current =
+                SlotEditorFormSnapshot(
+                    dayOfWeek = draft.dayOfWeek,
+                    startPeriod = draft.startPeriod,
+                    endPeriod = draft.endPeriod,
+                    weeks = draft.weeks,
+                    room = draft.room,
+                    teacher = draft.teacher,
+                    startTime = draft.startTime,
+                    endTime = draft.endTime,
+                ),
+            baseline =
+                SlotEditorFormSnapshot(
+                    dayOfWeek = slot.dayOfWeek,
+                    startPeriod = slot.startPeriod,
+                    endPeriod = slot.endPeriod,
+                    weeks = slot.weeks,
+                    room = slot.room,
+                    teacher = slot.teacher,
+                    startTime = slot.startTime,
+                    endTime = slot.endTime,
+                ),
+        )
 
-    MintBottomSheet(onDismissRequest = onDismiss) {
+    MintBottomSheet(
+        onDismissRequest = onDismiss,
+        needsConfirmOnDismiss = isDirty,
+        onDismissConfirmRequest = { showDiscardConfirm = true },
+    ) {
         Column(
             Modifier
                 .fillMaxWidth()
@@ -993,6 +1026,16 @@ internal fun SlotEditorSheet(
                 }
             }
         }
+    }
+
+    if (showDiscardConfirm) {
+        DiscardChangesDialog(
+            onConfirm = {
+                showDiscardConfirm = false
+                onDismiss()
+            },
+            onDismiss = { showDiscardConfirm = false },
+        )
     }
 }
 
