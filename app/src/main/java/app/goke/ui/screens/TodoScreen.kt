@@ -116,6 +116,7 @@ import app.goke.ui.components.expressiveItemShape
 import app.goke.ui.components.mintClickable
 import app.goke.ui.icons.Checklist
 import app.goke.ui.icons.ExpandMore
+import app.goke.ui.icons.FilterList
 import app.goke.ui.icons.Flag
 import app.goke.ui.icons.FolderOpen
 import app.goke.ui.icons.History
@@ -1136,7 +1137,7 @@ private fun TodoTopBar(
     val actionSlots =
         remember(measuredWidthPx, measurer, titleText, titleStyle, density) {
             if (measuredWidthPx <= 0) {
-                3
+                4
             } else {
                 with(density) {
                     val titleWidthPx = measurer.measure(titleText, titleStyle).size.width + 8.dp.roundToPx()
@@ -1145,8 +1146,9 @@ private fun TodoTopBar(
                 }
             }
         }
-    val showPriorityInline = actionSlots >= 3
-    val showSearchInline = actionSlots >= 2
+    val showPriorityInline = actionSlots >= 4
+    val showFilterInline = actionSlots >= 3
+    val showGlobalSearchInline = actionSlots >= 2
     val priorityOptions =
         listOf(
             HoldDragOption(3, stringResource(R.string.priority_3), dotColor = colors.priorityColor(3)),
@@ -1239,7 +1241,7 @@ private fun TodoTopBar(
                         }
                     }
                 }
-                if (showSearchInline) {
+                if (showFilterInline) {
                     IconButton(onClick = onToggleSearch) {
                         MintContentSwap(
                             targetState = searching,
@@ -1247,10 +1249,18 @@ private fun TodoTopBar(
                             label = "todo-search-icon",
                         ) { isSearching ->
                             Icon(
-                                if (isSearching) Icons.Rounded.Close else Icons.Rounded.Search,
+                                if (isSearching) Icons.Rounded.Close else Icons.Rounded.FilterList,
                                 stringResource(if (isSearching) R.string.cancel else R.string.todo_search),
                             )
                         }
+                    }
+                }
+                if (showGlobalSearchInline) {
+                    IconButton(onClick = onOpenGlobalSearch) {
+                        Icon(
+                            Icons.Rounded.Search,
+                            stringResource(R.string.global_search_open),
+                        )
                     }
                 }
                 Box {
@@ -1266,10 +1276,20 @@ private fun TodoTopBar(
                         expanded = moreMenuOpen,
                         onDismissRequest = { moreMenuOpen = false },
                     ) {
-                        if (!showSearchInline) {
+                        if (!showGlobalSearchInline) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.global_search_open)) },
+                                leadingIcon = { Icon(Icons.Rounded.Search, null) },
+                                onClick = {
+                                    moreMenuOpen = false
+                                    onOpenGlobalSearch()
+                                },
+                            )
+                        }
+                        if (!showFilterInline) {
                             DropdownMenuItem(
                                 text = { Text(stringResource(if (searching) R.string.cancel else R.string.todo_search)) },
-                                leadingIcon = { Icon(if (searching) Icons.Rounded.Close else Icons.Rounded.Search, null) },
+                                leadingIcon = { Icon(if (searching) Icons.Rounded.Close else Icons.Rounded.FilterList, null) },
                                 onClick = {
                                     moreMenuOpen = false
                                     onToggleSearch()
@@ -1298,14 +1318,6 @@ private fun TodoTopBar(
                             onClick = {
                                 moreMenuOpen = false
                                 onOpenFocusStats()
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.global_search_open)) },
-                            leadingIcon = { Icon(Icons.Rounded.Search, null) },
-                            onClick = {
-                                moreMenuOpen = false
-                                onOpenGlobalSearch()
                             },
                         )
                         if (!showPriorityInline) {

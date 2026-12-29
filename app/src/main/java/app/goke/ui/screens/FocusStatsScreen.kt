@@ -47,6 +47,7 @@ import app.goke.R
 import app.goke.core.change.Edits
 import app.goke.core.focus.FocusAnalytics
 import app.goke.core.focus.FocusRange
+import app.goke.core.focus.FocusTaskLinkState
 import app.goke.core.model.FocusMode
 import app.goke.core.model.FocusSession
 import app.goke.ui.LocalActions
@@ -388,9 +389,16 @@ fun FocusStatsScreen(onBack: () -> Unit) {
                                 contentType = { _, _ -> "task_row" },
                             ) { index, item ->
                                 val est = item.estimateMinutes?.takeIf { it > 0 }
+                                val taskDisplayTitle =
+                                    when (item.taskLinkState) {
+                                        FocusTaskLinkState.QUICK_FOCUS -> stringResource(R.string.focus_quick_session_title)
+                                        FocusTaskLinkState.DELETED_TASK -> stringResource(R.string.focus_stats_deleted_task)
+                                        FocusTaskLinkState.LINKED -> item.taskTitle.ifBlank { stringResource(R.string.focus_stats_deleted_task) }
+                                    }
                                 ExpressiveGroupItem(
                                     index = index,
                                     count = summary.taskSummaries.size,
+                                    modifier = Modifier.testTag("focus_task_summary_${item.taskId.ifBlank { "quick" }}"),
                                 ) {
                                     Column(
                                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
@@ -402,7 +410,7 @@ fun FocusStatsScreen(onBack: () -> Unit) {
                                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         ) {
                                             Text(
-                                                text = item.taskTitle.ifBlank { stringResource(R.string.focus_stats_deleted_task) },
+                                                text = taskDisplayTitle,
                                                 style = MaterialTheme.typography.bodyMedium,
                                                 fontWeight = FontWeight.Medium,
                                                 color = scheme.onSurface,
@@ -476,9 +484,24 @@ fun FocusStatsScreen(onBack: () -> Unit) {
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     ) {
+                                        val timelineDisplayTitle =
+                                            when (entry.taskLinkState) {
+                                                FocusTaskLinkState.QUICK_FOCUS -> {
+                                                    stringResource(R.string.focus_quick_session_title)
+                                                }
+
+                                                FocusTaskLinkState.DELETED_TASK -> {
+                                                    stringResource(R.string.focus_stats_deleted_task)
+                                                }
+
+                                                FocusTaskLinkState.LINKED -> {
+                                                    entry.taskTitle?.takeIf { it.isNotBlank() }
+                                                        ?: stringResource(R.string.focus_stats_deleted_task)
+                                                }
+                                            }
                                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                             Text(
-                                                text = entry.taskTitle?.takeIf { it.isNotBlank() } ?: stringResource(R.string.focus_stats_deleted_task),
+                                                text = timelineDisplayTitle,
                                                 style = MaterialTheme.typography.bodyMedium,
                                                 color = scheme.onSurface,
                                                 maxLines = 1,

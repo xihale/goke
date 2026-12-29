@@ -1,7 +1,9 @@
 package app.goke.core.habit
 
+import app.goke.core.change.Change
 import app.goke.core.change.Edits
 import app.goke.core.change.apply
+import app.goke.core.change.canUndo
 import app.goke.core.change.undo
 import app.goke.core.export.ExportBundle
 import app.goke.core.model.Habit
@@ -362,5 +364,142 @@ class HabitLogicTest {
                 HabitLogic.yearlyHeatmap(habit, map, today, days = 90),
             )
         }
+    }
+
+    @Test
+    fun `quickCheckInHabit toggle-off soft-deletes record, preserves streak, stays out of trash, and supports undo`() {
+        val today = LocalDate.of(2026, 10, 10)
+        val modes =
+            listOf(
+                Habit(
+                    id = "h-binary",
+                    name = "Meditate",
+                    checkInMode = HabitCheckInMode.COMPLETE_ALL,
+                ),
+                Habit(
+                    id = "h-manual",
+                    name = "Read",
+                    checkInMode = HabitCheckInMode.MANUAL,
+                    targetAmount = 20,
+                    unit = "pages",
+                ),
+            )
+
+        for (habit in modes) {
+            val ids = seqIds(habit.id)
+            val priorCheckIns =
+                listOf(
+                    HabitCheckIn("${habit.id}-d2", habit.id, today.minusDays(2), HabitCheckInStatus.COMPLETED, habit.effectiveTarget, updatedAt = 100L),
+                    HabitCheckIn("${habit.id}-d1", habit.id, today.minusDays(1), HabitCheckInStatus.COMPLETED, habit.effectiveTarget, updatedAt = 200L),
+                )
+            var snap = Snapshot(habits = listOf(habit), habitCheckIns = priorCheckIns)
+            assertEquals(2, HabitLogic.currentStreak(habit, snap.habitCheckIns, today))
+
+            // Toggle ON for today -> streak becomes 3
+            val csOn = Edits.quickCheckInHabit(snap, habit, today, "check in", now = 1000L, ids = ids)
+            assertEquals(1, csOn.changes.size)
+            assertTrue(csOn.changes.single() is Change.Add)
+            snap = snap.apply(csOn, 1000L)
+            assertEquals(3, HabitLogic.currentStreak(habit, snap.habitCheckIns, today))
+
+            // Toggle OFF for today -> soft-deletes today's record via Change.Remove, streak returns to 2 (yesterday's streak)
+            val csOff = Edits.quickCheckInHabit(snap, habit, today, "uncheck", now = 2000L, ids = ids)
+            assertEquals(1, csOff.changes.size)
+            assertTrue(csOff.changes.single() is Change.Remove)
+            val afterOff = snap.apply(csOff, 2000L)
+            assertNull(HabitLogic.checkInMapFor(habit.id, afterOff.habitCheckIns)[today])
+            assertEquals(2, HabitLogic.currentStreak(habit, afterOff.habitCheckIns, today))
+            assertTrue(Edits.topLevelTrash(afterOff).isEmpty())
+
+            // Undo restores today's completed record and streak = 3
+            assertTrue(afterOff.canUndo(csOff))
+            val afterUndo = afterOff.undo(csOff, 3000L)
+            assertEquals(HabitCheckInStatus.COMPLETED, HabitLogic.effectiveStatus(habit, HabitLogic.checkInMapFor(habit.id, afterUndo.habitCheckIns)[today]))
+            assertEquals(3, HabitLogic.currentStreak(habit, afterUndo.habitCheckIns, today))
+        }
+    }
+
+    @Test
+    fun `explicit UNACHIEVED resets streak to 0 while clearHabitCheckIn restores prior streak and supports undo`() {
+        val today = LocalDate.of(2026, 10, 10)
+        val ids = seqIds("clear")
+        val habit =
+            Habit(
+                id = "h-clear",
+                name = "Journal",
+                checkInMode = HabitCheckInMode.COMPLETE_ALL,
+            )
+        val prior =
+            listOf(
+                HabitCheckIn("c-1", habit.id, today.minusDays(2), HabitCheckInStatus.COMPLETED, 1, updatedAt = 100L),
+                HabitCheckIn("c-2", habit.id, today.minusDays(1), HabitCheckInStatus.COMPLETED, 1, updatedAt = 200L),
+            )
+        var snap = Snapshot(habits = listOf(habit), habitCheckIns = prior)
+        assertEquals(2, HabitLogic.currentStreak(habit, snap.habitCheckIns, today))
+
+        // Explicitly saving UNACHIEVED for today sets streak to 0
+        val csUnachieved =
+            Edits.saveHabitCheckIn(
+                s = snap,
+                habit = habit,
+                date = today,
+                status = HabitCheckInStatus.UNACHIEVED,
+                amount = 0,
+                note = "missed",
+                description = "mark unachieved",
+                now = 1000L,
+                ids = ids,
+            )
+        snap = snap.apply(csUnachieved, 1000L)
+        assertEquals(0, HabitLogic.currentStreak(habit, snap.habitCheckIns, today))
+
+        // Clearing today's check-in soft-deletes it via Change.Remove, keeps it out of top-level trash, and restores streak = 2
+        val csClear = Edits.clearHabitCheckIn(snap, habit, today, "clear check-in", now = 2000L, ids = ids)
+        assertEquals(1, csClear.changes.size)
+        assertTrue(csClear.changes.single() is Change.Remove)
+        val afterClear = snap.apply(csClear, 2000L)
+        assertNull(HabitLogic.checkInMapFor(habit.id, afterClear.habitCheckIns)[today])
+        assertEquals(2, HabitLogic.currentStreak(habit, afterClear.habitCheckIns, today))
+        assertTrue(Edits.topLevelTrash(afterClear).isEmpty())
+
+        // Clearing again when no live check-in exists produces an empty ChangeSet
+        val csNoOp = Edits.clearHabitCheckIn(afterClear, habit, today, "clear again", now = 2500L, ids = ids)
+        assertTrue(csNoOp.isEmpty)
+
+        // Undo restores the explicit UNACHIEVED record
+        assertTrue(afterClear.canUndo(csClear))
+        val afterUndo = afterClear.undo(csClear, 3000L)
+        assertEquals(HabitCheckInStatus.UNACHIEVED, HabitLogic.effectiveStatus(habit, HabitLogic.checkInMapFor(habit.id, afterUndo.habitCheckIns)[today]))
+        assertEquals(0, HabitLogic.currentStreak(habit, afterUndo.habitCheckIns, today))
+    }
+
+    @Test
+    fun `buildCheckIn and effectiveStatus keep defensive clamping for PARTIAL values`() {
+        val today = LocalDate.of(2026, 10, 10)
+        val habit =
+            Habit(
+                id = "h-quant",
+                name = "Water",
+                checkInMode = HabitCheckInMode.MANUAL,
+                targetAmount = 2000,
+                unit = "ml",
+            )
+        val validPartial = HabitLogic.buildCheckIn(habit, null, today, HabitCheckInStatus.PARTIAL, 1200, "", 1000L)
+        assertEquals(HabitCheckInStatus.PARTIAL, validPartial.status)
+        assertEquals(1200, validPartial.amount)
+        assertEquals(HabitCheckInStatus.PARTIAL, HabitLogic.effectiveStatus(habit, validPartial))
+
+        val clampedCompleted = HabitLogic.buildCheckIn(habit, null, today, HabitCheckInStatus.PARTIAL, 2000, "", 1000L)
+        assertEquals(HabitCheckInStatus.COMPLETED, clampedCompleted.status)
+        assertEquals(2000, clampedCompleted.amount)
+
+        val clampedUnachieved = HabitLogic.buildCheckIn(habit, null, today, HabitCheckInStatus.PARTIAL, 0, "", 1000L)
+        assertEquals(HabitCheckInStatus.UNACHIEVED, clampedUnachieved.status)
+        assertEquals(0, clampedUnachieved.amount)
+
+        val rawAtTarget = HabitCheckIn("raw-1", habit.id, today, HabitCheckInStatus.PARTIAL, 2000)
+        assertEquals(HabitCheckInStatus.COMPLETED, HabitLogic.effectiveStatus(habit, rawAtTarget))
+        val rawZero = HabitCheckIn("raw-2", habit.id, today, HabitCheckInStatus.PARTIAL, 0)
+        assertEquals(HabitCheckInStatus.UNACHIEVED, HabitLogic.effectiveStatus(habit, rawZero))
     }
 }

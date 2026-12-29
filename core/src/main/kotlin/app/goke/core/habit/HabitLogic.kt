@@ -636,14 +636,14 @@ object HabitLogic {
         )
     }
 
-    /** 根据习惯模式计算一键点击后的下一条打卡记录。 */
+    /** 根据习惯模式计算一键点击后的下一条打卡记录；二元/手动模式取消已达成打卡时返回 `null` 表示清除当日记录。 */
     fun nextQuickCheckIn(
         habit: Habit,
         existing: HabitCheckIn?,
         date: LocalDate,
         now: Long,
         ids: IdGenerator = Ids,
-    ): HabitCheckIn {
+    ): HabitCheckIn? {
         val id = existing?.id ?: ids.next()
         val note = existing?.note.orEmpty()
         val target = habit.effectiveTarget
@@ -651,15 +651,7 @@ object HabitLogic {
             HabitCheckInMode.COMPLETE_ALL -> {
                 val alreadyDone = isAchieved(habit, existing)
                 if (alreadyDone) {
-                    HabitCheckIn(
-                        id = id,
-                        habitId = habit.id,
-                        date = date,
-                        status = HabitCheckInStatus.UNACHIEVED,
-                        amount = 0,
-                        note = note,
-                        updatedAt = now,
-                    )
+                    null
                 } else {
                     HabitCheckIn(
                         id = id,
@@ -696,15 +688,7 @@ object HabitLogic {
             HabitCheckInMode.MANUAL -> {
                 val alreadyDone = isAchieved(habit, existing)
                 if (alreadyDone) {
-                    HabitCheckIn(
-                        id = id,
-                        habitId = habit.id,
-                        date = date,
-                        status = HabitCheckInStatus.UNACHIEVED,
-                        amount = 0,
-                        note = note,
-                        updatedAt = now,
-                    )
+                    null
                 } else {
                     HabitCheckIn(
                         id = id,

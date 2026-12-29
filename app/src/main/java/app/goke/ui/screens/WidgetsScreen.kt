@@ -12,7 +12,6 @@ import android.content.IntentFilter
 import android.os.Build
 import android.os.Process
 import android.os.SystemClock
-import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -100,8 +99,10 @@ import app.goke.data.ThemeContrast
 import app.goke.data.ThemePaletteStyle
 import app.goke.data.ThemeSource
 import app.goke.data.TimetableCardStyle
+import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
 import app.goke.ui.LocalRecompositionCounter
+import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.ExpressiveHeroCard
 import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintCard
@@ -318,6 +319,7 @@ fun WidgetsScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
     val resources = LocalResources.current
     val app = LocalApp.current
+    val actions = LocalActions.current
     val windowInfo = LocalWindowInfo.current
     val snap = liveSnapshot()
     val st = settingsState()
@@ -375,7 +377,7 @@ fun WidgetsScreen(onBack: () -> Unit) {
                     pendingPin = null
                     refreshStatus()
                     if (name.isNotEmpty()) {
-                        Toast.makeText(ctx, resources.getString(R.string.widgets_pin_confirmed_toast, name), Toast.LENGTH_SHORT).show()
+                        actions.toast(resources.getString(R.string.widgets_pin_confirmed_toast, name))
                     }
                 }
             }
@@ -393,7 +395,7 @@ fun WidgetsScreen(onBack: () -> Unit) {
         if (afterCount > pending.beforeCount && !pinConfirmed) {
             refreshStatus()
             val msg = resources.getString(R.string.widgets_pin_confirmed_toast, resources.getString(pending.spec.labelRes))
-            Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
+            actions.toast(msg)
         } else if (!pinConfirmed && unfocusedDurationMs < 250L) {
             fallbackReason = PinFallbackReason.SILENTLY_BLOCKED
         }
@@ -402,7 +404,7 @@ fun WidgetsScreen(onBack: () -> Unit) {
 
     fun pin(spec: WidgetSpec) {
         if (shortcutPermGranted == false) {
-            Toast.makeText(ctx, resources.getString(R.string.widgets_perm_toast), Toast.LENGTH_SHORT).show()
+            actions.toast(resources.getString(R.string.widgets_perm_toast))
             openWidgetPermissionSettings(ctx)
             return
         }
@@ -491,52 +493,32 @@ fun WidgetsScreen(onBack: () -> Unit) {
 
     when (fallbackReason) {
         PinFallbackReason.UNSUPPORTED -> {
-            MintAlertDialog(
-                onDismissRequest = { fallbackReason = null },
-                shape = MaterialTheme.shapes.extraLarge,
-                title = { Text(stringResource(R.string.widgets_unsupported_title)) },
-                text = { Text(stringResource(R.string.widgets_unsupported_desc)) },
-                dismissButton = {
-                    TextButton(onClick = { fallbackReason = null }) { Text(stringResource(R.string.ok)) }
-                },
-                confirmButton = {
-                    TextButton(
-                        onClick = {
-                            fallbackReason = null
-                            runCatching {
-                                ctx.startActivity(
-                                    Intent(Intent.ACTION_MAIN)
-                                        .addCategory(Intent.CATEGORY_HOME)
-                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                                )
-                            }
-                        },
-                    ) {
-                        Text(stringResource(R.string.widgets_go_home))
+            ConfirmDialog(
+                title = stringResource(R.string.widgets_unsupported_title),
+                text = stringResource(R.string.widgets_unsupported_desc),
+                confirm = stringResource(R.string.widgets_go_home),
+                dismiss = stringResource(R.string.ok),
+                onConfirm = {
+                    runCatching {
+                        ctx.startActivity(
+                            Intent(Intent.ACTION_MAIN)
+                                .addCategory(Intent.CATEGORY_HOME)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
                     }
                 },
+                onDismiss = { fallbackReason = null },
             )
         }
 
         PinFallbackReason.SILENTLY_BLOCKED -> {
-            MintAlertDialog(
-                onDismissRequest = { fallbackReason = null },
-                shape = MaterialTheme.shapes.extraLarge,
-                title = { Text(stringResource(R.string.widgets_blocked_title)) },
-                text = { Text(stringResource(R.string.widgets_blocked_desc)) },
-                dismissButton = {
-                    TextButton(onClick = { fallbackReason = null }) { Text(stringResource(R.string.ok)) }
-                },
-                confirmButton = {
-                    TextButton(
-                        onClick = {
-                            fallbackReason = null
-                            openWidgetPermissionSettings(ctx)
-                        },
-                    ) {
-                        Text(stringResource(R.string.widgets_open_app_settings))
-                    }
-                },
+            ConfirmDialog(
+                title = stringResource(R.string.widgets_blocked_title),
+                text = stringResource(R.string.widgets_blocked_desc),
+                confirm = stringResource(R.string.widgets_open_app_settings),
+                dismiss = stringResource(R.string.ok),
+                onConfirm = { openWidgetPermissionSettings(ctx) },
+                onDismiss = { fallbackReason = null },
             )
         }
 

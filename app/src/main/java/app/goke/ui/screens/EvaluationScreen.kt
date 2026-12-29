@@ -92,6 +92,7 @@ import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintContentSwap
+import app.goke.ui.components.MintErrorBanner
 import app.goke.ui.components.MintProgressIndicator
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SectionLabel
@@ -1073,19 +1074,11 @@ internal fun EvaluationDetailSheet(
                         }
 
                         EvalDetailBodyState.ERROR -> {
-                            if (!error.isNullOrBlank()) {
-                                Text(
-                                    error,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.error,
-                                )
-                            }
-                            FilledTonalButton(
-                                onClick = onRetry,
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                            ) {
-                                Text(stringResource(R.string.xk_retry))
-                            }
+                            MintErrorBanner(
+                                message = error?.takeIf { it.isNotBlank() } ?: stringResource(R.string.error_banner_generic),
+                                primaryActionLabel = stringResource(R.string.xk_retry),
+                                onPrimaryAction = onRetry,
+                            )
                         }
 
                         EvalDetailBodyState.FORM -> {
@@ -1104,11 +1097,7 @@ internal fun EvaluationDetailSheet(
                             }
 
                             if (!error.isNullOrBlank()) {
-                                Text(
-                                    error,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.error,
-                                )
+                                MintErrorBanner(message = error)
                             }
 
                             Column(

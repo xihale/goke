@@ -3,12 +3,14 @@ package app.goke.ui.components
 import app.goke.core.model.DayScheduleOverrideMode
 import app.goke.core.model.FocusMode
 import app.goke.core.model.Freq
+import app.goke.core.model.Habit
 import app.goke.core.model.HabitCheckInMode
 import app.goke.core.model.HabitCheckInStatus
 import app.goke.core.model.HabitScheduleType
 import app.goke.core.parcel.DeadlineSpec
 import app.goke.core.parcel.ParcelRule
 import app.goke.core.subscription.SubscriptionRefreshInterval
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -470,6 +472,70 @@ class SheetDraftDirtyStateTest {
                 initialNote = "",
             ),
         )
+    }
+
+    @Test
+    fun habitCheckInPartialSupportPrefillValidationAndDirtyState() {
+        val binaryHabit = Habit(id = "h-bin", name = "早起", checkInMode = HabitCheckInMode.COMPLETE_ALL, targetAmount = 1)
+        val targetOneManual = Habit(id = "h-one", name = "练琴", checkInMode = HabitCheckInMode.MANUAL, targetAmount = 1)
+        val manualHabit = Habit(id = "h-man", name = "阅读", checkInMode = HabitCheckInMode.MANUAL, targetAmount = 20, unit = "页")
+        val autoIncHabit =
+            Habit(
+                id = "h-auto",
+                name = "喝水",
+                checkInMode = HabitCheckInMode.AUTO_INCREMENT,
+                targetAmount = 2000,
+                incrementAmount = 500,
+                unit = "ml",
+            )
+
+        assertFalse(supportsPartialCheckIn(binaryHabit))
+        assertFalse(supportsPartialCheckIn(targetOneManual))
+        assertTrue(supportsPartialCheckIn(manualHabit))
+        assertTrue(supportsPartialCheckIn(autoIncHabit))
+
+        // Selecting PARTIAL prefills a valid amount strictly between 0 and target when current >= target
+        assertEquals("10", adjustedAmountForStatusChange(manualHabit, HabitCheckInStatus.PARTIAL, "20", "20"))
+        assertEquals("500", adjustedAmountForStatusChange(autoIncHabit, HabitCheckInStatus.PARTIAL, "2000", "2000"))
+        // Existing valid partial value is preserved
+        assertEquals("7", adjustedAmountForStatusChange(manualHabit, HabitCheckInStatus.PARTIAL, "7", "20"))
+
+        // Switching back to COMPLETED restores initialAmountText (>= target) so dirty state returns to false
+        val afterPartial = adjustedAmountForStatusChange(manualHabit, HabitCheckInStatus.PARTIAL, "20", "20")
+        assertTrue(
+            isHabitCheckInDraftDirty(
+                status = HabitCheckInStatus.PARTIAL,
+                amountText = afterPartial,
+                note = "",
+                showAmountField = true,
+                initialStatus = HabitCheckInStatus.COMPLETED,
+                initialAmountText = "20",
+                initialNote = "",
+            ),
+        )
+        val afterBackToCompleted = adjustedAmountForStatusChange(manualHabit, HabitCheckInStatus.COMPLETED, afterPartial, "20")
+        assertEquals("20", afterBackToCompleted)
+        assertFalse(
+            isHabitCheckInDraftDirty(
+                status = HabitCheckInStatus.COMPLETED,
+                amountText = afterBackToCompleted,
+                note = "",
+                showAmountField = true,
+                initialStatus = HabitCheckInStatus.COMPLETED,
+                initialAmountText = "20",
+                initialNote = "",
+            ),
+        )
+
+        // Partial amount validation requires 0 < amount < effectiveTarget
+        assertFalse(isHabitCheckInPartialAmountValid(manualHabit, HabitCheckInStatus.PARTIAL, ""))
+        assertFalse(isHabitCheckInPartialAmountValid(manualHabit, HabitCheckInStatus.PARTIAL, "0"))
+        assertFalse(isHabitCheckInPartialAmountValid(manualHabit, HabitCheckInStatus.PARTIAL, "20"))
+        assertFalse(isHabitCheckInPartialAmountValid(manualHabit, HabitCheckInStatus.PARTIAL, "25"))
+        assertTrue(isHabitCheckInPartialAmountValid(manualHabit, HabitCheckInStatus.PARTIAL, "1"))
+        assertTrue(isHabitCheckInPartialAmountValid(manualHabit, HabitCheckInStatus.PARTIAL, "19"))
+        assertTrue(isHabitCheckInPartialAmountValid(manualHabit, HabitCheckInStatus.COMPLETED, "20"))
+        assertFalse(isHabitCheckInPartialAmountValid(binaryHabit, HabitCheckInStatus.PARTIAL, "1"))
     }
 
     @Test

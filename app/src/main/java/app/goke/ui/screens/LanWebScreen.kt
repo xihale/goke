@@ -1,7 +1,5 @@
 package app.goke.ui.screens
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -101,8 +99,7 @@ fun LanWebScreen(onBack: () -> Unit) {
         text: String,
         toastRes: Int,
     ) {
-        ctx.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(label, text))
-        actions.toast(resources.getString(toastRes))
+        actions.copyToClipboard(label, text, resources.getString(toastRes))
     }
 
     val remainingMs = ((state.expiresAtMs ?: 0L) - nowMs).coerceAtLeast(0L)
@@ -276,7 +273,7 @@ fun LanWebScreen(onBack: () -> Unit) {
                                 ) {
                                     Icon(Icons.Rounded.ContentCopy, null, Modifier.size(18.dp))
                                     Spacer(Modifier.width(6.dp))
-                                    Text(stringResource(R.string.lan_web_copy_pin), maxLines = 1)
+                                    Text(stringResource(R.string.lan_web_copy_pin), maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                                 FilledTonalButton(
                                     onClick = {
@@ -287,7 +284,7 @@ fun LanWebScreen(onBack: () -> Unit) {
                                 ) {
                                     Icon(Icons.Rounded.Refresh, null, Modifier.size(18.dp))
                                     Spacer(Modifier.width(6.dp))
-                                    Text(stringResource(R.string.lan_web_regen_pin), maxLines = 1)
+                                    Text(stringResource(R.string.lan_web_regen_pin), maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                         }

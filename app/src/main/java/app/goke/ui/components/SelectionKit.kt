@@ -26,6 +26,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -66,6 +68,7 @@ import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
@@ -1102,6 +1105,97 @@ fun <T> FlatOptionGroup(
                 selected = value == selected,
                 onClick = { onSelect(value) },
             )
+        }
+    }
+}
+
+/** [OptionPickerSheet] 的单选条目定义。 */
+data class OptionPickerItem<T>(
+    val value: T,
+    val label: String,
+    val detail: String? = null,
+    val testTag: String? = null,
+)
+
+/**
+ * 统一单选列表底部抽屉：基于 [MintBottomSheet] 与 [FlatOptionRow]，
+ * 统一提供 `Role.RadioButton` 语义、选中态勾标、防重复点击保护及长列表限高滚动。
+ */
+@Composable
+fun <T> OptionPickerSheet(
+    title: String,
+    options: List<OptionPickerItem<T>>,
+    selected: T?,
+    onSelect: (T) -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+    itemKey: ((OptionPickerItem<T>) -> Any)? = null,
+    emptyContent: (@Composable () -> Unit)? = null,
+) {
+    var handled by remember { mutableStateOf(false) }
+
+    fun pick(value: T) {
+        if (handled) return
+        handled = true
+        onSelect(value)
+    }
+
+    MintBottomSheet(
+        onDismissRequest = onDismiss,
+        modifier = modifier,
+    ) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(top = 4.dp, bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (options.isEmpty() && emptyContent != null) {
+                emptyContent()
+            } else if (options.size <= 8) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    options.forEach { option ->
+                        FlatOptionRow(
+                            label = option.label,
+                            detail = option.detail,
+                            selected = option.value == selected,
+                            onClick = { pick(option.value) },
+                            modifier = if (option.testTag != null) Modifier.testTag(option.testTag) else Modifier,
+                        )
+                    }
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    items(
+                        items = options,
+                        key = itemKey,
+                    ) { option ->
+                        FlatOptionRow(
+                            label = option.label,
+                            detail = option.detail,
+                            selected = option.value == selected,
+                            onClick = { pick(option.value) },
+                            modifier = if (option.testTag != null) Modifier.testTag(option.testTag) else Modifier,
+                        )
+                    }
+                }
+            }
         }
     }
 }
