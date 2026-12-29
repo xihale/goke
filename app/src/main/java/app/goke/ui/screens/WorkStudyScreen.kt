@@ -100,6 +100,7 @@ import app.goke.ui.components.MintOverflowMenu
 import app.goke.ui.components.MintProgressIndicator
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SectionLabel
+import app.goke.ui.components.SingleFieldInputDialog
 import app.goke.ui.components.SwitchRow
 import app.goke.ui.components.TonalField
 import app.goke.ui.components.mintClickable
@@ -455,7 +456,7 @@ fun WorkStudyScreen(onBack: () -> Unit) {
                                 color = MaterialTheme.colorScheme.onPrimary,
                             )
                         } else {
-                            Text(stringResource(R.string.work_study_push), maxLines = 1)
+                            Text(stringResource(R.string.work_study_push), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -613,51 +614,31 @@ fun WorkStudyScreen(onBack: () -> Unit) {
 
     pendingCarryoverPrompt?.let { record ->
         val nextMonthVal = selectedMonth.plusMonths(1).monthValue
-        MintAlertDialog(
-            onDismissRequest = { pendingCarryoverPrompt = null },
-            title = { Text(stringResource(R.string.work_study_carryover_confirm_title, nextMonthVal)) },
-            text = {
-                Text(
-                    stringResource(
-                        R.string.work_study_carryover_confirm_body,
-                        formatWorkStudyHours(record.hours),
-                        nextMonthVal,
-                    ),
+        ConfirmDialog(
+            title = stringResource(R.string.work_study_carryover_confirm_title, nextMonthVal),
+            text =
+                stringResource(
+                    R.string.work_study_carryover_confirm_body,
+                    formatWorkStudyHours(record.hours),
+                    nextMonthVal,
+                ),
+            confirm = stringResource(R.string.work_study_carryover_confirm_yes),
+            onConfirm = {
+                saveCarryoverMinutes(
+                    minutes = record.minutes,
+                    source = WorkStudyCarryoverSource.SUBMITTED,
+                    sourceReportedMinutes = record.sourceReportedMinutes,
                 )
             },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        pendingCarryoverPrompt = null
-                        saveCarryoverMinutes(
-                            minutes = record.minutes,
-                            source = WorkStudyCarryoverSource.SUBMITTED,
-                            sourceReportedMinutes = record.sourceReportedMinutes,
-                        )
-                    },
-                ) {
-                    Text(stringResource(R.string.work_study_carryover_confirm_yes))
-                }
+            neutral = stringResource(R.string.work_study_carryover_confirm_no),
+            onNeutral = {
+                saveCarryoverMinutes(
+                    minutes = 0,
+                    source = WorkStudyCarryoverSource.MANUAL,
+                    sourceReportedMinutes = record.sourceReportedMinutes,
+                )
             },
-            dismissButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(
-                        onClick = {
-                            pendingCarryoverPrompt = null
-                            saveCarryoverMinutes(
-                                minutes = 0,
-                                source = WorkStudyCarryoverSource.MANUAL,
-                                sourceReportedMinutes = record.sourceReportedMinutes,
-                            )
-                        },
-                    ) {
-                        Text(stringResource(R.string.work_study_carryover_confirm_no))
-                    }
-                    TextButton(onClick = { pendingCarryoverPrompt = null }) {
-                        Text(stringResource(R.string.cancel))
-                    }
-                }
-            },
+            onDismiss = { pendingCarryoverPrompt = null },
         )
     }
 
@@ -1664,7 +1645,7 @@ private fun WorkStudyPushSheet(
                     onClick = { onSubmit(entries, localHoursForGate, pushPlan.suggestedCarryoverRecord) },
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                 ) {
-                    Text(submitLabel, maxLines = 1)
+                    Text(submitLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -1757,59 +1738,46 @@ private fun WorkStudyCarryoverDialog(
     val valid = parsedHours != null && parsedHours >= 0.0 && parsedHours <= 200.0
     val nextMonth = month.plusMonths(1)
 
-    MintAlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.work_study_carryover_dialog_title, month.monthValue)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    SingleFieldInputDialog(
+        title = stringResource(R.string.work_study_carryover_dialog_title, month.monthValue),
+        value = hoursText,
+        onValueChange = { hoursText = it },
+        onConfirm = { onSave(((parsedHours ?: defaultHours) * 60.0).roundToInt()) },
+        onDismiss = onDismiss,
+        confirmLabel = stringResource(R.string.save),
+        fieldLabel = stringResource(R.string.work_study_carryover_field_label, nextMonth.monthValue),
+        placeholder = stringResource(R.string.work_study_carryover_field_placeholder),
+        number = true,
+        isError = !valid,
+        supporting = if (!valid) stringResource(R.string.work_study_carryover_invalid) else null,
+        canSubmit = valid,
+        leadingContent = {
+            Text(
+                stringResource(R.string.work_study_carryover_dialog_hint, nextMonth.monthValue),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            plan.carryInSources.forEach { src ->
                 Text(
-                    stringResource(R.string.work_study_carryover_dialog_hint, nextMonth.monthValue),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                plan.carryInSources.forEach { src ->
-                    Text(
+                    stringResource(
+                        R.string.work_study_carryover_prev_info,
+                        src.sourceMonth.monthValue,
+                        formatWorkStudyHours(src.hours),
                         stringResource(
-                            R.string.work_study_carryover_prev_info,
-                            src.sourceMonth.monthValue,
-                            formatWorkStudyHours(src.hours),
-                            stringResource(
-                                if (src.isRecorded) {
-                                    R.string.work_study_carryover_prev_recorded
-                                } else {
-                                    R.string.work_study_carryover_prev_auto
-                                },
-                            ),
+                            if (src.isRecorded) {
+                                R.string.work_study_carryover_prev_recorded
+                            } else {
+                                R.string.work_study_carryover_prev_auto
+                            },
                         ),
-                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
-                TonalField(
-                    label = stringResource(R.string.work_study_carryover_field_label, nextMonth.monthValue),
-                    value = hoursText,
-                    onChange = { hoursText = it },
-                    placeholder = stringResource(R.string.work_study_carryover_field_placeholder),
-                    singleLine = true,
+                    ),
+                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.primary,
                 )
-                if (recordedCarryOut != null) {
-                    TextButton(onClick = onResetAuto) {
-                        Text(stringResource(R.string.work_study_carryover_reset_auto))
-                    }
-                }
             }
         },
-        confirmButton = {
-            TextButton(
-                enabled = valid,
-                onClick = { onSave(((parsedHours ?: defaultHours) * 60.0).roundToInt()) },
-            ) {
-                Text(stringResource(R.string.save))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
-        },
+        neutralLabel = if (recordedCarryOut != null) stringResource(R.string.work_study_carryover_reset_auto) else null,
+        onNeutral = if (recordedCarryOut != null) onResetAuto else null,
     )
 }
 

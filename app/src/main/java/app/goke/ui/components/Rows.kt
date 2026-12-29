@@ -3,7 +3,6 @@ package app.goke.ui.components
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.widget.Toast
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
@@ -52,6 +51,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -68,6 +68,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import app.goke.GokeApp
 import app.goke.R
 import app.goke.core.agenda.AgendaItem
 import app.goke.core.agenda.BlockItem
@@ -102,6 +103,7 @@ import app.goke.ui.hm
 import app.goke.ui.icons.ContentCopy
 import app.goke.ui.icons.Event
 import app.goke.ui.monthDayWeekday
+import app.goke.ui.postToast
 import app.goke.ui.screens.freqLabel
 import app.goke.ui.theme.LocalGlobalWallpaperActive
 import app.goke.ui.theme.MintTheme
@@ -750,9 +752,7 @@ fun copyParcelCode(
     actions: Actions,
     code: String,
 ) {
-    ctx.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(code, code))
-    actions.feedback(FeedbackEvent.SOFT_TICK)
-    actions.toast(ctx.getString(R.string.parcel_code_copied, code))
+    actions.copyToClipboard(code, code, ctx.getString(R.string.parcel_code_copied, code))
 }
 
 /** 取件码主标题：森林薄荷色半粗等宽数字，与普通待办严格同左轴；轻触码本身即可复制。 */
@@ -1056,6 +1056,7 @@ fun CourseNoteBox(
     onCopied: ((String) -> Unit)? = null,
 ) {
     val ctx = LocalContext.current
+    val view = LocalView.current
     val scheme = MaterialTheme.colorScheme
     var showAllNotes by remember(note, week) { mutableStateOf(false) }
     val canToggle = parsedNote.hasOtherWeeks && parsedNote.focusedNotes.isNotEmpty()
@@ -1114,10 +1115,11 @@ fun CourseNoteBox(
                             ctx
                                 .getSystemService(ClipboardManager::class.java)
                                 ?.setPrimaryClip(ClipData.newPlainText("course_note", displayText.text))
+                            (ctx.applicationContext as? GokeApp)?.feedback?.play(FeedbackEvent.SOFT_TICK, view)
                             if (onCopied != null) {
                                 onCopied(copiedMsg)
                             } else {
-                                Toast.makeText(ctx, copiedMsg, Toast.LENGTH_SHORT).show()
+                                postToast(ctx, copiedMsg)
                             }
                         },
                         onClick = {

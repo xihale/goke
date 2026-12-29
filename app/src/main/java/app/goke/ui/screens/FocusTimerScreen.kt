@@ -1,6 +1,5 @@
 package app.goke.ui.screens
 
-import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
@@ -99,9 +98,9 @@ import app.goke.ui.Route
 import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.DurationPickerDlg
 import app.goke.ui.components.EmptyState
+import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.ExpressiveGroupItem
 import app.goke.ui.components.ExpressiveHeroCard
-import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintScreen
@@ -210,7 +209,7 @@ fun FocusTimerScreen(
                 } else {
                     res.getString(R.string.focus_short_discarded)
                 }
-            Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
+            actions.toast(msg)
         }
     }
 
@@ -1113,44 +1112,19 @@ private fun FocusCancelConfirmDialog(
     LocalRecompositionCounter.current?.invoke("FocusCancelConfirmDialog")
     val nowMs by nowMsFlow.collectAsStateWithLifecycle()
     val elapsedLabel = formatTimerClock(active.elapsedMs(nowMs))
-    var handled by remember { mutableStateOf(false) }
-    MintAlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.focus_cancel_confirm_title)) },
-        text = { Text(stringResource(R.string.focus_cancel_confirm_body, elapsedLabel)) },
-        confirmButton = {
-            TextButton(
-                enabled = !handled,
-                onClick = {
-                    if (handled) return@TextButton
-                    handled = true
-                    onSave()
-                },
-                modifier = Modifier.testTag("focus_cancel_dialog_save"),
-            ) {
-                Text(stringResource(R.string.focus_stop_save))
-            }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier.testTag("focus_cancel_dialog_keep"),
-            ) {
-                Text(stringResource(R.string.focus_keep_focusing))
-            }
-            TextButton(
-                enabled = !handled,
-                onClick = {
-                    if (handled) return@TextButton
-                    handled = true
-                    onDiscard()
-                },
-                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                modifier = Modifier.testTag("focus_cancel_dialog_discard"),
-            ) {
-                Text(stringResource(R.string.focus_discard_session))
-            }
-        },
+    ConfirmDialog(
+        title = stringResource(R.string.focus_cancel_confirm_title),
+        text = stringResource(R.string.focus_cancel_confirm_body, elapsedLabel),
+        confirm = stringResource(R.string.focus_stop_save),
+        onConfirm = onSave,
+        onDismiss = onDismiss,
+        dismiss = stringResource(R.string.focus_keep_focusing),
+        neutral = stringResource(R.string.focus_discard_session),
+        onNeutral = onDiscard,
+        neutralDanger = true,
+        confirmTag = "focus_cancel_dialog_save",
+        dismissTag = "focus_cancel_dialog_keep",
+        neutralTag = "focus_cancel_dialog_discard",
     )
 }
 
@@ -1686,82 +1660,88 @@ internal fun FocusCycleSettingsSheet(
                 )
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    Text(
-                        text = stringResource(R.string.focus_long_break_interval),
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = FontWeight.Medium,
-                        color = scheme.onSurface,
-                    )
-                    Text(
-                        text = stringResource(R.string.focus_long_break_interval_desc, longBreakInterval),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = scheme.onSurfaceVariant,
+            ExpressiveGroup {
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.focus_long_break_interval),
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Medium,
+                                color = scheme.onSurface,
+                            )
+                            Text(
+                                text = stringResource(R.string.focus_long_break_interval_desc, longBreakInterval),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.onSurfaceVariant,
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            FilledTonalIconButton(
+                                onClick = {
+                                    onLongBreakIntervalChange(
+                                        (longBreakInterval - 1).coerceAtLeast(FocusTimerState.MIN_LONG_BREAK_INTERVAL),
+                                    )
+                                },
+                                enabled = longBreakInterval > FocusTimerState.MIN_LONG_BREAK_INTERVAL,
+                                modifier = Modifier.testTag("focus_interval_dec"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Remove,
+                                    contentDescription = stringResource(R.string.focus_interval_decrease_cd),
+                                )
+                            }
+                            Text(
+                                text = stringResource(R.string.focus_long_break_interval_value, longBreakInterval),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = scheme.onSurface,
+                                modifier = Modifier.testTag("focus_interval_value"),
+                            )
+                            FilledTonalIconButton(
+                                onClick = {
+                                    onLongBreakIntervalChange(
+                                        (longBreakInterval + 1).coerceAtMost(FocusTimerState.MAX_LONG_BREAK_INTERVAL),
+                                    )
+                                },
+                                enabled = longBreakInterval < FocusTimerState.MAX_LONG_BREAK_INTERVAL,
+                                modifier = Modifier.testTag("focus_interval_inc"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Add,
+                                    contentDescription = stringResource(R.string.focus_interval_increase_cd),
+                                )
+                            }
+                        }
+                    }
+                }
+                item {
+                    SwitchRow(
+                        title = stringResource(R.string.focus_auto_start_break),
+                        subtitle = stringResource(R.string.focus_auto_start_break_desc),
+                        checked = autoStartBreak,
+                        onChange = onAutoStartBreakChange,
                     )
                 }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    FilledTonalIconButton(
-                        onClick = {
-                            onLongBreakIntervalChange(
-                                (longBreakInterval - 1).coerceAtLeast(FocusTimerState.MIN_LONG_BREAK_INTERVAL),
-                            )
-                        },
-                        enabled = longBreakInterval > FocusTimerState.MIN_LONG_BREAK_INTERVAL,
-                        modifier = Modifier.testTag("focus_interval_dec"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Remove,
-                            contentDescription = stringResource(R.string.focus_interval_decrease_cd),
-                        )
-                    }
-                    Text(
-                        text = stringResource(R.string.focus_long_break_interval_value, longBreakInterval),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = scheme.onSurface,
-                        modifier = Modifier.testTag("focus_interval_value"),
+                item {
+                    SwitchRow(
+                        title = stringResource(R.string.focus_auto_start_next_work),
+                        subtitle = stringResource(R.string.focus_auto_start_next_work_desc),
+                        checked = autoStartNextWork,
+                        onChange = onAutoStartNextWorkChange,
                     )
-                    FilledTonalIconButton(
-                        onClick = {
-                            onLongBreakIntervalChange(
-                                (longBreakInterval + 1).coerceAtMost(FocusTimerState.MAX_LONG_BREAK_INTERVAL),
-                            )
-                        },
-                        enabled = longBreakInterval < FocusTimerState.MAX_LONG_BREAK_INTERVAL,
-                        modifier = Modifier.testTag("focus_interval_inc"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Add,
-                            contentDescription = stringResource(R.string.focus_interval_increase_cd),
-                        )
-                    }
                 }
             }
-
-            SwitchRow(
-                title = stringResource(R.string.focus_auto_start_break),
-                subtitle = stringResource(R.string.focus_auto_start_break_desc),
-                checked = autoStartBreak,
-                onChange = onAutoStartBreakChange,
-            )
-
-            SwitchRow(
-                title = stringResource(R.string.focus_auto_start_next_work),
-                subtitle = stringResource(R.string.focus_auto_start_next_work_desc),
-                checked = autoStartNextWork,
-                onChange = onAutoStartNextWorkChange,
-            )
         }
     }
 }

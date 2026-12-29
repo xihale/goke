@@ -1,6 +1,5 @@
 package app.goke.ui.screens
 
-import android.content.ClipboardManager
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -45,6 +44,7 @@ import app.goke.core.model.Semester
 import app.goke.core.model.Source
 import app.goke.core.util.Ids
 import app.goke.core.workstudy.WorkStudyLogic
+import app.goke.ui.ClipboardReadResult
 import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
 import app.goke.ui.Nav
@@ -53,6 +53,7 @@ import app.goke.ui.Tab
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.mintClickable
 import app.goke.ui.liveSnapshot
+import app.goke.ui.readClipboardTextSafely
 import app.goke.ui.settingsState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -165,15 +166,7 @@ private fun queryDocumentDisplayName(
         ?.takeIf { it.isNotBlank() }
         ?: uri.lastPathSegment.orEmpty()
 
-private fun readClipboardText(ctx: Context): String =
-    ctx
-        .getSystemService(ClipboardManager::class.java)
-        ?.primaryClip
-        ?.takeIf { it.itemCount > 0 }
-        ?.getItemAt(0)
-        ?.coerceToText(ctx)
-        ?.toString()
-        .orEmpty()
+private fun readClipboardText(ctx: Context): String = (readClipboardTextSafely(ctx) as? ClipboardReadResult.Text)?.value.orEmpty()
 
 /**
  * 导入排班一步到位：粘贴剪贴板或选 CSV → 认出你是谁（记忆名 / 分享名 / 仅 1 人则直接跳过）→

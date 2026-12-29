@@ -486,6 +486,18 @@ fun HabitDetailScreen(
                 )
                 editingDate = null
             },
+            onClear = {
+                actions.commit(
+                    Edits.clearHabitCheckIn(
+                        s = snap,
+                        habit = habit,
+                        date = targetDate,
+                        description = resources.getString(R.string.habit_checkin_clear_desc, habit.name),
+                        now = System.currentTimeMillis(),
+                    ),
+                )
+                editingDate = null
+            },
         )
     }
 }

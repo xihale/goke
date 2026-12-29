@@ -1,7 +1,5 @@
 package app.goke.ui.screens
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
@@ -66,10 +64,11 @@ import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.CuteQrCode
 import app.goke.ui.components.ErrorMessageMapper
 import app.goke.ui.components.InlineTabStrip
-import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintCard
+import app.goke.ui.components.MintErrorBanner
 import app.goke.ui.components.MintProgressIndicator
 import app.goke.ui.components.MintScreen
+import app.goke.ui.components.SingleFieldInputDialog
 import app.goke.ui.components.TonalField
 import app.goke.ui.components.ValueRow
 import app.goke.ui.components.mintClickable
@@ -261,10 +260,7 @@ fun TimetableShareScreen(
                         ) {
                             FilledTonalButton(
                                 onClick = {
-                                    val cm = ctx.getSystemService(ClipboardManager::class.java)
-                                    cm?.setPrimaryClip(ClipData.newPlainText("goke-share", activeUrl))
-                                    actions.feedback(FeedbackEvent.SOFT_TICK)
-                                    actions.toast(resources.getString(R.string.share_copied_toast))
+                                    actions.copyToClipboard("goke-share", activeUrl, resources.getString(R.string.share_copied_toast))
                                 },
                             ) {
                                 Icon(Icons.Rounded.ContentCopy, null, Modifier.size(16.dp))
@@ -439,11 +435,7 @@ fun TimetableShareScreen(
             )
 
             state.lastError?.let { err ->
-                Text(
-                    err,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                )
+                MintErrorBanner(message = err)
             }
 
             if (!state.hasActiveShare) {
@@ -474,47 +466,25 @@ fun TimetableShareScreen(
     }
 
     if (showServerDialog) {
-        MintAlertDialog(
-            onDismissRequest = { showServerDialog = false },
-            title = { Text(stringResource(R.string.share_server_dialog_title)) },
-            text = {
-                TonalField(
-                    label = "",
-                    value = serverDraft,
-                    onChange = { serverDraft = it },
-                    placeholder = TimetableShareManager.DEFAULT_SERVER_URL,
-                )
+        val trimmed = serverDraft.trim()
+        val normalized = if (trimmed.isEmpty()) "" else TimetableShareClient.normalizeUrl(trimmed)
+        val isInvalid = trimmed.isNotEmpty() && normalized == null
+        SingleFieldInputDialog(
+            title = stringResource(R.string.share_server_dialog_title),
+            value = serverDraft,
+            onValueChange = { serverDraft = it },
+            onConfirm = {
+                app.timetableShare.updateDraft(serverUrl = normalized.orEmpty())
             },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        app.timetableShare.updateDraft(serverUrl = "")
-                        showServerDialog = false
-                    },
-                ) {
-                    Text(stringResource(R.string.share_server_reset))
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        val trimmed = serverDraft.trim()
-                        if (trimmed.isEmpty()) {
-                            app.timetableShare.updateDraft(serverUrl = "")
-                            showServerDialog = false
-                        } else {
-                            val normalized = TimetableShareClient.normalizeUrl(trimmed)
-                            if (normalized == null) {
-                                actions.toast(resources.getString(R.string.share_empty_server_err))
-                            } else {
-                                app.timetableShare.updateDraft(serverUrl = normalized)
-                                showServerDialog = false
-                            }
-                        }
-                    },
-                ) {
-                    Text(stringResource(R.string.save))
-                }
+            onDismiss = { showServerDialog = false },
+            confirmLabel = stringResource(R.string.save),
+            placeholder = TimetableShareManager.DEFAULT_SERVER_URL,
+            isError = isInvalid,
+            supporting = if (isInvalid) stringResource(R.string.share_empty_server_err) else null,
+            canSubmit = !isInvalid,
+            neutralLabel = stringResource(R.string.share_server_reset),
+            onNeutral = {
+                app.timetableShare.updateDraft(serverUrl = "")
             },
         )
     }

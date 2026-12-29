@@ -394,6 +394,7 @@ fun DayOverrideSheet(
                             },
                         ),
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
 

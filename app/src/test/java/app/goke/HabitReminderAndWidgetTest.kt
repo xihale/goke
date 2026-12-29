@@ -216,7 +216,7 @@ class HabitReminderAndWidgetTest {
                 updatedAt = 1000L,
             )
         val snapBefore = Snapshot(habits = listOf(habit))
-        val checkIn = HabitLogic.nextQuickCheckIn(habit, null, today, 2000L)
+        val checkIn = checkNotNull(HabitLogic.nextQuickCheckIn(habit, null, today, 2000L))
         val snapAfter = snapBefore.put(checkIn)
 
         // WidgetSpec exposes both habit widgets
@@ -263,7 +263,7 @@ class HabitReminderAndWidgetTest {
                     checkInMode = HabitCheckInMode.COMPLETE_ALL,
                     updatedAt = 1000L,
                 )
-            val checkIn = HabitLogic.nextQuickCheckIn(habit, null, today, 2000L)
+            val checkIn = checkNotNull(HabitLogic.nextQuickCheckIn(habit, null, today, 2000L))
             val snap = Snapshot(habits = listOf(habit), habitCheckIns = listOf(checkIn))
 
             app.repo.load()

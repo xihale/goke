@@ -58,6 +58,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -1009,6 +1010,102 @@ fun DiscardChangesDialog(
         onConfirm = onConfirm,
         onDismiss = onDismiss,
         danger = true,
+    )
+}
+
+/**
+ * 统一的单字段输入弹窗：内置自动聚焦、[ImeAction.Done] 提交、防重复点击保护、
+ * 数字键盘、内联错误反馈与可选中性动作（如恢复默认）。
+ */
+@Composable
+fun SingleFieldInputDialog(
+    title: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+    confirmLabel: String = stringResource(R.string.ok),
+    dismissLabel: String = stringResource(R.string.cancel),
+    fieldLabel: String = "",
+    placeholder: String? = null,
+    number: Boolean = false,
+    isError: Boolean = false,
+    supporting: String? = null,
+    canSubmit: Boolean = !isError,
+    dismissOnConfirm: Boolean = true,
+    leadingContent: (@Composable ColumnScope.() -> Unit)? = null,
+    neutralLabel: String? = null,
+    onNeutral: (() -> Unit)? = null,
+    inputTag: String? = null,
+    confirmTag: String? = null,
+    dismissTag: String? = null,
+    neutralTag: String? = null,
+) {
+    var handled by remember { mutableStateOf(false) }
+    val focusRequester = remember { FocusRequester() }
+
+    fun submit() {
+        if (handled || !canSubmit) return
+        handled = true
+        onConfirm()
+        if (dismissOnConfirm) onDismiss()
+    }
+
+    MintAlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            LaunchedEffect(Unit) { focusRequester.requestFocus() }
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                leadingContent?.invoke(this)
+                TonalField(
+                    label = fieldLabel,
+                    value = value,
+                    onChange = onValueChange,
+                    placeholder = placeholder,
+                    singleLine = true,
+                    number = number,
+                    isError = isError,
+                    supporting = supporting,
+                    imeAction = ImeAction.Done,
+                    onImeAction = ::submit,
+                    focusRequester = focusRequester,
+                    modifier = if (inputTag != null) Modifier.testTag(inputTag) else Modifier,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = canSubmit && !handled,
+                onClick = ::submit,
+                modifier = if (confirmTag != null) Modifier.testTag(confirmTag) else Modifier,
+            ) {
+                Text(confirmLabel)
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = if (dismissTag != null) Modifier.testTag(dismissTag) else Modifier,
+            ) {
+                Text(dismissLabel)
+            }
+            if (neutralLabel != null && onNeutral != null) {
+                TextButton(
+                    enabled = !handled,
+                    onClick = {
+                        if (handled) return@TextButton
+                        handled = true
+                        onNeutral()
+                        onDismiss()
+                    },
+                    modifier = if (neutralTag != null) Modifier.testTag(neutralTag) else Modifier,
+                ) {
+                    Text(neutralLabel)
+                }
+            }
+        },
+        shape = RoundedCornerShape(28.dp),
     )
 }
 

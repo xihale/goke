@@ -1,7 +1,6 @@
 package app.goke.ui.screens
 
 import android.Manifest
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -109,6 +108,7 @@ import app.goke.share.Sharing
 import app.goke.share.TimetableShareClient
 import app.goke.share.TimetableShareManager
 import app.goke.ui.Actions
+import app.goke.ui.ClipboardReadResult
 import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
@@ -137,6 +137,8 @@ import app.goke.ui.components.SegmentedPill
 import app.goke.ui.components.SwitchRow
 import app.goke.ui.components.TonalField
 import app.goke.ui.components.mintClickable
+import app.goke.ui.components.openAppDetailsSettings
+import app.goke.ui.components.rememberRuntimePermissionRequester
 import app.goke.ui.fullDate
 import app.goke.ui.icons.Cloud
 import app.goke.ui.icons.DeleteOutline
@@ -148,6 +150,7 @@ import app.goke.ui.icons.QrCodeScanner
 import app.goke.ui.icons.Restore
 import app.goke.ui.icons.UploadFile
 import app.goke.ui.liveSnapshot
+import app.goke.ui.readClipboardTextSafely
 import app.goke.ui.settingsState
 import app.goke.ui.theme.MintTheme
 import kotlinx.coroutines.CancellationException
@@ -576,7 +579,6 @@ fun DataScreen(onBack: () -> Unit) {
     val actions = LocalActions.current
     val scope = rememberCoroutineScope()
     val st = settingsState()
-    val webDavState by app.webDavSync.state.collectAsStateWithLifecycle()
     var restorePreview by remember { mutableStateOf<RestorePreview?>(null) }
     var confirmReplace by remember { mutableStateOf<RestorePreview?>(null) }
     var snapshotFailedReplace by remember { mutableStateOf<RestorePreview?>(null) }
@@ -767,19 +769,14 @@ fun DataScreen(onBack: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 item(key = "cloud_sync") {
-                    val webDavStatus =
-                        if (webDavState.prefs.enabled && webDavState.prefs.isConfigured) {
-                            stringResource(R.string.webdav_status_on)
-                        } else {
-                            stringResource(R.string.cal_sync_status_off)
-                        }
+                    val syncStatus = calendarSyncStatusSummary()
                     ExpressiveGroup(title = stringResource(R.string.data_section_cloud_sync)) {
                         item {
                             NavRow(
                                 stringResource(R.string.cal_sync_title),
                                 stringResource(R.string.data_cloud_sync_desc),
                                 Icons.Rounded.Cloud,
-                                trailing = webDavStatus,
+                                trailing = syncStatus,
                             ) {
                                 nav.push(Route.CalendarSync)
                             }
@@ -2461,6 +2458,30 @@ internal fun ImportHubCards(
     }
 }
 
+internal enum class ShareImportLoadingPhase {
+    FETCHING,
+    DECODING_IMAGE,
+}
+
+internal sealed interface ShareImportUiState {
+    data object Idle : ShareImportUiState
+
+    data class Loading(
+        val phase: ShareImportLoadingPhase = ShareImportLoadingPhase.FETCHING,
+    ) : ShareImportUiState
+
+    data class Ready(
+        val payload: SharedTimetablePayload,
+        val imported: SharedTimetableImport,
+        val warnings: List<String> = emptyList(),
+    ) : ShareImportUiState
+
+    data class Error(
+        val message: String,
+        val warnings: List<String> = emptyList(),
+    ) : ShareImportUiState
+}
+
 /** 从同学分享的工课链接、分享码或 `goke://share` 深链拉取课表，预览后按标准 ChangeSet 导入。 */
 @Composable
 fun ImportShareScreen(
@@ -2468,9 +2489,40 @@ fun ImportShareScreen(
     onBack: () -> Unit,
     targetSemesterId: String? = null,
 ) {
+    ImportShareScreenContent(
+        initialInput = initialInput,
+        onBack = onBack,
+        targetSemesterId = targetSemesterId,
+    )
+}
+
+@Composable
+internal fun ImportShareScreenContent(
+    initialInput: String?,
+    onBack: () -> Unit,
+    targetSemesterId: String? = null,
+    initialUiState: ShareImportUiState = ShareImportUiState.Idle,
+    readClipboard: (Context) -> ClipboardReadResult = { readClipboardTextSafely(it, trim = true) },
+    decodeQrUri: (Context, Uri) -> String? = { ctx, uri -> ShareQrDecoder.decodeUri(ctx, uri) },
+    fetchPayload: suspend (serverUrl: String, code: String) -> SharedTimetablePayload = { server, code ->
+        TimetableShareClient(server).getShare(code)
+    },
+    scannerContent: @Composable (
+        onScanned: (String) -> Unit,
+        onError: (String) -> Unit,
+        onDismiss: () -> Unit,
+    ) -> Unit = { onScanned, onError, onDismiss ->
+        ShareQrScannerDialog(
+            onScanned = onScanned,
+            onError = onError,
+            onDismiss = onDismiss,
+        )
+    },
+) {
     val ctx = LocalContext.current
     val resources = LocalResources.current
     val app = LocalApp.current
+    val actions = LocalActions.current
     val scope = rememberCoroutineScope()
     val snap = liveSnapshot()
     val shareState by app.timetableShare.state.collectAsStateWithLifecycle()
@@ -2485,13 +2537,8 @@ fun ImportShareScreen(
             ?: snap.currentSemester
 
     var input by remember { mutableStateOf(initialInput.orEmpty()) }
-    var loading by remember { mutableStateOf(false) }
-    var decodingImage by remember { mutableStateOf(false) }
+    var uiState by remember { mutableStateOf(initialUiState) }
     var showScanner by remember { mutableStateOf(false) }
-    var errorMsg by remember { mutableStateOf<String?>(null) }
-    var fetchedPayload by remember { mutableStateOf<SharedTimetablePayload?>(null) }
-    var parsedImport by remember { mutableStateOf<SharedTimetableImport?>(null) }
-    var warnings by remember { mutableStateOf<List<String>>(emptyList()) }
     var targetMode by remember {
         mutableStateOf(
             ImportPlanner.defaultTargetMode(activeSemesters, isShareImport = true, targetSemesterId = targetSemesterId),
@@ -2528,11 +2575,14 @@ fun ImportShareScreen(
         }
     }
 
+    var cameraPermanentlyDenied by remember { mutableStateOf(false) }
+
     fun fetch(raw: String) {
-        if (loading) return
+        if ((uiState as? ShareImportUiState.Loading)?.phase == ShareImportLoadingPhase.FETCHING) return
+        cameraPermanentlyDenied = false
         val parsedRef = TimetableShareClient.parseShareInput(raw)
         if (parsedRef == null) {
-            errorMsg = resources.getString(R.string.share_import_invalid_input)
+            uiState = ShareImportUiState.Error(resources.getString(R.string.share_import_invalid_input))
             return
         }
         val targetServer =
@@ -2542,14 +2592,10 @@ fun ImportShareScreen(
                 defaultServerUrl = shareState.defaultServerUrl.ifBlank { TimetableShareManager.DEFAULT_SERVER_URL },
             )
         if (targetServer == null) {
-            errorMsg = resources.getString(R.string.share_import_untrusted_server)
+            uiState = ShareImportUiState.Error(resources.getString(R.string.share_import_untrusted_server))
             return
         }
-        loading = true
-        errorMsg = null
-        fetchedPayload = null
-        parsedImport = null
-        warnings = emptyList()
+        uiState = ShareImportUiState.Loading(ShareImportLoadingPhase.FETCHING)
         val parseBaseSem =
             sem ?: ImportPlanner.defaultSemester(
                 name = resources.getString(R.string.semester_create_default_name),
@@ -2558,7 +2604,7 @@ fun ImportShareScreen(
             )
         scope.launch {
             try {
-                val payload = TimetableShareClient(targetServer).getShare(parsedRef.code)
+                val payload = fetchPayload(targetServer, parsedRef.code)
                 val now = System.currentTimeMillis()
                 val res = withContext(Dispatchers.Default) { SharedTimetable.toImport(payload, parseBaseSem, now) }
                 val value = res.value
@@ -2569,19 +2615,19 @@ fun ImportShareScreen(
                         excludeWeeksExceed = true,
                     )
                 if (!res.ok || value == null) {
-                    warnings = mappedWarnings
-                    errorMsg =
+                    val message =
                         ImportDiagnosticMapper
                             .mapErrors(resources, res.errors)
                             .joinToString("\n")
                             .ifBlank { resources.getString(R.string.import_failed) }
+                    uiState = ShareImportUiState.Error(message = message, warnings = mappedWarnings)
                 } else if (value.courses.isEmpty()) {
-                    warnings = mappedWarnings
-                    errorMsg = resources.getString(R.string.share_import_empty_courses)
+                    uiState =
+                        ShareImportUiState.Error(
+                            message = resources.getString(R.string.share_import_empty_courses),
+                            warnings = mappedWarnings,
+                        )
                 } else {
-                    fetchedPayload = payload
-                    parsedImport = value
-                    warnings = mappedWarnings
                     newSemId = Ids.next()
                     targetMode =
                         ImportPlanner.defaultTargetMode(
@@ -2597,48 +2643,60 @@ fun ImportShareScreen(
                         value.displayName.ifBlank {
                             value.semesterName.ifBlank { resources.getString(R.string.share_import_default_name) }
                         }
+                    uiState =
+                        ShareImportUiState.Ready(
+                            payload = payload,
+                            imported = value,
+                            warnings = mappedWarnings,
+                        )
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: ShareException) {
-                errorMsg =
+                val message =
                     if (e.status == 404 || e.status == 410) {
                         resources.getString(R.string.share_import_expired_or_not_found)
                     } else {
                         ErrorMessageMapper.mapMessage(ctx, e, R.string.import_failed)
                     }
+                uiState = ShareImportUiState.Error(message)
             } catch (e: Throwable) {
-                errorMsg = ErrorMessageMapper.mapMessage(ctx, e, R.string.import_failed)
-            } finally {
-                loading = false
+                uiState = ShareImportUiState.Error(ErrorMessageMapper.mapMessage(ctx, e, R.string.import_failed))
             }
         }
     }
 
     LaunchedEffect(initialInput) {
-        if (!initialInput.isNullOrBlank() && fetchedPayload == null && !loading) {
+        if (!initialInput.isNullOrBlank() && uiState is ShareImportUiState.Idle) {
             fetch(initialInput)
         }
     }
 
-    val cameraPermissionLauncher =
-        rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+    val requestCameraPermission =
+        rememberRuntimePermissionRequester(Manifest.permission.CAMERA) { granted, permanentlyDenied ->
             if (granted) {
-                errorMsg = null
+                if (uiState is ShareImportUiState.Error) {
+                    uiState = ShareImportUiState.Idle
+                }
                 showScanner = true
             } else {
-                errorMsg = resources.getString(R.string.share_import_camera_denied)
+                cameraPermanentlyDenied = permanentlyDenied
+                uiState = ShareImportUiState.Error(resources.getString(R.string.share_import_camera_denied))
+                if (permanentlyDenied) {
+                    openAppDetailsSettings(ctx)
+                }
             }
         }
 
     val galleryPickerLauncher =
         rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-            if (uri == null || loading || decodingImage) return@rememberLauncherForActivityResult
-            decodingImage = true
-            errorMsg = null
+            if (uri == null || uiState is ShareImportUiState.Loading) return@rememberLauncherForActivityResult
+            cameraPermanentlyDenied = false
+            uiState = ShareImportUiState.Loading(ShareImportLoadingPhase.DECODING_IMAGE)
             scope.launch {
-                val decoded = withContext(Dispatchers.Default) { ShareQrDecoder.decodeUri(ctx, uri) }
-                decodingImage = false
+                val decoded = withContext(Dispatchers.Default) { decodeQrUri(ctx, uri) }
                 if (decoded.isNullOrBlank()) {
-                    errorMsg = resources.getString(R.string.share_import_qr_not_found)
+                    uiState = ShareImportUiState.Error(resources.getString(R.string.share_import_qr_not_found))
                 } else {
                     input = decoded
                     fetch(decoded)
@@ -2646,7 +2704,8 @@ fun ImportShareScreen(
             }
         }
 
-    val busy = loading || decodingImage
+    val busy = uiState is ShareImportUiState.Loading
+    val isFetching = (uiState as? ShareImportUiState.Loading)?.phase == ShareImportLoadingPhase.FETCHING
 
     MintScreen(title = stringResource(R.string.share_import_title), onBack = onBack) {
         Column(
@@ -2677,10 +2736,13 @@ fun ImportShareScreen(
                             if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) ==
                                 PackageManager.PERMISSION_GRANTED
                             ) {
-                                errorMsg = null
+                                if (uiState is ShareImportUiState.Error) {
+                                    uiState = ShareImportUiState.Idle
+                                }
+                                cameraPermanentlyDenied = false
                                 showScanner = true
                             } else {
-                                cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                requestCameraPermission()
                             }
                         },
                         enabled = !busy,
@@ -2689,7 +2751,11 @@ fun ImportShareScreen(
                     ) {
                         Icon(Icons.Rounded.QrCodeScanner, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text(stringResource(R.string.share_import_scan), maxLines = 1)
+                        Text(
+                            stringResource(R.string.share_import_scan),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                     FilledTonalButton(
                         onClick = {
@@ -2703,27 +2769,38 @@ fun ImportShareScreen(
                     ) {
                         Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text(stringResource(R.string.share_import_gallery), maxLines = 1)
+                        Text(
+                            stringResource(R.string.share_import_gallery),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                     FilledTonalButton(
                         onClick = {
-                            val cm = ctx.getSystemService(ClipboardManager::class.java)
-                            val clip =
-                                cm
-                                    ?.primaryClip
-                                    ?.getItemAt(0)
-                                    ?.coerceToText(ctx)
-                                    ?.toString()
-                                    .orEmpty()
-                                    .trim()
-                            if (clip.isNotEmpty()) {
-                                input = clip
+                            when (val result = readClipboard(ctx)) {
+                                is ClipboardReadResult.Text -> {
+                                    input = result.value
+                                }
+
+                                ClipboardReadResult.Empty -> {
+                                    actions.toast(resources.getString(R.string.share_import_clipboard_empty))
+                                }
+
+                                ClipboardReadResult.Unavailable -> {
+                                    actions.toast(resources.getString(R.string.share_import_clipboard_unavailable))
+                                }
                             }
                         },
                         enabled = !busy,
                         modifier = Modifier.weight(1f),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                    ) { Text(stringResource(R.string.share_import_paste), maxLines = 1) }
+                    ) {
+                        Text(
+                            stringResource(R.string.share_import_paste),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
                 Spacer(Modifier.height(8.dp))
                 Button(
@@ -2732,11 +2809,11 @@ fun ImportShareScreen(
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 ) {
                     MintContentSwap(
-                        targetState = loading,
+                        targetState = isFetching,
                         contentAlignment = Alignment.Center,
                         label = "share-import-fetch-label",
-                    ) { isLoading ->
-                        Text(stringResource(if (isLoading) R.string.share_import_fetching else R.string.share_import_fetch))
+                    ) { loadingState ->
+                        Text(stringResource(if (loadingState) R.string.share_import_fetching else R.string.share_import_fetch))
                     }
                 }
                 Spacer(Modifier.height(4.dp))
@@ -2755,31 +2832,42 @@ fun ImportShareScreen(
                 MintLinearProgressIndicator(Modifier.fillMaxWidth())
             }
 
-            var lastErrorMsg by remember { mutableStateOf<String?>(null) }
-            if (errorMsg != null) {
-                lastErrorMsg = errorMsg
+            val errorState = uiState as? ShareImportUiState.Error
+            var lastErrorState by remember { mutableStateOf<ShareImportUiState.Error?>(null) }
+            if (errorState != null) {
+                lastErrorState = errorState
             }
             AnimatedVisibility(
-                visible = errorMsg != null,
+                visible = errorState != null,
                 enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
                 exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
             ) {
-                val msg = lastErrorMsg ?: return@AnimatedVisibility
+                val displayError = lastErrorState ?: return@AnimatedVisibility
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MintErrorBanner(message = msg)
-                    if (parsedImport == null && warnings.isNotEmpty()) {
-                        ImportWarningsList(skipped = emptyList(), warnings = warnings)
+                    MintErrorBanner(
+                        message = displayError.message,
+                        primaryActionLabel = if (cameraPermanentlyDenied) stringResource(R.string.error_banner_open_settings) else null,
+                        onPrimaryAction =
+                            if (cameraPermanentlyDenied) {
+                                { openAppDetailsSettings(ctx) }
+                            } else {
+                                null
+                            },
+                    )
+                    if (displayError.warnings.isNotEmpty()) {
+                        ImportWarningsList(skipped = emptyList(), warnings = displayError.warnings)
                     }
                 }
             }
 
-            val imported = parsedImport
-            if (imported != null) {
+            val readyState = uiState as? ShareImportUiState.Ready
+            if (readyState != null) {
+                val imported = readyState.imported
                 val now = remember(imported) { System.currentTimeMillis() }
                 val label = imported.displayName.ifBlank { imported.semesterName.ifBlank { resources.getString(R.string.share_import_default_name) } }
                 TimetableImportPlanSection(
                     imported = imported,
-                    warnings = warnings,
+                    warnings = readyState.warnings,
                     cardTitle = label,
                     subtitleRes = null,
                     opDescription = resources.getString(R.string.share_import_op_desc, label),
@@ -2805,17 +2893,17 @@ fun ImportShareScreen(
     }
 
     if (showScanner) {
-        ShareQrScannerDialog(
-            onScanned = { decoded ->
+        scannerContent(
+            { decoded ->
                 showScanner = false
                 input = decoded
                 fetch(decoded)
             },
-            onError = { msg ->
+            { msg ->
                 showScanner = false
-                errorMsg = msg
+                uiState = ShareImportUiState.Error(msg)
             },
-            onDismiss = { showScanner = false },
+            { showScanner = false },
         )
     }
 }

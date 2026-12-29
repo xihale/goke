@@ -1885,7 +1885,7 @@ private fun RepairRatingSheet(
                 placeholder = stringResource(R.string.repair_rate_memo_placeholder),
             )
             errorMsg?.let { err ->
-                Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                MintErrorBanner(message = err)
             }
             Button(
                 enabled = !submitting,
@@ -2413,7 +2413,7 @@ private fun RepairProfileEditorSheet(
             )
 
             errorMsg?.let { err ->
-                Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                MintErrorBanner(message = err)
             }
 
             Button(
@@ -3064,7 +3064,7 @@ private fun RepairQuickSubmitSheet(
             }
 
             errorMsg?.let { err ->
-                Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                MintErrorBanner(message = err)
             }
 
             val needAcBrand = selectedFault?.requiresAcBrand == true
