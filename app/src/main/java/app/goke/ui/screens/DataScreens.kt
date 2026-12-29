@@ -42,11 +42,9 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -131,6 +129,8 @@ import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintContentSwap
 import app.goke.ui.components.MintErrorBanner
+import app.goke.ui.components.MintLinearProgressIndicator
+import app.goke.ui.components.MintProgressIndicator
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.NavRow
 import app.goke.ui.components.SegmentedPill
@@ -755,7 +755,7 @@ fun DataScreen(onBack: () -> Unit) {
     MintScreen(title = stringResource(R.string.data_title), onBack = onBack) {
         Column(Modifier.fillMaxSize()) {
             if (busy) {
-                LinearProgressIndicator(Modifier.fillMaxWidth())
+                MintLinearProgressIndicator(Modifier.fillMaxWidth())
             }
             LazyColumn(
                 modifier =
@@ -1656,7 +1656,7 @@ fun ImportScreen(
                         }
 
                         ImportState.Loading -> {
-                            Row(Modifier.fillMaxWidth().padding(24.dp), horizontalArrangement = Arrangement.Center) { CircularProgressIndicator() }
+                            Row(Modifier.fillMaxWidth().padding(24.dp), horizontalArrangement = Arrangement.Center) { MintProgressIndicator() }
                         }
 
                         is ImportState.Failed -> {
@@ -1855,7 +1855,7 @@ fun ImportScreen(
 
                                 if (!parseDone) {
                                     Row(Modifier.fillMaxWidth().padding(24.dp), horizontalArrangement = Arrangement.Center) {
-                                        CircularProgressIndicator()
+                                        MintProgressIndicator()
                                     }
                                     return@Column
                                 }
@@ -1927,7 +1927,7 @@ fun ImportScreen(
                                 }
                                 if (!parseDone) {
                                     Row(Modifier.fillMaxWidth().padding(24.dp), horizontalArrangement = Arrangement.Center) {
-                                        CircularProgressIndicator()
+                                        MintProgressIndicator()
                                     }
                                     return@Column
                                 }
@@ -2277,7 +2277,7 @@ fun ImportScreen(
                             }
                             val p = plan
                             if (p == null) {
-                                LinearProgressIndicator(Modifier.fillMaxWidth())
+                                MintLinearProgressIndicator(Modifier.fillMaxWidth())
                             } else {
                                 if (p.errors.isNotEmpty()) {
                                     MintErrorBanner(message = p.errors.joinToString("\n"))
@@ -2752,7 +2752,7 @@ fun ImportShareScreen(
                 enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
                 exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
             ) {
-                LinearProgressIndicator(Modifier.fillMaxWidth())
+                MintLinearProgressIndicator(Modifier.fillMaxWidth())
             }
 
             var lastErrorMsg by remember { mutableStateOf<String?>(null) }

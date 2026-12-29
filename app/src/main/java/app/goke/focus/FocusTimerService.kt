@@ -38,6 +38,30 @@ class FocusTimerService : Service() {
                 manager?.togglePauseResume()
             }
 
+            ACTION_SKIP_BREAK -> {
+                if (manager != null && manager.state.value.active == null && manager.hasPersistedSession()) {
+                    app.scope.launch {
+                        if (!app.repo.ready.value) {
+                            app.repo.ready.first { it }
+                        }
+                        manager.restore(allowStartForegroundService = false)
+                        if (manager.state.value.active
+                                ?.phase
+                                ?.isBreak == true
+                        ) {
+                            manager.skipBreak()
+                        } else if (manager.state.value.active != null) {
+                            startOrUpdate(this@FocusTimerService)
+                        } else {
+                            stopForegroundCompat()
+                            stopSelf(startId)
+                        }
+                    }
+                    return START_STICKY
+                }
+                manager?.skipBreak()
+            }
+
             ACTION_STOP -> {
                 if (manager != null) {
                     app.scope.launch {
@@ -115,6 +139,14 @@ class FocusTimerService : Service() {
                 else -> getString(R.string.focus_notif_running_stopwatch, uiState.taskTitle)
             }
         val pauseResumeLabel = getString(if (active.isRunning) R.string.focus_pause else R.string.focus_resume)
+        val secondaryActionLabel =
+            getString(if (active.phase.isBreak) R.string.focus_skip_break else R.string.focus_notif_stop)
+        val secondaryActionIntent =
+            if (active.phase.isBreak) {
+                actionPendingIntent(this, ACTION_SKIP_BREAK, Notifications.NOTIFY_FOCUS_TIMER_ID + 3)
+            } else {
+                actionPendingIntent(this, ACTION_STOP, Notifications.NOTIFY_FOCUS_TIMER_ID + 2)
+            }
         val notification =
             Notifications.buildFocusTimerNotification(
                 ctx = this,
@@ -126,7 +158,8 @@ class FocusTimerService : Service() {
                 chronometerBaseMs = chronometerBaseMs,
                 pauseResumeLabel = pauseResumeLabel,
                 pauseResumeIntent = actionPendingIntent(this, ACTION_TOGGLE_PAUSE, Notifications.NOTIFY_FOCUS_TIMER_ID + 1),
-                stopIntent = actionPendingIntent(this, ACTION_STOP, Notifications.NOTIFY_FOCUS_TIMER_ID + 2),
+                secondaryActionLabel = secondaryActionLabel,
+                secondaryActionIntent = secondaryActionIntent,
             )
         val fgsType =
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -164,6 +197,7 @@ class FocusTimerService : Service() {
         const val ACTION_START_OR_UPDATE = "app.goke.focus.ACTION_START_OR_UPDATE"
         const val ACTION_TOGGLE_PAUSE = "app.goke.focus.ACTION_TOGGLE_PAUSE"
         const val ACTION_STOP = "app.goke.focus.ACTION_STOP"
+        const val ACTION_SKIP_BREAK = "app.goke.focus.ACTION_SKIP_BREAK"
 
         fun startOrUpdate(context: Context) {
             try {

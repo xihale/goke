@@ -23,7 +23,6 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -89,6 +88,7 @@ import app.goke.ui.components.InlineTabStrip
 import app.goke.ui.components.JxfwCaptchaRecoveryHost
 import app.goke.ui.components.JxfwErrorBanner
 import app.goke.ui.components.MintBottomSheet
+import app.goke.ui.components.MintProgressIndicator
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SectionLabel
 import app.goke.ui.components.Tag
@@ -138,13 +138,18 @@ fun ExamsScreen(onBack: () -> Unit) {
     fun runSync(allowAutoCaptcha: Boolean) {
         scope.launch {
             try {
-                if (jxfwState.lastFullAt != null) {
-                    app.jxfw.weeklySync()
-                } else {
-                    app.jxfw.fullSync(jxfwState.term?.takeIf { it.isNotBlank() } ?: app.jxfw.currentTerm())
-                }
-                actions.feedback(FeedbackEvent.SUCCESS)
-                actions.toast(resources.getString(R.string.jxfw_done_toast))
+                val term =
+                    snap.currentSemester?.academicTerm?.takeIf { it.isNotBlank() }
+                        ?: jxfwState.term?.takeIf { it.isNotBlank() }
+                        ?: app.jxfw.currentTerm()
+                val plan = app.jxfw.syncExams(termCode = term)
+                dispatchJxfwSyncFeedback(
+                    plan = plan,
+                    fallbackSkipMessage = app.jxfw.state.value.lastResult,
+                    onSuccessFeedback = { actions.feedback(FeedbackEvent.SUCCESS) },
+                    showToast = actions::toast,
+                    successToast = resources.getString(R.string.jxfw_done_toast),
+                )
             } catch (e: JxfwException) {
                 if (e.kind == JxfwException.Kind.CAPTCHA && allowAutoCaptcha && captchaUsername.isNotEmpty()) {
                     triggerCaptcha?.invoke()
@@ -656,7 +661,7 @@ private fun ExamsSummaryCard(
                     ),
             ) {
                 if (busy) {
-                    CircularProgressIndicator(
+                    MintProgressIndicator(
                         modifier = Modifier.size(16.dp),
                         strokeWidth = 2.dp,
                     )

@@ -1200,4 +1200,127 @@ class FocusTimerManagerTest {
             assertNotNull("Should surface completion banner for manual continuation", manager.state.value.completedBanner)
             assertNull("No new alarm should be scheduled after overdue finalization", alarms.activeAlarmAtMs)
         }
+
+    @Test
+    fun skipBreakTransitionsShortAndLongBreaksToWorkPreservingCycleAndUpdatingDependents() =
+        runBlocking {
+            val now = AtomicLong(60_000_000L)
+            val alarms = FakeAlarmScheduler()
+            val sp = app.getSharedPreferences("focus_timer_skip_break", Context.MODE_PRIVATE)
+            sp.edit().clear().commit()
+            val store = FocusTimerStore(sp)
+            val syncedAudioStates = mutableListOf<FocusTimerState?>()
+            val ambientAudio =
+                object : FocusAmbientAudio by NoOpFocusAmbientAudio {
+                    override fun syncTimerState(active: FocusTimerState?) {
+                        syncedAudioStates += active
+                    }
+                }
+            val manager =
+                FocusTimerManager(
+                    context = app,
+                    repo = app.repo,
+                    scope = newScope(),
+                    uiActive = MutableStateFlow(true),
+                    alarmScheduler = alarms,
+                    store = store,
+                    clock = now::get,
+                    ids = SequentialIds(),
+                    ambientAudio = ambientAudio,
+                )
+
+            // Idle -> skipBreak is a no-op
+            assertFalse(manager.skipBreak())
+
+            // Active WORK -> skipBreak is a no-op
+            manager.start(
+                taskId = "t-skip-break",
+                taskTitle = "Skip break study",
+                courseId = null,
+                courseName = null,
+                mode = FocusMode.POMODORO,
+                workMinutes = 25,
+                breakMinutes = 5,
+                longBreakMinutes = 15,
+                longBreakInterval = 4,
+                phase = FocusPhase.WORK,
+                completedPomodorosInCycle = 1,
+            )
+            assertFalse(manager.skipBreak())
+            assertEquals(
+                FocusPhase.WORK,
+                manager.state.value.active
+                    ?.phase,
+            )
+
+            // 1. Short break (paused) -> skipBreak transitions to running WORK, preserves cycle count=2
+            manager.start(
+                taskId = "t-skip-break",
+                taskTitle = "Skip break study",
+                courseId = null,
+                courseName = null,
+                mode = FocusMode.POMODORO,
+                workMinutes = 25,
+                breakMinutes = 5,
+                longBreakMinutes = 15,
+                longBreakInterval = 4,
+                phase = FocusPhase.BREAK,
+                completedPomodorosInCycle = 2,
+            )
+            now.addAndGet(60_000L)
+            manager.togglePauseResume()
+            assertFalse(requireNotNull(manager.state.value.active).isRunning)
+            syncedAudioStates.clear()
+            shadowOf(app).clearStartedServices()
+
+            now.addAndGet(30_000L)
+            assertTrue(manager.skipBreak())
+            val afterShortSkip = requireNotNull(manager.state.value.active)
+            assertEquals(FocusPhase.WORK, afterShortSkip.phase)
+            assertTrue(afterShortSkip.isRunning)
+            assertEquals(2, afterShortSkip.completedPomodorosInCycle)
+            assertEquals(now.get(), afterShortSkip.startedAtMs)
+            assertEquals(now.get() + 25 * 60_000L, alarms.activeAlarmAtMs)
+            assertEquals(FocusPhase.WORK, store.load()?.phase)
+            assertEquals(2, store.load()?.completedPomodorosInCycle)
+            assertEquals(listOf(afterShortSkip), syncedAudioStates)
+            assertTrue(
+                "skipBreak must update FocusTimerService",
+                shadowOf(app).nextStartedService?.action == FocusTimerService.ACTION_START_OR_UPDATE,
+            )
+            assertTrue(
+                "skipBreak must not persist a FocusSession",
+                app.repo.snapshot.value.focusSessions
+                    .isEmpty(),
+            )
+
+            // 2. Long break -> skipBreak transitions to WORK and resets completedPomodorosInCycle to 0
+            manager.start(
+                taskId = "t-skip-break",
+                taskTitle = "Skip break study",
+                courseId = null,
+                courseName = null,
+                mode = FocusMode.POMODORO,
+                workMinutes = 25,
+                breakMinutes = 5,
+                longBreakMinutes = 15,
+                longBreakInterval = 4,
+                phase = FocusPhase.LONG_BREAK,
+                completedPomodorosInCycle = 4,
+            )
+            now.addAndGet(120_000L)
+            assertTrue(manager.skipBreak())
+            val afterLongSkip = requireNotNull(manager.state.value.active)
+            assertEquals(FocusPhase.WORK, afterLongSkip.phase)
+            assertTrue(afterLongSkip.isRunning)
+            assertEquals(0, afterLongSkip.completedPomodorosInCycle)
+            assertEquals(now.get() + 25 * 60_000L, alarms.activeAlarmAtMs)
+            assertEquals(0, store.load()?.completedPomodorosInCycle)
+            assertTrue(
+                "skipBreak must not persist a FocusSession",
+                app.repo.snapshot.value.focusSessions
+                    .isEmpty(),
+            )
+            manager.awaitPendingWidgetRefresh()
+        }
 }

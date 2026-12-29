@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
@@ -19,12 +20,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
 import app.goke.SmokeTestApp
 import app.goke.data.DarkMode
 import app.goke.data.Settings
@@ -33,6 +39,8 @@ import app.goke.ui.theme.GokeTheme
 import app.goke.ui.theme.LocalReduceMotion
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -254,5 +262,147 @@ class ReducedMotionComponentsTest {
             "Expected sheet to settle at restingTop=$restingTop, but got $settledTop",
             abs(settledTop - restingTop) < 1f,
         )
+    }
+
+    @Test
+    fun mintProgressIndicatorRendersStaticArcWhenReduceMotionEnabled() {
+        rule.mainClock.autoAdvance = false
+        rule.setContent {
+            GokeTheme(settings = lightSettings) {
+                CompositionLocalProvider(LocalReduceMotion provides true) {
+                    Box(
+                        modifier = Modifier.size(60.dp).background(Color.White),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        MintProgressIndicator(
+                            modifier = Modifier.size(40.dp).testTag("circular-static"),
+                            color = Color.Red,
+                            trackColor = Color.Transparent,
+                        )
+                    }
+                }
+            }
+        }
+        rule.mainClock.advanceTimeByFrame()
+        rule.waitForIdle()
+
+        val node = rule.onNodeWithTag("circular-static")
+        node.assert(
+            SemanticsMatcher.expectValue(
+                SemanticsProperties.ProgressBarRangeInfo,
+                ProgressBarRangeInfo.Indeterminate,
+            ),
+        )
+        val frame1 = node.captureToImage().asAndroidBitmap()
+        rule.mainClock.advanceTimeBy(400)
+        rule.waitForIdle()
+        val frame2 = node.captureToImage().asAndroidBitmap()
+
+        assertTrue("Expected MintProgressIndicator to remain static under reduced motion", frame1.sameAs(frame2))
+    }
+
+    @Test
+    fun mintProgressIndicatorAnimatesWhenReduceMotionDisabled() {
+        rule.mainClock.autoAdvance = false
+        rule.setContent {
+            GokeTheme(settings = lightSettings) {
+                CompositionLocalProvider(LocalReduceMotion provides false) {
+                    Box(
+                        modifier = Modifier.size(60.dp).background(Color.White),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        MintProgressIndicator(
+                            modifier = Modifier.size(40.dp).testTag("circular-anim"),
+                            color = Color.Red,
+                        )
+                    }
+                }
+            }
+        }
+        rule.mainClock.advanceTimeByFrame()
+        rule.waitForIdle()
+        val frame1 = rule.onNodeWithTag("circular-anim").captureToImage().asAndroidBitmap()
+
+        rule.mainClock.advanceTimeBy(300)
+        rule.waitForIdle()
+        val frame2 = rule.onNodeWithTag("circular-anim").captureToImage().asAndroidBitmap()
+
+        assertFalse("Expected MintProgressIndicator to animate when reduced motion is disabled", frame1.sameAs(frame2))
+    }
+
+    @Test
+    fun mintLinearProgressIndicatorRendersStaticBarWhenReduceMotionEnabled() {
+        rule.mainClock.autoAdvance = false
+        rule.setContent {
+            GokeTheme(settings = lightSettings) {
+                CompositionLocalProvider(LocalReduceMotion provides true) {
+                    Box(
+                        modifier = Modifier.width(220.dp).height(24.dp).background(Color.White),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        MintLinearProgressIndicator(
+                            modifier = Modifier.width(200.dp).height(2.dp).testTag("linear-static"),
+                            color = Color.Red,
+                            trackColor = Color.Transparent,
+                        )
+                    }
+                }
+            }
+        }
+        rule.mainClock.advanceTimeByFrame()
+        rule.waitForIdle()
+
+        val node = rule.onNodeWithTag("linear-static")
+        node.assert(
+            SemanticsMatcher.expectValue(
+                SemanticsProperties.ProgressBarRangeInfo,
+                ProgressBarRangeInfo.Indeterminate,
+            ),
+        )
+        val bounds = node.getUnclippedBoundsInRoot()
+        assertTrue(
+            "Expected custom 2.dp height to be preserved, got ${bounds.height}",
+            abs(bounds.height.value - 2f) < 0.5f,
+        )
+
+        val frame1 = node.captureToImage().asAndroidBitmap()
+        rule.mainClock.advanceTimeBy(400)
+        rule.waitForIdle()
+        val frame2 = node.captureToImage().asAndroidBitmap()
+
+        assertTrue("Expected MintLinearProgressIndicator to remain static under reduced motion", frame1.sameAs(frame2))
+        val midY = frame1.height / 2
+        assertEquals(Color.Red.toArgb(), frame1.getPixel(frame1.width / 2, midY))
+        // Transparent trackColor falls back to color.copy(alpha = 0.2f), so track edge is tinted over white.
+        assertNotEquals(Color.White.toArgb(), frame1.getPixel(10, midY))
+    }
+
+    @Test
+    fun mintLinearProgressIndicatorAnimatesWhenReduceMotionDisabled() {
+        rule.mainClock.autoAdvance = false
+        rule.setContent {
+            GokeTheme(settings = lightSettings) {
+                CompositionLocalProvider(LocalReduceMotion provides false) {
+                    Box(
+                        modifier = Modifier.width(220.dp).height(24.dp).background(Color.White),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        MintLinearProgressIndicator(
+                            modifier = Modifier.width(200.dp).height(4.dp).testTag("linear-anim"),
+                            color = Color.Red,
+                        )
+                    }
+                }
+            }
+        }
+        rule.mainClock.advanceTimeByFrame()
+        rule.waitForIdle()
+        val frame1 = rule.onNodeWithTag("linear-anim").captureToImage().asAndroidBitmap()
+
+        rule.mainClock.advanceTimeBy(350)
+        rule.waitForIdle()
+        val frame2 = rule.onNodeWithTag("linear-anim").captureToImage().asAndroidBitmap()
+
+        assertFalse("Expected MintLinearProgressIndicator to animate when reduced motion is disabled", frame1.sameAs(frame2))
     }
 }

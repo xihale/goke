@@ -48,7 +48,6 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -142,6 +141,8 @@ import app.goke.ui.components.JxfwErrorBanner
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintContentSwap
+import app.goke.ui.components.MintLinearProgressIndicator
+import app.goke.ui.components.MintProgressIndicator
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.MintSearchBar
 import app.goke.ui.components.SectionLabel
@@ -628,7 +629,7 @@ internal fun CourseSelectionContent(
                 XkBodyStage.LOADING -> {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            CircularProgressIndicator()
+                            MintProgressIndicator()
                             Text(
                                 stringResource(R.string.xk_loading),
                                 style = MaterialTheme.typography.bodyMedium,
@@ -848,7 +849,7 @@ internal fun CourseSelectionContent(
                                                     modifier = Modifier.heightIn(min = 48.dp),
                                                 ) {
                                                     if (isFetchingMore) {
-                                                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                                                        MintProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                                                         Spacer(Modifier.width(8.dp))
                                                         Text(stringResource(R.string.xk_loading_more))
                                                     } else {
@@ -1287,7 +1288,7 @@ private fun XkOpenSummaryCard(
                 enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
                 exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
             ) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(3.dp).clip(CircleShape))
+                MintLinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(3.dp).clip(CircleShape))
             }
         }
     }
@@ -1343,7 +1344,7 @@ private fun XkInlineLoadingMoreIndicator(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        CircularProgressIndicator()
+        MintProgressIndicator()
         Text(
             text = stringResource(if (filtered) R.string.xk_auto_fetching_more else R.string.xk_loading_more),
             style = MaterialTheme.typography.bodyMedium,
@@ -1573,7 +1574,7 @@ private fun XkCourseCard(
                                 ),
                         ) {
                             if (busy) {
-                                CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                                MintProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
                             } else {
                                 Text(
                                     stringResource(if (canDrop) R.string.xk_action_drop else R.string.xk_cannot_drop),
@@ -1925,7 +1926,7 @@ private fun XkCourseDetailSheet(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                    MintProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                     Text(
                         stringResource(R.string.xk_detail_loading),
                         style = MaterialTheme.typography.bodySmall,
@@ -2357,7 +2358,7 @@ private fun XkWishlistItemCard(
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                         ) {
                             if (busy) {
-                                CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                                MintProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
                             } else {
                                 Text(
                                     stringResource(R.string.xk_action_enroll),
