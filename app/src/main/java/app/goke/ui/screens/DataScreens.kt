@@ -279,15 +279,6 @@ internal data class RestorePreview(
     val attachmentNames: Set<String> = emptySet(),
 )
 
-internal fun parseBackupStream(
-    input: InputStream,
-    maxBytes: Int = MAX_BACKUP_BYTES,
-): ExportBundle {
-    val staged = parseBackupArchiveStream(input, maxBytes)
-    deleteStagedZipFile(staged.stagedZipFile)
-    return staged.bundle
-}
-
 internal fun parseBackupArchiveStream(
     input: InputStream,
     maxBytes: Int = MAX_BACKUP_BYTES,

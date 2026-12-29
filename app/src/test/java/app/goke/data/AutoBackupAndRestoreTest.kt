@@ -38,7 +38,6 @@ import app.goke.ui.screens.executeBackupMerge
 import app.goke.ui.screens.executeBackupReplace
 import app.goke.ui.screens.loadImportStream
 import app.goke.ui.screens.parseBackupArchiveStream
-import app.goke.ui.screens.parseBackupStream
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -294,19 +293,19 @@ class AutoBackupAndRestoreTest {
         }
 
     @Test
-    fun `parseBackupStream differentiates too-large invalid-json and io errors`() {
+    fun `parseBackupArchiveStream differentiates too-large invalid-json and io errors`() {
         val app = ApplicationProvider.getApplicationContext<SmokeTestApp>()
 
         val tooLargeErr =
             runCatching {
-                parseBackupStream(ByteArrayInputStream(ByteArray(128) { 'a'.code.toByte() }), maxBytes = 64)
+                parseBackupArchiveStream(ByteArrayInputStream(ByteArray(128) { 'a'.code.toByte() }), maxBytes = 64)
             }.exceptionOrNull()
         assertTrue(tooLargeErr is BackupLoadException.TooLarge)
         assertEquals(app.getString(R.string.restore_failed_too_large, "16 MB"), backupLoadErrorMessage(app, tooLargeErr!!))
 
         val invalidJsonErr =
             runCatching {
-                parseBackupStream(ByteArrayInputStream("not valid json".toByteArray()), maxBytes = 1024)
+                parseBackupArchiveStream(ByteArrayInputStream("not valid json".toByteArray()), maxBytes = 1024)
             }.exceptionOrNull()
         assertTrue(invalidJsonErr is BackupLoadException.InvalidFormat)
         assertEquals(app.getString(R.string.restore_failed_invalid_json), backupLoadErrorMessage(app, invalidJsonErr!!))
@@ -315,7 +314,7 @@ class AutoBackupAndRestoreTest {
             object : InputStream() {
                 override fun read(): Int = throw IOException("stream broken")
             }
-        val ioErr = runCatching { parseBackupStream(ioStream, maxBytes = 1024) }.exceptionOrNull()
+        val ioErr = runCatching { parseBackupArchiveStream(ioStream, maxBytes = 1024) }.exceptionOrNull()
         assertTrue(ioErr is BackupLoadException.IoError)
         assertEquals(app.getString(R.string.restore_failed_io), backupLoadErrorMessage(app, ioErr!!))
     }
@@ -387,13 +386,13 @@ class AutoBackupAndRestoreTest {
     }
 
     @Test
-    fun `parseBackupStream maps version 2 backup to UnsupportedVersion with update prompt`() {
+    fun `parseBackupArchiveStream maps version 2 backup to UnsupportedVersion with update prompt`() {
         val app = ApplicationProvider.getApplicationContext<SmokeTestApp>()
         val futureJson = """{"app":"goke","version":2,"exportedAt":1766486400000,"snapshot":{"semesters":[],"courses":[],"exceptions":[],"events":[],"tasks":[],"lists":[]}}"""
 
         val err =
             runCatching {
-                parseBackupStream(ByteArrayInputStream(futureJson.toByteArray(Charsets.UTF_8)), maxBytes = 4096)
+                parseBackupArchiveStream(ByteArrayInputStream(futureJson.toByteArray(Charsets.UTF_8)), maxBytes = 4096)
             }.exceptionOrNull()
 
         assertTrue(err is BackupLoadException.UnsupportedVersion)

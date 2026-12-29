@@ -142,42 +142,6 @@ internal object HoldDragMath {
     }
 
     /**
-     * 根据手指相对触发器左上角的坐标 [pointerLocal]，返回命中的选项下标（无命中返回 null）。
-     * 水平方向放宽 [horizontalSlopPx] 容差，便于单手拇指自然滑选。
-     */
-    fun hitTestIndex(
-        pointerLocalX: Float,
-        pointerLocalY: Float,
-        anchorHeightPx: Float,
-        menuLeftRelativeToAnchorPx: Float,
-        menuWidthPx: Float,
-        menuPaddingVerticalPx: Float,
-        rowHeightPx: Float,
-        gapPx: Float,
-        optionCount: Int,
-        openAbove: Boolean,
-        horizontalSlopPx: Float,
-    ): Int? {
-        if (optionCount <= 0 || rowHeightPx <= 0f) return null
-        val menuRight = menuLeftRelativeToAnchorPx + menuWidthPx
-        if (pointerLocalX < menuLeftRelativeToAnchorPx - horizontalSlopPx ||
-            pointerLocalX > menuRight + horizontalSlopPx
-        ) {
-            return null
-        }
-        val menuHeight = menuPaddingVerticalPx * 2f + rowHeightPx * optionCount
-        val menuTop =
-            if (openAbove) {
-                -gapPx - menuHeight
-            } else {
-                anchorHeightPx + gapPx
-            }
-        val relY = pointerLocalY - (menuTop + menuPaddingVerticalPx)
-        if (relY < 0f || relY >= rowHeightPx * optionCount) return null
-        return (relY / rowHeightPx).toInt().coerceIn(0, optionCount - 1)
-    }
-
-    /**
      * 基于实际测得浮层偏移与各行真实边界（支持大字号与副标题变高行）执行命中测试、磁吸微移与远端橡皮筋计算。
      */
     fun hitTestAtOffset(
