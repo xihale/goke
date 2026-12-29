@@ -2080,6 +2080,16 @@ internal fun resolveEffectiveShowWeekend(
             cell.occ.dayOverrideId != null && cell.occ.date.dayOfWeek.value >= 6
         }
 
+internal fun shouldAnimateDiffHighlight(cellKind: CellKind): Boolean = cellKind != CellKind.NORMAL
+
+internal fun isDiffHighlightedCell(
+    cell: TimetableCell,
+    highlightedDiffEntry: SyncDiffEntry?,
+): Boolean =
+    highlightedDiffEntry != null &&
+        shouldAnimateDiffHighlight(cell.kind) &&
+        (cell.occ.course.id == highlightedDiffEntry.id || cell.occ.course.name == highlightedDiffEntry.courseName)
+
 @Composable
 internal fun WeekGrid(
     sem: Semester,
@@ -3039,20 +3049,26 @@ internal fun WeekGrid(
                                         other.occ.startPeriod <= o.endPeriod &&
                                         o.startPeriod <= other.occ.endPeriod
                                 }
-                        val isDiffHighlighted =
-                            highlightedDiffEntry != null &&
-                                cell.kind != CellKind.NORMAL &&
-                                (o.course.id == highlightedDiffEntry.id || o.course.name == highlightedDiffEntry.courseName)
-                        val highlightScale by animateFloatAsState(
-                            targetValue = if (isDiffHighlighted) 1.03f else 1f,
-                            animationSpec = MintTheme.press(),
-                            label = "diff-highlight-scale",
-                        )
-                        val highlightRingAlpha by animateFloatAsState(
-                            targetValue = if (isDiffHighlighted) 1f else 0f,
-                            animationSpec = MintTheme.fastEffects(),
-                            label = "diff-highlight-ring",
-                        )
+                        val highlightScale: Float
+                        val highlightRingAlpha: Float
+                        if (shouldAnimateDiffHighlight(cell.kind)) {
+                            val isDiffHighlighted = isDiffHighlightedCell(cell, highlightedDiffEntry)
+                            highlightScale =
+                                animateFloatAsState(
+                                    targetValue = if (isDiffHighlighted) 1.03f else 1f,
+                                    animationSpec = MintTheme.press(),
+                                    label = "diff-highlight-scale",
+                                ).value
+                            highlightRingAlpha =
+                                animateFloatAsState(
+                                    targetValue = if (isDiffHighlighted) 1f else 0f,
+                                    animationSpec = MintTheme.fastEffects(),
+                                    label = "diff-highlight-ring",
+                                ).value
+                        } else {
+                            highlightScale = 1f
+                            highlightRingAlpha = 0f
+                        }
                         val colWPx = with(gridDensity) { colW.toPx() }
                         val rowHPx = with(gridDensity) { rowH.toPx() }
                         TimedProgressScope(
