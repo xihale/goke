@@ -1,6 +1,8 @@
 package app.goke.ui.components
 
 import app.goke.core.model.DayScheduleOverrideMode
+import app.goke.core.model.FocusMode
+import app.goke.core.model.Freq
 import app.goke.core.model.Habit
 import app.goke.core.model.HabitCheckInMode
 import app.goke.core.model.HabitCheckInStatus
@@ -301,3 +303,109 @@ internal fun isHabitCheckInDraftDirty(
     status != initialStatus ||
         (showAmountField && amountText.trim() != initialAmountText.trim()) ||
         note.trim() != initialNote.trim()
+
+internal data class FocusSessionFormSnapshot(
+    val taskId: String?,
+    val courseId: String?,
+    val mode: FocusMode,
+    val date: LocalDate,
+    val startTime: LocalTime,
+    val durationText: String,
+    val note: String,
+)
+
+internal fun isFocusSessionDraftDirty(
+    current: FocusSessionFormSnapshot,
+    baseline: FocusSessionFormSnapshot,
+    compareStartDateTime: Boolean = true,
+): Boolean =
+    current.taskId != baseline.taskId ||
+        current.courseId != baseline.courseId ||
+        current.mode != baseline.mode ||
+        (compareStartDateTime && (current.date != baseline.date || current.startTime != baseline.startTime)) ||
+        current.durationText.trim() != baseline.durationText.trim() ||
+        current.note.trim() != baseline.note.trim()
+
+internal data class CreateTimetableFormSnapshot(
+    val name: String,
+    val week1: LocalDate,
+    val totalWeeks: Int,
+    val isReference: Boolean,
+    val accentColorIndex: Int?,
+    val weekendOverride: Boolean?,
+)
+
+internal fun isCreateTimetableDraftDirty(
+    current: CreateTimetableFormSnapshot,
+    baseline: CreateTimetableFormSnapshot,
+): Boolean =
+    current.name.trim() != baseline.name.trim() ||
+        current.week1 != baseline.week1 ||
+        current.totalWeeks != baseline.totalWeeks ||
+        current.isReference != baseline.isReference ||
+        current.accentColorIndex != baseline.accentColorIndex ||
+        current.weekendOverride != baseline.weekendOverride
+
+internal data class SlotEditorFormSnapshot(
+    val dayOfWeek: Int,
+    val startPeriod: Int,
+    val endPeriod: Int,
+    val weeks: Set<Int>,
+    val room: String,
+    val teacher: String? = null,
+    val startTime: LocalTime? = null,
+    val endTime: LocalTime? = null,
+)
+
+internal fun isSlotEditorDraftDirty(
+    current: SlotEditorFormSnapshot,
+    baseline: SlotEditorFormSnapshot,
+): Boolean =
+    current.dayOfWeek != baseline.dayOfWeek ||
+        current.startPeriod != baseline.startPeriod ||
+        current.endPeriod != baseline.endPeriod ||
+        current.weeks != baseline.weeks ||
+        current.room.trim() != baseline.room.trim() ||
+        current.teacher.orEmpty().trim() != baseline.teacher.orEmpty().trim() ||
+        current.startTime != baseline.startTime ||
+        current.endTime != baseline.endTime
+
+internal data class WhenPanelFormSnapshot(
+    val date: LocalDate,
+    val datePicked: Boolean,
+    val startMin: Int,
+    val minutes: Int?,
+    val remindMinutesList: List<Int>,
+    val remindPersistent: Boolean,
+    val freq: Freq?,
+    val interval: Int,
+    val until: LocalDate?,
+    val byDays: Set<Int>,
+    val byMonths: Set<Int>,
+)
+
+internal fun isWhenPanelDraftDirty(
+    current: WhenPanelFormSnapshot,
+    baseline: WhenPanelFormSnapshot,
+): Boolean {
+    val currentMinutes = if (current.startMin >= 0) current.minutes else null
+    val baselineMinutes = if (baseline.startMin >= 0) baseline.minutes else null
+    val currentRemind = current.remindMinutesList.distinct().sorted()
+    val baselineRemind = baseline.remindMinutesList.distinct().sorted()
+    val currentPersistent = currentRemind.isNotEmpty() && current.remindPersistent
+    val baselinePersistent = baselineRemind.isNotEmpty() && baseline.remindPersistent
+    return current.date != baseline.date ||
+        current.datePicked != baseline.datePicked ||
+        current.startMin != baseline.startMin ||
+        currentMinutes != baselineMinutes ||
+        currentRemind != baselineRemind ||
+        currentPersistent != baselinePersistent ||
+        current.freq != baseline.freq ||
+        (current.freq != null && current.interval != baseline.interval) ||
+        (current.freq != null && current.until != baseline.until) ||
+        (
+            (current.freq == Freq.WEEKLY || current.freq == Freq.MONTHLY || current.freq == Freq.YEARLY) &&
+                current.byDays != baseline.byDays
+        ) ||
+        (current.freq == Freq.YEARLY && current.byMonths != baseline.byMonths)
+}

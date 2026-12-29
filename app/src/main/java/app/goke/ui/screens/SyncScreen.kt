@@ -25,7 +25,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -70,6 +69,7 @@ import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.MintCheck
 import app.goke.ui.components.MintContentSwap
 import app.goke.ui.components.MintErrorBanner
+import app.goke.ui.components.MintProgressIndicator
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SwitchRow
 import app.goke.ui.components.TonalField
@@ -296,7 +296,7 @@ private fun WebDavSyncSection() {
                             )
                         }
                         if (state.syncing || state.attachmentSyncing) {
-                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                            MintProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                         }
                         Icon(
                             imageVector = Icons.Rounded.ExpandMore,
@@ -413,7 +413,7 @@ private fun WebDavSyncSection() {
                                     },
                                 ) {
                                     if (state.testing) {
-                                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                                        MintProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                                         Spacer(Modifier.width(6.dp))
                                         Text(stringResource(R.string.webdav_testing))
                                     } else {
@@ -448,7 +448,7 @@ private fun WebDavSyncSection() {
                                     },
                                 ) {
                                     if (state.syncing) {
-                                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                                        MintProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                                         Spacer(Modifier.width(6.dp))
                                         Text(stringResource(R.string.webdav_syncing))
                                     } else {
@@ -645,7 +645,7 @@ private fun WebDavSyncSection() {
                                 onClick = { scope.launch { app.webDavSync.refreshRemoteBackups() } },
                             ) {
                                 if (isLoadingBackups) {
-                                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                                    MintProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                                 } else {
                                     Text(stringResource(R.string.webdav_backups_refresh))
                                 }
@@ -724,7 +724,7 @@ private fun WebDavSyncSection() {
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
-                                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                                    MintProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                                     Text(
                                         stringResource(R.string.webdav_backups_loading),
                                         style = MaterialTheme.typography.bodySmall,
@@ -831,7 +831,7 @@ private fun WebDavSyncSection() {
                                                     onClick = { pendingRestoreBackupFileName = backup.fileName },
                                                 ) {
                                                     if (state.restoringBackupFileName == backup.fileName) {
-                                                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                                                        MintProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                                                     } else {
                                                         Text(stringResource(R.string.webdav_backup_restore))
                                                     }
@@ -1051,7 +1051,7 @@ private fun SystemCalendarSection() {
                                 },
                             ) {
                                 if (state.syncing) {
-                                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                                    MintProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                                 } else {
                                     Text(stringResource(R.string.sync_now))
                                 }

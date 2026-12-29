@@ -354,6 +354,7 @@ fun TimetableStyleScreen(onBack: () -> Unit) {
                         defaultBlockMinutes = st.defaultBlockMinutes,
                         showTeacher = st.showTeacher,
                         showWeekend = st.showWeekend,
+                        weekStartsMonday = st.weekStartsMonday,
                         gridWidth = maxWidth,
                         scroll = gridScroll,
                         periods = previewData.periods,
