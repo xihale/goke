@@ -1,5 +1,12 @@
 package app.goke.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -389,7 +396,14 @@ internal fun EvaluationContent(
 
                         if (evalState.batchFailures.isNotEmpty()) {
                             item(key = "batch-failures") {
-                                Box(Modifier.padding(top = 8.dp)) {
+                                Box(
+                                    Modifier
+                                        .animateItem(
+                                            fadeInSpec = MintTheme.effects(),
+                                            placementSpec = MintTheme.spec(),
+                                            fadeOutSpec = MintTheme.fastEffects(),
+                                        ).padding(top = 8.dp),
+                                ) {
                                     EvalBatchFailuresCard(
                                         failures = evalState.batchFailures,
                                         itemsByPdm = itemsByPdm,
@@ -403,7 +417,14 @@ internal fun EvaluationContent(
 
                         if (hasError) {
                             item(key = "error") {
-                                Box(Modifier.padding(top = 8.dp)) {
+                                Box(
+                                    Modifier
+                                        .animateItem(
+                                            fadeInSpec = MintTheme.effects(),
+                                            placementSpec = MintTheme.spec(),
+                                            fadeOutSpec = MintTheme.fastEffects(),
+                                        ).padding(top = 8.dp),
+                                ) {
                                     EvalErrorBanner(
                                         evalState = evalState,
                                         showTitle = evalState.items.isEmpty(),
@@ -538,47 +559,68 @@ private fun EvalSummaryCard(
                     color = heroSubFg,
                 )
             }
-            if (pending > 0) {
+            AnimatedVisibility(
+                visible = pending > 0,
+                enter = fadeIn(MintTheme.effects()) + expandHorizontally(MintTheme.spec()),
+                exit = fadeOut(MintTheme.fastEffects()) + shrinkHorizontally(MintTheme.spec()),
+            ) {
                 Button(
                     onClick = onRequestBatch,
                     enabled = !evalState.batchRunning && !evalState.loading && evalState.submittingPdm == null,
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) {
-                    if (evalState.batchRunning) {
-                        val progressRes =
-                            when (evalState.batchPhase) {
-                                JxfwEvalBatchPhase.PREFETCHING -> R.string.eval_batch_prefetch_progress
+                    MintContentSwap(
+                        targetState = evalState.batchRunning,
+                        contentAlignment = Alignment.Center,
+                        label = "eval-batch-btn",
+                    ) { running ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                        ) {
+                            if (running) {
+                                val progressRes =
+                                    when (evalState.batchPhase) {
+                                        JxfwEvalBatchPhase.PREFETCHING -> R.string.eval_batch_prefetch_progress
 
-                                JxfwEvalBatchPhase.SUBMITTING,
-                                JxfwEvalBatchPhase.IDLE,
-                                -> R.string.eval_batch_progress
+                                        JxfwEvalBatchPhase.SUBMITTING,
+                                        JxfwEvalBatchPhase.IDLE,
+                                        -> R.string.eval_batch_progress
+                                    }
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                )
+                                Spacer(Modifier.size(8.dp))
+                                Text(
+                                    stringResource(progressRes, evalState.batchDone, evalState.batchTotal),
+                                    maxLines = 1,
+                                )
+                            } else {
+                                Text(stringResource(R.string.eval_batch_action), maxLines = 1)
                             }
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary,
-                        )
-                        Spacer(Modifier.size(8.dp))
-                        Text(
-                            stringResource(progressRes, evalState.batchDone, evalState.batchTotal),
-                            maxLines = 1,
-                        )
-                    } else {
-                        Text(stringResource(R.string.eval_batch_action), maxLines = 1)
+                        }
                     }
                 }
             }
         }
 
-        if (pending > 0) {
-            Spacer(Modifier.height(12.dp))
-            val presetOptions = EvalPreset.entries.map { it to presetLabel(it) }
-            InlineTabStrip(
-                options = presetOptions,
-                selected = preset,
-                onSelect = { if (!evalState.batchRunning) onPresetChange(it) },
-                contentPadding = PaddingValues(0.dp),
-            )
+        AnimatedVisibility(
+            visible = pending > 0,
+            enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+            exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
+        ) {
+            Column {
+                Spacer(Modifier.height(12.dp))
+                val presetOptions = EvalPreset.entries.map { it to presetLabel(it) }
+                InlineTabStrip(
+                    options = presetOptions,
+                    selected = preset,
+                    onSelect = { if (!evalState.batchRunning) onPresetChange(it) },
+                    contentPadding = PaddingValues(0.dp),
+                )
+            }
         }
     }
 }
@@ -743,29 +785,47 @@ private fun EvalItemRow(
                     )
                 }
             }
-            when {
-                submitting -> {
-                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+            val rowStatus =
+                when {
+                    submitting -> EvalRowStatus.SUBMITTING
+                    item.evaluated -> EvalRowStatus.DONE
+                    else -> EvalRowStatus.PENDING
                 }
+            MintContentSwap(
+                targetState = rowStatus,
+                contentAlignment = Alignment.CenterEnd,
+                label = "eval-row-status",
+            ) { status ->
+                when (status) {
+                    EvalRowStatus.SUBMITTING -> {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                    }
 
-                item.evaluated -> {
-                    Tag(
-                        text = stringResource(R.string.eval_status_done),
-                        bg = MintTheme.colors.success.copy(alpha = 0.14f),
-                        fg = MintTheme.colors.success,
-                    )
-                }
+                    EvalRowStatus.DONE -> {
+                        Tag(
+                            text = stringResource(R.string.eval_status_done),
+                            bg = MintTheme.colors.success.copy(alpha = 0.14f),
+                            fg = MintTheme.colors.success,
+                        )
+                    }
 
-                else -> {
-                    Tag(
-                        text = stringResource(R.string.eval_status_pending),
-                        bg = MaterialTheme.colorScheme.primaryContainer,
-                        fg = MaterialTheme.colorScheme.onPrimaryContainer,
-                    )
+                    EvalRowStatus.PENDING -> {
+                        Tag(
+                            text = stringResource(R.string.eval_status_pending),
+                            bg = MaterialTheme.colorScheme.primaryContainer,
+                            fg = MaterialTheme.colorScheme.onPrimaryContainer,
+                        )
+                    }
                 }
             }
         }
     }
+}
+
+private enum class EvalRowStatus {
+    SUBMITTING,
+    DONE,
+    PENDING,
 }
 
 @Composable

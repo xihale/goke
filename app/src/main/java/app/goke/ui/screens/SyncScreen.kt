@@ -66,6 +66,7 @@ import app.goke.ui.components.CopyErrorButton
 import app.goke.ui.components.ErrorMessageMapper
 import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.MintCheck
+import app.goke.ui.components.MintContentSwap
 import app.goke.ui.components.MintErrorBanner
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SwitchRow
@@ -494,7 +495,16 @@ private fun WebDavSyncSection() {
                                 )
                             }
 
-                            state.lastError?.let { err ->
+                            var lastSyncError by remember { mutableStateOf(state.lastError) }
+                            if (state.lastError != null) {
+                                lastSyncError = state.lastError
+                            }
+                            AnimatedVisibility(
+                                visible = state.lastError != null,
+                                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
+                            ) {
+                                val err = lastSyncError ?: return@AnimatedVisibility
                                 val extraContext =
                                     remember(state.prefs.serverUrl, state.prefs.remotePath, state.prefs.hasPassphrase, err) {
                                         buildMap {
@@ -533,7 +543,16 @@ private fun WebDavSyncSection() {
                                 )
                             }
 
-                            state.lastAttachmentSyncError?.let { attErr ->
+                            var lastAttachmentError by remember { mutableStateOf(state.lastAttachmentSyncError) }
+                            if (state.lastAttachmentSyncError != null) {
+                                lastAttachmentError = state.lastAttachmentSyncError
+                            }
+                            AnimatedVisibility(
+                                visible = state.lastAttachmentSyncError != null,
+                                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
+                            ) {
+                                val attErr = lastAttachmentError ?: return@AnimatedVisibility
                                 val extraContext =
                                     remember(state.prefs.serverUrl, state.prefs.remotePath, state.prefs.hasPassphrase, attErr) {
                                         buildMap {
@@ -589,107 +608,62 @@ private fun WebDavSyncSection() {
             val isRestoringBackup = state.restoringBackupFileName != null
             ExpressiveGroup(title = stringResource(R.string.webdav_backups_section)) {
                 item {
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        TextButton(
-                            enabled = !isLoadingBackups && !state.syncing,
-                            onClick = { scope.launch { app.webDavSync.refreshRemoteBackups() } },
+                    Column(Modifier.fillMaxWidth()) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            if (isLoadingBackups) {
-                                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                            } else {
-                                Text(stringResource(R.string.webdav_backups_refresh))
-                            }
-                        }
-                    }
-                }
-                state.lastBackupRestoreError?.let { restoreErr ->
-                    item {
-                        val extraContext =
-                            remember(
-                                state.prefs.serverUrl,
-                                state.prefs.remotePath,
-                                state.prefs.hasPassphrase,
-                                restoreErr,
+                            TextButton(
+                                enabled = !isLoadingBackups && !state.syncing,
+                                onClick = { scope.launch { app.webDavSync.refreshRemoteBackups() } },
                             ) {
-                                buildMap {
-                                    put("source", "WebDavBackupRestore")
-                                    put("backupFileName", restoreErr.fileName)
-                                    put("remotePath", state.prefs.remotePath)
-                                    put("encrypted", state.prefs.hasPassphrase.toString())
-                                    put("raw", restoreErr.message)
+                                if (isLoadingBackups) {
+                                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                                } else {
+                                    Text(stringResource(R.string.webdav_backups_refresh))
                                 }
                             }
-                        MintErrorBanner(
-                            message =
-                                stringResource(
-                                    R.string.webdav_backup_restore_error_prefix,
-                                    restoreErr.fileName,
-                                    restoreErr.message,
-                                ),
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                            primaryActionLabel = stringResource(R.string.error_banner_retry),
-                            onPrimaryAction = { pendingRestoreBackupFileName = restoreErr.fileName },
-                            primaryActionEnabled = !state.syncing && !isRestoringBackup,
-                            trailingAction = {
-                                CopyErrorButton(
-                                    errorSummary = restoreErr.message,
-                                    extraContext = extraContext,
-                                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                                )
-                            },
-                        )
-                    }
-                }
-                when (backupsState) {
-                    RemoteBackupsState.Idle,
-                    RemoteBackupsState.Loading,
-                    -> {
-                        item {
-                            Row(
-                                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                                Text(
-                                    stringResource(R.string.webdav_backups_loading),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
                         }
-                    }
-
-                    is RemoteBackupsState.Error -> {
-                        item {
-                            val listErr = backupsState.message
+                        var lastRestoreError by remember { mutableStateOf(state.lastBackupRestoreError) }
+                        if (state.lastBackupRestoreError != null) {
+                            lastRestoreError = state.lastBackupRestoreError
+                        }
+                        AnimatedVisibility(
+                            visible = state.lastBackupRestoreError != null,
+                            enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                            exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
+                        ) {
+                            val restoreErr = lastRestoreError ?: return@AnimatedVisibility
                             val extraContext =
                                 remember(
                                     state.prefs.serverUrl,
                                     state.prefs.remotePath,
                                     state.prefs.hasPassphrase,
-                                    listErr,
+                                    restoreErr,
                                 ) {
                                     buildMap {
-                                        put("source", "WebDavBackupsList")
+                                        put("source", "WebDavBackupRestore")
+                                        put("backupFileName", restoreErr.fileName)
                                         put("remotePath", state.prefs.remotePath)
                                         put("encrypted", state.prefs.hasPassphrase.toString())
-                                        put("raw", listErr)
+                                        put("raw", restoreErr.message)
                                     }
                                 }
                             MintErrorBanner(
-                                message = stringResource(R.string.webdav_backups_load_error_prefix, listErr),
+                                message =
+                                    stringResource(
+                                        R.string.webdav_backup_restore_error_prefix,
+                                        restoreErr.fileName,
+                                        restoreErr.message,
+                                    ),
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                                 primaryActionLabel = stringResource(R.string.error_banner_retry),
-                                onPrimaryAction = { scope.launch { app.webDavSync.refreshRemoteBackups() } },
-                                primaryActionEnabled = !isLoadingBackups && !state.syncing,
+                                onPrimaryAction = { pendingRestoreBackupFileName = restoreErr.fileName },
+                                primaryActionEnabled = !state.syncing && !isRestoringBackup,
                                 trailingAction = {
                                     CopyErrorButton(
-                                        errorSummary = listErr,
+                                        errorSummary = restoreErr.message,
                                         extraContext = extraContext,
                                         contentColor = MaterialTheme.colorScheme.onErrorContainer,
                                     )
@@ -697,40 +671,107 @@ private fun WebDavSyncSection() {
                             )
                         }
                     }
+                }
+                item {
+                    MintContentSwap(
+                        targetState = backupsState,
+                        animateSize = true,
+                        label = "webdav-backups-state",
+                        contentKey = { active ->
+                            when (active) {
+                                RemoteBackupsState.Idle,
+                                RemoteBackupsState.Loading,
+                                -> "loading"
 
-                    is RemoteBackupsState.Loaded -> {
-                        if (backupsState.backups.isEmpty()) {
-                            item {
-                                Text(
-                                    stringResource(R.string.webdav_backups_empty),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                                is RemoteBackupsState.Error -> "error:${active.message}"
+
+                                is RemoteBackupsState.Loaded -> if (active.backups.isEmpty()) "empty" else "loaded"
+                            }
+                        },
+                    ) { activeBackupsState ->
+                        when (activeBackupsState) {
+                            RemoteBackupsState.Idle,
+                            RemoteBackupsState.Loading,
+                            -> {
+                                Row(
+                                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                                    Text(
+                                        stringResource(R.string.webdav_backups_loading),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+
+                            is RemoteBackupsState.Error -> {
+                                val listErr = activeBackupsState.message
+                                val extraContext =
+                                    remember(
+                                        state.prefs.serverUrl,
+                                        state.prefs.remotePath,
+                                        state.prefs.hasPassphrase,
+                                        listErr,
+                                    ) {
+                                        buildMap {
+                                            put("source", "WebDavBackupsList")
+                                            put("remotePath", state.prefs.remotePath)
+                                            put("encrypted", state.prefs.hasPassphrase.toString())
+                                            put("raw", listErr)
+                                        }
+                                    }
+                                MintErrorBanner(
+                                    message = stringResource(R.string.webdav_backups_load_error_prefix, listErr),
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                                    primaryActionLabel = stringResource(R.string.error_banner_retry),
+                                    onPrimaryAction = { scope.launch { app.webDavSync.refreshRemoteBackups() } },
+                                    primaryActionEnabled = !isLoadingBackups && !state.syncing,
+                                    trailingAction = {
+                                        CopyErrorButton(
+                                            errorSummary = listErr,
+                                            extraContext = extraContext,
+                                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                                        )
+                                    },
                                 )
                             }
-                        } else {
-                            backupsState.backups.forEach { backup ->
-                                item {
-                                    Row(
-                                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                    ) {
-                                        Text(
-                                            backup.fileName,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        TextButton(
-                                            enabled = !state.syncing && !isRestoringBackup,
-                                            onClick = { pendingRestoreBackupFileName = backup.fileName },
-                                        ) {
-                                            if (state.restoringBackupFileName == backup.fileName) {
-                                                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                                            } else {
-                                                Text(stringResource(R.string.webdav_backup_restore))
+
+                            is RemoteBackupsState.Loaded -> {
+                                if (activeBackupsState.backups.isEmpty()) {
+                                    Text(
+                                        stringResource(R.string.webdav_backups_empty),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                                    )
+                                } else {
+                                    Column(Modifier.fillMaxWidth()) {
+                                        activeBackupsState.backups.forEach { backup ->
+                                            Row(
+                                                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                            ) {
+                                                Text(
+                                                    backup.fileName,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f),
+                                                )
+                                                TextButton(
+                                                    enabled = !state.syncing && !isRestoringBackup,
+                                                    onClick = { pendingRestoreBackupFileName = backup.fileName },
+                                                ) {
+                                                    if (state.restoringBackupFileName == backup.fileName) {
+                                                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                                                    } else {
+                                                        Text(stringResource(R.string.webdav_backup_restore))
+                                                    }
+                                                }
                                             }
                                         }
                                     }

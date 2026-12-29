@@ -1,6 +1,11 @@
 package app.goke.ui.screens
 
 import android.content.Intent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -57,6 +62,7 @@ import app.goke.ui.components.EmptyState
 import app.goke.ui.components.JxfwCaptchaRecoveryHost
 import app.goke.ui.components.JxfwErrorBanner
 import app.goke.ui.components.MintCard
+import app.goke.ui.components.MintContentSwap
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SegmentedPill
 import app.goke.ui.components.expressiveItemShape
@@ -198,88 +204,94 @@ internal fun JxfwNoticesContent(
                 onSelect = { filter = it },
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
             )
-            if (visibleNotices.isEmpty() && !state.busy) {
-                val emptyTitle =
-                    when {
-                        selectedSourceDisabled && filter == NoticeFilter.PUBLIC -> stringResource(R.string.jxfw_notices_disabled_public)
-                        selectedSourceDisabled && filter == NoticeFilter.INTERNAL -> stringResource(R.string.jxfw_notices_disabled_internal)
-                        selectedSourceDisabled -> stringResource(R.string.jxfw_notices_disabled_all)
-                        filter == NoticeFilter.INTERNAL -> stringResource(R.string.jxfw_notices_empty_internal)
-                        filter == NoticeFilter.PUBLIC -> stringResource(R.string.jxfw_notices_empty_public)
-                        else -> stringResource(R.string.jxfw_notices_empty)
-                    }
-                val emptyHint =
-                    when {
-                        selectedSourceDisabled -> stringResource(R.string.jxfw_notices_disabled_hint)
-                        filter == NoticeFilter.INTERNAL -> stringResource(R.string.jxfw_notices_empty_internal_hint)
-                        else -> stringResource(R.string.jxfw_notices_empty_hint)
-                    }
-                Column(
-                    modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    if (state.lastError != null) {
-                        JxfwNoticesErrorBanner(
-                            state = state,
-                            onRetry = onRefresh,
-                            onOpenJxfw = onOpenJxfw,
-                            onStartCaptcha = onStartCaptcha,
+            val showEmpty = visibleNotices.isEmpty() && !state.busy
+            MintContentSwap(
+                targetState = showEmpty,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                label = "jxfw-notices-body",
+            ) { isEmpty ->
+                if (isEmpty) {
+                    val emptyTitle =
+                        when {
+                            selectedSourceDisabled && filter == NoticeFilter.PUBLIC -> stringResource(R.string.jxfw_notices_disabled_public)
+                            selectedSourceDisabled && filter == NoticeFilter.INTERNAL -> stringResource(R.string.jxfw_notices_disabled_internal)
+                            selectedSourceDisabled -> stringResource(R.string.jxfw_notices_disabled_all)
+                            filter == NoticeFilter.INTERNAL -> stringResource(R.string.jxfw_notices_empty_internal)
+                            filter == NoticeFilter.PUBLIC -> stringResource(R.string.jxfw_notices_empty_public)
+                            else -> stringResource(R.string.jxfw_notices_empty)
+                        }
+                    val emptyHint =
+                        when {
+                            selectedSourceDisabled -> stringResource(R.string.jxfw_notices_disabled_hint)
+                            filter == NoticeFilter.INTERNAL -> stringResource(R.string.jxfw_notices_empty_internal_hint)
+                            else -> stringResource(R.string.jxfw_notices_empty_hint)
+                        }
+                    Column(
+                        modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        if (state.lastError != null) {
+                            JxfwNoticesErrorBanner(
+                                state = state,
+                                onRetry = onRefresh,
+                                onOpenJxfw = onOpenJxfw,
+                                onStartCaptcha = onStartCaptcha,
+                            )
+                        }
+                        EmptyState(
+                            title = emptyTitle,
+                            hint = emptyHint,
+                            icon = Icons.Rounded.NotificationsNone,
+                            modifier = Modifier.padding(top = 32.dp),
                         )
                     }
-                    EmptyState(
-                        title = emptyTitle,
-                        hint = emptyHint,
-                        icon = Icons.Rounded.NotificationsNone,
-                        modifier = Modifier.padding(top = 32.dp),
-                    )
-                }
-                return@Column
-            }
-
-            LazyColumn(
-                modifier = Modifier.fillMaxSize().navigationBarsPadding(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                if (state.fetchedAt != null || state.lastError != null) {
-                    item(key = "meta") {
-                        Column(
-                            modifier = Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 2.dp, bottom = 8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            state.fetchedAt?.let { ts ->
-                                Text(
-                                    text = stringResource(R.string.jxfw_notices_last_fetched, jxfwStamp(ts)),
-                                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            if (state.lastError != null) {
-                                JxfwNoticesErrorBanner(
-                                    state = state,
-                                    onRetry = onRefresh,
-                                    onOpenJxfw = onOpenJxfw,
-                                    onStartCaptcha = onStartCaptcha,
-                                )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize().navigationBarsPadding(),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        if (state.fetchedAt != null || state.lastError != null) {
+                            item(key = "meta") {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 2.dp, bottom = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    state.fetchedAt?.let { ts ->
+                                        Text(
+                                            text = stringResource(R.string.jxfw_notices_last_fetched, jxfwStamp(ts)),
+                                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    if (state.lastError != null) {
+                                        JxfwNoticesErrorBanner(
+                                            state = state,
+                                            onRetry = onRefresh,
+                                            onOpenJxfw = onOpenJxfw,
+                                            onStartCaptcha = onStartCaptcha,
+                                        )
+                                    }
+                                }
                             }
                         }
-                    }
-                }
 
-                itemsIndexed(visibleNotices, key = { _, notice -> notice.id }) { idx, notice ->
-                    val unread = notice.id in activeUnreadIds
-                    NoticeRow(
-                        notice = notice,
-                        unread = unread,
-                        shape = expressiveItemShape(idx, visibleNotices.size),
-                        modifier =
-                            Modifier.animateItem(
-                                fadeInSpec = MintTheme.effects(),
-                                placementSpec = MintTheme.spec(),
-                                fadeOutSpec = MintTheme.fastEffects(),
-                            ),
-                        onClick = { onNoticeClick(notice) },
-                    )
+                        itemsIndexed(visibleNotices, key = { _, notice -> notice.id }) { idx, notice ->
+                            val unread = notice.id in activeUnreadIds
+                            NoticeRow(
+                                notice = notice,
+                                unread = unread,
+                                shape = expressiveItemShape(idx, visibleNotices.size),
+                                modifier =
+                                    Modifier.animateItem(
+                                        fadeInSpec = MintTheme.effects(),
+                                        placementSpec = MintTheme.spec(),
+                                        fadeOutSpec = MintTheme.fastEffects(),
+                                    ),
+                                onClick = { onNoticeClick(notice) },
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -329,7 +341,11 @@ private fun NoticeRow(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.Top,
         ) {
-            if (unread) {
+            AnimatedVisibility(
+                visible = unread,
+                enter = fadeIn(MintTheme.effects()) + expandHorizontally(MintTheme.spec()),
+                exit = fadeOut(MintTheme.fastEffects()) + shrinkHorizontally(MintTheme.spec()),
+            ) {
                 Box(
                     modifier =
                         Modifier

@@ -6,6 +6,12 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -79,6 +85,7 @@ import app.goke.ui.icons.History
 import app.goke.ui.rememberNowGatedState
 import app.goke.ui.rememberTodayGated
 import app.goke.ui.theme.LocalThemeScope
+import app.goke.ui.theme.MintTheme
 import kotlinx.coroutines.launch
 import java.time.LocalDateTime
 
@@ -86,6 +93,12 @@ private enum class HotWaterBindMode {
     PASSWORD,
     SMS,
     USER_ID,
+}
+
+private enum class HotWaterValveButtonState {
+    WORKING,
+    OPEN,
+    CLOSED,
 }
 
 @Composable
@@ -150,7 +163,14 @@ fun HotWaterScreen(onBack: () -> Unit) {
             if (!state.isBound) {
                 if (!app.hotWater.isSupported) {
                     item(key = "adapter_unavailable") {
-                        MintCard {
+                        MintCard(
+                            modifier =
+                                Modifier.animateItem(
+                                    fadeInSpec = MintTheme.effects(),
+                                    placementSpec = MintTheme.spec(),
+                                    fadeOutSpec = MintTheme.fastEffects(),
+                                ),
+                        ) {
                             Text(
                                 stringResource(R.string.adapter_unavailable_banner),
                                 style = MaterialTheme.typography.bodySmall,
@@ -172,7 +192,14 @@ fun HotWaterScreen(onBack: () -> Unit) {
                             HotWaterBindMode.SMS -> phone.isNotBlank() && smsCode.isNotBlank()
                             HotWaterBindMode.USER_ID -> userIdInput.isNotBlank()
                         }
-                    MintCard {
+                    MintCard(
+                        modifier =
+                            Modifier.animateItem(
+                                fadeInSpec = MintTheme.effects(),
+                                placementSpec = MintTheme.spec(),
+                                fadeOutSpec = MintTheme.fastEffects(),
+                            ),
+                    ) {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             SegmentedPill(
                                 options = modeOptions,
@@ -391,12 +418,30 @@ fun HotWaterScreen(onBack: () -> Unit) {
                             HotWaterPhase.ERROR -> scheme.error
                             else -> scheme.onSurfaceVariant
                         }
+                    val animatedPhaseBg by animateColorAsState(
+                        targetValue = phaseBg,
+                        animationSpec = MintTheme.effects(),
+                        label = "hotwater-phase-bg",
+                    )
+                    val animatedPhaseFg by animateColorAsState(
+                        targetValue = phaseFg,
+                        animationSpec = MintTheme.effects(),
+                        label = "hotwater-phase-fg",
+                    )
 
                     val campusTheme = LocalThemeScope.current.campus
                     val heroBg = if (campusTheme) scheme.primaryContainer else scheme.surfaceContainerHigh
                     val heroFg = if (campusTheme) scheme.onPrimaryContainer else scheme.onSurface
                     val heroSubFg = if (campusTheme) scheme.onPrimaryContainer.copy(alpha = 0.78f) else scheme.onSurfaceVariant
-                    ExpressiveHeroCard(containerColor = heroBg) {
+                    ExpressiveHeroCard(
+                        modifier =
+                            Modifier.animateItem(
+                                fadeInSpec = MintTheme.effects(),
+                                placementSpec = MintTheme.spec(),
+                                fadeOutSpec = MintTheme.fastEffects(),
+                            ),
+                        containerColor = heroBg,
+                    ) {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -425,7 +470,13 @@ fun HotWaterScreen(onBack: () -> Unit) {
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                 }
-                                Tag(text = phaseLabel, bg = phaseBg, fg = phaseFg)
+                                MintContentSwap(
+                                    targetState = phaseLabel,
+                                    contentAlignment = Alignment.CenterEnd,
+                                    label = "hotwater-phase-tag",
+                                ) { label ->
+                                    Tag(text = label, bg = animatedPhaseBg, fg = animatedPhaseFg)
+                                }
                             }
 
                             val balanceYuan = state.canUseAmount / 100.0
@@ -451,7 +502,11 @@ fun HotWaterScreen(onBack: () -> Unit) {
                                 color = heroSubFg,
                             )
 
-                            if (!hasBlePerm) {
+                            AnimatedVisibility(
+                                visible = !hasBlePerm,
+                                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
+                            ) {
                                 MintErrorBanner(
                                     message = stringResource(R.string.hotwater_ble_perm_title),
                                     primaryActionLabel = stringResource(R.string.hotwater_ble_perm_grant),
@@ -459,25 +514,35 @@ fun HotWaterScreen(onBack: () -> Unit) {
                                 )
                             }
 
-                            if (state.errorCode != HotWaterErrorCode.NONE &&
-                                !(!hasBlePerm && state.errorCode == HotWaterErrorCode.NO_BLE_PERMISSION)
+                            val showControlError =
+                                state.errorCode != HotWaterErrorCode.NONE &&
+                                    !(!hasBlePerm && state.errorCode == HotWaterErrorCode.NO_BLE_PERMISSION)
+                            var lastControlError by remember { mutableStateOf<Pair<HotWaterErrorCode, String>?>(null) }
+                            if (showControlError) {
+                                lastControlError = state.errorCode to state.errorDetail
+                            }
+                            AnimatedVisibility(
+                                visible = showControlError,
+                                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
                             ) {
-                                val errMsg = hotWaterErrorMessage(state.errorCode, state.errorDetail)
+                                val (activeErrorCode, activeErrorDetail) = lastControlError ?: return@AnimatedVisibility
+                                val errMsg = hotWaterErrorMessage(activeErrorCode, activeErrorDetail)
                                 val showDiagnostics =
-                                    state.errorCode == HotWaterErrorCode.NETWORK_ERROR ||
-                                        state.errorCode == HotWaterErrorCode.BLE_ERROR
+                                    activeErrorCode == HotWaterErrorCode.NETWORK_ERROR ||
+                                        activeErrorCode == HotWaterErrorCode.BLE_ERROR
                                 val extraContext =
-                                    remember(state.errorCode, state.phase, hasBlePerm, state.errorDetail) {
+                                    remember(activeErrorCode, state.phase, hasBlePerm, activeErrorDetail) {
                                         buildMap {
                                             put("source", "HotWater")
                                             put("stage", "control")
-                                            put("code", state.errorCode.name)
+                                            put("code", activeErrorCode.name)
                                             put("phase", state.phase.name)
                                             put("hasBlePerm", hasBlePerm.toString())
-                                            if (state.errorDetail.isNotBlank()) put("raw", state.errorDetail)
+                                            if (activeErrorDetail.isNotBlank()) put("raw", activeErrorDetail)
                                         }
                                     }
-                                val needsBlePerm = state.errorCode == HotWaterErrorCode.NO_BLE_PERMISSION
+                                val needsBlePerm = activeErrorCode == HotWaterErrorCode.NO_BLE_PERMISSION
                                 MintErrorBanner(
                                     message = errMsg,
                                     primaryActionLabel =
@@ -500,7 +565,7 @@ fun HotWaterScreen(onBack: () -> Unit) {
                                         if (showDiagnostics) {
                                             {
                                                 CopyErrorButton(
-                                                    errorSummary = state.errorDetail.ifBlank { errMsg },
+                                                    errorSummary = activeErrorDetail.ifBlank { errMsg },
                                                     extraContext = extraContext,
                                                     contentColor = MaterialTheme.colorScheme.onErrorContainer,
                                                 )
@@ -511,6 +576,12 @@ fun HotWaterScreen(onBack: () -> Unit) {
                                 )
                             }
 
+                            val valveBtnState =
+                                when {
+                                    isWorking -> HotWaterValveButtonState.WORKING
+                                    state.phase == HotWaterPhase.VALVE_OPEN -> HotWaterValveButtonState.OPEN
+                                    else -> HotWaterValveButtonState.CLOSED
+                                }
                             Button(
                                 onClick = {
                                     val freshSupply = HotWaterSchedule.statusAt(nowClock())
@@ -527,30 +598,47 @@ fun HotWaterScreen(onBack: () -> Unit) {
                                 enabled = !isWorking,
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
-                                if (isWorking) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(18.dp),
-                                        strokeWidth = 2.dp,
-                                        color = scheme.onPrimary,
-                                    )
-                                    Spacer(Modifier.size(8.dp))
-                                    Text(
-                                        stringResource(R.string.hotwater_valve_working_btn),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                } else {
-                                    Text(
-                                        stringResource(
-                                            if (state.phase == HotWaterPhase.VALVE_OPEN) {
-                                                R.string.hotwater_valve_close_btn
-                                            } else {
-                                                R.string.hotwater_valve_open_btn
-                                            },
-                                        ),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
+                                MintContentSwap(
+                                    targetState = valveBtnState,
+                                    contentAlignment = Alignment.Center,
+                                    label = "hotwater-valve-btn",
+                                ) { btnState ->
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center,
+                                    ) {
+                                        when (btnState) {
+                                            HotWaterValveButtonState.WORKING -> {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(18.dp),
+                                                    strokeWidth = 2.dp,
+                                                    color = scheme.onPrimary,
+                                                )
+                                                Spacer(Modifier.size(8.dp))
+                                                Text(
+                                                    stringResource(R.string.hotwater_valve_working_btn),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+
+                                            HotWaterValveButtonState.OPEN -> {
+                                                Text(
+                                                    stringResource(R.string.hotwater_valve_close_btn),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+
+                                            HotWaterValveButtonState.CLOSED -> {
+                                                Text(
+                                                    stringResource(R.string.hotwater_valve_open_btn),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
 
