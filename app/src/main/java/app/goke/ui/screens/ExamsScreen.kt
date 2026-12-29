@@ -71,7 +71,6 @@ import app.goke.core.model.Event
 import app.goke.core.model.EventKind
 import app.goke.core.model.Snapshot
 import app.goke.core.model.Source
-import app.goke.core.time.SemesterCalendar
 import app.goke.core.util.Ids
 import app.goke.jxfw.JxfwException
 import app.goke.ui.FeedbackEvent
@@ -112,15 +111,6 @@ import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
-
-internal fun activeExamInitialWeek(
-    snap: Snapshot,
-    today: LocalDate,
-): Int? {
-    val sem = snap.currentSemester ?: return null
-    val week = SemesterCalendar(sem).weekOf(today)
-    return week.takeIf { it in 1..sem.totalWeeks }
-}
 
 /** 「考试安排」：集中查看待考倒计时、缓考状态与已考完场次（默认收起）。 */
 @Composable

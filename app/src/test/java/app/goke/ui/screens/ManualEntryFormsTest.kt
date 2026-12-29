@@ -21,7 +21,6 @@ import app.goke.data.Settings
 import app.goke.notify.ParcelTasks
 import app.goke.ui.theme.GokeTheme
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -48,16 +47,6 @@ class ManualEntryFormsTest {
             totalWeeks = 18,
             updatedAt = 1L,
         )
-
-    @Test
-    fun `activeExamInitialWeek returns week only inside current semester`() {
-        val snap = Snapshot(semesters = listOf(sem))
-        assertEquals(1, activeExamInitialWeek(snap, LocalDate.of(2026, 9, 2)))
-        assertEquals(3, activeExamInitialWeek(snap, LocalDate.of(2026, 9, 15)))
-        assertNull(activeExamInitialWeek(snap, LocalDate.of(2026, 8, 30)))
-        assertNull(activeExamInitialWeek(snap, LocalDate.of(2027, 2, 1)))
-        assertNull(activeExamInitialWeek(Snapshot(), LocalDate.of(2026, 9, 2)))
-    }
 
     @Test
     fun `ExamsContent exposes top-bar add button and empty-state manual exam action without jxfw login`() {

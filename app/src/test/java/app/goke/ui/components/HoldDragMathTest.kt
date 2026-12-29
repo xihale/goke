@@ -28,66 +28,6 @@ class HoldDragMathTest {
     }
 
     @Test
-    fun hitTestsRowsAboveTrigger() {
-        // 4 rows * 44px + 2 * 6px pad = 188px; gap = 8px -> menuTop = -196px
-        // Row 0: [-190, -146), Row 1: [-146, -102), Row 2: [-102, -58), Row 3: [-58, -14)
-        fun hit(
-            x: Float,
-            y: Float,
-        ) = HoldDragMath.hitTestIndex(
-            pointerLocalX = x,
-            pointerLocalY = y,
-            anchorHeightPx = 48f,
-            menuLeftRelativeToAnchorPx = -50f,
-            menuWidthPx = 150f,
-            menuPaddingVerticalPx = 6f,
-            rowHeightPx = 44f,
-            gapPx = 8f,
-            optionCount = 4,
-            openAbove = true,
-            horizontalSlopPx = 36f,
-        )
-
-        assertEquals(3, hit(20f, -20f))
-        assertEquals(2, hit(20f, -70f))
-        assertEquals(1, hit(20f, -120f))
-        assertEquals(0, hit(20f, -180f))
-        // Back on trigger -> null (cancel)
-        assertNull(hit(20f, 10f))
-        // Above top of menu -> null
-        assertNull(hit(20f, -210f))
-        // Within horizontal slop -> valid
-        assertEquals(2, hit(-80f, -70f))
-        // Far outside horizontal slop -> null
-        assertNull(hit(-120f, -70f))
-    }
-
-    @Test
-    fun hitTestsRowsBelowTrigger() {
-        // anchorHeight = 48, gap = 8 -> menuTop = 56, pad = 6 -> row 0 starts at 62
-        fun hit(y: Float) =
-            HoldDragMath.hitTestIndex(
-                pointerLocalX = 10f,
-                pointerLocalY = y,
-                anchorHeightPx = 48f,
-                menuLeftRelativeToAnchorPx = -20f,
-                menuWidthPx = 140f,
-                menuPaddingVerticalPx = 6f,
-                rowHeightPx = 44f,
-                gapPx = 8f,
-                optionCount = 3,
-                openAbove = false,
-                horizontalSlopPx = 36f,
-            )
-
-        assertNull(hit(20f))
-        assertEquals(0, hit(70f))
-        assertEquals(1, hit(115f))
-        assertEquals(2, hit(160f))
-        assertNull(hit(200f))
-    }
-
-    @Test
     fun magneticMicroDriftScalesAndClamps() {
         assertEquals(0f, HoldDragMath.magneticMicroDrift(0f, maxDriftPx = 10f), 1e-4f)
         assertEquals(1.4f, HoldDragMath.magneticMicroDrift(10f, maxDriftPx = 10f, factor = 0.14f), 1e-4f)

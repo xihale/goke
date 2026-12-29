@@ -11,10 +11,6 @@ import android.widget.RemoteViews
 import androidx.test.core.app.ApplicationProvider
 import app.goke.R
 import app.goke.SmokeTestApp
-import app.goke.core.agenda.BlockItem
-import app.goke.core.agenda.CourseItem
-import app.goke.core.agenda.EventItem
-import app.goke.core.agenda.TaskItem
 import app.goke.core.model.Course
 import app.goke.core.model.CourseException
 import app.goke.core.model.Event
@@ -24,7 +20,6 @@ import app.goke.core.model.Snapshot
 import app.goke.core.model.Source
 import app.goke.core.model.Task
 import app.goke.core.model.TaskList
-import app.goke.core.recurrence.CourseOccurrence
 import app.goke.data.CourseColorMode
 import app.goke.data.Settings
 import org.junit.Assert.assertEquals
@@ -156,65 +151,8 @@ class WidgetKitHelpersTest {
     }
 
     @Test
-    fun nextTickTimeSchedulesStrictlyOnBoundariesAndMidnightRollover() {
+    fun syncTickAlarmIgnoresDoneBlocksAllDayEventsPlainTasksAndRollsOverOvernight() {
         val day = LocalDate.of(2026, 9, 14)
-
-        // Upcoming item: wakes at earliest future start
-        val nowUpcoming = day.atTime(8, 0)
-        val intervalsUpcoming =
-            listOf(
-                day.atTime(10, 0) to day.atTime(11, 35),
-                day.atTime(8, 30) to day.atTime(10, 5),
-            )
-        assertEquals(day.atTime(8, 30), WidgetKit.nextTickTime(intervalsUpcoming, nowUpcoming))
-
-        // Ongoing item with >5 min remaining: wakes strictly at exact end boundary (no 5-min clamp)
-        val nowOngoing = day.atTime(9, 0)
-        val ongoingInterval = listOf(day.atTime(8, 30) to day.atTime(10, 5))
-        assertEquals(day.atTime(10, 5), WidgetKit.nextTickTime(ongoingInterval, nowOngoing))
-
-        // Ongoing item with <5 min remaining: wakes at exact end time
-        val nowOngoingEndingSoon = day.atTime(10, 2)
-        assertEquals(day.atTime(10, 5), WidgetKit.nextTickTime(ongoingInterval, nowOngoingEndingSoon))
-
-        // Overnight interval ending after midnight still rolls over at 00:01 next day
-        val overnight = listOf(day.atTime(23, 0) to day.plusDays(1).atTime(1, 0))
-        assertEquals(day.plusDays(1).atTime(0, 1), WidgetKit.nextTickTime(overnight, day.atTime(23, 30)))
-
-        // Completed items only: falls back to 00:01 next day
-        val nowAfterAll = day.atTime(12, 0)
-        val completedOnly = listOf(day.atTime(8, 30) to day.atTime(10, 5))
-        assertEquals(day.plusDays(1).atTime(0, 1), WidgetKit.nextTickTime(completedOnly, nowAfterAll))
-
-        // Empty day: falls back to 00:01 next day
-        assertEquals(day.plusDays(1).atTime(0, 1), WidgetKit.nextTickTime(emptyList(), nowUpcoming))
-    }
-
-    @Test
-    fun timedIntervalsIgnoresDoneBlocksAllDayEventsAndPlainTasks() {
-        val day = LocalDate.of(2026, 9, 14)
-        val course =
-            Course(
-                id = "c1",
-                semesterId = "sem1",
-                name = "Algorithms",
-                dayOfWeek = 1,
-                startPeriod = 1,
-                endPeriod = 2,
-                weeks = setOf(1),
-            )
-        val courseOcc =
-            CourseOccurrence(
-                course = course,
-                date = day,
-                week = 1,
-                startPeriod = 1,
-                endPeriod = 2,
-                start = day.atTime(8, 30),
-                end = day.atTime(10, 5),
-                room = "Room 101",
-                rescheduled = false,
-            )
         val timedEvent =
             Event(
                 id = "e1",
@@ -231,31 +169,64 @@ class WidgetKitHelpersTest {
                 end = day.plusDays(1).atStartOfDay(),
                 allDay = true,
             )
-        val activeBlockTask = Task(id = "t1", title = "Study", done = false)
-        val doneBlockTask = Task(id = "t2", title = "Done block", done = true)
-        val plainTask = Task(id = "t3", title = "Due task", done = false)
-
-        val items =
-            listOf(
-                CourseItem(courseOcc),
-                EventItem(timedEvent, timedEvent.start, timedEvent.end, allDay = false),
-                EventItem(allDayEvent, allDayEvent.start, allDayEvent.end, allDay = true),
-                BlockItem(activeBlockTask, day.atTime(16, 0), day.atTime(17, 0)),
-                BlockItem(doneBlockTask, day.atTime(11, 0), day.atTime(12, 0)),
-                TaskItem(plainTask, day.atTime(18, 0), hasTime = true),
+        val overnightEvent =
+            Event(
+                id = "e3",
+                title = "Late lab",
+                start = day.atTime(23, 0),
+                end = day.plusDays(1).atTime(1, 0),
+                allDay = false,
             )
+        val doneBlockTask =
+            Task(
+                id = "t_done_block",
+                title = "Done block",
+                done = true,
+                blockStart = day.atTime(11, 0),
+                blockMinutes = 60,
+            )
+        val plainTask =
+            Task(
+                id = "t_plain",
+                title = "Due task",
+                done = false,
+                due = day.atTime(12, 30),
+                dueHasTime = true,
+            )
+        val activeBlockTask =
+            Task(
+                id = "t_active_block",
+                title = "Study",
+                done = false,
+                blockStart = day.atTime(16, 0),
+                blockMinutes = 60,
+            )
+        val snap =
+            Snapshot(
+                events = listOf(timedEvent, allDayEvent, overnightEvent),
+                tasks = listOf(doneBlockTask, plainTask, activeBlockTask),
+            )
+        val activeToday = setOf(WidgetKit.WidgetTarget.TODAY)
 
-        val intervals = WidgetKit.timedIntervals(items)
+        // Done block (11:00-12:00), all-day event, and plain due task (12:30) must not trigger a tick
         assertEquals(
-            listOf(
-                day.atTime(8, 30) to day.atTime(10, 5),
-                day.atTime(14, 0) to day.atTime(15, 0),
-                day.atTime(16, 0) to day.atTime(17, 0),
-            ),
-            intervals,
+            day.atTime(14, 0),
+            WidgetKit.syncTickAlarm(ctx, snap, Settings(), now = day.atTime(10, 30), activeWidgets = activeToday),
         )
-        // Done block (11:00-12:00) and all-day event must not trigger an 11:00 tick
-        assertEquals(day.atTime(14, 0), WidgetKit.nextTickTime(intervals, day.atTime(10, 30)))
+        // Active timed event end boundary and active block start boundary still schedule normally
+        assertEquals(
+            day.atTime(15, 0),
+            WidgetKit.syncTickAlarm(ctx, snap, Settings(), now = day.atTime(14, 30), activeWidgets = activeToday),
+        )
+        assertEquals(
+            day.atTime(16, 0),
+            WidgetKit.syncTickAlarm(ctx, snap, Settings(), now = day.atTime(15, 30), activeWidgets = activeToday),
+        )
+        // Overnight interval ending after midnight still rolls over at 00:01 the next day
+        assertEquals(
+            day.plusDays(1).atTime(0, 1),
+            WidgetKit.syncTickAlarm(ctx, snap, Settings(), now = day.atTime(23, 30), activeWidgets = activeToday),
+        )
     }
 
     @Test

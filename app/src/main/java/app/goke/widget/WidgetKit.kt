@@ -23,7 +23,6 @@ import app.goke.GokeApp
 import app.goke.MainActivity
 import app.goke.R
 import app.goke.core.agenda.Agenda
-import app.goke.core.agenda.AgendaItem
 import app.goke.core.agenda.BlockItem
 import app.goke.core.agenda.CourseItem
 import app.goke.core.agenda.EventItem
@@ -587,41 +586,6 @@ internal object WidgetKit {
 
     /** 进行中进度条千分比（保留 4%–98% 可见区间，避免刚开课看不见或未下课就看似满格）。 */
     fun progressPermille(fraction: Float): Int = (fraction.coerceIn(0.04f, 0.98f) * PROGRESS_MAX).toInt()
-
-    /** 从当日日程提取可触发时间刷新闹钟的区间（课程、非全天事件、未完成时间块）。 */
-    fun timedIntervals(items: Iterable<AgendaItem>): List<Pair<LocalDateTime, LocalDateTime>> =
-        items.mapNotNull { item ->
-            when (item) {
-                is CourseItem -> item.occ.start to item.occ.end
-                is EventItem -> if (!item.allDay) item.start to item.end else null
-                is BlockItem -> if (!item.task.done) item.start to item.end else null
-                else -> null
-            }
-        }
-
-    /** 计算下一次小组件定时刷新时刻：仅在区间起止边界触发，无更早节点时回落次日 00:01。 */
-    fun nextTickTime(
-        intervals: Iterable<Pair<LocalDateTime, LocalDateTime>>,
-        now: LocalDateTime,
-    ): LocalDateTime {
-        val midnightRollover =
-            now
-                .toLocalDate()
-                .plusDays(1)
-                .atStartOfDay()
-                .plusMinutes(1)
-        val nextTransition =
-            intervals
-                .asSequence()
-                .flatMap { (start, end) -> sequenceOf(start, end) }
-                .filter { it.isAfter(now) }
-                .minOrNull()
-        return if (nextTransition != null && nextTransition.isBefore(midnightRollover)) {
-            nextTransition
-        } else {
-            midnightRollover
-        }
-    }
 
     /** 查询当前仍有实例的时间敏感型桌面小组件（无排除项时复用进程内缓存，生命周期回调负责失效）。 */
     fun activeTimeAwareWidgets(
