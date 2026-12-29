@@ -232,7 +232,7 @@ fun McpScreen(onBack: () -> Unit) {
                 ) {
                     Icon(Icons.Rounded.ContentCopy, null, Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text(stringResource(R.string.mcp_copy_config), maxLines = 1)
+                    Text(stringResource(R.string.mcp_copy_config), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 FilledTonalButton(
                     onClick = { confirmRegen = true },
@@ -240,7 +240,7 @@ fun McpScreen(onBack: () -> Unit) {
                 ) {
                     Icon(Icons.Rounded.Refresh, null, Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text(stringResource(R.string.mcp_regen_token), maxLines = 1)
+                    Text(stringResource(R.string.mcp_regen_token), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
 

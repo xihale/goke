@@ -691,41 +691,6 @@ private fun JxfwSyncCard(sem: Semester) {
                     )
                 }
             }
-            val hasError = !state.lastError.isNullOrBlank() || state.lastErrorKind != null
-            var lastErrorSnapshot by remember { mutableStateOf<Pair<JxfwException.Kind?, String?>?>(null) }
-            if (hasError) {
-                lastErrorSnapshot = state.lastErrorKind to state.lastError
-            }
-            AnimatedVisibility(
-                visible = hasError,
-                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
-                exit = shrinkVertically(MintTheme.tuckExit()) + fadeOut(MintTheme.fastEffects()),
-            ) {
-                val (errorKind, errorRaw) =
-                    if (hasError) {
-                        state.lastErrorKind to state.lastError
-                    } else {
-                        lastErrorSnapshot ?: (null to null)
-                    }
-                Column(Modifier.padding(top = 6.dp)) {
-                    JxfwErrorGuidance(
-                        kind = errorKind,
-                        raw = errorRaw,
-                        onRetry =
-                            if (!state.busy) {
-                                { runFullSync(allowAutoCaptcha = true) }
-                            } else {
-                                null
-                            },
-                        retryEnabled = !state.busy,
-                        onStartCaptcha = onStartCaptcha,
-                        onPortalSelfCheck = {
-                            app.portalChecker.requestAutoCheckOnNextOpen()
-                            nav.push(Route.Reliability)
-                        },
-                    )
-                }
-            }
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 FilledTonalButton(
@@ -740,6 +705,25 @@ private fun JxfwSyncCard(sem: Semester) {
                 }
             }
         }
+    }
+
+    if (state.loggedIn) {
+        JxfwErrorGuidance(
+            kind = state.lastErrorKind,
+            raw = state.lastError,
+            onRetry =
+                if (!state.busy) {
+                    { runFullSync(allowAutoCaptcha = true) }
+                } else {
+                    null
+                },
+            retryEnabled = !state.busy,
+            onStartCaptcha = onStartCaptcha,
+            onPortalSelfCheck = {
+                app.portalChecker.requestAutoCheckOnNextOpen()
+                nav.push(Route.Reliability)
+            },
+        )
     }
 
     JxfwCaptchaRecoveryHost(captchaRecovery)

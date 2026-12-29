@@ -456,7 +456,7 @@ fun WorkStudyScreen(onBack: () -> Unit) {
                                 color = MaterialTheme.colorScheme.onPrimary,
                             )
                         } else {
-                            Text(stringResource(R.string.work_study_push), maxLines = 1)
+                            Text(stringResource(R.string.work_study_push), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -1645,7 +1645,7 @@ private fun WorkStudyPushSheet(
                     onClick = { onSubmit(entries, localHoursForGate, pushPlan.suggestedCarryoverRecord) },
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                 ) {
-                    Text(submitLabel, maxLines = 1)
+                    Text(submitLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }

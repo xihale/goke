@@ -85,7 +85,8 @@ class JxfwErrorGuidanceTest {
     }
 
     @Test
-    fun `协议异常映射平实文案并保留复制原始诊断按钮且不显示网络重试按钮`() {
+    fun `协议异常映射平实文案并保留复制原始诊断按钮且支持一键重试`() {
+        var retried = 0
         val raw = "login form html changed unexpectedly"
 
         rule.setContent {
@@ -94,7 +95,7 @@ class JxfwErrorGuidanceTest {
                     JxfwErrorGuidance(
                         kind = JxfwException.Kind.PROTOCOL,
                         raw = raw,
-                        onRetry = {},
+                        onRetry = { retried++ },
                     )
                 }
             }
@@ -104,7 +105,12 @@ class JxfwErrorGuidanceTest {
         rule.onNodeWithText(ctx.getString(R.string.error_banner_generic)).assertIsDisplayed()
         rule.onAllNodesWithText(raw, substring = true).assertCountEquals(0)
         rule.onNodeWithText(ctx.getString(R.string.error_modal_copy)).assertIsDisplayed()
-        rule.onAllNodesWithText(ctx.getString(R.string.jxfw_retry)).assertCountEquals(0)
+
+        val retryNode = rule.onNodeWithText(ctx.getString(R.string.jxfw_retry))
+        retryNode.assertIsDisplayed()
+        assertTrue(retryNode.getUnclippedBoundsInRoot().height >= 48.dp)
+        retryNode.performClick()
+        assertEquals(1, retried)
 
         rule.onNodeWithText(ctx.getString(R.string.error_modal_copy)).performClick()
         rule.waitForIdle()

@@ -65,6 +65,7 @@ import app.goke.ui.components.CuteQrCode
 import app.goke.ui.components.ErrorMessageMapper
 import app.goke.ui.components.InlineTabStrip
 import app.goke.ui.components.MintCard
+import app.goke.ui.components.MintErrorBanner
 import app.goke.ui.components.MintProgressIndicator
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SingleFieldInputDialog
@@ -434,11 +435,7 @@ fun TimetableShareScreen(
             )
 
             state.lastError?.let { err ->
-                Text(
-                    err,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                )
+                MintErrorBanner(message = err)
             }
 
             if (!state.hasActiveShare) {

@@ -273,7 +273,7 @@ fun LanWebScreen(onBack: () -> Unit) {
                                 ) {
                                     Icon(Icons.Rounded.ContentCopy, null, Modifier.size(18.dp))
                                     Spacer(Modifier.width(6.dp))
-                                    Text(stringResource(R.string.lan_web_copy_pin), maxLines = 1)
+                                    Text(stringResource(R.string.lan_web_copy_pin), maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                                 FilledTonalButton(
                                     onClick = {
@@ -284,7 +284,7 @@ fun LanWebScreen(onBack: () -> Unit) {
                                 ) {
                                     Icon(Icons.Rounded.Refresh, null, Modifier.size(18.dp))
                                     Spacer(Modifier.width(6.dp))
-                                    Text(stringResource(R.string.lan_web_regen_pin), maxLines = 1)
+                                    Text(stringResource(R.string.lan_web_regen_pin), maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                         }
