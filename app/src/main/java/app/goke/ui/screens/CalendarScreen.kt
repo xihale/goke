@@ -129,6 +129,7 @@ import app.goke.ui.icons.ExpandMore
 import app.goke.ui.icons.Sync
 import app.goke.ui.liveSnapshot
 import app.goke.ui.monthDayWeekday
+import app.goke.ui.peek
 import app.goke.ui.reduceMotion
 import app.goke.ui.rememberNowGatedState
 import app.goke.ui.rememberTodayGated
@@ -192,10 +193,12 @@ fun CalendarScreen() {
     // 翻页锚点：切换周一起始时，以当时选中日期所在月为准
     val anchor =
         rememberSaveable(first, saver = localDateSaver) {
-            selectedDateState.value.withDayOfMonth(1)
+            selectedDateState.peek().withDayOfMonth(1)
         }
     val pager = key(first) { rememberPagerState(initialPage = PAGE_CENTER) { PAGE_CENTER * 2 } }
     var lastPage by remember(pager) { mutableIntStateOf(pager.currentPage) }
+    var quickAddOpen by rememberSaveable { mutableStateOf(false) }
+    var quickAddAnchorDate by rememberSaveable(stateSaver = localDateSaver) { mutableStateOf(selectedDateState.peek()) }
 
     fun pageOf(d: LocalDate): Int {
         val n = ChronoUnit.MONTHS.between(anchor, d.withDayOfMonth(1))
@@ -204,6 +207,7 @@ fun CalendarScreen() {
 
     fun goto(d: LocalDate) {
         selectedDateState.value = d
+        if (quickAddOpen) quickAddAnchorDate = d
         val p = pageOf(d)
         if (p != pager.currentPage) {
             lastPage = p
@@ -221,7 +225,6 @@ fun CalendarScreen() {
     }
 
     var showPicker by remember { mutableStateOf(false) }
-    var quickAddOpen by rememberSaveable { mutableStateOf(false) }
     var previewDate by remember { mutableStateOf<LocalDate?>(null) }
     var selectedEventId by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(nav.pendingEventId) {
@@ -318,7 +321,10 @@ fun CalendarScreen() {
         }
         MintFab(
             visible = !quickAddOpen && previewDate == null && selectedCourse == null,
-            onClick = { quickAddOpen = true },
+            onClick = {
+                quickAddAnchorDate = selectedDateState.peek()
+                quickAddOpen = true
+            },
             modifier =
                 Modifier
                     .align(Alignment.BottomEnd)
@@ -333,7 +339,7 @@ fun CalendarScreen() {
             focusSignal = 0,
             visible = quickAddOpen,
             onDismiss = { quickAddOpen = false },
-            anchorDate = selectedDateState.value,
+            anchorDate = quickAddAnchorDate,
             acceptShare = false,
             modifier = Modifier.align(Alignment.TopCenter).fillMaxSize(),
         )
