@@ -333,36 +333,19 @@ fun HotWaterBillsScreen(onBack: () -> Unit) {
                         ) {
                             val err = active.error
                             if (err != null) {
-                                MintCard {
-                                    Column(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                                        horizontalAlignment = Alignment.Start,
-                                    ) {
-                                        Text(
-                                            text = stringResource(err.errorStringRes()),
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.error,
-                                        )
-                                        FilledTonalButton(
-                                            onClick = {
-                                                if (!active.isBusy) {
-                                                    localRecords = app.hotWater.cachedShowerRecords()
-                                                    scope.launch {
-                                                        loadPage(targetTab, pageIndex = 1, append = false)
-                                                    }
-                                                }
-                                            },
-                                            enabled = !active.isBusy,
-                                        ) {
-                                            Text(
-                                                stringResource(R.string.hotwater_bills_retry),
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
+                                MintErrorBanner(
+                                    message = stringResource(err.errorStringRes()),
+                                    primaryActionLabel = stringResource(R.string.hotwater_bills_retry),
+                                    onPrimaryAction = {
+                                        if (!active.isBusy) {
+                                            localRecords = app.hotWater.cachedShowerRecords()
+                                            scope.launch {
+                                                loadPage(targetTab, pageIndex = 1, append = false)
+                                            }
                                         }
-                                    }
-                                }
+                                    },
+                                    primaryActionEnabled = !active.isBusy,
+                                )
                             }
                         }
                     }

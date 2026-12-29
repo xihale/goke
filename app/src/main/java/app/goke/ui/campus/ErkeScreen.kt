@@ -1379,11 +1379,7 @@ private fun ErkeActivityDetailSheet(
             }
 
             applyError?.let { err ->
-                Text(
-                    text = err,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                )
+                MintErrorBanner(message = err)
             }
 
             Spacer(Modifier.height(4.dp))

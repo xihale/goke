@@ -2873,6 +2873,7 @@
     <string name="error_banner_unsupported">当前版本暂不支持此服务</string>
     <string name="error_banner_retry">重试</string>
     <string name="error_banner_relogin">前往教务账号</string>
+    <string name="error_banner_open_settings">打开应用设置</string>
     <!-- 课表切换与参考课表隔离 -->
     <string name="timetable_switcher_title">切换课表</string>
     <string name="timetable_switcher_subtitle">切换浏览不影响今日、小组件、提醒与教务同步</string>

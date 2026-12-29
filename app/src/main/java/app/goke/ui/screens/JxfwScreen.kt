@@ -1,7 +1,6 @@
 package app.goke.ui.screens
 
 import android.content.Context
-import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -21,11 +20,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -46,13 +43,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.R
 import app.goke.core.agenda.SyncDiffReport
@@ -72,12 +68,12 @@ import app.goke.ui.Nav
 import app.goke.ui.Route
 import app.goke.ui.Tab
 import app.goke.ui.components.ConfirmDialog
-import app.goke.ui.components.CopyErrorButton
 import app.goke.ui.components.ErrorMessageMapper
 import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.ExpressiveHeroCard
 import app.goke.ui.components.FlatOptionGroup
 import app.goke.ui.components.JxfwCaptchaRecoveryHost
+import app.goke.ui.components.JxfwErrorBanner
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintContentSwap
 import app.goke.ui.components.MintScreen
@@ -90,7 +86,6 @@ import app.goke.ui.icons.Event
 import app.goke.ui.icons.Grade
 import app.goke.ui.icons.MeetingRoom
 import app.goke.ui.icons.NotificationsNone
-import app.goke.ui.icons.OpenInNew
 import app.goke.ui.icons.RestartAlt
 import app.goke.ui.icons.Sync
 import app.goke.ui.liveSnapshot
@@ -207,7 +202,6 @@ internal fun JxfwErrorGuidance(
     retryLabel: String = stringResource(R.string.jxfw_retry),
     retryEnabled: Boolean = true,
     onStartCaptcha: (() -> Unit)? = null,
-    captchaActionColor: Color = Color.Unspecified,
     onPortalSelfCheck: (() -> Unit)? = null,
     onOfflineImport: (() -> Unit)? = null,
 ) {
@@ -218,113 +212,22 @@ internal fun JxfwErrorGuidance(
     }
     AnimatedVisibility(
         visible = msg != null,
+        modifier = Modifier.fillMaxWidth(),
         enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
         exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
     ) {
         val active = lastError ?: return@AnimatedVisibility
-        val activeKind = active.kind
-        val activeRaw = active.raw
-        val activeMsg = active.msg
-        val ctx = LocalContext.current
-        val app = LocalApp.current
-        val isUnexpected = isUnexpectedJxfwError(activeKind)
-        val suggestsSelfCheck = ErrorMessageMapper.suggestsPortalSelfCheck(activeRaw, activeKind) && onPortalSelfCheck != null
-        val suggestsOfflineImport = (isUnexpected || activeKind == JxfwException.Kind.UNSUPPORTED) && onOfflineImport != null
-        val host = app.jxfw.portalHost
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            if (isUnexpected) {
-                SelectionContainer {
-                    Text(
-                        activeMsg,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.padding(horizontal = 4.dp),
-                    )
-                }
-                val extraContext =
-                    remember(activeKind, activeRaw, host) {
-                        buildMap {
-                            put("source", "Jxfw")
-                            activeKind?.name?.let { put("kind", it) }
-                            if (host.isNotBlank()) put("portal", host)
-                            if (!activeRaw.isNullOrBlank()) put("raw", activeRaw)
-                        }
-                    }
-                CopyErrorButton(
-                    errorSummary = activeRaw?.takeIf { it.isNotBlank() } ?: activeMsg,
-                    extraContext = extraContext,
-                )
-            } else {
-                Text(
-                    activeMsg,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(horizontal = 4.dp),
-                )
-            }
-            if ((activeKind == JxfwException.Kind.NETWORK && onRetry != null) || suggestsSelfCheck || suggestsOfflineImport) {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (activeKind == JxfwException.Kind.NETWORK && onRetry != null) {
-                        TextButton(
-                            onClick = onRetry,
-                            enabled = retryEnabled,
-                            modifier = Modifier.heightIn(min = 48.dp),
-                        ) {
-                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(retryLabel)
-                        }
-                    }
-                    if (suggestsSelfCheck) {
-                        TextButton(
-                            onClick = onPortalSelfCheck,
-                            modifier = Modifier.heightIn(min = 48.dp),
-                        ) {
-                            Text(stringResource(R.string.error_banner_portal_check))
-                        }
-                    }
-                    if (suggestsOfflineImport) {
-                        TextButton(
-                            onClick = onOfflineImport,
-                            modifier = Modifier.heightIn(min = 48.dp),
-                        ) {
-                            Text(stringResource(R.string.jxfw_offline_import_fallback))
-                        }
-                    }
-                }
-            }
-            if (activeKind == JxfwException.Kind.CAPTCHA && onStartCaptcha != null) {
-                TextButton(
-                    onClick = onStartCaptcha,
-                    modifier = Modifier.heightIn(min = 48.dp),
-                    colors =
-                        if (captchaActionColor != Color.Unspecified) {
-                            ButtonDefaults.textButtonColors(contentColor = captchaActionColor)
-                        } else {
-                            ButtonDefaults.textButtonColors()
-                        },
-                ) {
-                    Text(stringResource(R.string.jxfw_captcha_action))
-                }
-            }
-            if (activeKind == JxfwException.Kind.SMS && host.isNotBlank()) {
-                TextButton(
-                    onClick = {
-                        runCatching {
-                            ctx.startActivity(
-                                Intent(Intent.ACTION_VIEW, host.toUri())
-                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                            )
-                        }
-                    },
-                    modifier = Modifier.heightIn(min = 48.dp),
-                ) {
-                    Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(host.removePrefix("https://"))
-                }
-            }
-        }
+        JxfwErrorBanner(
+            kind = active.kind,
+            raw = active.raw,
+            source = "Jxfw",
+            onRetry = onRetry,
+            retryLabel = retryLabel,
+            retryEnabled = retryEnabled,
+            onStartCaptcha = onStartCaptcha,
+            onPortalSelfCheck = onPortalSelfCheck,
+            onOfflineImport = onOfflineImport,
+        )
     }
 }
 
@@ -671,19 +574,6 @@ private fun AccountPanel(
                     JxfwHeroStatus.IDLE -> {}
                 }
             }
-            JxfwErrorGuidance(
-                kind = state.lastErrorKind,
-                raw = state.lastError,
-                onRetry = { scope.launch { runSync(pendingFullSync, pendingForceReset) } },
-                retryEnabled = !state.busy,
-                onStartCaptcha = captcha::start,
-                captchaActionColor = heroFg,
-                onPortalSelfCheck = {
-                    app.portalChecker.requestAutoCheckOnNextOpen()
-                    nav.push(Route.Reliability)
-                },
-                onOfflineImport = { nav.push(Route.Import(null)) },
-            )
         }
         Spacer(Modifier.height(14.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -695,7 +585,7 @@ private fun AccountPanel(
                     scope.launch { runSync(true) }
                 },
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-            ) { Text(stringResource(R.string.jxfw_sync_full), maxLines = 1) }
+            ) { Text(stringResource(R.string.jxfw_sync_full), maxLines = 1, overflow = TextOverflow.Ellipsis) }
             FilledTonalButton(
                 enabled = !state.busy,
                 onClick = {
@@ -709,9 +599,22 @@ private fun AccountPanel(
                         containerColor = scheme.surfaceContainerHigh,
                         contentColor = scheme.onSurface,
                     ),
-            ) { Text(stringResource(R.string.jxfw_sync_week), maxLines = 1) }
+            ) { Text(stringResource(R.string.jxfw_sync_week), maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
     }
+
+    JxfwErrorGuidance(
+        kind = state.lastErrorKind,
+        raw = state.lastError,
+        onRetry = { scope.launch { runSync(pendingFullSync, pendingForceReset) } },
+        retryEnabled = !state.busy,
+        onStartCaptcha = captcha::start,
+        onPortalSelfCheck = {
+            app.portalChecker.requestAutoCheckOnNextOpen()
+            nav.push(Route.Reliability)
+        },
+        onOfflineImport = { nav.push(Route.Import(null)) },
+    )
 
     var lastVisibleSyncDiff by remember { mutableStateOf<LastSyncDiff?>(null) }
     if (lastSyncDiff != null) {

@@ -985,6 +985,7 @@ private fun ExamDetailSheet(
                             },
                         ),
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
                 if (onEdit != null) {
@@ -992,7 +993,7 @@ private fun ExamDetailSheet(
                         onClick = onEdit,
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                     ) {
-                        Text(stringResource(R.string.exams_action_edit), maxLines = 1)
+                        Text(stringResource(R.string.exams_action_edit), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -1019,7 +1020,7 @@ private fun ExamDetailSheet(
                             onClick = onOpenReminders,
                             modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                         ) {
-                            Text(stringResource(R.string.exams_action_reminders), maxLines = 1)
+                            Text(stringResource(R.string.exams_action_reminders), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -1173,7 +1174,7 @@ internal fun ExamEventEditSheet(
                     onClick = ::requestDismiss,
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                 ) {
-                    Text(stringResource(R.string.cancel), maxLines = 1)
+                    Text(stringResource(R.string.cancel), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Button(
                     enabled = canSave,
@@ -1203,7 +1204,7 @@ internal fun ExamEventEditSheet(
                     },
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                 ) {
-                    Text(stringResource(R.string.save), maxLines = 1)
+                    Text(stringResource(R.string.save), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }

@@ -5355,14 +5355,14 @@ private fun CancelledGhostSheet(
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                     shape = RoundedCornerShape(14.dp),
                 ) {
-                    Text(stringResource(R.string.cancelled_course_detail), maxLines = 1)
+                    Text(stringResource(R.string.cancelled_course_detail), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 FilledTonalButton(
                     onClick = { onAddNewAtSlot(item) },
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                     shape = RoundedCornerShape(14.dp),
                 ) {
-                    Text(stringResource(R.string.cancelled_add_new_at_slot), maxLines = 1)
+                    Text(stringResource(R.string.cancelled_add_new_at_slot), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }

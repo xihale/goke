@@ -927,13 +927,13 @@ private fun TranscriptLookupConfirmSheet(
                     onClick = onDismiss,
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                 ) {
-                    Text(stringResource(R.string.cancel), maxLines = 1)
+                    Text(stringResource(R.string.cancel), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Button(
                     onClick = onConfirm,
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                 ) {
-                    Text(stringResource(R.string.grades_transcript_confirm_action), maxLines = 1)
+                    Text(stringResource(R.string.grades_transcript_confirm_action), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -1481,7 +1481,7 @@ private fun GradeDetailSheet(
                                     },
                                     modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                                 ) {
-                                    Text(stringResource(R.string.grades_sim_override_restore), maxLines = 1)
+                                    Text(stringResource(R.string.grades_sim_override_restore), maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                             Button(
@@ -1496,7 +1496,7 @@ private fun GradeDetailSheet(
                                 },
                                 modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                             ) {
-                                Text(stringResource(R.string.grades_sim_override_apply), maxLines = 1)
+                                Text(stringResource(R.string.grades_sim_override_apply), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
@@ -1631,7 +1631,7 @@ private fun GradeDetailSheet(
                         onClick = onOpenEval,
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                     ) {
-                        Text(stringResource(R.string.grades_go_eval), maxLines = 1)
+                        Text(stringResource(R.string.grades_go_eval), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
                 FilledTonalButton(
@@ -1643,6 +1643,7 @@ private fun GradeDetailSheet(
                             if (excluded) R.string.grades_detail_include_action else R.string.grades_detail_exclude_action,
                         ),
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }

@@ -137,6 +137,8 @@ import app.goke.ui.components.SegmentedPill
 import app.goke.ui.components.SwitchRow
 import app.goke.ui.components.TonalField
 import app.goke.ui.components.mintClickable
+import app.goke.ui.components.openAppDetailsSettings
+import app.goke.ui.components.rememberRuntimePermissionRequester
 import app.goke.ui.fullDate
 import app.goke.ui.icons.Cloud
 import app.goke.ui.icons.DeleteOutline
@@ -2528,8 +2530,11 @@ fun ImportShareScreen(
         }
     }
 
+    var cameraPermanentlyDenied by remember { mutableStateOf(false) }
+
     fun fetch(raw: String) {
         if (loading) return
+        cameraPermanentlyDenied = false
         val parsedRef = TimetableShareClient.parseShareInput(raw)
         if (parsedRef == null) {
             errorMsg = resources.getString(R.string.share_import_invalid_input)
@@ -2619,13 +2624,18 @@ fun ImportShareScreen(
         }
     }
 
-    val cameraPermissionLauncher =
-        rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+    val requestCameraPermission =
+        rememberRuntimePermissionRequester(Manifest.permission.CAMERA) { granted, permanentlyDenied ->
             if (granted) {
                 errorMsg = null
+                cameraPermanentlyDenied = false
                 showScanner = true
             } else {
+                cameraPermanentlyDenied = permanentlyDenied
                 errorMsg = resources.getString(R.string.share_import_camera_denied)
+                if (permanentlyDenied) {
+                    openAppDetailsSettings(ctx)
+                }
             }
         }
 
@@ -2634,6 +2644,7 @@ fun ImportShareScreen(
             if (uri == null || loading || decodingImage) return@rememberLauncherForActivityResult
             decodingImage = true
             errorMsg = null
+            cameraPermanentlyDenied = false
             scope.launch {
                 val decoded = withContext(Dispatchers.Default) { ShareQrDecoder.decodeUri(ctx, uri) }
                 decodingImage = false
@@ -2678,9 +2689,10 @@ fun ImportShareScreen(
                                 PackageManager.PERMISSION_GRANTED
                             ) {
                                 errorMsg = null
+                                cameraPermanentlyDenied = false
                                 showScanner = true
                             } else {
-                                cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                requestCameraPermission()
                             }
                         },
                         enabled = !busy,
@@ -2689,7 +2701,11 @@ fun ImportShareScreen(
                     ) {
                         Icon(Icons.Rounded.QrCodeScanner, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text(stringResource(R.string.share_import_scan), maxLines = 1)
+                        Text(
+                            stringResource(R.string.share_import_scan),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                     FilledTonalButton(
                         onClick = {
@@ -2703,7 +2719,11 @@ fun ImportShareScreen(
                     ) {
                         Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text(stringResource(R.string.share_import_gallery), maxLines = 1)
+                        Text(
+                            stringResource(R.string.share_import_gallery),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                     FilledTonalButton(
                         onClick = {
@@ -2723,7 +2743,13 @@ fun ImportShareScreen(
                         enabled = !busy,
                         modifier = Modifier.weight(1f),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                    ) { Text(stringResource(R.string.share_import_paste), maxLines = 1) }
+                    ) {
+                        Text(
+                            stringResource(R.string.share_import_paste),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
                 Spacer(Modifier.height(8.dp))
                 Button(
@@ -2766,7 +2792,16 @@ fun ImportShareScreen(
             ) {
                 val msg = lastErrorMsg ?: return@AnimatedVisibility
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MintErrorBanner(message = msg)
+                    MintErrorBanner(
+                        message = msg,
+                        primaryActionLabel = if (cameraPermanentlyDenied) stringResource(R.string.error_banner_open_settings) else null,
+                        onPrimaryAction =
+                            if (cameraPermanentlyDenied) {
+                                { openAppDetailsSettings(ctx) }
+                            } else {
+                                null
+                            },
+                    )
                     if (parsedImport == null && warnings.isNotEmpty()) {
                         ImportWarningsList(skipped = emptyList(), warnings = warnings)
                     }

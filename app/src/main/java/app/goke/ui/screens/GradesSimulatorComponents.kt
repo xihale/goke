@@ -610,7 +610,7 @@ internal fun GradesSimulatorCard(
                         onClick = onAddPlannedCourse,
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                     ) {
-                        Text(stringResource(R.string.grades_sim_add_planned), maxLines = 1)
+                        Text(stringResource(R.string.grades_sim_add_planned), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     FilledTonalButton(
                         enabled = hasModifications || targetGpaText.isNotBlank() || plannedCreditsText.isNotBlank(),
@@ -753,14 +753,14 @@ internal fun HypotheticalCourseSheet(
                             ),
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                     ) {
-                        Text(stringResource(R.string.grades_sim_planned_delete), maxLines = 1)
+                        Text(stringResource(R.string.grades_sim_planned_delete), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 } else {
                     FilledTonalButton(
                         onClick = ::requestDismiss,
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                     ) {
-                        Text(stringResource(R.string.cancel), maxLines = 1)
+                        Text(stringResource(R.string.cancel), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
                 Button(
@@ -776,6 +776,7 @@ internal fun HypotheticalCourseSheet(
                             if (editing == null) R.string.grades_sim_planned_save else R.string.grades_sim_planned_update,
                         ),
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }

@@ -1657,5 +1657,75 @@ class CheckUiRulesRawExceptionTest(unittest.TestCase):
         self.assertEqual(mapper_file, [])
 
 
+class CheckUiRulesConstrainedButtonTextTest(unittest.TestCase):
+    def _check_snippet(
+        self, content: str, filename: str = "SampleScreen.kt"
+    ) -> list[tuple[str, str, int, str]]:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            ui_dir = root / "app" / "src" / "main" / "java" / "app" / "goke" / "ui"
+            screen_path = ui_dir / "screens" / filename
+            screen_path.parent.mkdir(parents=True, exist_ok=True)
+            screen_path.write_text(content, encoding="utf-8")
+
+            violations: list[tuple[str, str, int, str]] = []
+            with (
+                mock.patch.object(check_ui_rules, "ROOT", root),
+                mock.patch.object(check_ui_rules, "UI_DIR", ui_dir),
+            ):
+                check_ui_rules.check_kotlin_file(screen_path, violations)
+            return violations
+
+    def test_flags_unellipsized_single_line_text_inside_weight_buttons(self) -> None:
+        violations = self._check_snippet(
+            """
+            @Composable
+            fun Demo() {
+                Row {
+                    FilledTonalButton(
+                        onClick = {},
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    ) {
+                        Text("扫码导入", maxLines = 1)
+                    }
+                    Button(
+                        onClick = {},
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    ) {
+                        Text("完整同步", maxLines = 1)
+                    }
+                }
+            }
+            """
+        )
+        rules = [v[0] for v in violations]
+        self.assertEqual(rules, ["no-unellipsized-constrained-single-line-text"] * 2)
+
+    def test_allows_ellipsized_button_text_and_opt_out(self) -> None:
+        violations = self._check_snippet(
+            """
+            @Composable
+            fun Demo() {
+                Row {
+                    FilledTonalButton(
+                        onClick = {},
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    ) {
+                        Text("扫码导入", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Button(
+                        onClick = {},
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    ) {
+                        // ui-lint-ok: short label
+                        Text("确认", maxLines = 1)
+                    }
+                }
+            }
+            """
+        )
+        self.assertEqual(violations, [])
+
+
 if __name__ == "__main__":
     unittest.main()

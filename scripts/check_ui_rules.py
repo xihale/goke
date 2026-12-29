@@ -398,6 +398,7 @@ def check_kotlin_file(path: pathlib.Path, violations: list[tuple[str, str, int, 
     lines = text.splitlines()
 
     # 1. no-fixed-text-width & 3. no-unellipsized-constrained-single-line-text
+    seen_unellipsized_text_lines: set[int] = set()
     for name, start, call in iter_calls(text, ("Column", "Row", "Text")):
         call_start_line = text[:start].count("\n") + 1
         for m in re.finditer(r"\.(width|requiredWidth)\((\d+)\.dp\)", call):
@@ -422,6 +423,7 @@ def check_kotlin_file(path: pathlib.Path, violations: list[tuple[str, str, int, 
             and re.search(r"(\bweight\(|fillMaxWidth|\.width\()", call)
             and not has_opt_out(lines, call_start_line, KT_OPT_OUT)
         ):
+            seen_unellipsized_text_lines.add(call_start_line)
             violations.append(
                 (
                     "no-unellipsized-constrained-single-line-text",
@@ -430,6 +432,61 @@ def check_kotlin_file(path: pathlib.Path, violations: list[tuple[str, str, int, 
                     "受限宽度的单行 Text(maxLines = 1) 缺少 overflow = TextOverflow.Ellipsis",
                 )
             )
+
+    constrained_button_names = (
+        "Button",
+        "FilledTonalButton",
+        "TextButton",
+        "ElevatedButton",
+        "OutlinedButton",
+    )
+    for b_name, b_start, b_call in iter_calls(text, constrained_button_names):
+        b_line = text[:b_start].count("\n") + 1
+        b_stripped = lines[b_line - 1].lstrip()
+        if (
+            b_stripped.startswith("//")
+            or b_stripped.startswith("*")
+            or b_stripped.startswith("import ")
+        ):
+            continue
+        if not re.search(r"(\bweight\(|fillMaxWidth|\.width\()", b_call):
+            continue
+        if has_opt_out(lines, b_line, KT_OPT_OUT):
+            continue
+        b_call_end = b_start + len(b_call)
+        body_slices: list[tuple[int, int]] = []
+        m_content = re.search(r"\bcontent\s*=\s*\{", b_call)
+        if m_content:
+            c_open = b_start + m_content.end() - 1
+            c_end = find_balanced_braces(text, c_open)
+            if c_end is not None:
+                body_slices.append((c_open + 1, c_end - 1))
+        m_ws = re.match(r"\s*\{", text[b_call_end:])
+        if m_ws:
+            br_open = b_call_end + m_ws.end() - 1
+            br_end = find_balanced_braces(text, br_open)
+            if br_end is not None:
+                body_slices.append((br_open + 1, br_end - 1))
+        for body_start, body_end in body_slices:
+            body_text = text[body_start:body_end]
+            for _, t_start, t_call in iter_calls(body_text, ("Text",)):
+                t_line = text[: body_start + t_start].count("\n") + 1
+                if t_line in seen_unellipsized_text_lines:
+                    continue
+                if (
+                    re.search(r"\bmaxLines\s*=\s*1\b", t_call)
+                    and "overflow" not in t_call
+                    and not has_opt_out(lines, t_line, KT_OPT_OUT)
+                ):
+                    seen_unellipsized_text_lines.add(t_line)
+                    violations.append(
+                        (
+                            "no-unellipsized-constrained-single-line-text",
+                            rel,
+                            t_line,
+                            f"受限宽度按钮 {b_name} 内的单行 Text(maxLines = 1) 缺少 overflow = TextOverflow.Ellipsis",
+                        )
+                    )
 
     # 4. no-bare-clickable & no-raw-switch
     if path.name != "Kit.kt":
