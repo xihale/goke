@@ -1,8 +1,12 @@
 package app.goke.ui.screens
 
+import android.os.SystemClock
+import android.util.Size
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.Canvas
@@ -41,6 +45,10 @@ import app.goke.ui.components.MintAlertDialog
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
+private const val MIN_DECODE_INTERVAL_MS = 120L
+private const val SCAN_ROI_FRACTION = 0.76f
+private val ANALYSIS_TARGET_RESOLUTION = Size(1280, 720)
+
 /**
  * 生命周期感知的离线相机二维码扫描弹窗（CameraX `PreviewView` + `ImageAnalysis` + ZXing）。
  *
@@ -60,6 +68,7 @@ internal fun ShareQrScannerDialog(
 
     val mainExecutor = remember(context) { ContextCompat.getMainExecutor(context) }
     val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
+    val frameDecoder = remember { ShareQrDecoder.FrameDecoder() }
     val handled = remember { AtomicBoolean(false) }
     val previewView =
         remember(context) {
@@ -72,6 +81,7 @@ internal fun ShareQrScannerDialog(
     DisposableEffect(context, lifecycleOwner, previewView) {
         var disposed = false
         var boundProvider: ProcessCameraProvider? = null
+        var lastAttemptMs = -MIN_DECODE_INTERVAL_MS
         val providerFuture = ProcessCameraProvider.getInstance(context)
 
         providerFuture.addListener(
@@ -84,18 +94,36 @@ internal fun ShareQrScannerDialog(
                         Preview.Builder().build().apply {
                             surfaceProvider = previewView.surfaceProvider
                         }
+                    val analysisResolutionSelector =
+                        ResolutionSelector
+                            .Builder()
+                            .setResolutionStrategy(
+                                ResolutionStrategy(
+                                    ANALYSIS_TARGET_RESOLUTION,
+                                    ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER,
+                                ),
+                            ).build()
                     val analysis =
                         ImageAnalysis
                             .Builder()
+                            .setResolutionSelector(analysisResolutionSelector)
                             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                             .build()
                             .apply {
                                 setAnalyzer(analysisExecutor) { image ->
                                     try {
                                         if (!handled.get()) {
-                                            val decoded = ShareQrDecoder.decodeImageProxy(image)
-                                            if (!decoded.isNullOrBlank() && handled.compareAndSet(false, true)) {
-                                                mainExecutor.execute { currentOnScanned(decoded) }
+                                            val nowMs = SystemClock.elapsedRealtime()
+                                            if (nowMs - lastAttemptMs >= MIN_DECODE_INTERVAL_MS) {
+                                                lastAttemptMs = nowMs
+                                                val decoded =
+                                                    frameDecoder.decodeImageProxy(
+                                                        image = image,
+                                                        cropFraction = SCAN_ROI_FRACTION,
+                                                    )
+                                                if (!decoded.isNullOrBlank() && handled.compareAndSet(false, true)) {
+                                                    mainExecutor.execute { currentOnScanned(decoded) }
+                                                }
                                             }
                                         }
                                     } finally {
