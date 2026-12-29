@@ -3,6 +3,7 @@ package app.goke.data
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
+import app.goke.core.focus.FocusTimerState
 import app.goke.core.jxfw.GpaScale
 import app.goke.core.model.Reminders
 import app.goke.core.repair.RepairQuickDraftPrefs
@@ -242,6 +243,18 @@ data class Settings(
     val focusAmbientVolume: Float = FocusAmbientConfig.DEFAULT_VOLUME,
     /** 专注计时进入休息阶段时是否自动静音环境音。 */
     val focusAmbientMuteOnBreak: Boolean = true,
+    /** 专注番茄钟默认专注时长（分钟，1..180）。 */
+    val focusWorkMinutes: Int = FocusTimerState.DEFAULT_WORK_MINUTES,
+    /** 专注番茄钟默认短休息时长（分钟，1..60）。 */
+    val focusBreakMinutes: Int = FocusTimerState.DEFAULT_BREAK_MINUTES,
+    /** 专注番茄钟默认长休息时长（分钟，1..60）。 */
+    val focusLongBreakMinutes: Int = FocusTimerState.DEFAULT_LONG_BREAK_MINUTES,
+    /** 每完成多少轮专注后进入长休息（2..8）。 */
+    val focusLongBreakInterval: Int = FocusTimerState.DEFAULT_LONG_BREAK_INTERVAL,
+    /** 专注完成后是否自动开始休息。 */
+    val focusAutoStartBreak: Boolean = false,
+    /** 休息完成后是否自动开始下一轮专注。 */
+    val focusAutoStartNextWork: Boolean = false,
 ) {
     val focusAmbientConfig: FocusAmbientConfig
         get() =
@@ -513,6 +526,28 @@ class SettingsStore(
                 }.getOrDefault(d.focusAmbientSound),
             focusAmbientVolume = sp.getFloat("focusAmbientVolume", d.focusAmbientVolume).coerceIn(0f, 1f),
             focusAmbientMuteOnBreak = sp.getBoolean("focusAmbientMuteOnBreak", d.focusAmbientMuteOnBreak),
+            focusWorkMinutes =
+                sp.getInt("focusWorkMinutes", d.focusWorkMinutes).coerceIn(
+                    FocusTimerState.MIN_WORK_MINUTES,
+                    FocusTimerState.MAX_WORK_MINUTES,
+                ),
+            focusBreakMinutes =
+                sp.getInt("focusBreakMinutes", d.focusBreakMinutes).coerceIn(
+                    FocusTimerState.MIN_BREAK_MINUTES,
+                    FocusTimerState.MAX_BREAK_MINUTES,
+                ),
+            focusLongBreakMinutes =
+                sp.getInt("focusLongBreakMinutes", d.focusLongBreakMinutes).coerceIn(
+                    FocusTimerState.MIN_BREAK_MINUTES,
+                    FocusTimerState.MAX_BREAK_MINUTES,
+                ),
+            focusLongBreakInterval =
+                sp.getInt("focusLongBreakInterval", d.focusLongBreakInterval).coerceIn(
+                    FocusTimerState.MIN_LONG_BREAK_INTERVAL,
+                    FocusTimerState.MAX_LONG_BREAK_INTERVAL,
+                ),
+            focusAutoStartBreak = sp.getBoolean("focusAutoStartBreak", d.focusAutoStartBreak),
+            focusAutoStartNextWork = sp.getBoolean("focusAutoStartNextWork", d.focusAutoStartNextWork),
         )
     }
 
@@ -567,6 +602,26 @@ class SettingsStore(
                     workStudyWeeklyCapHours = raw.workStudyWeeklyCapHours.coerceIn(1f, 40f),
                     workStudyMonthlyCapHours = raw.workStudyMonthlyCapHours.coerceIn(4f, 160f),
                     focusAmbientVolume = raw.focusAmbientVolume.coerceIn(0f, 1f),
+                    focusWorkMinutes =
+                        raw.focusWorkMinutes.coerceIn(
+                            FocusTimerState.MIN_WORK_MINUTES,
+                            FocusTimerState.MAX_WORK_MINUTES,
+                        ),
+                    focusBreakMinutes =
+                        raw.focusBreakMinutes.coerceIn(
+                            FocusTimerState.MIN_BREAK_MINUTES,
+                            FocusTimerState.MAX_BREAK_MINUTES,
+                        ),
+                    focusLongBreakMinutes =
+                        raw.focusLongBreakMinutes.coerceIn(
+                            FocusTimerState.MIN_BREAK_MINUTES,
+                            FocusTimerState.MAX_BREAK_MINUTES,
+                        ),
+                    focusLongBreakInterval =
+                        raw.focusLongBreakInterval.coerceIn(
+                            FocusTimerState.MIN_LONG_BREAK_INTERVAL,
+                            FocusTimerState.MAX_LONG_BREAK_INTERVAL,
+                        ),
                 )
             }
         if (n == prev) return
@@ -734,6 +789,20 @@ class SettingsStore(
             if (n.focusAmbientVolume != prev.focusAmbientVolume) putFloat("focusAmbientVolume", n.focusAmbientVolume)
             if (n.focusAmbientMuteOnBreak != prev.focusAmbientMuteOnBreak) {
                 putBoolean("focusAmbientMuteOnBreak", n.focusAmbientMuteOnBreak)
+            }
+            if (n.focusWorkMinutes != prev.focusWorkMinutes) putInt("focusWorkMinutes", n.focusWorkMinutes)
+            if (n.focusBreakMinutes != prev.focusBreakMinutes) putInt("focusBreakMinutes", n.focusBreakMinutes)
+            if (n.focusLongBreakMinutes != prev.focusLongBreakMinutes) {
+                putInt("focusLongBreakMinutes", n.focusLongBreakMinutes)
+            }
+            if (n.focusLongBreakInterval != prev.focusLongBreakInterval) {
+                putInt("focusLongBreakInterval", n.focusLongBreakInterval)
+            }
+            if (n.focusAutoStartBreak != prev.focusAutoStartBreak) {
+                putBoolean("focusAutoStartBreak", n.focusAutoStartBreak)
+            }
+            if (n.focusAutoStartNextWork != prev.focusAutoStartNextWork) {
+                putBoolean("focusAutoStartNextWork", n.focusAutoStartNextWork)
             }
         }
         _flow.value = n

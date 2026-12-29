@@ -12,7 +12,15 @@ import java.time.LocalDate
 import java.time.ZoneId
 
 @Serializable
-enum class FocusPhase { WORK, BREAK }
+enum class FocusPhase {
+    WORK,
+    BREAK,
+    LONG_BREAK,
+    ;
+
+    val isBreak: Boolean
+        get() = this == BREAK || this == LONG_BREAK
+}
 
 /**
  * Wall-clock focus timer state so backgrounding, screen lock, and tab throttling
@@ -28,16 +36,81 @@ data class FocusTimerState(
     val startedAtMs: Long,
     val accumulatedPausedMs: Long = 0L,
     val pausedAtMs: Long? = null,
+    val longBreakMinutes: Int = DEFAULT_LONG_BREAK_MINUTES,
+    val longBreakInterval: Int = DEFAULT_LONG_BREAK_INTERVAL,
+    val completedPomodorosInCycle: Int = 0,
+    val autoStartBreak: Boolean = false,
+    val autoStartNextWork: Boolean = false,
 ) {
     val isRunning: Boolean
         get() = pausedAtMs == null
+
+    val normalizedLongBreakInterval: Int
+        get() = longBreakInterval.coerceIn(MIN_LONG_BREAK_INTERVAL, MAX_LONG_BREAK_INTERVAL)
+
+    val normalizedCompletedInCycle: Int
+        get() = completedPomodorosInCycle.coerceAtLeast(0)
+
+    val currentCycleStep: Int
+        get() =
+            if (phase.isBreak) {
+                normalizedCompletedInCycle.coerceIn(1, normalizedLongBreakInterval)
+            } else {
+                (normalizedCompletedInCycle + 1).coerceAtMost(normalizedLongBreakInterval)
+            }
 
     val targetDurationMs: Long
         get() =
             when (phase) {
                 FocusPhase.WORK -> workMinutes.coerceIn(MIN_WORK_MINUTES, MAX_WORK_MINUTES) * 60_000L
                 FocusPhase.BREAK -> breakMinutes.coerceIn(MIN_BREAK_MINUTES, MAX_BREAK_MINUTES) * 60_000L
+                FocusPhase.LONG_BREAK -> longBreakMinutes.coerceIn(MIN_BREAK_MINUTES, MAX_BREAK_MINUTES) * 60_000L
             }
+
+    fun nextBreakPhaseAfterWork(): FocusPhase {
+        val nextCompleted = normalizedCompletedInCycle + 1
+        return if (nextCompleted >= normalizedLongBreakInterval) FocusPhase.LONG_BREAK else FocusPhase.BREAK
+    }
+
+    fun nextPhaseState(nowMs: Long): FocusTimerState =
+        when (phase) {
+            FocusPhase.WORK -> {
+                val nextCompleted = normalizedCompletedInCycle + 1
+                val nextPhase =
+                    if (nextCompleted >= normalizedLongBreakInterval) {
+                        FocusPhase.LONG_BREAK
+                    } else {
+                        FocusPhase.BREAK
+                    }
+                copy(
+                    phase = nextPhase,
+                    completedPomodorosInCycle = nextCompleted,
+                    startedAtMs = nowMs,
+                    accumulatedPausedMs = 0L,
+                    pausedAtMs = null,
+                )
+            }
+
+            FocusPhase.BREAK -> {
+                copy(
+                    phase = FocusPhase.WORK,
+                    completedPomodorosInCycle = normalizedCompletedInCycle,
+                    startedAtMs = nowMs,
+                    accumulatedPausedMs = 0L,
+                    pausedAtMs = null,
+                )
+            }
+
+            FocusPhase.LONG_BREAK -> {
+                copy(
+                    phase = FocusPhase.WORK,
+                    completedPomodorosInCycle = 0,
+                    startedAtMs = nowMs,
+                    accumulatedPausedMs = 0L,
+                    pausedAtMs = null,
+                )
+            }
+        }
 
     fun elapsedMs(nowMs: Long): Long {
         val effectiveNow = pausedAtMs ?: nowMs
@@ -136,10 +209,14 @@ data class FocusTimerState(
     companion object {
         const val DEFAULT_WORK_MINUTES = 25
         const val DEFAULT_BREAK_MINUTES = 5
+        const val DEFAULT_LONG_BREAK_MINUTES = 15
+        const val DEFAULT_LONG_BREAK_INTERVAL = 4
         const val MIN_WORK_MINUTES = 1
         const val MAX_WORK_MINUTES = 180
         const val MIN_BREAK_MINUTES = 1
         const val MAX_BREAK_MINUTES = 60
+        const val MIN_LONG_BREAK_INTERVAL = 2
+        const val MAX_LONG_BREAK_INTERVAL = 8
         const val MIN_RECORDED_MINUTES = 1
     }
 }

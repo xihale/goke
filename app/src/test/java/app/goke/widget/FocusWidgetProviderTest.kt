@@ -244,6 +244,28 @@ class FocusWidgetProviderTest {
         val stopwatch = active.copy(mode = FocusMode.STOPWATCH)
         val expectedStopwatchBase = nowElapsedMs - 5 * 60_000L
         assertEquals(expectedStopwatchBase, FocusWidgetProvider.chronometerBaseElapsedRealtime(stopwatch, nowWallMs, nowElapsedMs))
+
+        // Long break phase shows dedicated long-break label
+        val longBreak =
+            active.copy(
+                phase = FocusPhase.LONG_BREAK,
+                longBreakMinutes = 20,
+            )
+        val longBreakRv =
+            FocusWidgetProvider.build(
+                ctx = app,
+                snap = Snapshot(),
+                st = Settings(),
+                uiState = FocusTimerUiState(active = longBreak, taskTitle = "数据结构实验"),
+                nowWallMs = nowWallMs,
+                nowElapsedRealtimeMs = nowElapsedMs,
+                size = WidgetKit.sizeClassFor(260, 96),
+            )
+        val longBreakView = renderWidget("widget_focus_long_break", longBreakRv, 260, 96)
+        assertEquals(
+            app.getString(R.string.focus_phase_long_break),
+            longBreakView.findViewById<TextView>(R.id.focus_status).text.toString(),
+        )
     }
 
     @Test

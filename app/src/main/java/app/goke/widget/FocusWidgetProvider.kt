@@ -254,6 +254,7 @@ class FocusWidgetProvider : AppWidgetProvider() {
                 val statusLabel =
                     when {
                         !active.isRunning -> ctx.getString(R.string.focus_pause)
+                        active.phase == FocusPhase.LONG_BREAK -> ctx.getString(R.string.focus_phase_long_break)
                         active.phase == FocusPhase.BREAK -> ctx.getString(R.string.focus_phase_break)
                         else -> ctx.getString(R.string.focus_phase_work)
                     }

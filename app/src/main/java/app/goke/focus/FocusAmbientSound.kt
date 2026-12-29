@@ -1,6 +1,5 @@
 package app.goke.focus
 
-import app.goke.core.focus.FocusPhase
 import app.goke.core.focus.FocusTimerState
 
 /**
@@ -64,6 +63,6 @@ internal fun shouldPlayAmbient(
     if (active == null || !active.isRunning) return false
     if (config.sound == FocusAmbientSound.OFF) return false
     if (config.volume <= 0f) return false
-    if (active.phase == FocusPhase.BREAK && config.muteOnBreak) return false
+    if (active.phase.isBreak && config.muteOnBreak) return false
     return true
 }

@@ -109,6 +109,7 @@ class FocusTimerService : Service() {
         val modeDesc =
             when {
                 !active.isRunning -> getString(R.string.focus_notif_paused, uiState.taskTitle)
+                active.phase == FocusPhase.LONG_BREAK -> getString(R.string.focus_notif_running_long_break, uiState.taskTitle)
                 active.phase == FocusPhase.BREAK -> getString(R.string.focus_notif_running_break, uiState.taskTitle)
                 active.mode == FocusMode.POMODORO -> getString(R.string.focus_notif_running_pomodoro, uiState.taskTitle)
                 else -> getString(R.string.focus_notif_running_stopwatch, uiState.taskTitle)

@@ -89,7 +89,18 @@ data class CompletedFocusBanner(
     val focusedMinutes: Int,
     val breakMinutes: Int,
     val fromBreak: Boolean = false,
-)
+    val workMinutes: Int = FocusTimerState.DEFAULT_WORK_MINUTES,
+    val longBreakMinutes: Int = FocusTimerState.DEFAULT_LONG_BREAK_MINUTES,
+    val longBreakInterval: Int = FocusTimerState.DEFAULT_LONG_BREAK_INTERVAL,
+    val completedPomodorosInCycle: Int = 0,
+    val nextPhase: FocusPhase = if (fromBreak) FocusPhase.WORK else FocusPhase.BREAK,
+    val autoStartBreak: Boolean = false,
+    val autoStartNextWork: Boolean = false,
+    val fromLongBreak: Boolean = false,
+) {
+    val nextBreakMinutes: Int
+        get() = if (nextPhase == FocusPhase.LONG_BREAK) longBreakMinutes else breakMinutes
+}
 
 data class FocusTimerUiState(
     val active: FocusTimerState? = null,
@@ -160,6 +171,11 @@ class FocusTimerManager(
         workMinutes: Int = FocusTimerState.DEFAULT_WORK_MINUTES,
         breakMinutes: Int = FocusTimerState.DEFAULT_BREAK_MINUTES,
         phase: FocusPhase = FocusPhase.WORK,
+        longBreakMinutes: Int = FocusTimerState.DEFAULT_LONG_BREAK_MINUTES,
+        longBreakInterval: Int = FocusTimerState.DEFAULT_LONG_BREAK_INTERVAL,
+        completedPomodorosInCycle: Int = 0,
+        autoStartBreak: Boolean = false,
+        autoStartNextWork: Boolean = false,
     ) {
         val now = clock()
         val timer =
@@ -171,6 +187,15 @@ class FocusTimerManager(
                 workMinutes = workMinutes.coerceIn(FocusTimerState.MIN_WORK_MINUTES, FocusTimerState.MAX_WORK_MINUTES),
                 breakMinutes = breakMinutes.coerceIn(FocusTimerState.MIN_BREAK_MINUTES, FocusTimerState.MAX_BREAK_MINUTES),
                 startedAtMs = now,
+                longBreakMinutes = longBreakMinutes.coerceIn(FocusTimerState.MIN_BREAK_MINUTES, FocusTimerState.MAX_BREAK_MINUTES),
+                longBreakInterval =
+                    longBreakInterval.coerceIn(
+                        FocusTimerState.MIN_LONG_BREAK_INTERVAL,
+                        FocusTimerState.MAX_LONG_BREAK_INTERVAL,
+                    ),
+                completedPomodorosInCycle = completedPomodorosInCycle.coerceAtLeast(0),
+                autoStartBreak = autoStartBreak,
+                autoStartNextWork = autoStartNextWork,
             )
         _nowMs.value = now
         _state.value =
@@ -213,6 +238,7 @@ class FocusTimerManager(
 
     fun startBreakFromBanner() {
         val banner = _state.value.completedBanner ?: return
+        if (banner.fromBreak) return
         val snap = repo.snapshot.value.live()
         val task = snap.tasks.firstOrNull { it.id == banner.taskId }
         val course = task?.courseId?.let { cid -> snap.courses.firstOrNull { it.id == cid } }
@@ -222,9 +248,37 @@ class FocusTimerManager(
             courseId = task?.courseId,
             courseName = course?.name,
             mode = FocusMode.POMODORO,
-            workMinutes = FocusTimerState.DEFAULT_WORK_MINUTES,
+            workMinutes = banner.workMinutes,
             breakMinutes = banner.breakMinutes,
-            phase = FocusPhase.BREAK,
+            phase = if (banner.nextPhase.isBreak) banner.nextPhase else FocusPhase.BREAK,
+            longBreakMinutes = banner.longBreakMinutes,
+            longBreakInterval = banner.longBreakInterval,
+            completedPomodorosInCycle = banner.completedPomodorosInCycle,
+            autoStartBreak = banner.autoStartBreak,
+            autoStartNextWork = banner.autoStartNextWork,
+        )
+    }
+
+    fun startNextWorkFromBanner() {
+        val banner = _state.value.completedBanner ?: return
+        if (!banner.fromBreak) return
+        val snap = repo.snapshot.value.live()
+        val task = snap.tasks.firstOrNull { it.id == banner.taskId }
+        val course = task?.courseId?.let { cid -> snap.courses.firstOrNull { it.id == cid } }
+        start(
+            taskId = banner.taskId,
+            taskTitle = task?.title ?: banner.taskTitle,
+            courseId = task?.courseId,
+            courseName = course?.name,
+            mode = FocusMode.POMODORO,
+            workMinutes = banner.workMinutes,
+            breakMinutes = banner.breakMinutes,
+            phase = FocusPhase.WORK,
+            longBreakMinutes = banner.longBreakMinutes,
+            longBreakInterval = banner.longBreakInterval,
+            completedPomodorosInCycle = banner.completedPomodorosInCycle,
+            autoStartBreak = banner.autoStartBreak,
+            autoStartNextWork = banner.autoStartNextWork,
         )
     }
 
@@ -295,6 +349,10 @@ class FocusTimerManager(
      * restart [FocusTimerService].
      */
     suspend fun restore(allowStartForegroundService: Boolean = true) {
+        restoreInternal(allowStartForegroundService)
+    }
+
+    private suspend fun restoreInternal(allowStartForegroundService: Boolean): Boolean {
         val now = clock()
         val hydrated =
             synchronized(completionLock) {
@@ -302,7 +360,7 @@ class FocusTimerManager(
                 if (existing.active != null) {
                     existing
                 } else {
-                    val persisted = store.load() ?: return
+                    val persisted = store.load() ?: return false
                     val timer = persisted.toTimerState()
                     val restoredUi =
                         FocusTimerUiState(
@@ -316,10 +374,10 @@ class FocusTimerManager(
                     restoredUi
                 }
             }
-        val active = hydrated.active ?: return
+        val active = hydrated.active ?: return false
         if (active.isRunning && active.isFinished(now)) {
             handlePomodoroFinished(hydrated, active, now)
-            return
+            return true
         }
         syncCompletionAlarm(active)
         if (active.isRunning && uiActive.value) {
@@ -332,6 +390,7 @@ class FocusTimerManager(
             FocusTimerService.startOrUpdate(context)
         }
         refreshFocusWidgets()
+        return false
     }
 
     /** Refreshes wall-clock state (e.g. when returning from background/screen lock). */
@@ -352,7 +411,9 @@ class FocusTimerManager(
      */
     suspend fun onFinishAlarm() {
         if (_state.value.active == null) {
-            restore(allowStartForegroundService = false)
+            if (restoreInternal(allowStartForegroundService = false)) {
+                return
+            }
         }
         val cur = _state.value
         val active = cur.active ?: return
@@ -428,36 +489,67 @@ class FocusTimerManager(
         // Stop ambient audio before posting the completion alert so the chime plays clearly.
         syncAmbientAudio(null)
         try {
+            val expectedFinish = active.expectedFinishAtMs()
+            val overdueMs = if (expectedFinish != null) (now - expectedFinish).coerceAtLeast(0L) else 0L
+            val nextState = active.nextPhaseState(now)
+            val isOverduePastGrace =
+                overdueMs >= nextState.targetDurationMs || overdueMs > MAX_AUTO_START_OVERDUE_MS
+
             if (active.phase == FocusPhase.WORK) {
                 val session = active.toFocusSession(nowMs = now, ids = ids, includeCancelled = false)
+                val focusedMinutes = session?.focusedMinutes ?: active.workMinutes
+                val shouldAutoStartBreak = active.autoStartBreak && !isOverduePastGrace
                 val banner =
                     CompletedFocusBanner(
                         taskId = active.taskId,
                         taskTitle = cur.taskTitle,
-                        focusedMinutes = session?.focusedMinutes ?: active.workMinutes,
+                        focusedMinutes = focusedMinutes,
                         breakMinutes = active.breakMinutes,
                         fromBreak = false,
+                        workMinutes = active.workMinutes,
+                        longBreakMinutes = active.longBreakMinutes,
+                        longBreakInterval = active.normalizedLongBreakInterval,
+                        completedPomodorosInCycle = nextState.completedPomodorosInCycle,
+                        nextPhase = nextState.phase,
+                        autoStartBreak = active.autoStartBreak,
+                        autoStartNextWork = active.autoStartNextWork,
+                        fromLongBreak = false,
                     )
                 if (session != null) {
                     persistSession(session, cur.taskTitle, now)
                 }
-                var cleared = false
+                var transitioned = false
                 synchronized(completionLock) {
                     if (_state.value.active == active) {
-                        clearActive(banner = banner, nowMs = now)
-                        cleared = true
+                        if (shouldAutoStartBreak) {
+                            applyActiveTransitionLocked(
+                                nextState = nextState,
+                                taskTitle = cur.taskTitle,
+                                courseName = cur.courseName,
+                                nowMs = now,
+                            )
+                        } else {
+                            clearActive(banner = banner, nowMs = now)
+                        }
+                        transitioned = true
                     }
                 }
-                if (cleared) {
+                if (transitioned) {
+                    if (shouldAutoStartBreak) {
+                        syncAmbientAudio(nextState)
+                        FocusTimerService.startOrUpdate(context)
+                    }
                     refreshFocusWidgets()
                 }
                 Notifications.postFocusCompletedAlert(
                     ctx = context,
                     taskId = active.taskId,
                     title = context.getString(R.string.focus_completed_title),
-                    body = context.getString(R.string.focus_completed_body, cur.taskTitle, banner.focusedMinutes),
+                    body = context.getString(R.string.focus_completed_body, cur.taskTitle, focusedMinutes),
                 )
             } else {
+                val fromLongBreak = active.phase == FocusPhase.LONG_BREAK
+                val shouldAutoStartWork = active.autoStartNextWork && !isOverduePastGrace
                 val banner =
                     CompletedFocusBanner(
                         taskId = active.taskId,
@@ -465,21 +557,45 @@ class FocusTimerManager(
                         focusedMinutes = 0,
                         breakMinutes = active.breakMinutes,
                         fromBreak = true,
+                        workMinutes = active.workMinutes,
+                        longBreakMinutes = active.longBreakMinutes,
+                        longBreakInterval = active.normalizedLongBreakInterval,
+                        completedPomodorosInCycle = nextState.completedPomodorosInCycle,
+                        nextPhase = FocusPhase.WORK,
+                        autoStartBreak = active.autoStartBreak,
+                        autoStartNextWork = active.autoStartNextWork,
+                        fromLongBreak = fromLongBreak,
                     )
-                var cleared = false
+                var transitioned = false
                 synchronized(completionLock) {
                     if (_state.value.active == active) {
-                        clearActive(banner = banner, nowMs = now)
-                        cleared = true
+                        if (shouldAutoStartWork) {
+                            applyActiveTransitionLocked(
+                                nextState = nextState,
+                                taskTitle = cur.taskTitle,
+                                courseName = cur.courseName,
+                                nowMs = now,
+                            )
+                        } else {
+                            clearActive(banner = banner, nowMs = now)
+                        }
+                        transitioned = true
                     }
                 }
-                if (cleared) {
+                if (transitioned) {
+                    if (shouldAutoStartWork) {
+                        syncAmbientAudio(nextState)
+                        FocusTimerService.startOrUpdate(context)
+                    }
                     refreshFocusWidgets()
                 }
                 Notifications.postFocusCompletedAlert(
                     ctx = context,
                     taskId = active.taskId,
-                    title = context.getString(R.string.focus_break_completed_title),
+                    title =
+                        context.getString(
+                            if (fromLongBreak) R.string.focus_long_break_completed_title else R.string.focus_break_completed_title,
+                        ),
                     body = context.getString(R.string.focus_break_completed_body),
                 )
             }
@@ -500,6 +616,29 @@ class FocusTimerManager(
         val desc = context.getString(R.string.focus_completed_body, taskTitle, session.focusedMinutes)
         val cs = Edits.save(repo.snapshot.value, session, desc, now, ids)
         repo.commit(cs, record = false)
+    }
+
+    private fun applyActiveTransitionLocked(
+        nextState: FocusTimerState,
+        taskTitle: String,
+        courseName: String?,
+        nowMs: Long,
+    ) {
+        _nowMs.value = nowMs
+        _state.value =
+            FocusTimerUiState(
+                active = nextState,
+                taskTitle = taskTitle,
+                courseName = courseName,
+                completedBanner = null,
+            )
+        store.save(nextState, taskTitle, courseName)
+        syncCompletionAlarm(nextState)
+        if (uiActive.value) {
+            ensureTicker()
+        } else {
+            stopTicker()
+        }
     }
 
     private fun clearActive(
@@ -572,5 +711,6 @@ class FocusTimerManager(
 
     companion object {
         private const val DEFAULT_TICK_INTERVAL_MS = 1_000L
+        internal const val MAX_AUTO_START_OVERDUE_MS = 5 * 60_000L
     }
 }

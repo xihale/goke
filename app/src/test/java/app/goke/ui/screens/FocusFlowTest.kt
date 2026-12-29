@@ -27,6 +27,8 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextClearance
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.up
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -1463,5 +1465,123 @@ class FocusFlowTest {
         rule.mainClock.autoAdvance = true
         rule.waitForIdle()
         rule.onAllNodesWithTag("focus_sound_status_banner").assertCountEquals(0)
+    }
+
+    @Test
+    fun customDurationPickerAndCycleSettingsSheetPersistToSettings() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val task = Task(id = "t-pomodoro-cycle", title = "高等数学刷题")
+        seedTasksAndClearSessions(listOf(task))
+        app.settings.update {
+            it.copy(
+                darkMode = DarkMode.LIGHT,
+                focusWorkMinutes = 25,
+                focusBreakMinutes = 5,
+                focusLongBreakMinutes = 15,
+                focusLongBreakInterval = 4,
+                focusAutoStartBreak = false,
+                focusAutoStartNextWork = false,
+            )
+        }
+
+        rule.setContent {
+            val nav = rememberNav(initialTab = Tab.TODO)
+            val scope = rememberCoroutineScope()
+            val actions = remember { Actions(app, scope, nav) }
+            GokeTheme(settings = Settings(themeSource = ThemeSource.DYNAMIC, darkMode = DarkMode.LIGHT)) {
+                CompositionLocalProvider(LocalApp provides app, LocalActions provides actions, LocalNav provides nav) {
+                    FocusTimerScreen(taskId = task.id, onBack = {})
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        // 1. Open custom work duration dialog, validate bounds, and save 50 min
+        rule.onNodeWithTag("focus_work_custom_btn").performClick()
+        rule.waitForIdle()
+        val minutesField = rule.onNodeWithContentDescription(ctx.getString(R.string.focus_custom_minutes_label))
+        minutesField.performTextClearance()
+        minutesField.performTextInput("200")
+        rule.waitForIdle()
+        rule.onNodeWithTag("focus_custom_minutes_confirm").assertIsNotEnabled()
+
+        minutesField.performTextClearance()
+        minutesField.performTextInput("50")
+        rule.waitForIdle()
+        rule.onNodeWithTag("focus_custom_minutes_confirm").performClick()
+        rule.waitForIdle()
+        assertEquals(50, app.settings.value.focusWorkMinutes)
+        rule.onNodeWithText("50:00").assertIsDisplayed()
+        saveShot("focus_custom_duration_idle")
+
+        // 2. Open cycle settings bottom sheet, adjust interval & auto-start toggles, capture screenshot
+        rule.onNodeWithTag("focus_cycle_summary_card").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("focus_cycle_settings_sheet").assertIsDisplayed()
+        rule.onNodeWithTag("focus_interval_dec").performClick()
+        rule.waitForIdle()
+        assertEquals(3, app.settings.value.focusLongBreakInterval)
+        rule.onNodeWithText(ctx.getString(R.string.focus_auto_start_break)).performClick()
+        rule.waitForIdle()
+        assertTrue(app.settings.value.focusAutoStartBreak)
+        saveShot("focus_cycle_settings_sheet")
+    }
+
+    @Test
+    fun breakCompletedBannerStartsNextWorkWithPreservedDurationAndCycleProgress() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val task = Task(id = "t-pomodoro-banner", title = "高等数学刷题")
+        seedTasksAndClearSessions(listOf(task))
+        app.settings.update {
+            it.copy(
+                darkMode = DarkMode.LIGHT,
+                focusWorkMinutes = 50,
+                focusBreakMinutes = 10,
+                focusLongBreakMinutes = 20,
+                focusLongBreakInterval = 3,
+                focusAutoStartBreak = false,
+                focusAutoStartNextWork = false,
+            )
+        }
+
+        rule.setContent {
+            val nav = rememberNav(initialTab = Tab.TODO)
+            val scope = rememberCoroutineScope()
+            val actions = remember { Actions(app, scope, nav) }
+            GokeTheme(settings = Settings(themeSource = ThemeSource.DYNAMIC, darkMode = DarkMode.LIGHT)) {
+                CompositionLocalProvider(LocalApp provides app, LocalActions provides actions, LocalNav provides nav) {
+                    FocusTimerScreen(taskId = task.id, onBack = {})
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        setCompletedBanner(
+            CompletedFocusBanner(
+                taskId = task.id,
+                taskTitle = task.title,
+                focusedMinutes = 0,
+                breakMinutes = 10,
+                fromBreak = true,
+                workMinutes = 50,
+                longBreakMinutes = 20,
+                longBreakInterval = 3,
+                completedPomodorosInCycle = 1,
+                nextPhase = FocusPhase.WORK,
+            ),
+        )
+        rule.waitForIdle()
+        rule.onNodeWithTag("focus_banner_start_next_work").assertIsDisplayed()
+        saveShot("focus_break_completed_banner")
+
+        rule.onNodeWithTag("focus_banner_start_next_work").performClick()
+        rule.waitForIdle()
+        val active = requireNotNull(app.focusTimer.state.value.active)
+        assertEquals(FocusPhase.WORK, active.phase)
+        assertEquals(50, active.workMinutes)
+        assertEquals(1, active.completedPomodorosInCycle)
+        rule.onNodeWithTag("focus_cycle_progress").assertIsDisplayed()
+        rule.onNodeWithText(ctx.getString(R.string.focus_cycle_progress, 2, 3)).assertIsDisplayed()
+        saveShot("focus_active_cycle_progress")
     }
 }
