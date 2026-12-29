@@ -1,5 +1,6 @@
 package app.goke.core.jxfw
 
+import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -259,5 +260,247 @@ class JxfwCourseSelectionTest {
         assertEquals(realHtml, JxfwXkParse.cleanSyllabusHtml("  $realHtml  "))
         val imgHtml = """<div><img src="data:image/png;base64,abc"/></div>"""
         assertEquals(imgHtml, JxfwXkParse.cleanSyllabusHtml(imgHtml))
+    }
+
+    @Test
+    fun mergeCourseDataPreMergedOverloadMatchesLegacyAndSkipsIndexWhenNotNeeded() {
+        val jxfwOccupied =
+            listOf(
+                XkOccupiedSlot(week = 1, dayOfWeek = 1, period = 1, courseName = "高等数学", source = XkConflictSource.JXFW),
+                XkOccupiedSlot(week = 1, dayOfWeek = 1, period = 2, courseName = "高等数学", source = XkConflictSource.JXFW),
+                XkOccupiedSlot(week = 3, dayOfWeek = 2, period = 3, courseName = "线性代数", source = XkConflictSource.JXFW),
+            )
+        val localOccupied =
+            listOf(
+                XkOccupiedSlot(week = 1, dayOfWeek = 1, period = 1, courseName = "高等数学 ", source = XkConflictSource.LOCAL_TIMETABLE),
+                XkOccupiedSlot(week = 2, dayOfWeek = 4, period = 5, courseName = "大学英语", source = XkConflictSource.LOCAL_TIMETABLE),
+            )
+        val unified = JxfwXkParse.mergeOccupiedSlots(jxfwOccupied, localOccupied)
+
+        val items =
+            listOf(
+                XkCourseItem(kcrwdm = "101", name = "工程伦理", enrolled = false),
+                XkCourseItem(kcrwdm = "102", name = "高等数学", enrolled = true),
+                XkCourseItem(kcrwdm = "103", name = "人工智能导论", enrolled = false),
+                XkCourseItem(kcrwdm = "104", name = "无排课课程", enrolled = false),
+            )
+        val enrolledIds = setOf("102", "103")
+        val slotsByTask =
+            mapOf(
+                "101" to
+                    listOf(
+                        XkSessionSlot("101", week = 1, dayOfWeek = 1, periods = listOf(1, 2), room = "教1-101(城)", teacher = "张老师"),
+                        XkSessionSlot("101", week = 2, dayOfWeek = 4, periods = listOf(5), room = "教1-101(城)", teacher = "张老师"),
+                    ),
+                "102" to
+                    listOf(
+                        XkSessionSlot("102", week = 1, dayOfWeek = 1, periods = listOf(1, 2), room = "教2-201(城)", teacher = "李老师"),
+                    ),
+                "103" to
+                    listOf(
+                        XkSessionSlot("103", week = 3, dayOfWeek = 2, periods = listOf(3), room = "教3-301(城)", teacher = "王老师"),
+                    ),
+            )
+
+        val legacyMerged =
+            JxfwXkParse.mergeCourseData(
+                items = items,
+                enrolledIds = enrolledIds,
+                slotsByTask = slotsByTask,
+                jxfwOccupied = jxfwOccupied,
+                localOccupied = localOccupied,
+            )
+        val preMerged =
+            JxfwXkParse.mergeCourseData(
+                items = items,
+                enrolledIds = enrolledIds,
+                slotsByTask = slotsByTask,
+                unifiedOccupied = unified,
+            )
+        assertEquals(legacyMerged, preMerged)
+
+        // Custom list whose iteration fails loudly if mergeCourseData tries to build occupiedIndex.
+        val failOnIterationList =
+            object : AbstractList<XkOccupiedSlot>() {
+                override val size: Int = 5
+
+                override fun get(index: Int): XkOccupiedSlot = throw AssertionError("occupiedIndex must not be built when no item needs conflict detection")
+            }
+
+        // Case 1: all items are enrolled (either via item.enrolled or enrolledIds).
+        val allEnrolled =
+            JxfwXkParse.mergeCourseData(
+                items = listOf(items[1], items[2]),
+                enrolledIds = enrolledIds,
+                slotsByTask = slotsByTask,
+                unifiedOccupied = failOnIterationList,
+            )
+        assertTrue(allEnrolled.all { it.enrolled && it.conflicts.isEmpty() && it.slotConflicts.isEmpty() })
+
+        // Case 2: non-enrolled items have no sessions.
+        val noSessions =
+            JxfwXkParse.mergeCourseData(
+                items = listOf(items[3]),
+                enrolledIds = emptySet(),
+                slotsByTask = slotsByTask,
+                unifiedOccupied = failOnIterationList,
+            )
+        assertEquals(1, noSessions.size)
+        assertTrue(noSessions[0].conflicts.isEmpty() && noSessions[0].slotConflicts.isEmpty())
+    }
+
+    @Tag("benchmark")
+    @Test
+    fun benchmarkCourseSelection100CoursesSinglePassVsLegacy() {
+        val jxfwOccupied =
+            buildList {
+                for (week in 1..16) {
+                    for (day in 1..5) {
+                        for (period in listOf(1, 2, 3, 4)) {
+                            add(
+                                XkOccupiedSlot(
+                                    week = week,
+                                    dayOfWeek = day,
+                                    period = period,
+                                    courseName = "必修课-$day-${(period + 1) / 2}",
+                                    source = XkConflictSource.JXFW,
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+        val localOccupied =
+            buildList {
+                for (week in 1..16) {
+                    for (day in 1..5) {
+                        for (period in listOf(1, 2, 7, 8)) {
+                            add(
+                                XkOccupiedSlot(
+                                    week = week,
+                                    dayOfWeek = day,
+                                    period = period,
+                                    courseName = if (period <= 2) "必修课-$day-1 " else "自习课-$day",
+                                    source = XkConflictSource.LOCAL_TIMETABLE,
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+
+        val available =
+            (1..100).map { i ->
+                XkCourseItem(
+                    kcrwdm = "A$i",
+                    name = "选修课-$i",
+                    capacity = 100,
+                    enrolledCount = 40,
+                    enrolled = false,
+                )
+            }
+        val enrolled =
+            (1..15).map { i ->
+                XkCourseItem(
+                    kcrwdm = "E$i",
+                    name = "已选课-$i",
+                    capacity = 100,
+                    enrolledCount = 80,
+                    enrolled = true,
+                )
+            }
+        val enrolledIds = enrolled.mapTo(mutableSetOf()) { it.kcrwdm }
+        val slotsByTask =
+            buildMap {
+                for ((idx, item) in (available + enrolled).withIndex()) {
+                    val day = (idx % 5) + 1
+                    val pStart = ((idx % 4) * 2) + 1
+                    put(
+                        item.kcrwdm,
+                        (1..16).map { week ->
+                            XkSessionSlot(
+                                kcrwdm = item.kcrwdm,
+                                week = week,
+                                dayOfWeek = day,
+                                periods = listOf(pStart, pStart + 1),
+                                room = "教${(idx % 4) + 1}-${100 + idx}(城)",
+                                teacher = "教师$idx",
+                            )
+                        },
+                    )
+                }
+            }
+
+        fun legacyRefreshPass(): Pair<List<XkCourseItem>, List<XkCourseItem>> {
+            // Simulates pre-fix RealJxfwAdapter: mergeOccupiedSlots + 2x mergeCourseData re-merging slots.
+            val unified = JxfwXkParse.mergeOccupiedSlots(jxfwOccupied, localOccupied)
+            val avail =
+                JxfwXkParse.mergeCourseData(
+                    items = available,
+                    enrolledIds = enrolledIds,
+                    slotsByTask = slotsByTask,
+                    unifiedOccupied = JxfwXkParse.mergeOccupiedSlots(jxfwOccupied, localOccupied),
+                )
+            val enr =
+                JxfwXkParse.mergeCourseData(
+                    items = enrolled,
+                    enrolledIds = enrolledIds,
+                    slotsByTask = slotsByTask,
+                    unifiedOccupied = JxfwXkParse.mergeOccupiedSlots(jxfwOccupied, localOccupied),
+                )
+            check(unified.isNotEmpty())
+            return avail to enr
+        }
+
+        fun optimizedRefreshPass(): Pair<List<XkCourseItem>, List<XkCourseItem>> {
+            val unified = JxfwXkParse.mergeOccupiedSlots(jxfwOccupied, localOccupied)
+            val avail =
+                JxfwXkParse.mergeCourseData(
+                    items = available,
+                    enrolledIds = enrolledIds,
+                    slotsByTask = slotsByTask,
+                    unifiedOccupied = unified,
+                )
+            val enr =
+                JxfwXkParse.mergeCourseData(
+                    items = enrolled,
+                    enrolledIds = enrolledIds,
+                    slotsByTask = slotsByTask,
+                    unifiedOccupied = unified,
+                )
+            return avail to enr
+        }
+
+        assertEquals(legacyRefreshPass(), optimizedRefreshPass())
+
+        // Warmup JIT
+        repeat(10) {
+            legacyRefreshPass()
+            optimizedRefreshPass()
+        }
+
+        val iterations = 50
+        var checksum = 0
+
+        val legacyStart = System.nanoTime()
+        repeat(iterations) {
+            val (a, e) = legacyRefreshPass()
+            checksum += a.sumOf { it.conflicts.size } + e.size
+        }
+        val legacyMs = (System.nanoTime() - legacyStart) / 1_000_000.0
+
+        val optStart = System.nanoTime()
+        repeat(iterations) {
+            val (a, e) = optimizedRefreshPass()
+            checksum += a.sumOf { it.conflicts.size } + e.size
+        }
+        val optMs = (System.nanoTime() - optStart) / 1_000_000.0
+
+        assertTrue(checksum > 0)
+        println(
+            "JxfwCourseSelection 100-course merge benchmark (${iterations}x): " +
+                "singlePass=${"%.2f".format(optMs)}ms vs legacy3x=${"%.2f".format(legacyMs)}ms " +
+                "(saved ${"%.2f".format(legacyMs - optMs)}ms, ${"%.1f".format((legacyMs - optMs) / legacyMs * 100.0)}%)",
+        )
     }
 }
