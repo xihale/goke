@@ -2293,6 +2293,7 @@
     <string name="work_study_carryover_dialog_hint">记录后将在 %1$d月报送时自动纳入填谷计划，填 0 可手动清零。留空自动计算则按本地排班实时推演。</string>
     <string name="work_study_carryover_field_label">结转至 %1$d月（小时）</string>
     <string name="work_study_carryover_field_placeholder">例如 4</string>
+    <string name="work_study_carryover_invalid">请输入 0–200 之间的工时</string>
     <string name="work_study_carryover_prev_info">来自 %1$d月的结转：%2$sh（%3$s）</string>
     <string name="work_study_carryover_prev_recorded">已记录</string>
     <string name="work_study_carryover_prev_auto">自动计算</string>

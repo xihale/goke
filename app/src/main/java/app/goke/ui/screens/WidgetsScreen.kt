@@ -102,6 +102,7 @@ import app.goke.data.ThemeSource
 import app.goke.data.TimetableCardStyle
 import app.goke.ui.LocalApp
 import app.goke.ui.LocalRecompositionCounter
+import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.ExpressiveHeroCard
 import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintCard
@@ -491,52 +492,32 @@ fun WidgetsScreen(onBack: () -> Unit) {
 
     when (fallbackReason) {
         PinFallbackReason.UNSUPPORTED -> {
-            MintAlertDialog(
-                onDismissRequest = { fallbackReason = null },
-                shape = MaterialTheme.shapes.extraLarge,
-                title = { Text(stringResource(R.string.widgets_unsupported_title)) },
-                text = { Text(stringResource(R.string.widgets_unsupported_desc)) },
-                dismissButton = {
-                    TextButton(onClick = { fallbackReason = null }) { Text(stringResource(R.string.ok)) }
-                },
-                confirmButton = {
-                    TextButton(
-                        onClick = {
-                            fallbackReason = null
-                            runCatching {
-                                ctx.startActivity(
-                                    Intent(Intent.ACTION_MAIN)
-                                        .addCategory(Intent.CATEGORY_HOME)
-                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                                )
-                            }
-                        },
-                    ) {
-                        Text(stringResource(R.string.widgets_go_home))
+            ConfirmDialog(
+                title = stringResource(R.string.widgets_unsupported_title),
+                text = stringResource(R.string.widgets_unsupported_desc),
+                confirm = stringResource(R.string.widgets_go_home),
+                dismiss = stringResource(R.string.ok),
+                onConfirm = {
+                    runCatching {
+                        ctx.startActivity(
+                            Intent(Intent.ACTION_MAIN)
+                                .addCategory(Intent.CATEGORY_HOME)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
                     }
                 },
+                onDismiss = { fallbackReason = null },
             )
         }
 
         PinFallbackReason.SILENTLY_BLOCKED -> {
-            MintAlertDialog(
-                onDismissRequest = { fallbackReason = null },
-                shape = MaterialTheme.shapes.extraLarge,
-                title = { Text(stringResource(R.string.widgets_blocked_title)) },
-                text = { Text(stringResource(R.string.widgets_blocked_desc)) },
-                dismissButton = {
-                    TextButton(onClick = { fallbackReason = null }) { Text(stringResource(R.string.ok)) }
-                },
-                confirmButton = {
-                    TextButton(
-                        onClick = {
-                            fallbackReason = null
-                            openWidgetPermissionSettings(ctx)
-                        },
-                    ) {
-                        Text(stringResource(R.string.widgets_open_app_settings))
-                    }
-                },
+            ConfirmDialog(
+                title = stringResource(R.string.widgets_blocked_title),
+                text = stringResource(R.string.widgets_blocked_desc),
+                confirm = stringResource(R.string.widgets_open_app_settings),
+                dismiss = stringResource(R.string.ok),
+                onConfirm = { openWidgetPermissionSettings(ctx) },
+                onDismiss = { fallbackReason = null },
             )
         }
 
