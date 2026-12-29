@@ -17,6 +17,7 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import app.goke.R
@@ -26,6 +27,10 @@ import app.goke.core.model.Event
 import app.goke.core.model.EventKind
 import app.goke.core.model.Snapshot
 import app.goke.core.model.Source
+import app.goke.core.model.Task
+import app.goke.core.model.TaskList
+import app.goke.core.todo.TodoWidgetFilter
+import app.goke.core.todo.TodoWidgetListScope
 import app.goke.core.todo.TodoWidgetRange
 import app.goke.data.DarkMode
 import app.goke.data.Settings
@@ -114,14 +119,22 @@ class WidgetConfigScreensTest {
     }
 
     @Test
-    fun todoWidgetConfigScreenSelectsRangeInExpressiveGroupAndSaves() {
-        var savedRange: TodoWidgetRange? = null
+    fun todoWidgetConfigScreenSelectsFiltersInExpressiveGroupsAndSaves() {
+        var savedFilter: TodoWidgetFilter? = null
+        val lists =
+            listOf(
+                TaskList(id = "list-calc", name = "Calculus", sort = 0),
+                TaskList(id = "list-os", name = "Operating Systems", sort = 1),
+            )
+        val tags = listOf("exam", "lab")
         rule.setContent {
             GokeTheme(settings = lightSettings) {
                 TodoWidgetConfigScreen(
-                    initialRange = TodoWidgetRange.TODAY,
+                    initialFilter = TodoWidgetFilter(range = TodoWidgetRange.TODAY),
+                    lists = lists,
+                    tags = tags,
                     onBack = {},
-                    onSave = { savedRange = it },
+                    onSave = { savedFilter = it },
                 )
             }
         }
@@ -129,6 +142,11 @@ class WidgetConfigScreensTest {
         val todayLabel = ctx.getString(TodoWidgetProvider.rangeLabelRes(TodoWidgetRange.TODAY))
         val weekLabel = ctx.getString(TodoWidgetProvider.rangeLabelRes(TodoWidgetRange.THIS_WEEK))
         val monthLabel = ctx.getString(TodoWidgetProvider.rangeLabelRes(TodoWidgetRange.THIS_MONTH))
+        val allRangeLabel = ctx.getString(TodoWidgetProvider.rangeLabelRes(TodoWidgetRange.ALL))
+        val allListsLabel = ctx.getString(R.string.todo_all_lists)
+        val inboxLabel = ctx.getString(R.string.bucket_inbox)
+        val allTagsLabel = ctx.getString(R.string.todo_all_tags)
+        val highPriorityLabel = ctx.getString(R.string.widget_todo_priority_high)
 
         rule
             .onNodeWithText(todayLabel)
@@ -142,18 +160,131 @@ class WidgetConfigScreensTest {
             .onNodeWithText(monthLabel)
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
             .assertIsNotSelected()
+        rule
+            .onNodeWithText(allRangeLabel)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+            .assertIsNotSelected()
 
-        rule.onNodeWithText(weekLabel).performClick()
+        rule.onNodeWithText(weekLabel).performScrollTo().performClick()
         rule.waitForIdle()
-
         rule.onNodeWithText(todayLabel).assertIsNotSelected()
         rule.onNodeWithText(weekLabel).assertIsSelected()
+
+        rule.onNodeWithText(allListsLabel).performScrollTo().assertIsSelected()
+        rule.onNodeWithText(inboxLabel).performScrollTo().assertIsNotSelected()
+        rule.onNodeWithText("Calculus").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Calculus").assertIsSelected()
+
+        rule.onNodeWithText(allTagsLabel).performScrollTo().assertIsSelected()
+        rule.onNodeWithText("exam").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("exam").assertIsSelected()
+
+        rule.onNodeWithText(highPriorityLabel).performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText(highPriorityLabel).assertIsSelected()
 
         saveShot("todo_widget_config")
 
         rule.onNodeWithText(ctx.getString(R.string.save)).performClick()
         rule.waitForIdle()
-        assertEquals(TodoWidgetRange.THIS_WEEK, savedRange)
+        assertEquals(
+            TodoWidgetFilter(
+                range = TodoWidgetRange.THIS_WEEK,
+                listScope = TodoWidgetListScope.Specific("list-calc"),
+                tag = "exam",
+                minPriority = 3,
+            ),
+            savedFilter,
+        )
+    }
+
+    @Test
+    fun todoWidgetProviderFiltersRowsFallsBackOnDeletedListAndUpdatesHeaderAndUri() {
+        val now = LocalDateTime.of(2026, 10, 21, 10, 0)
+        val today = now.toLocalDate()
+        val snap =
+            Snapshot(
+                lists = listOf(TaskList(id = "calc", name = "Calculus")),
+                tasks =
+                    listOf(
+                        Task(
+                            id = "calc-exam",
+                            title = "Midterm Review",
+                            listId = "calc",
+                            tags = listOf("Exam"),
+                            priority = 3,
+                            due = today.atTime(18, 0),
+                            dueHasTime = true,
+                        ),
+                        Task(
+                            id = "calc-low",
+                            title = "Homework 1",
+                            listId = "calc",
+                            tags = listOf("hw"),
+                            priority = 1,
+                            due = today.atTime(19, 0),
+                            dueHasTime = true,
+                        ),
+                        Task(
+                            id = "inbox-undated",
+                            title = "Buy notebook",
+                            listId = null,
+                            priority = 0,
+                        ),
+                    ),
+            )
+
+        // List + tag + priority filter
+        val calcFilter =
+            TodoWidgetFilter(
+                range = TodoWidgetRange.TODAY,
+                listScope = TodoWidgetListScope.Specific("calc"),
+                tag = "exam",
+                minPriority = 3,
+            )
+        val (calcRows, calcCount) = TodoWidgetProvider.buildRows(ctx, snap, now, calcFilter)
+        assertEquals(1, calcCount)
+        assertEquals(listOf("calc-exam"), calcRows.map { it.id })
+
+        val (resolvedCalcFilter, resolvedCalcName) = TodoWidgetProvider.resolveFilter(snap, calcFilter)
+        assertEquals("Calculus", resolvedCalcName)
+        val (calcTitle, calcSub) = TodoWidgetProvider.headerLabels(ctx, resolvedCalcFilter, resolvedCalcName)
+        assertEquals("Calculus", calcTitle)
+        assertTrue(calcSub.contains("@exam"))
+        assertTrue(calcSub.contains(ctx.getString(R.string.widget_todo_priority_high_short)))
+
+        // Inbox filter includes undated tasks
+        val inboxFilter = TodoWidgetFilter(range = TodoWidgetRange.TODAY, listScope = TodoWidgetListScope.Inbox)
+        val (inboxRows, inboxCount) = TodoWidgetProvider.buildRows(ctx, snap, now, inboxFilter)
+        assertEquals(1, inboxCount)
+        assertEquals(listOf("inbox-undated"), inboxRows.map { it.id })
+        val (inboxTitle, _) = TodoWidgetProvider.headerLabels(ctx, inboxFilter, null)
+        assertEquals(ctx.getString(R.string.bucket_inbox), inboxTitle)
+
+        // Deleted list falls back to All lists cleanly
+        val deletedListFilter =
+            TodoWidgetFilter(
+                range = TodoWidgetRange.ALL,
+                listScope = TodoWidgetListScope.Specific("deleted-list"),
+            )
+        val (fallbackRows, fallbackCount) = TodoWidgetProvider.buildRows(ctx, snap, now, deletedListFilter)
+        assertEquals(3, fallbackCount)
+        assertEquals(listOf("calc-exam", "calc-low", "inbox-undated"), fallbackRows.map { it.id })
+        val (resolvedDeletedFilter, resolvedDeletedName) = TodoWidgetProvider.resolveFilter(snap, deletedListFilter)
+        assertEquals(TodoWidgetListScope.All, resolvedDeletedFilter.listScope)
+        assertEquals(null, resolvedDeletedName)
+        val (fallbackTitle, fallbackSub) = TodoWidgetProvider.headerLabels(ctx, resolvedDeletedFilter, resolvedDeletedName)
+        assertEquals(ctx.getString(R.string.tab_todo), fallbackTitle)
+        assertEquals(ctx.getString(R.string.widget_todo_range_all), fallbackSub)
+
+        // Filter-sensitive URI changes on reconfiguration and round-trips cleanly
+        val uri1 = TodoWidgetProvider.serviceUri(widgetId = 42, compact = false, filter = calcFilter)
+        val uri2 = TodoWidgetProvider.serviceUri(widgetId = 42, compact = false, filter = inboxFilter)
+        assertTrue("Expected distinct URIs when filter changes", uri1 != uri2)
+        assertEquals(calcFilter, TodoWidgetProvider.parseServiceUriFilter(uri1))
+        assertEquals(inboxFilter, TodoWidgetProvider.parseServiceUriFilter(uri2))
     }
 
     @Test

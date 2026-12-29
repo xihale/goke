@@ -17,7 +17,50 @@ import java.time.LocalDateTime
 enum class SmartList { TODAY, PLANNED, ALL, DONE, OVERDUE }
 
 /** 桌面待办小组件的显示时间范围。 */
-enum class TodoWidgetRange { TODAY, THIS_WEEK, THIS_MONTH }
+enum class TodoWidgetRange { TODAY, THIS_WEEK, THIS_MONTH, ALL }
+
+/** 桌面待办小组件的清单筛选范围。 */
+sealed interface TodoWidgetListScope {
+    /** 全部清单（含收集箱）。 */
+    data object All : TodoWidgetListScope
+
+    /** 仅收集箱（`listId == null`）。 */
+    data object Inbox : TodoWidgetListScope
+
+    /** 指定清单 ID。 */
+    data class Specific(
+        val listId: String,
+    ) : TodoWidgetListScope
+}
+
+/** 桌面待办小组件的完整筛选条件（按小组件实例本地持久化）。 */
+data class TodoWidgetFilter(
+    val range: TodoWidgetRange = TodoWidgetRange.TODAY,
+    val listScope: TodoWidgetListScope = TodoWidgetListScope.All,
+    val tag: String? = null,
+    /** 最低优先级（0=全部 / 1=低及以上 / 2=中及以上 / 3=高）。 */
+    val minPriority: Int = 0,
+) {
+    fun normalized(): TodoWidgetFilter =
+        copy(
+            listScope =
+                when (val scope = listScope) {
+                    is TodoWidgetListScope.Specific -> {
+                        scope.listId
+                            .trim()
+                            .takeIf { it.isNotEmpty() }
+                            ?.let { TodoWidgetListScope.Specific(it) }
+                            ?: TodoWidgetListScope.All
+                    }
+
+                    else -> {
+                        scope
+                    }
+                },
+            tag = tag?.trim()?.takeIf { it.isNotEmpty() },
+            minPriority = minPriority.coerceIn(0, 3),
+        )
+}
 
 /** 待办时间线的分区，顺序即显示顺序。 */
 enum class Bucket { OVERDUE, TODAY, TOMORROW, THIS_WEEK, LATER, INBOX, DONE }
@@ -80,27 +123,47 @@ object TaskLogic {
     }
 
     /**
-     * 桌面待办小组件按显示范围过滤未完成顶层任务：
-     * - [TodoWidgetRange.TODAY]：逾期 + 今天（含截止/开始/时间块在今天）；
-     * - [TodoWidgetRange.THIS_WEEK]：逾期 + 本周（周一至周日）内；
-     * - [TodoWidgetRange.THIS_MONTH]：逾期 + 本月内。
+     * 桌面待办小组件按完整筛选条件过滤未完成顶层任务：
+     * - 清单：全部清单、仅收集箱（`listId == null`）或指定清单 ID；
+     * - 标签：大小写不敏感匹配 [TodoSearch.matchesTag]；
+     * - 优先级：`minPriority > 0` 时要求 `task.priority >= minPriority`；
+     * - 时间范围：[TodoWidgetRange.ALL] 包含全部有/无日期任务；[TodoWidgetRange.TODAY]/[TodoWidgetRange.THIS_WEEK]/[TodoWidgetRange.THIS_MONTH]
+     *   含逾期与对应边界内任务，且当清单范围为 [TodoWidgetListScope.Inbox] 时同时包含无日期收集箱任务。
      * 按「逾期优先 → 截止时间升序（无截止沉底）→ 优先级降序 → sortOrder」排序。
      */
-    fun forWidgetRange(
+    fun forWidgetFilter(
         tasks: List<Task>,
-        range: TodoWidgetRange,
+        filter: TodoWidgetFilter,
         now: LocalDateTime,
     ): List<Task> {
+        val normalized = filter.normalized()
         val today = now.toLocalDate()
         val endDate =
-            when (range) {
+            when (normalized.range) {
                 TodoWidgetRange.TODAY -> today
                 TodoWidgetRange.THIS_WEEK -> endOfWeek(today)
                 TodoWidgetRange.THIS_MONTH -> today.withDayOfMonth(today.lengthOfMonth())
+                TodoWidgetRange.ALL -> null
             }
+        val includeUndated =
+            normalized.range == TodoWidgetRange.ALL ||
+                normalized.listScope == TodoWidgetListScope.Inbox
         return topLevel(tasks)
             .filter { t ->
                 if (t.done) return@filter false
+                val matchesList =
+                    when (val scope = normalized.listScope) {
+                        TodoWidgetListScope.All -> true
+                        TodoWidgetListScope.Inbox -> t.listId == null
+                        is TodoWidgetListScope.Specific -> t.listId == scope.listId
+                    }
+                if (!matchesList) return@filter false
+                val requiredTag = normalized.tag
+                if (requiredTag != null && !TodoSearch.matchesTag(t, requiredTag)) return@filter false
+                if (normalized.minPriority > 0 && t.priority < normalized.minPriority) return@filter false
+                if (endDate == null) return@filter true
+                val hasDate = t.due != null || t.startDate != null || t.blockStart != null
+                if (!hasDate) return@filter includeUndated
                 if (isOverdue(t, now)) return@filter true
                 val due = dueDate(t)
                 if (due != null && !due.isBefore(today) && !due.isAfter(endDate)) return@filter true
@@ -118,6 +181,20 @@ object TaskLogic {
                 ),
             )
     }
+
+    /**
+     * 桌面待办小组件按显示范围过滤未完成顶层任务：
+     * - [TodoWidgetRange.TODAY]：逾期 + 今天（含截止/开始/时间块在今天）；
+     * - [TodoWidgetRange.THIS_WEEK]：逾期 + 本周（周一至周日）内；
+     * - [TodoWidgetRange.THIS_MONTH]：逾期 + 本月内；
+     * - [TodoWidgetRange.ALL]：全部未完成顶层任务（含无日期）。
+     * 按「逾期优先 → 截止时间升序（无截止沉底）→ 优先级降序 → sortOrder」排序。
+     */
+    fun forWidgetRange(
+        tasks: List<Task>,
+        range: TodoWidgetRange,
+        now: LocalDateTime,
+    ): List<Task> = forWidgetFilter(tasks, TodoWidgetFilter(range = range), now)
 
     /** 任务落在哪个分区。[due] 传「生效截止」（已考虑下节课前）。 */
     fun bucketOf(
