@@ -27,6 +27,7 @@ import app.goke.data.Settings
 import app.goke.jxfw.JxfwEvalBatchFailure
 import app.goke.jxfw.JxfwEvalBatchPhase
 import app.goke.jxfw.JxfwEvaluationState
+import app.goke.jxfw.JxfwException
 import app.goke.jxfw.JxfwState
 import app.goke.ui.Actions
 import app.goke.ui.LocalActions
@@ -307,6 +308,168 @@ class EvaluationScreenTest {
             rule.waitForIdle()
             assertEquals(1, feedbackCalls)
             rule.onAllNodesWithText("提交失败").assertCountEquals(0)
+        }
+    }
+
+    @Test
+    fun `EvaluationDetailSheet renders neutral notice with close for rejected and keeps retry for network`() {
+        val item = sampleItem("401", "软件工程")
+        var dismissed = 0
+        var retried = 0
+        var errorKind by mutableStateOf<JxfwException.Kind?>(JxfwException.Kind.REJECTED)
+        var errorMessage by mutableStateOf("还未到结课时间!")
+
+        rule.setContent {
+            GokeTheme(Settings()) {
+                EvaluationDetailSheet(
+                    item = item,
+                    form = null,
+                    loading = false,
+                    error = errorMessage,
+                    errorKind = errorKind,
+                    defaultPreset = EvalPreset.EXCELLENT,
+                    submitting = false,
+                    onRetry = { retried++ },
+                    onDismiss = { dismissed++ },
+                    onSubmit = { _, _ -> },
+                )
+            }
+        }
+        rule.waitForIdle()
+
+        rule.onNodeWithText("还未到结课时间!").assertIsDisplayed()
+        rule.onNodeWithText(ctx.getString(R.string.close)).assertIsDisplayed()
+        rule.onAllNodesWithText(ctx.getString(R.string.xk_retry)).assertCountEquals(0)
+
+        rule.onNodeWithText(ctx.getString(R.string.close)).performClick()
+        rule.waitForIdle()
+        assertEquals(1, dismissed)
+        assertEquals(0, retried)
+
+        rule.runOnIdle {
+            errorKind = JxfwException.Kind.NETWORK
+            errorMessage = ctx.getString(R.string.jxfw_err_network)
+        }
+        rule.waitForIdle()
+
+        rule.onNodeWithText(ctx.getString(R.string.xk_retry)).assertIsDisplayed()
+        rule.onNodeWithText(ctx.getString(R.string.xk_retry)).performClick()
+        rule.waitForIdle()
+        assertEquals(1, retried)
+    }
+
+    @Test
+    fun `EvaluationContent shows not-open badge for blocked row and hides open action on non-retryable batch failures`() {
+        val blockedItem = sampleItem("501", "离散数学")
+        val retryableItem = sampleItem("502", "大学物理")
+        var openedItem: EvalItem? = null
+
+        rule.setContent {
+            GokeTheme(Settings()) {
+                EvaluationContent(
+                    loggedIn = true,
+                    evalState =
+                        JxfwEvaluationState(
+                            term = "202601",
+                            items = listOf(blockedItem, retryableItem),
+                            blockedReasons = mapOf("501" to "还未到结课时间!"),
+                            batchFailures =
+                                listOf(
+                                    JxfwEvalBatchFailure(
+                                        pdm = "501",
+                                        courseName = "离散数学",
+                                        message = "还未到结课时间!",
+                                        retryable = false,
+                                    ),
+                                    JxfwEvalBatchFailure(
+                                        pdm = "502",
+                                        courseName = "大学物理",
+                                        message = "网络超时",
+                                        retryable = true,
+                                    ),
+                                ),
+                        ),
+                    preset = EvalPreset.EXCELLENT,
+                    onPresetChange = {},
+                    onBack = {},
+                    onOpenJxfw = {},
+                    onRefresh = {},
+                    onRequestBatch = {},
+                    onOpenItem = { openedItem = it },
+                    onStartCaptcha = {},
+                )
+            }
+        }
+        rule.waitForIdle()
+
+        // Blocked row shows not-open badge while non-blocked row keeps pending badge
+        rule.onNodeWithText(ctx.getString(R.string.eval_status_not_open)).assertIsDisplayed()
+        rule.onNodeWithText(ctx.getString(R.string.eval_status_pending)).assertIsDisplayed()
+
+        // Only the retryable batch failure shows eval_batch_failure_open
+        rule.onAllNodesWithText(ctx.getString(R.string.eval_batch_failure_open)).assertCountEquals(1)
+
+        // Tapping the non-retryable batch failure message does not invoke onOpenItem
+        rule.onAllNodesWithText("还未到结课时间!")[0].performClick()
+        rule.waitForIdle()
+        assertEquals(null, openedItem)
+
+        // Tapping the retryable batch failure invokes onOpenItem
+        rule.onNodeWithText("网络超时").performClick()
+        rule.waitForIdle()
+        assertEquals(retryableItem, openedItem)
+    }
+
+    @Test
+    fun `EvaluationScreen opens cached blocked reason directly without calling loadEvaluationForm`() {
+        val blockedItem = sampleItem("601", "编译原理")
+        val jxfwFlow = MutableStateFlow(JxfwState(username = "3125000001", term = "202601"))
+        val evalFlow =
+            MutableStateFlow(
+                JxfwEvaluationState(
+                    term = "202601",
+                    items = listOf(blockedItem),
+                    fetchedAt = 1L,
+                    blockedReasons = mapOf("601" to "还未到结课时间!"),
+                ),
+            )
+        var loadFormCalls = 0
+        val fake =
+            object : JxfwAdapter by app.jxfw {
+                override val isSupported: Boolean = true
+                override val state: StateFlow<JxfwState> = jxfwFlow.asStateFlow()
+                override val evalState: StateFlow<JxfwEvaluationState> = evalFlow.asStateFlow()
+
+                override suspend fun loadEvaluationForm(item: EvalItem): Result<EvalForm> {
+                    loadFormCalls++
+                    return Result.failure(JxfwException("should not be called", JxfwException.Kind.OTHER))
+                }
+            }
+
+        withFakeJxfw(fake) {
+            val nav = Nav(initialTab = Tab.ME)
+            val actions = Actions(app, app.scope, nav, viewProvider = { null })
+
+            rule.setContent {
+                GokeTheme(Settings()) {
+                    CompositionLocalProvider(
+                        LocalApp provides app,
+                        LocalNav provides nav,
+                        LocalActions provides actions,
+                    ) {
+                        EvaluationScreen(onBack = {})
+                    }
+                }
+            }
+            rule.waitForIdle()
+
+            rule.onNodeWithText(ctx.getString(R.string.eval_blocked_count, 1)).assertIsDisplayed()
+            rule.onNodeWithText("编译原理").performClick()
+            rule.waitForIdle()
+
+            assertEquals(0, loadFormCalls)
+            rule.onNodeWithText(ctx.getString(R.string.close)).assertIsDisplayed()
+            rule.onAllNodesWithText(ctx.getString(R.string.xk_retry)).assertCountEquals(0)
         }
     }
 }

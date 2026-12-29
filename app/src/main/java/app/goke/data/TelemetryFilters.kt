@@ -139,6 +139,7 @@ object TelemetryFilters {
                         cause.kind == JxfwException.Kind.SMS ||
                         cause.kind == JxfwException.Kind.SESSION ||
                         cause.kind == JxfwException.Kind.BLOCKED ||
+                        cause.kind == JxfwException.Kind.REJECTED ||
                         cause.kind == JxfwException.Kind.UNSUPPORTED
                 }
 
