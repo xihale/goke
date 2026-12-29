@@ -16,6 +16,7 @@ import app.goke.core.habit.HabitLogic
 import app.goke.core.model.HabitCheckInMode
 import app.goke.core.model.HabitCheckInStatus
 import app.goke.core.model.Snapshot
+import app.goke.data.Settings
 import app.goke.gokeApp
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -27,14 +28,15 @@ class TodayHabitsWidgetProvider : AppWidgetProvider() {
         manager: AppWidgetManager,
         appWidgetIds: IntArray,
     ) {
-        WidgetKit.updateDirectWidgets(
+        WidgetKit.onUpdateAfterRepoReady(
+            receiver = this,
             ctx = context,
             manager = manager,
             appWidgetIds = appWidgetIds,
             listViewId = R.id.widget_list,
-            prepare = { now -> loadSummary(context, now.toLocalDate()) },
-            build = { id, _, size, summary ->
-                build(context, id, summary = summary, size = size)
+            prepare = { appCtx, snap, _, now -> buildSummary(appCtx, snap, now.toLocalDate()) },
+            build = { appCtx, id, _, _, _, size, summary ->
+                build(appCtx, id, summary = summary, size = size)
             },
         )
     }
@@ -88,14 +90,18 @@ class TodayHabitsWidgetProvider : AppWidgetProvider() {
 
         fun refreshAll(
             ctx: Context,
+            snap: Snapshot,
+            st: Settings,
             rescheduleTick: Boolean = true,
         ) {
-            WidgetKit.refreshAllDirectWidgets(
+            WidgetKit.refreshAllRepoWidgets(
                 ctx = ctx,
                 providerClass = TodayHabitsWidgetProvider::class.java,
+                snap = snap,
+                st = st,
                 rescheduleTick = rescheduleTick,
                 listViewId = R.id.widget_list,
-                prepare = { now -> loadSummary(ctx, now.toLocalDate()) },
+                prepare = { now: LocalDateTime -> buildSummary(ctx, snap, now.toLocalDate()) },
                 build = { id, _, size, summary ->
                     build(ctx, id, summary = summary, size = size)
                 },
@@ -125,15 +131,17 @@ class TodayHabitsWidgetProvider : AppWidgetProvider() {
             val active = HabitLogic.activeHabits(live.habits)
             val scheduled = active.filter { HabitLogic.isScheduledOn(it, date) }
             val shown = scheduled.ifEmpty { active }
+            val checkInMaps = HabitLogic.checkInMapsByHabit(live.habitCheckIns)
             var completedCount = 0
             val rows =
                 shown.map { habit ->
-                    val ci = HabitLogic.checkInMapFor(habit.id, live.habitCheckIns)[date]
+                    val habitCheckIns = checkInMaps[habit.id].orEmpty()
+                    val ci = habitCheckIns[date]
                     val status = HabitLogic.effectiveStatus(habit, ci)
                     val achieved = status == HabitCheckInStatus.COMPLETED
                     val skipped = status == HabitCheckInStatus.SKIPPED
                     if (achieved) completedCount++
-                    val streak = HabitLogic.currentStreak(habit, live.habitCheckIns, date)
+                    val streak = HabitLogic.currentStreak(habit, habitCheckIns, date)
                     val meta =
                         when {
                             skipped -> {

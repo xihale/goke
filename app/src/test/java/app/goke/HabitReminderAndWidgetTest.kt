@@ -1,5 +1,6 @@
 package app.goke
 
+import android.appwidget.AppWidgetManager
 import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.test.core.app.ApplicationProvider
@@ -19,6 +20,7 @@ import app.goke.widget.HabitHeatmapWidgetProvider
 import app.goke.widget.TodayHabitsWidgetProvider
 import app.goke.widget.TodayHabitsWidgetService
 import app.goke.widget.WidgetKit
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -27,11 +29,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -245,4 +251,76 @@ class HabitReminderAndWidgetTest {
         // No tasks were created
         assertTrue(snapAfter.tasks.isEmpty())
     }
+
+    @Test
+    fun todayHabitsWidgetProviderOnUpdateHydratesAsynchronouslyAfterRepoReady() =
+        runBlocking {
+            val today = LocalDate.now()
+            val habit =
+                Habit(
+                    id = "hab-async-1",
+                    name = "晨跑 5km",
+                    checkInMode = HabitCheckInMode.COMPLETE_ALL,
+                    updatedAt = 1000L,
+                )
+            val checkIn = HabitLogic.nextQuickCheckIn(habit, null, today, 2000L)
+            val snap = Snapshot(habits = listOf(habit), habitCheckIns = listOf(checkIn))
+
+            app.repo.load()
+            val snapField =
+                app.repo.javaClass
+                    .getDeclaredField("_snapshot")
+                    .apply { isAccessible = true }
+            val readyField =
+                app.repo.javaClass
+                    .getDeclaredField("_ready")
+                    .apply { isAccessible = true }
+
+            @Suppress("UNCHECKED_CAST")
+            val snapFlow = snapField.get(app.repo) as MutableStateFlow<Snapshot>
+
+            @Suppress("UNCHECKED_CAST")
+            val readyFlow = readyField.get(app.repo) as MutableStateFlow<Boolean>
+            snapFlow.value = snap
+
+            val mgr = AppWidgetManager.getInstance(app)
+            val shadowMgr = shadowOf(mgr)
+            val createLatch = CountDownLatch(1)
+            WidgetKit.onAsyncBroadcastFinishedForTest = { _ -> createLatch.countDown() }
+            val widgetId =
+                try {
+                    shadowMgr.createWidget(TodayHabitsWidgetProvider::class.java, R.layout.widget_habit_today).also {
+                        assertTrue("Initial createWidget broadcast timed out", createLatch.await(5, TimeUnit.SECONDS))
+                    }
+                } finally {
+                    WidgetKit.onAsyncBroadcastFinishedForTest = null
+                }
+
+            val provider = TodayHabitsWidgetProvider()
+            val finished = AtomicBoolean(false)
+            WidgetKit.onAsyncBroadcastFinishedForTest = { receiver ->
+                if (receiver === provider) finished.set(true)
+            }
+            try {
+                readyFlow.value = false
+                provider.onUpdate(app, mgr, intArrayOf(widgetId))
+
+                assertTrue("TodayHabitsWidgetProvider.onUpdate must call goAsync()", shadowOf(provider).wentAsync())
+                Thread.sleep(60)
+                assertFalse("PendingResult must stay open until repo is ready", finished.get())
+
+                readyFlow.value = true
+                val deadline = System.currentTimeMillis() + 5_000L
+                while (!finished.get() && System.currentTimeMillis() < deadline) {
+                    Thread.sleep(15)
+                }
+                assertTrue("Async TodayHabitsWidgetProvider update did not finish in time", finished.get())
+
+                val view = shadowMgr.getViewFor(widgetId)
+                assertEquals("1/1", view.findViewById<TextView>(R.id.widget_progress).text.toString())
+            } finally {
+                WidgetKit.onAsyncBroadcastFinishedForTest = null
+                readyFlow.value = true
+            }
+        }
 }

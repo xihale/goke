@@ -103,6 +103,20 @@ object HabitLogic {
         }
     }
 
+    /** 将全部活打卡记录一次遍历按习惯与日期索引（同习惯同日多条时取最新 updatedAt）。 */
+    fun checkInMapsByHabit(checkIns: List<HabitCheckIn>): Map<String, Map<LocalDate, HabitCheckIn>> {
+        val result = HashMap<String, HashMap<LocalDate, HabitCheckIn>>()
+        for (ci in checkIns) {
+            if (ci.deletedAt != null) continue
+            val byDate = result.getOrPut(ci.habitId) { HashMap() }
+            val prev = byDate[ci.date]
+            if (prev == null || ci.updatedAt >= prev.updatedAt) {
+                byDate[ci.date] = ci
+            }
+        }
+        return result
+    }
+
     /** 将单习惯的活打卡记录按日期索引（同日多条时取最新 updatedAt）。 */
     fun checkInMapFor(
         habitId: String,
@@ -201,22 +215,28 @@ object HabitLogic {
         habit: Habit,
         checkIns: List<HabitCheckIn>,
         today: LocalDate,
-    ): Int {
-        val map = checkInMapFor(habit.id, checkIns)
-        if (map.isEmpty()) return 0
+    ): Int = currentStreak(habit, checkInMapFor(habit.id, checkIns), today)
 
-        val todayStatus = effectiveStatus(habit, map[today])
+    /** 基于预索引单习惯打卡表计算当前连胜天数。 */
+    fun currentStreak(
+        habit: Habit,
+        checkInMap: Map<LocalDate, HabitCheckIn>,
+        today: LocalDate,
+    ): Int {
+        if (checkInMap.isEmpty()) return 0
+
+        val todayStatus = effectiveStatus(habit, checkInMap[today])
         if (todayStatus == HabitCheckInStatus.UNACHIEVED) return 0
 
         val earliest =
-            listOfNotNull(habit.startDate, map.keys.minOrNull())
+            listOfNotNull(habit.startDate, checkInMap.keys.minOrNull())
                 .minOrNull()
                 ?.let { if (it.isAfter(today)) today else it }
                 ?: return 0
 
         val weeklyAchievedCounts =
             if (habit.scheduleType == HabitScheduleType.WEEKLY_COUNT) {
-                buildWeeklyAchievedCounts(habit, map)
+                buildWeeklyAchievedCounts(habit, checkInMap)
             } else {
                 emptyMap()
             }
@@ -236,7 +256,7 @@ object HabitLogic {
             }
 
         while (!cursor.isBefore(earliest)) {
-            val ci = map[cursor]
+            val ci = checkInMap[cursor]
             val st = effectiveStatus(habit, ci)
             when (st) {
                 HabitCheckInStatus.COMPLETED -> {
@@ -278,8 +298,15 @@ object HabitLogic {
         habit: Habit,
         checkIns: List<HabitCheckIn>,
         upTo: LocalDate,
+    ): Int = longestStreak(habit, checkInMapFor(habit.id, checkIns), upTo)
+
+    /** 基于预索引单习惯打卡表计算截至 [upTo] 的历史最长连胜天数。 */
+    fun longestStreak(
+        habit: Habit,
+        checkInMap: Map<LocalDate, HabitCheckIn>,
+        upTo: LocalDate,
     ): Int {
-        val map = checkInMapFor(habit.id, checkIns).filterKeys { !it.isAfter(upTo) }
+        val map = checkInMap.filterKeys { !it.isAfter(upTo) }
         if (map.isEmpty()) return 0
 
         val start =
@@ -341,15 +368,22 @@ object HabitLogic {
         checkIns: List<HabitCheckIn>,
         from: LocalDate,
         to: LocalDate,
+    ): Float = if (from.isAfter(to)) 0f else completionRate(habit, checkInMapFor(habit.id, checkIns), from, to)
+
+    /** 基于预索引单习惯打卡表计算 `[from, to]` 区间内的完成率（跳过日不计入分母）。 */
+    fun completionRate(
+        habit: Habit,
+        checkInMap: Map<LocalDate, HabitCheckIn>,
+        from: LocalDate,
+        to: LocalDate,
     ): Float {
         if (from.isAfter(to)) return 0f
-        val map = checkInMapFor(habit.id, checkIns)
         var achieved = 0
         var denominator = 0
         var cursor = from
         while (!cursor.isAfter(to)) {
             if (isScheduledOn(habit, cursor)) {
-                val st = effectiveStatus(habit, map[cursor])
+                val st = effectiveStatus(habit, checkInMap[cursor])
                 if (st != HabitCheckInStatus.SKIPPED) {
                     denominator++
                     if (st == HabitCheckInStatus.COMPLETED) {
@@ -368,13 +402,19 @@ object HabitLogic {
         habit: Habit,
         checkIns: List<HabitCheckIn>,
         today: LocalDate,
+    ): HabitStats = stats(habit, checkInMapFor(habit.id, checkIns), today)
+
+    /** 基于预索引单习惯打卡表汇总习惯统计数据。 */
+    fun stats(
+        habit: Habit,
+        checkInMap: Map<LocalDate, HabitCheckIn>,
+        today: LocalDate,
     ): HabitStats {
-        val map = checkInMapFor(habit.id, checkIns)
         var totalCompleted = 0
         var totalAmount = 0
         var monthCompleted = 0
         val currentMonth = YearMonth.from(today)
-        for ((date, ci) in map) {
+        for ((date, ci) in checkInMap) {
             if (date.isAfter(today)) continue
             val st = effectiveStatus(habit, ci)
             if (st == HabitCheckInStatus.COMPLETED) {
@@ -389,11 +429,11 @@ object HabitLogic {
                 if (start != null && start.isAfter(thirtyDaysAgo) && !start.isAfter(today)) start else thirtyDaysAgo
             }
         return HabitStats(
-            currentStreak = currentStreak(habit, checkIns, today),
-            longestStreak = longestStreak(habit, checkIns, today),
+            currentStreak = currentStreak(habit, checkInMap, today),
+            longestStreak = longestStreak(habit, checkInMap, today),
             totalCompletedDays = totalCompleted,
             totalAmount = totalAmount,
-            completionRate30d = completionRate(habit, checkIns, windowStart, today),
+            completionRate30d = completionRate(habit, checkInMap, windowStart, today),
             monthCompletedDays = monthCompleted,
         )
     }
@@ -404,8 +444,15 @@ object HabitLogic {
         checkIns: List<HabitCheckIn>,
         yearMonth: YearMonth,
         today: LocalDate,
+    ): MonthlyHabitTable = monthlyTable(habit, checkInMapFor(habit.id, checkIns), yearMonth, today)
+
+    /** 基于预索引单习惯打卡表生成月度打卡复盘表。 */
+    fun monthlyTable(
+        habit: Habit,
+        checkInMap: Map<LocalDate, HabitCheckIn>,
+        yearMonth: YearMonth,
+        today: LocalDate,
     ): MonthlyHabitTable {
-        val map = checkInMapFor(habit.id, checkIns)
         val daysCount = yearMonth.lengthOfMonth()
         val cells = ArrayList<MonthlyHabitDayCell>(daysCount)
         var completed = 0
@@ -419,7 +466,7 @@ object HabitLogic {
             val date = yearMonth.atDay(dayOfMonth)
             val isFuture = date.isAfter(today)
             val isSched = isScheduledOn(habit, date)
-            val ci = map[date]
+            val ci = checkInMap[date]
             val st = effectiveStatus(habit, ci)
             val amt = effectiveAmount(habit, ci)
             if (!isFuture) {
@@ -472,16 +519,23 @@ object HabitLogic {
         checkIns: List<HabitCheckIn>,
         endDate: LocalDate,
         days: Int = HEATMAP_DAYS,
+    ): YearlyHabitHeatmap = yearlyHeatmap(habit, checkInMapFor(habit.id, checkIns), endDate, days)
+
+    /** 基于预索引单习惯打卡表生成 365 天年度热力图。 */
+    fun yearlyHeatmap(
+        habit: Habit,
+        checkInMap: Map<LocalDate, HabitCheckIn>,
+        endDate: LocalDate,
+        days: Int = HEATMAP_DAYS,
     ): YearlyHabitHeatmap {
         val count = days.coerceAtLeast(1)
         val startDate = endDate.minusDays((count - 1).toLong())
-        val map = checkInMapFor(habit.id, checkIns)
         val out = ArrayList<HabitHeatmapDay>(count)
         var activeDays = 0
         var totalCompleted = 0
         var cursor = startDate
         while (!cursor.isAfter(endDate)) {
-            val ci = map[cursor]
+            val ci = checkInMap[cursor]
             val st = effectiveStatus(habit, ci)
             val level = intensityForSingleHabit(habit, ci)
             val achieved = if (st == HabitCheckInStatus.COMPLETED) 1 else 0

@@ -100,13 +100,14 @@ fun HabitsScreen(onBack: () -> Unit) {
 
     val active = remember(snap.habits) { HabitLogic.activeHabits(snap.habits) }
     val archived = remember(snap.habits) { HabitLogic.archivedHabits(snap.habits) }
+    val checkInMaps = remember(snap.habitCheckIns) { HabitLogic.checkInMapsByHabit(snap.habitCheckIns) }
     var showArchived by remember { mutableStateOf(false) }
     var manualTarget by remember { mutableStateOf<Habit?>(null) }
 
     val completedTodayCount =
-        remember(active, snap.habitCheckIns, today) {
+        remember(active, checkInMaps, today) {
             active.count { h ->
-                val ci = HabitLogic.checkInMapFor(h.id, snap.habitCheckIns)[today]
+                val ci = checkInMaps[h.id]?.get(today)
                 HabitLogic.isAchieved(h, ci)
             }
         }
@@ -173,13 +174,11 @@ fun HabitsScreen(onBack: () -> Unit) {
                     }
 
                     items(active, key = { it.id }) { habit ->
-                        val checkIn =
-                            remember(snap.habitCheckIns, habit.id, today) {
-                                HabitLogic.checkInMapFor(habit.id, snap.habitCheckIns)[today]
-                            }
+                        val habitCheckIns = checkInMaps[habit.id].orEmpty()
+                        val checkIn = habitCheckIns[today]
                         val streak =
-                            remember(snap.habitCheckIns, habit.id, today) {
-                                HabitLogic.currentStreak(habit, snap.habitCheckIns, today)
+                            remember(habit, habitCheckIns, today) {
+                                HabitLogic.currentStreak(habit, habitCheckIns, today)
                             }
                         HabitRowCard(
                             habit = habit,
@@ -295,10 +294,7 @@ fun HabitsScreen(onBack: () -> Unit) {
 
     val target = manualTarget
     if (target != null) {
-        val existing =
-            remember(snap.habitCheckIns, target.id, today) {
-                HabitLogic.checkInMapFor(target.id, snap.habitCheckIns)[today]
-            }
+        val existing = checkInMaps[target.id]?.get(today)
         HabitCheckInSheet(
             habit = target,
             date = today,
@@ -504,12 +500,13 @@ fun HabitEntryCard(
     modifier: Modifier = Modifier,
 ) {
     val active = remember(snap.habits) { HabitLogic.activeHabits(snap.habits) }
+    val checkInMaps = remember(snap.habitCheckIns) { HabitLogic.checkInMapsByHabit(snap.habitCheckIns) }
     val scheduled = remember(active, date) { active.filter { HabitLogic.isScheduledOn(it, date) } }
     val displayList = if (scheduled.isNotEmpty()) scheduled else active
     val doneCount =
-        remember(displayList, snap.habitCheckIns, date) {
+        remember(displayList, checkInMaps, date) {
             displayList.count { h ->
-                val ci = HabitLogic.checkInMapFor(h.id, snap.habitCheckIns)[date]
+                val ci = checkInMaps[h.id]?.get(date)
                 HabitLogic.isAchieved(h, ci)
             }
         }
@@ -554,7 +551,7 @@ fun HabitEntryCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 displayList.take(3).forEach { habit ->
-                    val ci = HabitLogic.checkInMapFor(habit.id, snap.habitCheckIns)[date]
+                    val ci = checkInMaps[habit.id]?.get(date)
                     val achieved = HabitLogic.isAchieved(habit, ci)
                     HabitOptionPill(
                         label = habit.name,

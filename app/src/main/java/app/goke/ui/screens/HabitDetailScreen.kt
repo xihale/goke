@@ -68,6 +68,7 @@ import app.goke.R
 import app.goke.core.change.Edits
 import app.goke.core.habit.HabitLogic
 import app.goke.core.habit.MonthlyHabitDayCell
+import app.goke.core.habit.MonthlyHabitTable
 import app.goke.core.habit.YearlyHabitHeatmap
 import app.goke.core.model.HabitCheckInStatus
 import app.goke.ui.LocalActions
@@ -119,9 +120,9 @@ fun HabitDetailScreen(
     val mintColors = MintTheme.colors
     val accent = mintColors.fg(habit.colorIndex)
     val accentBg = mintColors.bg(habit.colorIndex)
-    val stats = remember(habit, snap.habitCheckIns, today) { HabitLogic.stats(habit, snap.habitCheckIns, today) }
-    val heatmap = remember(habit, snap.habitCheckIns, today) { HabitLogic.yearlyHeatmap(habit, snap.habitCheckIns, today) }
     val checkInMap = remember(habit.id, snap.habitCheckIns) { HabitLogic.checkInMapFor(habit.id, snap.habitCheckIns) }
+    val stats = remember(habit, checkInMap, today) { HabitLogic.stats(habit, checkInMap, today) }
+    val heatmap = remember(habit, checkInMap, today) { HabitLogic.yearlyHeatmap(habit, checkInMap, today) }
     val recentLogs =
         remember(checkInMap) {
             checkInMap.values
@@ -213,6 +214,7 @@ fun HabitDetailScreen(
                 val monthSizeSpec = MintTheme.spec<IntSize>()
                 val monthEnterFade = MintTheme.effects<Float>()
                 val monthExitFade = MintTheme.fastEffects<Float>()
+                val monthlyTables = remember(habit, checkInMap, today) { HashMap<YearMonth, MonthlyHabitTable>() }
                 MintCard(contentPadding = PaddingValues(16.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -246,8 +248,10 @@ fun HabitDetailScreen(
                             label = "habit-month-header",
                         ) { month ->
                             val monthTable =
-                                remember(habit, snap.habitCheckIns, month, today) {
-                                    HabitLogic.monthlyTable(habit, snap.habitCheckIns, month, today)
+                                remember(monthlyTables, month) {
+                                    monthlyTables.getOrPut(month) {
+                                        HabitLogic.monthlyTable(habit, checkInMap, month, today)
+                                    }
                                 }
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text(
@@ -319,8 +323,10 @@ fun HabitDetailScreen(
                         label = "habit-month-grid",
                     ) { month ->
                         val monthTable =
-                            remember(habit, snap.habitCheckIns, month, today) {
-                                HabitLogic.monthlyTable(habit, snap.habitCheckIns, month, today)
+                            remember(monthlyTables, month) {
+                                monthlyTables.getOrPut(month) {
+                                    HabitLogic.monthlyTable(habit, checkInMap, month, today)
+                                }
                             }
                         val leadingBlanks = (month.atDay(1).dayOfWeek.value - 1).coerceIn(0, 6)
                         val paddedCells: List<MonthlyHabitDayCell?> = List(leadingBlanks) { null } + monthTable.days
