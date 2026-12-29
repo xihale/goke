@@ -425,6 +425,7 @@ fun TimetableScreen() {
     val nowState = rememberNowGatedState()
     val today by rememberTodayGated(nowState)
     val adv by app.advanced.state.collectAsStateWithLifecycle()
+    val jxfwState by app.jxfw.state.collectAsStateWithLifecycle()
     val primarySem = snap.currentSemester
     var viewedSemesterId by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(viewedSemesterId, snap.semesters) {
@@ -458,6 +459,7 @@ fun TimetableScreen() {
                 }
             }
             TimetableEmptyImportHub(
+                loggedIn = jxfwState.loggedIn,
                 onImportJxfw = { nav.push(Route.Jxfw()) },
                 onImportShare = { nav.push(Route.ShareImport()) },
                 onImportFile = { nav.push(Route.Import(null)) },
@@ -1089,6 +1091,7 @@ fun TimetableScreen() {
                     exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
                 ) {
                     EmptyTimetableBanner(
+                        loggedIn = jxfwState.loggedIn,
                         onImportJxfw = { nav.push(Route.Jxfw()) },
                         onOpenImportHub = { showImportSheet = true },
                         onDismiss = { emptyBannerDismissed = true },
@@ -1359,6 +1362,7 @@ fun TimetableScreen() {
             )
             TimetableImportSheet(
                 visible = showImportSheet,
+                loggedIn = jxfwState.loggedIn,
                 onDismiss = { showImportSheet = false },
                 onImportJxfw = {
                     showImportSheet = false
@@ -1603,6 +1607,7 @@ fun TimetableScreen() {
 
 @Composable
 private fun TimetableEmptyImportHub(
+    loggedIn: Boolean,
     onImportJxfw: () -> Unit,
     onImportShare: () -> Unit,
     onImportFile: () -> Unit,
@@ -1644,6 +1649,7 @@ private fun TimetableEmptyImportHub(
         )
         Spacer(Modifier.height(24.dp))
         TimetableImportHubChannels(
+            loggedIn = loggedIn,
             onImportJxfw = onImportJxfw,
             onImportShare = onImportShare,
             onImportFile = onImportFile,
@@ -1655,6 +1661,7 @@ private fun TimetableEmptyImportHub(
 
 @Composable
 private fun TimetableImportHubChannels(
+    loggedIn: Boolean,
     onImportJxfw: () -> Unit,
     onImportShare: () -> Unit,
     onImportFile: () -> Unit,
@@ -1686,7 +1693,7 @@ private fun TimetableImportHubChannels(
                 )
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        stringResource(R.string.import_jw),
+                        stringResource(if (loggedIn) R.string.timetable_sync_jxfw_hub else R.string.import_jw),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = scheme.onPrimary,
@@ -1756,6 +1763,7 @@ private fun TimetableImportHubChannels(
 
 @Composable
 private fun EmptyTimetableBanner(
+    loggedIn: Boolean,
     onImportJxfw: () -> Unit,
     onOpenImportHub: () -> Unit,
     onDismiss: () -> Unit,
@@ -1783,7 +1791,7 @@ private fun EmptyTimetableBanner(
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = onImportJxfw, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text(stringResource(R.string.timetable_import_jxfw))
+                Text(stringResource(if (loggedIn) R.string.timetable_sync_jxfw else R.string.timetable_import_jxfw))
             }
             FilledTonalButton(onClick = onOpenImportHub, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text(stringResource(R.string.timetable_import_more_channels))
@@ -5031,6 +5039,7 @@ internal fun TimetableQuickSettingsSheet(
 @Composable
 private fun TimetableImportSheet(
     visible: Boolean,
+    loggedIn: Boolean,
     onDismiss: () -> Unit,
     onImportJxfw: () -> Unit,
     onImportFile: () -> Unit,
@@ -5052,6 +5061,7 @@ private fun TimetableImportSheet(
                 fontWeight = FontWeight.SemiBold,
             )
             TimetableImportHubChannels(
+                loggedIn = loggedIn,
                 onImportJxfw = onImportJxfw,
                 onImportShare = onImportShare,
                 onImportFile = onImportFile,

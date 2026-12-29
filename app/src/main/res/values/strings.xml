@@ -248,12 +248,14 @@
     <string name="edit_timetable">编辑课表</string>
     <string name="timetable_empty_title">还没有课表</string>
     <string name="timetable_import_jxfw">登录教务</string>
+    <string name="timetable_sync_jxfw">同步教务</string>
     <string name="today_import_jxfw">导入教务课表</string>
     <string name="timetable_create_semester">手动建学期</string>
     <string name="edit_semester_desc">修改学期信息</string>
     <string name="courses_count">%1$d 门</string>
     <string name="course_line">周%1$s 第%2$d–%3$d节 · 第%4$s周</string>
     <string name="import_jw">登录教务导入</string>
+    <string name="timetable_sync_jxfw_hub">同步教务课表</string>
     <string name="edit_periods">调整节次时间</string>
     <string name="edit_periods_op">调整节次时间</string>
     <string name="copy_next_semester">复制到下学期</string>

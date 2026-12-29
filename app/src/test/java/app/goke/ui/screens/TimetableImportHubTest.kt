@@ -16,12 +16,14 @@ import androidx.test.core.app.ApplicationProvider
 import app.goke.GokeApp
 import app.goke.R
 import app.goke.SmokeTestApp
+import app.goke.core.campus.JxfwAdapter
 import app.goke.core.change.Change
 import app.goke.core.change.ChangeSet
 import app.goke.core.model.Semester
 import app.goke.core.model.Source
 import app.goke.data.DarkMode
 import app.goke.data.Settings
+import app.goke.jxfw.JxfwState
 import app.goke.ui.Actions
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
@@ -30,6 +32,9 @@ import app.goke.ui.Nav
 import app.goke.ui.Route
 import app.goke.ui.Tab
 import app.goke.ui.theme.GokeTheme
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -215,5 +220,67 @@ class TimetableImportHubTest {
         rule.onNodeWithText(ctx.getString(R.string.timetable_import_share)).performClick()
         rule.waitForIdle()
         assertEquals(Route.ShareImport(targetSemesterId = sem.id), nav.topEntry?.route)
+    }
+
+    @Test
+    fun `已登录教务时零课程横幅与导入中心展示同步文案`() {
+        runBlocking { app.repo.ready.first { it } }
+        val sem =
+            Semester(
+                id = "sem-empty-hub-logged-in",
+                name = "2026-2027 第一学期",
+                week1Monday = LocalDate.now().with(java.time.DayOfWeek.MONDAY),
+                totalWeeks = 18,
+                isCurrent = true,
+                updatedAt = 20L,
+            )
+        runBlocking {
+            app.repo.commit(
+                ChangeSet(
+                    id = "cs-empty-sem-logged-in",
+                    description = "seed empty semester for logged in test",
+                    source = Source.MANUAL,
+                    createdAt = 20L,
+                    changes = listOf(Change.Add(sem)),
+                ),
+            )
+        }
+        val stateFlow = MutableStateFlow(JxfwState(username = "3125000001", term = "202601"))
+        val fake =
+            object : JxfwAdapter by app.jxfw {
+                override val isSupported: Boolean = true
+                override val state: StateFlow<JxfwState> = stateFlow.asStateFlow()
+            }
+        app.setJxfwForTest(fake)
+        try {
+            val nav = Nav(initialTab = Tab.TIMETABLE)
+            val actions = Actions(app, app.scope, nav)
+
+            rule.setContent {
+                GokeTheme(Settings(darkMode = DarkMode.LIGHT)) {
+                    CompositionLocalProvider(
+                        LocalApp provides app,
+                        LocalNav provides nav,
+                        LocalActions provides actions,
+                    ) {
+                        Surface {
+                            TimetableScreen()
+                        }
+                    }
+                }
+            }
+            rule.waitForIdle()
+
+            rule.onNodeWithText(ctx.getString(R.string.timetable_sync_jxfw)).assertIsDisplayed()
+            saveShot("timetable_empty_banner_logged_in_light")
+
+            rule.onNodeWithText(ctx.getString(R.string.timetable_import_more_channels)).performClick()
+            rule.waitForIdle()
+
+            rule.onNodeWithText(ctx.getString(R.string.timetable_sync_jxfw_hub)).assertIsDisplayed()
+            saveShot("timetable_import_sheet_logged_in_light")
+        } finally {
+            app.setJxfwForTest(null)
+        }
     }
 }
