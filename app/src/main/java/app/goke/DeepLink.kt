@@ -333,6 +333,7 @@ object DeepLinks {
                 listOf(
                     shortcut("add_task", R.string.shortcut_add_task, addUri()),
                     shortcut("today", R.string.shortcut_today, todayUri()),
+                    shortcut("focus", R.string.shortcut_focus, focusTimerUri()),
                 ),
             )
         }
