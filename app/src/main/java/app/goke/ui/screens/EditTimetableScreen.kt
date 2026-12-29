@@ -601,9 +601,14 @@ private fun JxfwSyncCard(sem: Semester) {
     fun runFullSync(allowAutoCaptcha: Boolean) {
         scope.launch {
             try {
-                app.jxfw.fullSync(termCode = sem.academicTerm)
-                actions.feedback(FeedbackEvent.SUCCESS)
-                actions.toast(resources.getString(R.string.jxfw_done_toast))
+                val plan = app.jxfw.fullSync(termCode = sem.academicTerm)
+                dispatchJxfwSyncFeedback(
+                    plan = plan,
+                    fallbackSkipMessage = app.jxfw.state.value.lastResult,
+                    onSuccessFeedback = { actions.feedback(FeedbackEvent.SUCCESS) },
+                    showToast = actions::toast,
+                    successToast = resources.getString(R.string.jxfw_done_toast),
+                )
             } catch (e: JxfwException) {
                 if (e.kind == JxfwException.Kind.CAPTCHA && allowAutoCaptcha && captchaUsername.isNotEmpty()) {
                     triggerCaptcha?.invoke()

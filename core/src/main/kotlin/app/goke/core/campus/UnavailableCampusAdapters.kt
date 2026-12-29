@@ -205,6 +205,8 @@ private class UnavailableJxfwAdapter(
 
     override suspend fun weeklySync(auto: Boolean): JxfwPlan? = null
 
+    override suspend fun syncExams(termCode: String?): JxfwPlan = throw unsupported()
+
     override suspend fun refreshGrades(
         termCode: String,
         includeBreakdowns: Boolean,

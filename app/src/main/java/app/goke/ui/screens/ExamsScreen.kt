@@ -138,13 +138,18 @@ fun ExamsScreen(onBack: () -> Unit) {
     fun runSync(allowAutoCaptcha: Boolean) {
         scope.launch {
             try {
-                if (jxfwState.lastFullAt != null) {
-                    app.jxfw.weeklySync()
-                } else {
-                    app.jxfw.fullSync(jxfwState.term?.takeIf { it.isNotBlank() } ?: app.jxfw.currentTerm())
-                }
-                actions.feedback(FeedbackEvent.SUCCESS)
-                actions.toast(resources.getString(R.string.jxfw_done_toast))
+                val term =
+                    snap.currentSemester?.academicTerm?.takeIf { it.isNotBlank() }
+                        ?: jxfwState.term?.takeIf { it.isNotBlank() }
+                        ?: app.jxfw.currentTerm()
+                val plan = app.jxfw.syncExams(termCode = term)
+                dispatchJxfwSyncFeedback(
+                    plan = plan,
+                    fallbackSkipMessage = app.jxfw.state.value.lastResult,
+                    onSuccessFeedback = { actions.feedback(FeedbackEvent.SUCCESS) },
+                    showToast = actions::toast,
+                    successToast = resources.getString(R.string.jxfw_done_toast),
+                )
             } catch (e: JxfwException) {
                 if (e.kind == JxfwException.Kind.CAPTCHA && allowAutoCaptcha && captchaUsername.isNotEmpty()) {
                     triggerCaptcha?.invoke()

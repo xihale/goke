@@ -87,8 +87,11 @@ interface CampusRepoPort {
 /** 教务同步文案回调（由宿主从 strings.xml 注入）。 */
 interface JxfwStrings {
     val progressLogin: String
+    val progressExams: String
     val progressSaving: String
     val resultSemesterOver: String
+    val resultManualSemester: String
+    val resultNoSemester: String
     val notifyTitle: String
     val errNoCredentials: String
     val errNetwork: String
@@ -110,6 +113,8 @@ interface JxfwStrings {
         courses: Int,
         exams: Int,
     ): String
+
+    fun resultExams(exams: Int): String
 
     fun resultNoChange(week: Int): String
 
@@ -223,6 +228,8 @@ interface JxfwAdapter {
     ): JxfwPlan
 
     suspend fun weeklySync(auto: Boolean = false): JxfwPlan?
+
+    suspend fun syncExams(termCode: String? = null): JxfwPlan
 
     suspend fun refreshGrades(
         termCode: String = "",
