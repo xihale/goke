@@ -150,4 +150,63 @@ class SettingsStoreDiffWriteTest {
         val reloaded = SettingsStore(ctx).value
         assertEquals(current, reloaded)
     }
+
+    @Test
+    fun pomodoroDefaultsClampAndPersistAcrossRestartsWithDiffWrites() {
+        val store = SettingsStore(ctx)
+        val changedKeys = mutableListOf<String?>()
+        val listener =
+            SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+                changedKeys.add(key)
+            }
+        sp.registerOnSharedPreferenceChangeListener(listener)
+        try {
+            store.update {
+                it.copy(
+                    focusWorkMinutes = 50,
+                    focusBreakMinutes = 10,
+                    focusLongBreakMinutes = 20,
+                    focusLongBreakInterval = 3,
+                    focusAutoStartBreak = true,
+                    focusAutoStartNextWork = true,
+                )
+            }
+            assertEquals(
+                setOf(
+                    "focusWorkMinutes",
+                    "focusBreakMinutes",
+                    "focusLongBreakMinutes",
+                    "focusLongBreakInterval",
+                    "focusAutoStartBreak",
+                    "focusAutoStartNextWork",
+                ),
+                changedKeys.toSet(),
+            )
+
+            val reloaded = SettingsStore(ctx).value
+            assertEquals(50, reloaded.focusWorkMinutes)
+            assertEquals(10, reloaded.focusBreakMinutes)
+            assertEquals(20, reloaded.focusLongBreakMinutes)
+            assertEquals(3, reloaded.focusLongBreakInterval)
+            assertTrue(reloaded.focusAutoStartBreak)
+            assertTrue(reloaded.focusAutoStartNextWork)
+
+            // Out-of-bounds values clamp cleanly
+            store.update {
+                it.copy(
+                    focusWorkMinutes = 999,
+                    focusBreakMinutes = 0,
+                    focusLongBreakMinutes = 99,
+                    focusLongBreakInterval = 1,
+                )
+            }
+            val clamped = SettingsStore(ctx).value
+            assertEquals(180, clamped.focusWorkMinutes)
+            assertEquals(1, clamped.focusBreakMinutes)
+            assertEquals(60, clamped.focusLongBreakMinutes)
+            assertEquals(2, clamped.focusLongBreakInterval)
+        } finally {
+            sp.unregisterOnSharedPreferenceChangeListener(listener)
+        }
+    }
 }

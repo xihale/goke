@@ -12,7 +12,6 @@ import androidx.core.content.ContextCompat
 import app.goke.DeepLinks
 import app.goke.MainActivity
 import app.goke.R
-import app.goke.core.focus.FocusTimerState
 import app.goke.core.model.FocusMode
 import app.goke.gokeApp
 import app.goke.hotwater.HotWaterPhase
@@ -103,14 +102,19 @@ class WidgetActionReceiver : BroadcastReceiver() {
                     when (action) {
                         FocusWidgetProvider.ACTION_START -> {
                             if (manager.state.value.active == null) {
+                                val st = app.settings.value
                                 manager.start(
                                     taskId = "",
                                     taskTitle = appCtx.getString(R.string.focus_quick_session_title),
                                     courseId = null,
                                     courseName = null,
                                     mode = FocusMode.POMODORO,
-                                    workMinutes = FocusTimerState.DEFAULT_WORK_MINUTES,
-                                    breakMinutes = FocusTimerState.DEFAULT_BREAK_MINUTES,
+                                    workMinutes = st.focusWorkMinutes,
+                                    breakMinutes = st.focusBreakMinutes,
+                                    longBreakMinutes = st.focusLongBreakMinutes,
+                                    longBreakInterval = st.focusLongBreakInterval,
+                                    autoStartBreak = st.focusAutoStartBreak,
+                                    autoStartNextWork = st.focusAutoStartNextWork,
                                 )
                                 handledByManager = true
                             }

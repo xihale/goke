@@ -26,6 +26,11 @@ data class PersistedFocusTimer(
     val pausedAtMs: Long? = null,
     val taskTitle: String = "",
     val courseName: String? = null,
+    val longBreakMinutes: Int = FocusTimerState.DEFAULT_LONG_BREAK_MINUTES,
+    val longBreakInterval: Int = FocusTimerState.DEFAULT_LONG_BREAK_INTERVAL,
+    val completedPomodorosInCycle: Int = 0,
+    val autoStartBreak: Boolean = false,
+    val autoStartNextWork: Boolean = false,
 ) {
     fun toTimerState(): FocusTimerState =
         FocusTimerState(
@@ -38,6 +43,15 @@ data class PersistedFocusTimer(
             startedAtMs = startedAtMs,
             accumulatedPausedMs = accumulatedPausedMs.coerceAtLeast(0L),
             pausedAtMs = pausedAtMs,
+            longBreakMinutes = longBreakMinutes.coerceIn(FocusTimerState.MIN_BREAK_MINUTES, FocusTimerState.MAX_BREAK_MINUTES),
+            longBreakInterval =
+                longBreakInterval.coerceIn(
+                    FocusTimerState.MIN_LONG_BREAK_INTERVAL,
+                    FocusTimerState.MAX_LONG_BREAK_INTERVAL,
+                ),
+            completedPomodorosInCycle = completedPomodorosInCycle.coerceAtLeast(0),
+            autoStartBreak = autoStartBreak,
+            autoStartNextWork = autoStartNextWork,
         )
 
     companion object {
@@ -58,6 +72,11 @@ data class PersistedFocusTimer(
                 pausedAtMs = state.pausedAtMs,
                 taskTitle = taskTitle,
                 courseName = courseName,
+                longBreakMinutes = state.longBreakMinutes,
+                longBreakInterval = state.longBreakInterval,
+                completedPomodorosInCycle = state.completedPomodorosInCycle,
+                autoStartBreak = state.autoStartBreak,
+                autoStartNextWork = state.autoStartNextWork,
             )
     }
 }

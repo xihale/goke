@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -219,5 +220,33 @@ class FocusTimerServiceTest {
             "Stopping a break must not post saved/discarded feedback",
             shadowOf(notificationManager).getNotification(Notifications.NOTIFY_FOCUS_STATUS_ID),
         )
+    }
+
+    @Test
+    fun longBreakPhaseUsesLongBreakNotificationSubtitle() {
+        app.focusTimer.start(
+            taskId = "task-long-break-notif",
+            taskTitle = "Long break study",
+            courseId = null,
+            courseName = null,
+            mode = FocusMode.POMODORO,
+            workMinutes = 50,
+            breakMinutes = 10,
+            longBreakMinutes = 20,
+            phase = FocusPhase.LONG_BREAK,
+        )
+
+        val controller = Robolectric.buildService(FocusTimerService::class.java).create()
+        val service = controller.get()
+        service.onStartCommand(
+            Intent(app, FocusTimerService::class.java).setAction(FocusTimerService.ACTION_START_OR_UPDATE),
+            0,
+            5,
+        )
+
+        val fgNotif = shadowOf(service).lastForegroundNotification
+        assertNotNull(fgNotif)
+        val text = fgNotif?.extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString()
+        assertEquals(app.getString(R.string.focus_notif_running_long_break, "Long break study"), text)
     }
 }

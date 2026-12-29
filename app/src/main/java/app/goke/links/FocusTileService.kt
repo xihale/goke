@@ -25,6 +25,7 @@ class FocusTileService : TileService() {
                     when {
                         active == null -> null
                         active.pausedAtMs != null -> getString(R.string.focus_tile_paused)
+                        active.phase == FocusPhase.LONG_BREAK -> getString(R.string.focus_phase_long_break)
                         active.phase == FocusPhase.BREAK -> getString(R.string.focus_phase_break)
                         else -> getString(R.string.focus_phase_work)
                     }

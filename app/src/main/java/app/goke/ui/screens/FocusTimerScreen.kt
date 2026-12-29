@@ -33,6 +33,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -40,6 +41,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -52,7 +54,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -71,6 +72,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -106,9 +108,12 @@ import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SegmentedPill
 import app.goke.ui.components.SwitchRow
 import app.goke.ui.components.Tag
+import app.goke.ui.components.TonalField
 import app.goke.ui.components.mintClickable
 import app.goke.ui.icons.Checklist
 import app.goke.ui.icons.History
+import app.goke.ui.icons.Remove
+import app.goke.ui.icons.Tune
 import app.goke.ui.icons.VolumeOff
 import app.goke.ui.icons.VolumeUp
 import app.goke.ui.theme.MintTheme
@@ -120,6 +125,14 @@ import kotlin.math.roundToInt
 
 private val WORK_PRESETS = listOf(15, 25, 45, 60)
 private val BREAK_PRESETS = listOf(5, 10, 15)
+private val LONG_BREAK_PRESETS = listOf(15, 20, 30)
+private const val CUSTOM_DURATION_SENTINEL = -1
+
+private enum class CustomDurationTarget {
+    WORK,
+    BREAK,
+    LONG_BREAK,
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -157,6 +170,8 @@ fun FocusTimerScreen(
     var pickedTaskId by rememberSaveable(taskId) { mutableStateOf<String?>(null) }
     var taskPickerOpen by remember { mutableStateOf(false) }
     var soundPickerOpen by remember { mutableStateOf(false) }
+    var cycleSettingsOpen by remember { mutableStateOf(false) }
+    var customDurationTarget by remember { mutableStateOf<CustomDurationTarget?>(null) }
 
     val live = remember(snap) { snap.live() }
     val active = timerState.active
@@ -174,8 +189,12 @@ fun FocusTimerScreen(
     val targetTaskTitle = task?.title ?: quickSessionTitle
 
     var selectedMode by rememberSaveable { mutableStateOf(FocusMode.POMODORO) }
-    var workMinutes by rememberSaveable { mutableIntStateOf(FocusTimerState.DEFAULT_WORK_MINUTES) }
-    var breakMinutes by rememberSaveable { mutableIntStateOf(FocusTimerState.DEFAULT_BREAK_MINUTES) }
+    val workMinutes = settings.focusWorkMinutes
+    val breakMinutes = settings.focusBreakMinutes
+    val longBreakMinutes = settings.focusLongBreakMinutes
+    val longBreakInterval = settings.focusLongBreakInterval
+    val autoStartBreak = settings.focusAutoStartBreak
+    val autoStartNextWork = settings.focusAutoStartNextWork
     var pendingSwitchTaskId by remember { mutableStateOf<String?>(null) }
     var confirmCancelOpen by remember { mutableStateOf(false) }
 
@@ -198,8 +217,6 @@ fun FocusTimerScreen(
     LaunchedEffect(active?.mode) {
         if (isSameTaskActive) {
             selectedMode = active.mode
-            workMinutes = active.workMinutes
-            breakMinutes = active.breakMinutes
         }
     }
 
@@ -426,7 +443,11 @@ fun FocusTimerScreen(
                         Text(
                             text =
                                 stringResource(
-                                    if (banner.fromBreak) R.string.focus_break_completed_title else R.string.focus_completed_title,
+                                    when {
+                                        banner.fromBreak && banner.fromLongBreak -> R.string.focus_long_break_completed_title
+                                        banner.fromBreak -> R.string.focus_break_completed_title
+                                        else -> R.string.focus_completed_title
+                                    },
                                 ),
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
@@ -450,7 +471,16 @@ fun FocusTimerScreen(
                                 FilledTonalButton(
                                     onClick = { app.focusTimer.startBreakFromBanner() },
                                 ) {
-                                    Text(stringResource(R.string.focus_start_break, banner.breakMinutes))
+                                    Text(
+                                        stringResource(
+                                            if (banner.nextPhase == FocusPhase.LONG_BREAK) {
+                                                R.string.focus_start_long_break
+                                            } else {
+                                                R.string.focus_start_break
+                                            },
+                                            banner.nextBreakMinutes,
+                                        ),
+                                    )
                                 }
                                 if (task != null && !task.done) {
                                     Button(
@@ -474,6 +504,13 @@ fun FocusTimerScreen(
                                         Spacer(Modifier.size(6.dp))
                                         Text(stringResource(R.string.focus_mark_task_done))
                                     }
+                                }
+                            } else {
+                                FilledTonalButton(
+                                    onClick = { app.focusTimer.startNextWorkFromBanner() },
+                                    modifier = Modifier.testTag("focus_banner_start_next_work"),
+                                ) {
+                                    Text(stringResource(R.string.focus_start_next_work, banner.workMinutes))
                                 }
                             }
                             TextButton(onClick = { app.focusTimer.dismissBanner() }) {
@@ -516,26 +553,104 @@ fun FocusTimerScreen(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text(
-                        text = stringResource(R.string.focus_work_minutes),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = scheme.onSurfaceVariant,
+                    DurationHeaderRow(
+                        label = stringResource(R.string.focus_work_minutes),
+                        customButtonTag = "focus_work_custom_btn",
+                        onCustomClick = { customDurationTarget = CustomDurationTarget.WORK },
                     )
+                    val workCustomLabel =
+                        if (workMinutes !in WORK_PRESETS) {
+                            stringResource(R.string.focus_minutes_short, workMinutes)
+                        } else {
+                            stringResource(R.string.focus_custom_duration)
+                        }
                     SegmentedPill(
-                        options = WORK_PRESETS.map { it to stringResource(R.string.focus_minutes_short, it) },
-                        selected = workMinutes,
-                        onSelect = { workMinutes = it },
+                        options =
+                            WORK_PRESETS.map { it to stringResource(R.string.focus_minutes_short, it) } +
+                                (CUSTOM_DURATION_SENTINEL to workCustomLabel),
+                        selected = if (workMinutes in WORK_PRESETS) workMinutes else CUSTOM_DURATION_SENTINEL,
+                        onSelect = { picked ->
+                            if (picked == CUSTOM_DURATION_SENTINEL) {
+                                customDurationTarget = CustomDurationTarget.WORK
+                            } else {
+                                app.settings.update { it.copy(focusWorkMinutes = picked) }
+                            }
+                        },
                     )
-                    Text(
-                        text = stringResource(R.string.focus_break_minutes),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = scheme.onSurfaceVariant,
+                    DurationHeaderRow(
+                        label = stringResource(R.string.focus_break_minutes),
+                        customButtonTag = "focus_break_custom_btn",
+                        onCustomClick = { customDurationTarget = CustomDurationTarget.BREAK },
                     )
+                    val breakCustomLabel =
+                        if (breakMinutes !in BREAK_PRESETS) {
+                            stringResource(R.string.focus_minutes_short, breakMinutes)
+                        } else {
+                            stringResource(R.string.focus_custom_duration)
+                        }
                     SegmentedPill(
-                        options = BREAK_PRESETS.map { it to stringResource(R.string.focus_minutes_short, it) },
-                        selected = breakMinutes,
-                        onSelect = { breakMinutes = it },
+                        options =
+                            BREAK_PRESETS.map { it to stringResource(R.string.focus_minutes_short, it) } +
+                                (CUSTOM_DURATION_SENTINEL to breakCustomLabel),
+                        selected = if (breakMinutes in BREAK_PRESETS) breakMinutes else CUSTOM_DURATION_SENTINEL,
+                        onSelect = { picked ->
+                            if (picked == CUSTOM_DURATION_SENTINEL) {
+                                customDurationTarget = CustomDurationTarget.BREAK
+                            } else {
+                                app.settings.update { it.copy(focusBreakMinutes = picked) }
+                            }
+                        },
                     )
+                    val autoModeSummary =
+                        stringResource(
+                            when {
+                                autoStartBreak && autoStartNextWork -> R.string.focus_cycle_summary_auto_both
+                                autoStartBreak -> R.string.focus_cycle_summary_auto_break
+                                autoStartNextWork -> R.string.focus_cycle_summary_auto_work
+                                else -> R.string.focus_cycle_summary_manual
+                            },
+                        )
+                    MintCard(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .mintClickable(pressedScale = 0.98f, role = Role.Button) {
+                                    cycleSettingsOpen = true
+                                }.testTag("focus_cycle_summary_card"),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.focus_cycle_summary, longBreakInterval, longBreakMinutes),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = scheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = autoModeSummary,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = scheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Rounded.Tune,
+                                contentDescription = stringResource(R.string.focus_cycle_settings_cd),
+                                tint = scheme.primary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
                 }
             }
 
@@ -568,6 +683,10 @@ fun FocusTimerScreen(
                                     mode = selectedMode,
                                     workMinutes = workMinutes,
                                     breakMinutes = breakMinutes,
+                                    longBreakMinutes = longBreakMinutes,
+                                    longBreakInterval = longBreakInterval,
+                                    autoStartBreak = autoStartBreak,
+                                    autoStartNextWork = autoStartNextWork,
                                 )
                             }
                         },
@@ -638,6 +757,10 @@ fun FocusTimerScreen(
                         mode = selectedMode,
                         workMinutes = workMinutes,
                         breakMinutes = breakMinutes,
+                        longBreakMinutes = longBreakMinutes,
+                        longBreakInterval = longBreakInterval,
+                        autoStartBreak = autoStartBreak,
+                        autoStartNextWork = autoStartNextWork,
                     )
                 }
             },
@@ -711,6 +834,80 @@ fun FocusTimerScreen(
             },
         )
     }
+
+    if (cycleSettingsOpen) {
+        FocusCycleSettingsSheet(
+            longBreakMinutes = longBreakMinutes,
+            longBreakInterval = longBreakInterval,
+            autoStartBreak = autoStartBreak,
+            autoStartNextWork = autoStartNextWork,
+            onDismiss = { cycleSettingsOpen = false },
+            onSelectLongBreakMinutes = { minutes ->
+                app.settings.update { it.copy(focusLongBreakMinutes = minutes) }
+            },
+            onOpenCustomLongBreak = {
+                customDurationTarget = CustomDurationTarget.LONG_BREAK
+            },
+            onLongBreakIntervalChange = { interval ->
+                app.settings.update { it.copy(focusLongBreakInterval = interval) }
+            },
+            onAutoStartBreakChange = { enabled ->
+                app.settings.update { it.copy(focusAutoStartBreak = enabled) }
+            },
+            onAutoStartNextWorkChange = { enabled ->
+                app.settings.update { it.copy(focusAutoStartNextWork = enabled) }
+            },
+        )
+    }
+
+    customDurationTarget?.let { target ->
+        val spec =
+            when (target) {
+                CustomDurationTarget.WORK -> {
+                    DurationPickerSpec(
+                        titleRes = R.string.focus_custom_work_title,
+                        initialMinutes = workMinutes,
+                        minMinutes = FocusTimerState.MIN_WORK_MINUTES,
+                        maxMinutes = FocusTimerState.MAX_WORK_MINUTES,
+                    )
+                }
+
+                CustomDurationTarget.BREAK -> {
+                    DurationPickerSpec(
+                        titleRes = R.string.focus_custom_break_title,
+                        initialMinutes = breakMinutes,
+                        minMinutes = FocusTimerState.MIN_BREAK_MINUTES,
+                        maxMinutes = FocusTimerState.MAX_BREAK_MINUTES,
+                    )
+                }
+
+                CustomDurationTarget.LONG_BREAK -> {
+                    DurationPickerSpec(
+                        titleRes = R.string.focus_custom_long_break_title,
+                        initialMinutes = longBreakMinutes,
+                        minMinutes = FocusTimerState.MIN_BREAK_MINUTES,
+                        maxMinutes = FocusTimerState.MAX_BREAK_MINUTES,
+                    )
+                }
+            }
+        FocusCustomMinutesDialog(
+            title = stringResource(spec.titleRes),
+            initialMinutes = spec.initialMinutes,
+            minMinutes = spec.minMinutes,
+            maxMinutes = spec.maxMinutes,
+            onDismiss = { customDurationTarget = null },
+            onConfirm = { minutes ->
+                app.settings.update { st ->
+                    when (target) {
+                        CustomDurationTarget.WORK -> st.copy(focusWorkMinutes = minutes)
+                        CustomDurationTarget.BREAK -> st.copy(focusBreakMinutes = minutes)
+                        CustomDurationTarget.LONG_BREAK -> st.copy(focusLongBreakMinutes = minutes)
+                    }
+                }
+                customDurationTarget = null
+            },
+        )
+    }
 }
 
 @Composable
@@ -727,7 +924,7 @@ private fun FocusTimerClockReadout(
     val trackColor = scheme.surfaceContainerHighest
     val ringColor by animateColorAsState(
         targetValue =
-            if (isSameTaskActive && active?.phase == FocusPhase.BREAK) {
+            if (isSameTaskActive && active?.phase?.isBreak == true) {
                 scheme.tertiary
             } else {
                 scheme.primary
@@ -737,6 +934,7 @@ private fun FocusTimerClockReadout(
     )
     val phaseLabel =
         when {
+            isSameTaskActive && active?.phase == FocusPhase.LONG_BREAK -> stringResource(R.string.focus_phase_long_break)
             isSameTaskActive && active?.phase == FocusPhase.BREAK -> stringResource(R.string.focus_phase_break)
             isSameTaskActive && active != null && !active.isRunning -> stringResource(R.string.focus_pause)
             isSameTaskActive -> stringResource(R.string.focus_phase_work)
@@ -779,6 +977,20 @@ private fun FocusTimerClockReadout(
                     text = label,
                     style = MaterialTheme.typography.labelLarge,
                     color = scheme.onSurfaceVariant,
+                )
+            }
+            if (isSameTaskActive && active != null && active.mode == FocusMode.POMODORO) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text =
+                        stringResource(
+                            R.string.focus_cycle_progress,
+                            active.currentCycleStep,
+                            active.normalizedLongBreakInterval,
+                        ),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = scheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("focus_cycle_progress"),
                 )
             }
         }
@@ -1363,4 +1575,232 @@ internal fun formatTimerClock(ms: Long): String {
     } else {
         String.format(Locale.US, "%02d:%02d", minutes, seconds)
     }
+}
+
+private data class DurationPickerSpec(
+    val titleRes: Int,
+    val initialMinutes: Int,
+    val minMinutes: Int,
+    val maxMinutes: Int,
+)
+
+@Composable
+private fun DurationHeaderRow(
+    label: String,
+    customButtonTag: String,
+    onCustomClick: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = scheme.onSurfaceVariant,
+        )
+        TextButton(
+            onClick = onCustomClick,
+            modifier = Modifier.testTag(customButtonTag),
+        ) {
+            Text(stringResource(R.string.focus_custom_duration))
+        }
+    }
+}
+
+@Composable
+internal fun FocusCycleSettingsSheet(
+    longBreakMinutes: Int,
+    longBreakInterval: Int,
+    autoStartBreak: Boolean,
+    autoStartNextWork: Boolean,
+    onDismiss: () -> Unit,
+    onSelectLongBreakMinutes: (Int) -> Unit,
+    onOpenCustomLongBreak: () -> Unit,
+    onLongBreakIntervalChange: (Int) -> Unit,
+    onAutoStartBreakChange: (Boolean) -> Unit,
+    onAutoStartNextWorkChange: (Boolean) -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    MintBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 12.dp)
+                    .testTag("focus_cycle_settings_sheet"),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.focus_cycle_settings_title),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = scheme.onSurface,
+            )
+
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                DurationHeaderRow(
+                    label = stringResource(R.string.focus_long_break_minutes),
+                    customButtonTag = "focus_long_break_custom_btn",
+                    onCustomClick = onOpenCustomLongBreak,
+                )
+                val longBreakCustomLabel =
+                    if (longBreakMinutes !in LONG_BREAK_PRESETS) {
+                        stringResource(R.string.focus_minutes_short, longBreakMinutes)
+                    } else {
+                        stringResource(R.string.focus_custom_duration)
+                    }
+                SegmentedPill(
+                    options =
+                        LONG_BREAK_PRESETS.map { it to stringResource(R.string.focus_minutes_short, it) } +
+                            (CUSTOM_DURATION_SENTINEL to longBreakCustomLabel),
+                    selected = if (longBreakMinutes in LONG_BREAK_PRESETS) longBreakMinutes else CUSTOM_DURATION_SENTINEL,
+                    onSelect = { picked ->
+                        if (picked == CUSTOM_DURATION_SENTINEL) {
+                            onOpenCustomLongBreak()
+                        } else {
+                            onSelectLongBreakMinutes(picked)
+                        }
+                    },
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.focus_long_break_interval),
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Medium,
+                        color = scheme.onSurface,
+                    )
+                    Text(
+                        text = stringResource(R.string.focus_long_break_interval_desc, longBreakInterval),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FilledTonalIconButton(
+                        onClick = {
+                            onLongBreakIntervalChange(
+                                (longBreakInterval - 1).coerceAtLeast(FocusTimerState.MIN_LONG_BREAK_INTERVAL),
+                            )
+                        },
+                        enabled = longBreakInterval > FocusTimerState.MIN_LONG_BREAK_INTERVAL,
+                        modifier = Modifier.testTag("focus_interval_dec"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Remove,
+                            contentDescription = stringResource(R.string.focus_interval_decrease_cd),
+                        )
+                    }
+                    Text(
+                        text = stringResource(R.string.focus_long_break_interval_value, longBreakInterval),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = scheme.onSurface,
+                        modifier = Modifier.testTag("focus_interval_value"),
+                    )
+                    FilledTonalIconButton(
+                        onClick = {
+                            onLongBreakIntervalChange(
+                                (longBreakInterval + 1).coerceAtMost(FocusTimerState.MAX_LONG_BREAK_INTERVAL),
+                            )
+                        },
+                        enabled = longBreakInterval < FocusTimerState.MAX_LONG_BREAK_INTERVAL,
+                        modifier = Modifier.testTag("focus_interval_inc"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = stringResource(R.string.focus_interval_increase_cd),
+                        )
+                    }
+                }
+            }
+
+            SwitchRow(
+                title = stringResource(R.string.focus_auto_start_break),
+                subtitle = stringResource(R.string.focus_auto_start_break_desc),
+                checked = autoStartBreak,
+                onChange = onAutoStartBreakChange,
+            )
+
+            SwitchRow(
+                title = stringResource(R.string.focus_auto_start_next_work),
+                subtitle = stringResource(R.string.focus_auto_start_next_work_desc),
+                checked = autoStartNextWork,
+                onChange = onAutoStartNextWorkChange,
+            )
+        }
+    }
+}
+
+@Composable
+private fun FocusCustomMinutesDialog(
+    title: String,
+    initialMinutes: Int,
+    minMinutes: Int,
+    maxMinutes: Int,
+    onDismiss: () -> Unit,
+    onConfirm: (Int) -> Unit,
+) {
+    var input by remember(initialMinutes, minMinutes, maxMinutes) { mutableStateOf(initialMinutes.toString()) }
+    val parsed = input.trim().toIntOrNull()
+    val isValid = parsed != null && parsed in minMinutes..maxMinutes
+
+    MintAlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            TonalField(
+                label = stringResource(R.string.focus_custom_minutes_label),
+                value = input,
+                onChange = { raw -> input = raw.filter { it.isDigit() }.take(3) },
+                number = true,
+                isError = input.isNotBlank() && !isValid,
+                supporting = stringResource(R.string.focus_custom_minutes_range, minMinutes, maxMinutes),
+                imeAction = ImeAction.Done,
+                onImeAction = {
+                    if (parsed != null && isValid) {
+                        onConfirm(parsed)
+                    }
+                },
+                modifier = Modifier.testTag("focus_custom_minutes_input"),
+            )
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    if (parsed != null && isValid) {
+                        onConfirm(parsed)
+                    }
+                },
+                enabled = isValid,
+                modifier = Modifier.testTag("focus_custom_minutes_confirm"),
+            ) {
+                Text(stringResource(R.string.ok))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.cancel))
+            }
+        },
+    )
 }

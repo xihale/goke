@@ -145,6 +145,22 @@ class FocusEntryPointsTest {
         assertEquals(Tile.STATE_ACTIVE, tileService.qsTile.state)
         assertEquals(app.getString(R.string.focus_phase_break), tileService.qsTile.subtitle)
 
+        // Active long break
+        store.save(
+            PersistedFocusTimer(
+                taskId = "task-1",
+                mode = FocusMode.POMODORO,
+                phase = FocusPhase.LONG_BREAK,
+                workMinutes = 25,
+                breakMinutes = 5,
+                longBreakMinutes = 15,
+                startedAtMs = nowMs - 60_000L,
+            ),
+        )
+        tileService.onStartListening()
+        assertEquals(Tile.STATE_ACTIVE, tileService.qsTile.state)
+        assertEquals(app.getString(R.string.focus_phase_long_break), tileService.qsTile.subtitle)
+
         // Paused
         store.save(
             PersistedFocusTimer(

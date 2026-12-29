@@ -122,6 +122,7 @@ class FocusAmbientAudioControllerTest {
             )
         val workPaused = workRunning.pause(2_000L)
         val breakRunning = workRunning.copy(phase = FocusPhase.BREAK)
+        val longBreakRunning = workRunning.copy(phase = FocusPhase.LONG_BREAK)
 
         val rainMuteBreak = FocusAmbientConfig(FocusAmbientSound.SOFT_RAIN, 0.7f, muteOnBreak = true)
         val rainKeepBreak = FocusAmbientConfig(FocusAmbientSound.SOFT_RAIN, 0.7f, muteOnBreak = false)
@@ -137,6 +138,8 @@ class FocusAmbientAudioControllerTest {
         assertFalse(shouldPlayAmbient(workPaused, rainMuteBreak))
         assertFalse(shouldPlayAmbient(breakRunning, rainMuteBreak))
         assertTrue(shouldPlayAmbient(breakRunning, rainKeepBreak))
+        assertFalse(shouldPlayAmbient(longBreakRunning, rainMuteBreak))
+        assertTrue(shouldPlayAmbient(longBreakRunning, rainKeepBreak))
     }
 
     @Test

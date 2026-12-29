@@ -10,7 +10,6 @@ import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
 import androidx.core.content.ContextCompat
-import app.goke.core.focus.FocusPhase
 import app.goke.core.focus.FocusTimerState
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -432,7 +431,7 @@ class FocusAmbientAudioController(
         if (active == null || !active.isRunning) {
             return FocusAmbientPlaybackState.IDLE_DEFERRED
         }
-        if (active.phase == FocusPhase.BREAK && config.muteOnBreak) {
+        if (active.phase.isBreak && config.muteOnBreak) {
             return FocusAmbientPlaybackState.MUTED_ON_BREAK
         }
         if (pausedByTransientFocusLoss) {

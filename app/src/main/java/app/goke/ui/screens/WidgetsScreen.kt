@@ -1404,6 +1404,7 @@ private fun FocusWidgetPreview(snap: Snapshot) {
         when {
             active == null -> stringResource(R.string.widget_focus_name)
             !active.isRunning -> stringResource(R.string.focus_pause)
+            active.phase == FocusPhase.LONG_BREAK -> stringResource(R.string.focus_phase_long_break)
             active.phase == FocusPhase.BREAK -> stringResource(R.string.focus_phase_break)
             else -> stringResource(R.string.focus_phase_work)
         }

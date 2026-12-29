@@ -323,6 +323,59 @@ class FocusLogicTest {
     }
 
     @Test
+    fun `long break phase and pomodoro cycle transitions increment and reset accurately`() {
+        assertFalse(FocusPhase.WORK.isBreak)
+        assertTrue(FocusPhase.BREAK.isBreak)
+        assertTrue(FocusPhase.LONG_BREAK.isBreak)
+
+        val start = 1_700_000_000_000L
+        var state =
+            FocusTimerState(
+                taskId = "t-cycle",
+                mode = FocusMode.POMODORO,
+                phase = FocusPhase.WORK,
+                workMinutes = 50,
+                breakMinutes = 10,
+                longBreakMinutes = 20,
+                longBreakInterval = 4,
+                startedAtMs = start,
+            )
+
+        assertEquals(1, state.currentCycleStep)
+        assertEquals(50 * 60_000L, state.targetDurationMs)
+
+        // Complete 3 work + short break rounds
+        for (round in 1..3) {
+            val afterWork = state.nextPhaseState(start + round * 60_000L)
+            assertEquals(FocusPhase.BREAK, afterWork.phase)
+            assertEquals(round, afterWork.completedPomodorosInCycle)
+            assertEquals(round, afterWork.currentCycleStep)
+            assertEquals(10 * 60_000L, afterWork.targetDurationMs)
+            assertNull(afterWork.toFocusSession(afterWork.startedAtMs + 10 * 60_000L, fixedIds))
+
+            state = afterWork.nextPhaseState(afterWork.startedAtMs + 10 * 60_000L)
+            assertEquals(FocusPhase.WORK, state.phase)
+            assertEquals(round, state.completedPomodorosInCycle)
+            assertEquals(round + 1, state.currentCycleStep)
+        }
+
+        // 4th work completion triggers LONG_BREAK
+        val longBreak = state.nextPhaseState(start + 500_000L)
+        assertEquals(FocusPhase.LONG_BREAK, longBreak.phase)
+        assertEquals(4, longBreak.completedPomodorosInCycle)
+        assertEquals(4, longBreak.currentCycleStep)
+        assertEquals(20 * 60_000L, longBreak.targetDurationMs)
+        assertNull(longBreak.toFocusSession(longBreak.startedAtMs + 20 * 60_000L, fixedIds))
+
+        // Completing LONG_BREAK resets cycle counter to 0 for next work phase
+        val nextCycleWork = longBreak.nextPhaseState(longBreak.startedAtMs + 20 * 60_000L)
+        assertEquals(FocusPhase.WORK, nextCycleWork.phase)
+        assertEquals(0, nextCycleWork.completedPomodorosInCycle)
+        assertEquals(1, nextCycleWork.currentCycleStep)
+        assertEquals(50, nextCycleWork.workMinutes)
+    }
+
+    @Test
     fun `focus session note round trips and legacy payload without note decodes to null`() {
         val withNote =
             FocusSession(

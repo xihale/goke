@@ -942,4 +942,262 @@ class FocusTimerManagerTest {
                 executor.shutdownNow()
             }
         }
+
+    @Test
+    fun legacyPersistedFocusTimerJsonDeserializesWithBackwardCompatibleDefaults() {
+        val sp = app.getSharedPreferences("focus_timer_legacy_compat", Context.MODE_PRIVATE)
+        sp.edit().clear().commit()
+        val legacyJson =
+            """{"taskId":"t-legacy","mode":"POMODORO","phase":"WORK","workMinutes":45,"breakMinutes":10,"startedAtMs":1700000000000,"taskTitle":"Legacy Task"}"""
+        sp.edit().putString(FocusTimerStore.KEY_ACTIVE_SESSION, legacyJson).commit()
+
+        val store = FocusTimerStore(sp)
+        val loaded = store.load()
+        assertNotNull("Legacy PersistedFocusTimer JSON must deserialize cleanly", loaded)
+        val timer = loaded!!.toTimerState()
+        assertEquals("t-legacy", timer.taskId)
+        assertEquals(45, timer.workMinutes)
+        assertEquals(10, timer.breakMinutes)
+        assertEquals(FocusTimerState.DEFAULT_LONG_BREAK_MINUTES, timer.longBreakMinutes)
+        assertEquals(FocusTimerState.DEFAULT_LONG_BREAK_INTERVAL, timer.longBreakInterval)
+        assertEquals(0, timer.completedPomodorosInCycle)
+        assertFalse(timer.autoStartBreak)
+        assertFalse(timer.autoStartNextWork)
+    }
+
+    @Test
+    fun manualBannerActionsPreserveCustomWorkMinutesAndCycleStateThroughLongBreak() =
+        runBlocking {
+            val now = AtomicLong(20_000_000L)
+            val alarms = FakeAlarmScheduler()
+            val manager =
+                FocusTimerManager(
+                    context = app,
+                    repo = app.repo,
+                    scope = newScope(),
+                    alarmScheduler = alarms,
+                    clock = now::get,
+                    ids = SequentialIds(),
+                )
+
+            manager.start(
+                taskId = "t-manual",
+                taskTitle = "Custom study",
+                courseId = null,
+                courseName = null,
+                mode = FocusMode.POMODORO,
+                workMinutes = 45,
+                breakMinutes = 10,
+                longBreakMinutes = 20,
+                longBreakInterval = 2,
+                autoStartBreak = false,
+                autoStartNextWork = false,
+            )
+
+            // Work #1 finishes -> banner offers 10m short break and preserves 45m work
+            now.addAndGet(45 * 60_000L)
+            manager.onFinishAlarm()
+            val banner1 = manager.state.value.completedBanner
+            assertNotNull(banner1)
+            assertFalse(banner1!!.fromBreak)
+            assertEquals(45, banner1.workMinutes)
+            assertEquals(FocusPhase.BREAK, banner1.nextPhase)
+            assertEquals(10, banner1.nextBreakMinutes)
+            assertEquals(1, banner1.completedPomodorosInCycle)
+
+            // Start short break from banner -> preserves workMinutes=45 and cycle=1
+            manager.startBreakFromBanner()
+            val shortBreak = manager.state.value.active
+            assertNotNull(shortBreak)
+            assertEquals(FocusPhase.BREAK, shortBreak!!.phase)
+            assertEquals(45, shortBreak.workMinutes)
+            assertEquals(10, shortBreak.breakMinutes)
+            assertEquals(20, shortBreak.longBreakMinutes)
+            assertEquals(1, shortBreak.completedPomodorosInCycle)
+
+            // Short break finishes -> banner offers next 45m work session
+            now.addAndGet(10 * 60_000L)
+            manager.onFinishAlarm()
+            val breakBanner = manager.state.value.completedBanner
+            assertNotNull(breakBanner)
+            assertTrue(breakBanner!!.fromBreak)
+            assertFalse(breakBanner.fromLongBreak)
+            assertEquals(45, breakBanner.workMinutes)
+            assertEquals(1, breakBanner.completedPomodorosInCycle)
+
+            // Start next work from banner -> preserves 45m work and cycle=1
+            manager.startNextWorkFromBanner()
+            val work2 = manager.state.value.active
+            assertNotNull(work2)
+            assertEquals(FocusPhase.WORK, work2!!.phase)
+            assertEquals(45, work2.workMinutes)
+            assertEquals(1, work2.completedPomodorosInCycle)
+
+            // Work #2 finishes -> hits interval=2 -> banner offers 20m LONG_BREAK
+            now.addAndGet(45 * 60_000L)
+            manager.onFinishAlarm()
+            val banner2 = manager.state.value.completedBanner
+            assertNotNull(banner2)
+            assertEquals(FocusPhase.LONG_BREAK, banner2!!.nextPhase)
+            assertEquals(20, banner2.nextBreakMinutes)
+            assertEquals(2, banner2.completedPomodorosInCycle)
+
+            manager.startBreakFromBanner()
+            val longBreak = manager.state.value.active
+            assertNotNull(longBreak)
+            assertEquals(FocusPhase.LONG_BREAK, longBreak!!.phase)
+            assertEquals(45, longBreak.workMinutes)
+            assertEquals(20 * 60_000L, longBreak.targetDurationMs)
+
+            // Long break finishes -> resets cycle counter to 0 on next work
+            now.addAndGet(20 * 60_000L)
+            manager.onFinishAlarm()
+            val longBreakBanner = manager.state.value.completedBanner
+            assertNotNull(longBreakBanner)
+            assertTrue(longBreakBanner!!.fromBreak)
+            assertTrue(longBreakBanner.fromLongBreak)
+            assertEquals(0, longBreakBanner.completedPomodorosInCycle)
+
+            manager.startNextWorkFromBanner()
+            val work3 = manager.state.value.active
+            assertNotNull(work3)
+            assertEquals(FocusPhase.WORK, work3!!.phase)
+            assertEquals(45, work3.workMinutes)
+            assertEquals(0, work3.completedPomodorosInCycle)
+        }
+
+    @Test
+    fun autoCycleTransitionsThroughShortAndLongBreaksAndSchedulesNextAlarm() =
+        runBlocking {
+            val now = AtomicLong(30_000_000L)
+            val alarms = FakeAlarmScheduler()
+            val sp = app.getSharedPreferences("focus_timer_auto_cycle", Context.MODE_PRIVATE)
+            sp.edit().clear().commit()
+            val store = FocusTimerStore(sp)
+            val manager =
+                FocusTimerManager(
+                    context = app,
+                    repo = app.repo,
+                    scope = newScope(),
+                    alarmScheduler = alarms,
+                    store = store,
+                    clock = now::get,
+                    ids = SequentialIds(),
+                )
+
+            manager.start(
+                taskId = "t-auto",
+                taskTitle = "Auto block",
+                courseId = null,
+                courseName = null,
+                mode = FocusMode.POMODORO,
+                workMinutes = 50,
+                breakMinutes = 10,
+                longBreakMinutes = 20,
+                longBreakInterval = 2,
+                autoStartBreak = true,
+                autoStartNextWork = true,
+            )
+
+            // Work #1 finishes -> persists 1 session, auto-starts 10m BREAK, schedules break alarm
+            now.addAndGet(50 * 60_000L)
+            manager.onFinishAlarm()
+            val afterWork1 = manager.state.value.active
+            assertNotNull(afterWork1)
+            assertEquals(FocusPhase.BREAK, afterWork1!!.phase)
+            assertEquals(1, afterWork1.completedPomodorosInCycle)
+            assertEquals(now.get() + 10 * 60_000L, alarms.activeAlarmAtMs)
+            assertEquals(
+                1,
+                app.repo.snapshot.value.focusSessions
+                    .count { it.taskId == "t-auto" },
+            )
+
+            // Short break finishes -> auto-starts Work #2 (50m)
+            now.addAndGet(10 * 60_000L)
+            manager.onFinishAlarm()
+            val afterBreak1 = manager.state.value.active
+            assertNotNull(afterBreak1)
+            assertEquals(FocusPhase.WORK, afterBreak1!!.phase)
+            assertEquals(1, afterBreak1.completedPomodorosInCycle)
+            assertEquals(50, afterBreak1.workMinutes)
+            assertEquals(now.get() + 50 * 60_000L, alarms.activeAlarmAtMs)
+
+            // Work #2 finishes -> persists 2nd session, auto-starts 20m LONG_BREAK
+            now.addAndGet(50 * 60_000L)
+            manager.onFinishAlarm()
+            val afterWork2 = manager.state.value.active
+            assertNotNull(afterWork2)
+            assertEquals(FocusPhase.LONG_BREAK, afterWork2!!.phase)
+            assertEquals(2, afterWork2.completedPomodorosInCycle)
+            assertEquals(now.get() + 20 * 60_000L, alarms.activeAlarmAtMs)
+            assertEquals(
+                2,
+                app.repo.snapshot.value.focusSessions
+                    .count { it.taskId == "t-auto" },
+            )
+
+            // Long break finishes -> resets cycle to 0 and auto-starts Work #3
+            now.addAndGet(20 * 60_000L)
+            manager.onFinishAlarm()
+            val afterLongBreak = manager.state.value.active
+            assertNotNull(afterLongBreak)
+            assertEquals(FocusPhase.WORK, afterLongBreak!!.phase)
+            assertEquals(0, afterLongBreak.completedPomodorosInCycle)
+            assertEquals(now.get() + 50 * 60_000L, alarms.activeAlarmAtMs)
+            assertEquals(
+                2,
+                app.repo.snapshot.value.focusSessions
+                    .count { it.taskId == "t-auto" },
+            )
+        }
+
+    @Test
+    fun overdueRestoreOrFinishAlarmDoesNotAutoStartOrFabricateSessions() =
+        runBlocking {
+            val start = 40_000_000L
+            val now = AtomicLong(start + 120 * 60_000L) // 2 hours later (95 min overdue)
+            val alarms = FakeAlarmScheduler()
+            val sp = app.getSharedPreferences("focus_timer_overdue_guard", Context.MODE_PRIVATE)
+            sp.edit().clear().commit()
+            val store = FocusTimerStore(sp)
+            store.save(
+                FocusTimerState(
+                    taskId = "t-overdue-auto",
+                    mode = FocusMode.POMODORO,
+                    phase = FocusPhase.WORK,
+                    workMinutes = 25,
+                    breakMinutes = 5,
+                    longBreakMinutes = 15,
+                    longBreakInterval = 2,
+                    autoStartBreak = true,
+                    autoStartNextWork = true,
+                    startedAtMs = start,
+                ),
+                taskTitle = "Overdue session",
+                courseName = null,
+            )
+
+            val manager =
+                FocusTimerManager(
+                    context = app,
+                    repo = app.repo,
+                    scope = newScope(),
+                    alarmScheduler = alarms,
+                    store = store,
+                    clock = now::get,
+                    ids = SequentialIds(),
+                )
+
+            manager.onFinishAlarm()
+
+            val sessions =
+                app.repo.snapshot.value.focusSessions
+                    .filter { it.taskId == "t-overdue-auto" }
+            assertEquals("Must save exactly the single completed work session", 1, sessions.size)
+            assertEquals(25, sessions.single().focusedMinutes)
+            assertNull("Must not auto-start a new phase when waking up long overdue", manager.state.value.active)
+            assertNotNull("Should surface completion banner for manual continuation", manager.state.value.completedBanner)
+            assertNull("No new alarm should be scheduled after overdue finalization", alarms.activeAlarmAtMs)
+        }
 }

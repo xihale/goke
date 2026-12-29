@@ -91,7 +91,6 @@ import androidx.navigationevent.compose.rememberNavigationEventDispatcherOwner
 import app.goke.DeepLink
 import app.goke.GokeApp
 import app.goke.R
-import app.goke.core.focus.FocusPhase
 import app.goke.core.focus.FocusTimerState
 import app.goke.core.model.FocusMode
 import app.goke.data.CURRENT_TELEMETRY_NOTICE_VERSION
@@ -1449,7 +1448,7 @@ private fun FocusReturnPill(
     LocalRecompositionCounter.current?.invoke("FocusReturnPill")
     val nowMsState = nowMsFlow.collectAsStateWithLifecycle()
     val isRunning = active.isRunning
-    val isBreak = active.phase == FocusPhase.BREAK
+    val isBreak = active.phase.isBreak
     val scheme = MaterialTheme.colorScheme
     val accent = if (isBreak) scheme.tertiary else scheme.primary
     val resources = LocalResources.current
