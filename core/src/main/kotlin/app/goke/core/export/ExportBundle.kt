@@ -15,9 +15,11 @@ import app.goke.core.model.TaskTemplate
 import app.goke.core.model.isSafeAttachmentFileName
 import app.goke.core.util.MintJson
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -51,15 +53,28 @@ data class ExportBundle(
         private val PRETTY = Json(MintJson) { prettyPrint = true }
 
         fun fromJson(text: String): ExportBundle {
-            val root = MintJson.parseToJsonElement(text).jsonObject
-            validateRawVersion(root)
             val bundle =
-                if ("snapshot" in root) {
-                    MintJson.decodeFromJsonElement(serializer(), root)
-                } else if (root["app"]?.jsonPrimitive?.contentOrNull == "mintcal-web" && root["records"] is JsonArray) {
-                    fromLegacyWebJson(root)
-                } else {
-                    MintJson.decodeFromJsonElement(serializer(), root)
+                try {
+                    MintJson.decodeFromString(serializer(), text)
+                } catch (primaryError: Exception) {
+                    if (primaryError !is SerializationException && primaryError !is IllegalArgumentException) {
+                        throw primaryError
+                    }
+                    val root =
+                        try {
+                            MintJson.parseToJsonElement(text).jsonObject
+                        } catch (_: Exception) {
+                            throw primaryError
+                        }
+                    validateRawVersion(root)
+                    if ("snapshot" !in root &&
+                        (root["app"] as? JsonPrimitive)?.contentOrNull == "mintcal-web" &&
+                        root["records"] is JsonArray
+                    ) {
+                        fromLegacyWebJson(root)
+                    } else {
+                        throw primaryError
+                    }
                 }
             validateVersion(bundle.version)
             return normalize(bundle)

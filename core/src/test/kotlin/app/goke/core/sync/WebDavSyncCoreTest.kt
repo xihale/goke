@@ -6,14 +6,23 @@ import app.goke.core.model.Course
 import app.goke.core.model.CourseException
 import app.goke.core.model.Event
 import app.goke.core.model.ExceptionType
+import app.goke.core.model.FocusSession
+import app.goke.core.model.Habit
+import app.goke.core.model.HabitCheckIn
 import app.goke.core.model.Semester
 import app.goke.core.model.Snapshot
 import app.goke.core.model.Task
 import app.goke.core.model.TaskList
+import app.goke.core.model.TaskTemplate
+import app.goke.core.util.MintJson
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -24,6 +33,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import java.io.ByteArrayOutputStream
+import java.lang.management.ManagementFactory
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneOffset
@@ -1731,5 +1741,315 @@ class WebDavSyncCoreTest {
         assertNull(legacy.sizeBytes)
         assertNull(WebDavClient.parseBackupTimestampMillis("backup-20261399-999999.json"))
         assertNull(WebDavClient.parseBackupTimestampMillis("not-a-backup.json"))
+    }
+
+    @Test
+    fun `decodeBundle and isEncryptedPayload handle out-of-order headers, unexpected types, and error precedence`() {
+        val bundle = sampleBundle()
+        val passphrase = "header-probe-passphrase"
+        val salt = ByteArray(SyncEnvelope.SALT_BYTES) { (it + 1).toByte() }
+        val nonce = ByteArray(SyncEnvelope.NONCE_BYTES) { (0x20 + it).toByte() }
+        val env =
+            SyncCrypto.encryptBytes(
+                bundle.toJson(pretty = false).toByteArray(Charsets.UTF_8),
+                passphrase,
+                salt,
+                nonce,
+                iterations = 10_000,
+            )
+
+        // Out-of-order header: ciphertext and metadata precede encrypted and format
+        val outOfOrderPayload =
+            """{"ciphertext":"${env.ciphertext}","nonce":"${env.nonce}","salt":"${env.salt}","iterations":${env.iterations},"cipher":"${env.cipher}","kdf":"${env.kdf}","version":${env.version},"extra":{"nested":[1,true,null,"x"]},"encrypted":true,"format":"${SyncEnvelope.FORMAT}"}"""
+                .toByteArray(Charsets.UTF_8)
+        assertTrue(SyncCrypto.isEncryptedPayload(outOfOrderPayload))
+        assertEquals(bundle, SyncCrypto.decodeBundle(outOfOrderPayload, passphrase))
+
+        // Non-string format and non-boolean encrypted must skip cleanly and not be treated as encrypted
+        val unexpectedHeaderPayloads =
+            listOf(
+                """{"format":123,"encrypted":true,"app":"goke","version":1,"exportedAt":3000,"snapshot":{}}""",
+                """{"format":true,"encrypted":true,"app":"goke","version":1,"exportedAt":3000,"snapshot":{}}""",
+                """{"format":null,"encrypted":true,"app":"goke","version":1,"exportedAt":3000,"snapshot":{}}""",
+                """{"format":{"nested":"goke-webdav-sync"},"encrypted":true,"app":"goke","version":1,"exportedAt":3000,"snapshot":{}}""",
+                """{"format":["goke-webdav-sync"],"encrypted":true,"app":"goke","version":1,"exportedAt":3000,"snapshot":{}}""",
+                """{"format":"goke-webdav-sync","encrypted":"true","app":"goke","version":1,"exportedAt":3000,"snapshot":{}}""",
+                """{"format":"goke-webdav-sync","encrypted":1,"app":"goke","version":1,"exportedAt":3000,"snapshot":{}}""",
+                """{"format":"goke-webdav-sync","encrypted":null,"app":"goke","version":1,"exportedAt":3000,"snapshot":{}}""",
+                """{"format":"goke-webdav-sync","encrypted":{"flag":true},"app":"goke","version":1,"exportedAt":3000,"snapshot":{}}""",
+                """{"format":"goke-webdav-sync","encrypted":[true],"app":"goke","version":1,"exportedAt":3000,"snapshot":{}}""",
+            )
+        for (raw in unexpectedHeaderPayloads) {
+            val bytes = raw.toByteArray(Charsets.UTF_8)
+            assertFalse(SyncCrypto.isEncryptedPayload(bytes), "Expected non-encrypted for: $raw")
+            val decoded = SyncCrypto.decodeBundle(bytes, passphrase = null)
+            assertEquals("goke", decoded.app)
+            val encReq =
+                assertThrows(SyncCryptoException::class.java) {
+                    SyncCrypto.decodeBundle(bytes, passphrase = passphrase)
+                }
+            assertEquals(SyncCryptoErrorCode.ENCRYPTION_REQUIRED, encReq.code)
+        }
+
+        // Malformed JSON must report INVALID_PAYLOAD even when passphrase is configured
+        val malformedPayloads =
+            listOf(
+                "{not-json",
+                """{"app":"goke","version":1,"broken":}""",
+                """{"app":"goke","version":1,"exportedAt":3000,"snapshot":{}} trailing""",
+                """[1, 2, 3]""",
+                "",
+            )
+        for (malformed in malformedPayloads) {
+            val bytes = malformed.toByteArray(Charsets.UTF_8)
+            assertFalse(SyncCrypto.isEncryptedPayload(bytes))
+            val errWithPass =
+                assertThrows(SyncCryptoException::class.java) {
+                    SyncCrypto.decodeBundle(bytes, passphrase = passphrase)
+                }
+            assertEquals(SyncCryptoErrorCode.INVALID_PAYLOAD, errWithPass.code, "Payload: $malformed")
+        }
+
+        // Encrypted envelope missing required fields must report INVALID_PAYLOAD over PASSPHRASE_REQUIRED
+        val incompleteEnvelope =
+            """{"format":"goke-webdav-sync","version":1,"encrypted":true}""".toByteArray(Charsets.UTF_8)
+        assertTrue(SyncCrypto.isEncryptedPayload(incompleteEnvelope))
+        val incompleteErr =
+            assertThrows(SyncCryptoException::class.java) {
+                SyncCrypto.decodeBundle(incompleteEnvelope, passphrase = null)
+            }
+        assertEquals(SyncCryptoErrorCode.INVALID_PAYLOAD, incompleteErr.code)
+    }
+
+    @Tag("benchmark")
+    @Test
+    fun `benchmark sync and backup JSON decode without DOM trees`() {
+        val semesters =
+            (1..6).map { s ->
+                Semester(
+                    id = "sem-$s",
+                    name = "2026 Semester $s",
+                    week1Monday = LocalDate.of(2024 + (s / 2), if (s % 2 == 1) 2 else 9, 1),
+                    updatedAt = 1_700_000_000_000L + s,
+                )
+            }
+        val courses =
+            (1..60).map { i ->
+                Course(
+                    id = "course-$i",
+                    semesterId = "sem-${(i % semesters.size) + 1}",
+                    name = "Course $i Data Structures and Systems",
+                    teacher = "Prof. Teacher $i",
+                    room = "B${100 + i}",
+                    dayOfWeek = (i % 5) + 1,
+                    startPeriod = ((i % 4) * 2) + 1,
+                    endPeriod = ((i % 4) * 2) + 2,
+                    weeks = (1..16).toSet(),
+                    note = "Lecture notes and lab schedule for course $i",
+                    updatedAt = 1_700_000_100_000L + i,
+                )
+            }
+        val exceptions =
+            (1..120).map { i ->
+                CourseException(
+                    id = "ex-$i",
+                    courseId = "course-${(i % courses.size) + 1}",
+                    week = (i % 16) + 1,
+                    type = ExceptionType.CANCEL,
+                    updatedAt = 1_700_000_200_000L + i,
+                )
+            }
+        val events =
+            (1..200).map { i ->
+                Event(
+                    id = "ev-$i",
+                    title = "Campus Seminar $i",
+                    start = LocalDateTime.of(2026, 3, (i % 28) + 1, 9, 0),
+                    end = LocalDateTime.of(2026, 3, (i % 28) + 1, 11, 0),
+                    location = "Hall ${(i % 10) + 1}",
+                    note = "Agenda details for seminar $i",
+                    important = i % 5 == 0,
+                    updatedAt = 1_700_000_300_000L + i,
+                )
+            }
+        val lists =
+            (1..20).map { i ->
+                TaskList(id = "list-$i", name = "List $i", updatedAt = 1_700_000_400_000L + i)
+            }
+        val tasks =
+            (1..400).map { i ->
+                Task(
+                    id = "task-$i",
+                    title = "Assignment $i for coursework",
+                    note = "Checklist and references for task $i",
+                    listId = "list-${(i % lists.size) + 1}",
+                    courseId = "course-${(i % courses.size) + 1}",
+                    tags = listOf("study", "week-${(i % 16) + 1}"),
+                    important = i % 7 == 0,
+                    updatedAt = 1_700_000_500_000L + i,
+                )
+            }
+        val focusSessions =
+            (1..150).map { i ->
+                FocusSession(
+                    id = "focus-$i",
+                    taskId = "task-${(i % tasks.size) + 1}",
+                    courseId = "course-${(i % courses.size) + 1}",
+                    startedAt = 1_700_000_600_000L + i * 1_800_000L,
+                    endedAt = 1_700_000_600_000L + i * 1_800_000L + 1_500_000L,
+                    focusedMinutes = 25,
+                    updatedAt = 1_700_000_600_000L + i,
+                )
+            }
+        val templates =
+            (1..30).map { i ->
+                TaskTemplate(
+                    id = "tpl-$i",
+                    name = "Template $i",
+                    title = "Recurring lab report $i",
+                    listId = "list-${(i % lists.size) + 1}",
+                    tags = listOf("template"),
+                    updatedAt = 1_700_000_700_000L + i,
+                )
+            }
+        val habits =
+            (1..20).map { i ->
+                Habit(
+                    id = "habit-$i",
+                    name = "Habit $i",
+                    note = "Daily practice $i",
+                    updatedAt = 1_700_000_800_000L + i,
+                )
+            }
+        val checkIns =
+            (1..500).map { i ->
+                HabitCheckIn(
+                    id = "checkin-$i",
+                    habitId = "habit-${(i % habits.size) + 1}",
+                    date = LocalDate.of(2026, 1, 1).plusDays((i % 180).toLong()),
+                    amount = 1,
+                    updatedAt = 1_700_000_900_000L + i,
+                )
+            }
+
+        val largeBundle =
+            ExportBundle(
+                exportedAt = 1_700_001_000_000L,
+                snapshot =
+                    Snapshot(
+                        semesters = semesters,
+                        courses = courses,
+                        exceptions = exceptions,
+                        events = events,
+                        tasks = tasks,
+                        lists = lists,
+                        focusSessions = focusSessions,
+                        taskTemplates = templates,
+                        habits = habits,
+                        habitCheckIns = checkIns,
+                    ),
+            )
+        val plainJson = largeBundle.toJson(pretty = false)
+        val plainBytes = plainJson.toByteArray(Charsets.UTF_8)
+        val passphrase = "benchmark-sync-passphrase"
+        val encryptedBytes = SyncCrypto.encodeBundle(largeBundle, passphrase = passphrase, iterations = 10_000)
+
+        fun legacyExportBundleFromJson(text: String): ExportBundle {
+            val root = MintJson.parseToJsonElement(text).jsonObject
+            return MintJson.decodeFromJsonElement(ExportBundle.serializer(), root)
+        }
+
+        fun legacyDecodeUnencrypted(payload: ByteArray): ExportBundle {
+            val text = payload.toString(Charsets.UTF_8)
+            val root = MintJson.parseToJsonElement(text).jsonObject
+            val format = root["format"]?.jsonPrimitive?.contentOrNull
+            val encrypted = root["encrypted"]?.jsonPrimitive?.booleanOrNull == true
+            check(!(format == SyncEnvelope.FORMAT && encrypted))
+            return legacyExportBundleFromJson(text)
+        }
+
+        fun legacyIsEncrypted(payload: ByteArray): Boolean {
+            val text = payload.toString(Charsets.UTF_8)
+            val root = runCatching { MintJson.parseToJsonElement(text).jsonObject }.getOrNull() ?: return false
+            return root["format"]?.jsonPrimitive?.contentOrNull == SyncEnvelope.FORMAT &&
+                root["encrypted"]?.jsonPrimitive?.booleanOrNull == true
+        }
+
+        fun currentThreadAllocatedBytes(): Long {
+            val mxBean = ManagementFactory.getThreadMXBean() as? com.sun.management.ThreadMXBean ?: return -1L
+            return mxBean.getThreadAllocatedBytes(Thread.currentThread().id)
+        }
+
+        data class BenchResult(
+            val msPerOp: Double,
+            val kibPerOp: Double,
+        )
+
+        fun measure(
+            warmup: Int,
+            iters: Int,
+            block: () -> Any?,
+        ): BenchResult {
+            var sink: Any? = null
+            repeat(warmup) { sink = block() }
+            val allocBefore = currentThreadAllocatedBytes()
+            val startNs = System.nanoTime()
+            repeat(iters) { sink = block() }
+            val elapsedNs = System.nanoTime() - startNs
+            val allocAfter = currentThreadAllocatedBytes()
+            assertNotNull(sink)
+            val msPerOp = (elapsedNs / 1_000_000.0) / iters
+            val kibPerOp = if (allocBefore >= 0L && allocAfter >= allocBefore) ((allocAfter - allocBefore) / 1024.0) / iters else -1.0
+            return BenchResult(msPerOp = msPerOp, kibPerOp = kibPerOp)
+        }
+
+        // Verify parity first
+        val expectedBundle = legacyExportBundleFromJson(plainJson)
+        assertEquals(expectedBundle, ExportBundle.fromJson(plainJson))
+        assertEquals(expectedBundle, SyncCrypto.decodeBundle(plainBytes, passphrase = null))
+        assertEquals(expectedBundle, SyncCrypto.decodeBundle(encryptedBytes, passphrase = passphrase))
+        assertEquals(legacyIsEncrypted(plainBytes), SyncCrypto.isEncryptedPayload(plainBytes))
+        assertEquals(legacyIsEncrypted(encryptedBytes), SyncCrypto.isEncryptedPayload(encryptedBytes))
+
+        val fromJsonBefore = measure(warmup = 5, iters = 30) { legacyExportBundleFromJson(plainJson) }
+        val fromJsonAfter = measure(warmup = 5, iters = 30) { ExportBundle.fromJson(plainJson) }
+
+        val decodePlainBefore = measure(warmup = 5, iters = 30) { legacyDecodeUnencrypted(plainBytes) }
+        val decodePlainAfter = measure(warmup = 5, iters = 30) { SyncCrypto.decodeBundle(plainBytes, passphrase = null) }
+
+        val probePlainBefore = measure(warmup = 5, iters = 30) { legacyIsEncrypted(plainBytes) }
+        val probePlainAfter = measure(warmup = 5, iters = 30) { SyncCrypto.isEncryptedPayload(plainBytes) }
+
+        val probeEncBefore = measure(warmup = 5, iters = 30) { legacyIsEncrypted(encryptedBytes) }
+        val probeEncAfter = measure(warmup = 5, iters = 30) { SyncCrypto.isEncryptedPayload(encryptedBytes) }
+
+        val decodeEncAfter = measure(warmup = 2, iters = 10) { SyncCrypto.decodeBundle(encryptedBytes, passphrase = passphrase) }
+
+        println(
+            "=== Decode JSON without DOM benchmark (plain=${plainBytes.size / 1024} KiB, encrypted=${encryptedBytes.size / 1024} KiB) ===",
+        )
+        println(
+            "ExportBundle.fromJson:           before=${"%.2f".format(fromJsonBefore.msPerOp)}ms (${"%.0f".format(fromJsonBefore.kibPerOp)} KiB) " +
+                "-> after=${"%.2f".format(fromJsonAfter.msPerOp)}ms (${"%.0f".format(fromJsonAfter.kibPerOp)} KiB) " +
+                "[${"%.2f".format(fromJsonBefore.msPerOp / fromJsonAfter.msPerOp)}x faster]",
+        )
+        println(
+            "SyncCrypto.decodeBundle(plain):  before=${"%.2f".format(decodePlainBefore.msPerOp)}ms (${"%.0f".format(decodePlainBefore.kibPerOp)} KiB) " +
+                "-> after=${"%.2f".format(decodePlainAfter.msPerOp)}ms (${"%.0f".format(decodePlainAfter.kibPerOp)} KiB) " +
+                "[${"%.2f".format(decodePlainBefore.msPerOp / decodePlainAfter.msPerOp)}x faster]",
+        )
+        println(
+            "SyncCrypto.isEncrypted(plain):   before=${"%.2f".format(probePlainBefore.msPerOp)}ms (${"%.0f".format(probePlainBefore.kibPerOp)} KiB) " +
+                "-> after=${"%.2f".format(probePlainAfter.msPerOp)}ms (${"%.0f".format(probePlainAfter.kibPerOp)} KiB) " +
+                "[${"%.2f".format(probePlainBefore.msPerOp / probePlainAfter.msPerOp)}x faster]",
+        )
+        println(
+            "SyncCrypto.isEncrypted(enc):     before=${"%.2f".format(probeEncBefore.msPerOp)}ms (${"%.0f".format(probeEncBefore.kibPerOp)} KiB) " +
+                "-> after=${"%.2f".format(probeEncAfter.msPerOp)}ms (${"%.0f".format(probeEncAfter.kibPerOp)} KiB) " +
+                "[${"%.2f".format(probeEncBefore.msPerOp / probeEncAfter.msPerOp)}x faster]",
+        )
+        println(
+            "SyncCrypto.decodeBundle(enc):    after=${"%.2f".format(decodeEncAfter.msPerOp)}ms (${"%.0f".format(decodeEncAfter.kibPerOp)} KiB, incl. PBKDF2 10k)",
+        )
     }
 }
