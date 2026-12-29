@@ -66,6 +66,7 @@ import app.goke.notify.LiveClassNotifier
 import app.goke.notify.Notifications
 import app.goke.notify.ParcelCapture
 import app.goke.notify.ParcelListenerService
+import app.goke.notify.ParcelSmsReceiver
 import app.goke.notify.ReminderScheduler
 import app.goke.share.TimetableShareManager
 import app.goke.share.TimetableShareStore
@@ -381,7 +382,9 @@ open class GokeApp : Application() {
                         launch { calendarSubscriptions.refreshAll(dueOnly = true) }
                         webDavSync.requestDebouncedSync(delayMs = 1500, respectResumeCooldown = true)
                         launch { jxfw.catchUp() }
-                        if (settings.value.smsCaptureEnabled) {
+                        val smsCaptureEnabled = settings.value.smsCaptureEnabled
+                        ParcelSmsReceiver.syncEnabled(this@GokeApp, smsCaptureEnabled)
+                        if (smsCaptureEnabled) {
                             launch(Dispatchers.IO) {
                                 ParcelCapture.scanRecentSmsInbox(
                                     this@GokeApp,
@@ -424,6 +427,14 @@ open class GokeApp : Application() {
                     .distinctUntilChanged()
                     .collect { enabled ->
                         if (enabled) Notifications.postQuickAdd(this@GokeApp) else Notifications.cancelQuickAdd(this@GokeApp)
+                    }
+            }
+            launch {
+                settings.flow
+                    .map { it.smsCaptureEnabled }
+                    .distinctUntilChanged()
+                    .collect { enabled ->
+                        ParcelSmsReceiver.syncEnabled(this@GokeApp, enabled)
                     }
             }
             // 数据或设置变化后重新排提醒并按切片差异定向刷新受影响的桌面小组件（防抖，避免连续编辑时反复调度）

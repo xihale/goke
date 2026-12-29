@@ -177,6 +177,7 @@
         <receiver android:name=".focus.FocusTimerFinishReceiver" android:exported="false" />
         <receiver
             android:name=".notify.ParcelSmsReceiver"
+            android:enabled="false"
             android:exported="true"
             android:permission="android.permission.BROADCAST_SMS">
             <intent-filter android:priority="999">
