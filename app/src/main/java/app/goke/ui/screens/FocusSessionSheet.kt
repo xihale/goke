@@ -101,14 +101,19 @@ internal fun FocusSessionEditorSheet(
         }
 
     var selectedTaskId by remember(initialSession) {
-        mutableStateOf(initialSession?.taskId ?: sortedTasks.firstOrNull { !it.done }?.id ?: sortedTasks.firstOrNull()?.id)
+        mutableStateOf(
+            initialSession?.taskId?.trim()
+                ?: sortedTasks.firstOrNull { !it.done }?.id
+                ?: sortedTasks.firstOrNull()?.id
+                ?: "",
+        )
     }
     var selectedCourseId by remember(initialSession) {
         val initialCourse =
             if (initialSession != null) {
                 initialSession.courseId ?: tasksById[initialSession.taskId]?.courseId
             } else {
-                selectedTaskId?.let { tasksById[it]?.courseId }
+                selectedTaskId.takeIf { it.isNotBlank() }?.let { tasksById[it]?.courseId }
             }
         mutableStateOf(initialCourse)
     }
@@ -136,12 +141,12 @@ internal fun FocusSessionEditorSheet(
     var datePickerOpen by remember { mutableStateOf(false) }
     var timePickerOpen by remember { mutableStateOf(false) }
 
-    val selectedTask = selectedTaskId?.let { tasksById[it] }
+    val selectedTask = selectedTaskId.takeIf { it.isNotBlank() }?.let { tasksById[it] }
     val taskLabel =
         when {
             selectedTask != null -> selectedTask.title
-            selectedTaskId != null -> stringResource(R.string.focus_stats_deleted_task)
-            else -> stringResource(R.string.focus_session_pick_task_placeholder)
+            selectedTaskId.isBlank() -> stringResource(R.string.focus_quick_session_title)
+            else -> stringResource(R.string.focus_stats_deleted_task)
         }
     val courseLabel =
         selectedCourseId?.let { coursesById[it]?.name } ?: stringResource(R.string.focus_session_course_none)
@@ -182,7 +187,6 @@ internal fun FocusSessionEditorSheet(
                         label = stringResource(R.string.focus_session_field_task),
                         value = taskLabel,
                         onClick = { taskPickerOpen = true },
-                        valueColor = if (selectedTaskId == null) scheme.onSurfaceVariant else scheme.onSurface,
                     )
                 }
                 ExpressiveGroupItem(
@@ -356,9 +360,9 @@ internal fun FocusSessionEditorSheet(
             selectedTaskId = selectedTaskId,
             onDismiss = { taskPickerOpen = false },
             onSelect = { picked ->
-                selectedTaskId = picked.id
+                selectedTaskId = picked?.id.orEmpty()
                 if (!courseManuallyOverridden) {
-                    selectedCourseId = picked.courseId
+                    selectedCourseId = picked?.courseId
                 }
                 errorResId = null
                 taskPickerOpen = false
@@ -412,12 +416,13 @@ internal fun FocusSessionEditorSheet(
 private fun FocusSessionTaskPickerDialog(
     tasks: List<Task>,
     coursesById: Map<String, Course>,
-    selectedTaskId: String?,
+    selectedTaskId: String,
     onDismiss: () -> Unit,
-    onSelect: (Task) -> Unit,
+    onSelect: (Task?) -> Unit,
     onCreateTask: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val totalCount = tasks.size + 1
     MintAlertDialog(
         onDismissRequest = onDismiss,
         title = {
@@ -429,24 +434,52 @@ private fun FocusSessionTaskPickerDialog(
             )
         },
         text = {
-            if (tasks.isEmpty()) {
-                EmptyState(
-                    title = stringResource(R.string.focus_picker_no_tasks),
-                    icon = Icons.Rounded.Checklist,
-                    actionLabel = stringResource(R.string.focus_picker_create_task),
-                    onAction = onCreateTask,
-                )
-            } else {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 LazyColumn(
                     modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
+                    item(key = "quick_focus") {
+                        val isQuickSelected = selectedTaskId.isBlank()
+                        ExpressiveGroupItem(
+                            index = 0,
+                            count = totalCount,
+                            color = scheme.surfaceContainerLowest,
+                            modifier =
+                                Modifier
+                                    .mintClickable(pressedScale = 0.98f, role = Role.Button) { onSelect(null) }
+                                    .testTag("focus_sheet_task_option_quick"),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.focus_quick_session_title),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = scheme.onSurface,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (isQuickSelected) {
+                                    Icon(
+                                        Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        tint = scheme.primary,
+                                    )
+                                }
+                            }
+                        }
+                    }
                     itemsIndexed(tasks, key = { _, it -> it.id }) { index, task ->
                         val course = task.courseId?.let { coursesById[it] }
                         val isSelected = task.id == selectedTaskId
                         ExpressiveGroupItem(
-                            index = index,
-                            count = tasks.size,
+                            index = index + 1,
+                            count = totalCount,
                             color = scheme.surfaceContainerLowest,
                             modifier =
                                 Modifier
@@ -493,6 +526,15 @@ private fun FocusSessionTaskPickerDialog(
                             }
                         }
                     }
+                }
+                if (tasks.isEmpty()) {
+                    EmptyState(
+                        title = stringResource(R.string.focus_picker_no_tasks),
+                        icon = Icons.Rounded.Checklist,
+                        actionLabel = stringResource(R.string.focus_picker_create_task),
+                        onAction = onCreateTask,
+                        actionModifier = Modifier.testTag("focus_sheet_task_create_btn"),
+                    )
                 }
             }
         },
