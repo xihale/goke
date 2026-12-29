@@ -629,6 +629,7 @@ fun ClassroomScreen(
 
     val roomBackScope = rememberCoroutineScope()
     val roomReduce = reduceMotion()
+    val currentRoomReduce by rememberUpdatedState(roomReduce)
     val roomPredictiveProgress = remember { Animatable(0f) }
     var roomSwipeEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
 
@@ -639,14 +640,18 @@ fun ClassroomScreen(
     PredictiveBackHandler(enabled = selectedRoom != null) { progress ->
         try {
             progress.collect { event ->
-                roomSwipeEdge = event.swipeEdge
-                roomPredictiveProgress.snapTo(event.progress.coerceIn(0f, 1f))
+                if (currentRoomReduce) {
+                    if (roomPredictiveProgress.value != 0f) roomPredictiveProgress.snapTo(0f)
+                } else {
+                    roomSwipeEdge = event.swipeEdge
+                    roomPredictiveProgress.snapTo(event.progress.coerceIn(0f, 1f))
+                }
             }
             selectedRoomCode = null
         } catch (e: CancellationException) {
             roomBackScope.launch {
-                if (roomPredictiveProgress.value > 0f && !roomReduce) {
-                    roomPredictiveProgress.animateTo(0f, MintTheme.pressSpec(roomReduce))
+                if (roomPredictiveProgress.value > 0f && !currentRoomReduce) {
+                    roomPredictiveProgress.animateTo(0f, MintTheme.pressSpec(currentRoomReduce))
                 } else {
                     roomPredictiveProgress.snapTo(0f)
                 }

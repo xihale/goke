@@ -1,5 +1,18 @@
 package app.goke.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -48,6 +61,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import app.goke.R
 import app.goke.core.change.Edits
@@ -65,6 +80,7 @@ import app.goke.ui.components.mintClickable
 import app.goke.ui.liveSnapshot
 import app.goke.ui.rememberNowGatedState
 import app.goke.ui.rememberTodayGated
+import app.goke.ui.theme.LocalReduceMotion
 import app.goke.ui.theme.MintTheme
 import java.time.LocalDate
 import java.time.YearMonth
@@ -104,10 +120,6 @@ fun HabitDetailScreen(
     val accent = mintColors.fg(habit.colorIndex)
     val accentBg = mintColors.bg(habit.colorIndex)
     val stats = remember(habit, snap.habitCheckIns, today) { HabitLogic.stats(habit, snap.habitCheckIns, today) }
-    val monthly =
-        remember(habit, snap.habitCheckIns, currentMonth, today) {
-            HabitLogic.monthlyTable(habit, snap.habitCheckIns, currentMonth, today)
-        }
     val heatmap = remember(habit, snap.habitCheckIns, today) { HabitLogic.yearlyHeatmap(habit, snap.habitCheckIns, today) }
     val checkInMap = remember(habit.id, snap.habitCheckIns) { HabitLogic.checkInMapFor(habit.id, snap.habitCheckIns) }
     val recentLogs =
@@ -196,6 +208,11 @@ fun HabitDetailScreen(
             }
 
             item(key = "monthly") {
+                val reduce = LocalReduceMotion.current
+                val monthSlideSpec = MintTheme.spec<IntOffset>()
+                val monthSizeSpec = MintTheme.spec<IntSize>()
+                val monthEnterFade = MintTheme.effects<Float>()
+                val monthExitFade = MintTheme.fastEffects<Float>()
                 MintCard(contentPadding = PaddingValues(16.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -208,23 +225,48 @@ fun HabitDetailScreen(
                                 contentDescription = stringResource(R.string.habit_prev_month),
                             )
                         }
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                text = stringResource(R.string.habit_month_label, currentMonth.year, currentMonth.monthValue),
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Text(
-                                text =
-                                    stringResource(
-                                        R.string.habit_month_summary,
-                                        monthly.completedDays,
-                                        monthly.skippedDays,
-                                        (monthly.completionRate * 100f).roundToInt(),
-                                    ),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                        AnimatedContent(
+                            targetState = currentMonth,
+                            modifier = Modifier.weight(1f),
+                            transitionSpec = {
+                                val forward = targetState > initialState
+                                val transition =
+                                    if (reduce) {
+                                        EnterTransition.None togetherWith ExitTransition.None
+                                    } else if (forward) {
+                                        (slideInHorizontally(monthSlideSpec) { it / 4 } + fadeIn(monthEnterFade)) togetherWith
+                                            (slideOutHorizontally(monthSlideSpec) { -it / 4 } + fadeOut(monthExitFade))
+                                    } else {
+                                        (slideInHorizontally(monthSlideSpec) { -it / 4 } + fadeIn(monthEnterFade)) togetherWith
+                                            (slideOutHorizontally(monthSlideSpec) { it / 4 } + fadeOut(monthExitFade))
+                                    }
+                                transition.using(null)
+                            },
+                            contentAlignment = Alignment.Center,
+                            label = "habit-month-header",
+                        ) { month ->
+                            val monthTable =
+                                remember(habit, snap.habitCheckIns, month, today) {
+                                    HabitLogic.monthlyTable(habit, snap.habitCheckIns, month, today)
+                                }
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    text = stringResource(R.string.habit_month_label, month.year, month.monthValue),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    text =
+                                        stringResource(
+                                            R.string.habit_month_summary,
+                                            monthTable.completedDays,
+                                            monthTable.skippedDays,
+                                            (monthTable.completionRate * 100f).roundToInt(),
+                                        ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                         IconButton(onClick = { currentMonth = currentMonth.plusMonths(1) }) {
                             Icon(
@@ -258,30 +300,53 @@ fun HabitDetailScreen(
                     }
                     Spacer(Modifier.height(6.dp))
 
-                    val leadingBlanks = (currentMonth.atDay(1).dayOfWeek.value - 1).coerceIn(0, 6)
-                    val paddedCells: List<MonthlyHabitDayCell?> = List(leadingBlanks) { null } + monthly.days
-                    val rows = paddedCells.chunked(7)
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        rows.forEach { week ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                for (col in 0 until 7) {
-                                    val cell = week.getOrNull(col)
-                                    if (cell == null) {
-                                        Spacer(Modifier.weight(1f).height(48.dp))
-                                    } else {
-                                        MonthlyDayTile(
-                                            cell = cell,
-                                            isToday = cell.date == today,
-                                            accent = accent,
-                                            accentBg = accentBg,
-                                            onClick = {
-                                                if (!cell.isFuture) editingDate = cell.date
-                                            },
-                                            modifier = Modifier.weight(1f),
-                                        )
+                    AnimatedContent(
+                        targetState = currentMonth,
+                        transitionSpec = {
+                            val forward = targetState > initialState
+                            val transition =
+                                if (reduce) {
+                                    EnterTransition.None togetherWith ExitTransition.None
+                                } else if (forward) {
+                                    (slideInHorizontally(monthSlideSpec) { it / 4 } + fadeIn(monthEnterFade)) togetherWith
+                                        (slideOutHorizontally(monthSlideSpec) { -it / 4 } + fadeOut(monthExitFade))
+                                } else {
+                                    (slideInHorizontally(monthSlideSpec) { -it / 4 } + fadeIn(monthEnterFade)) togetherWith
+                                        (slideOutHorizontally(monthSlideSpec) { it / 4 } + fadeOut(monthExitFade))
+                                }
+                            transition.using(if (reduce) null else SizeTransform(clip = true) { _, _ -> monthSizeSpec })
+                        },
+                        label = "habit-month-grid",
+                    ) { month ->
+                        val monthTable =
+                            remember(habit, snap.habitCheckIns, month, today) {
+                                HabitLogic.monthlyTable(habit, snap.habitCheckIns, month, today)
+                            }
+                        val leadingBlanks = (month.atDay(1).dayOfWeek.value - 1).coerceIn(0, 6)
+                        val paddedCells: List<MonthlyHabitDayCell?> = List(leadingBlanks) { null } + monthTable.days
+                        val rows = paddedCells.chunked(7)
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            rows.forEach { week ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    for (col in 0 until 7) {
+                                        val cell = week.getOrNull(col)
+                                        if (cell == null) {
+                                            Spacer(Modifier.weight(1f).height(48.dp))
+                                        } else {
+                                            MonthlyDayTile(
+                                                cell = cell,
+                                                isToday = cell.date == today,
+                                                accent = accent,
+                                                accentBg = accentBg,
+                                                onClick = {
+                                                    if (!cell.isFuture) editingDate = cell.date
+                                                },
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -323,11 +388,23 @@ fun HabitDetailScreen(
                         text = stringResource(R.string.habit_logs_title),
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier =
+                            Modifier.animateItem(
+                                fadeInSpec = MintTheme.effects(),
+                                placementSpec = MintTheme.spec(),
+                                fadeOutSpec = MintTheme.fastEffects(),
+                            ),
                     )
                 }
                 items(recentLogs, key = { it.id }) { ci ->
                     MintCard(
                         onClick = { editingDate = ci.date },
+                        modifier =
+                            Modifier.animateItem(
+                                fadeInSpec = MintTheme.effects(),
+                                placementSpec = MintTheme.spec(),
+                                fadeOutSpec = MintTheme.fastEffects(),
+                            ),
                         contentPadding = PaddingValues(12.dp),
                     ) {
                         Row(
@@ -434,19 +511,29 @@ private fun MonthlyDayTile(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val bg =
+    val targetBg =
         when (cell.status) {
             HabitCheckInStatus.COMPLETED -> accent
             HabitCheckInStatus.PARTIAL -> accentBg
             HabitCheckInStatus.SKIPPED -> MaterialTheme.colorScheme.surfaceContainerHighest
             HabitCheckInStatus.UNACHIEVED, null -> MaterialTheme.colorScheme.surfaceContainerLow
         }
-    val fg =
+    val targetFg =
         when {
             cell.status == HabitCheckInStatus.COMPLETED -> MaterialTheme.colorScheme.surface
             cell.isFuture -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
             else -> MaterialTheme.colorScheme.onSurface
         }
+    val bg by animateColorAsState(
+        targetValue = targetBg,
+        animationSpec = MintTheme.effects(),
+        label = "habit-day-bg",
+    )
+    val fg by animateColorAsState(
+        targetValue = targetFg,
+        animationSpec = MintTheme.effects(),
+        label = "habit-day-fg",
+    )
     val shape = RoundedCornerShape(10.dp)
     Box(
         modifier =
@@ -471,7 +558,11 @@ private fun MonthlyDayTile(
                 color = fg,
                 fontWeight = if (isToday) FontWeight.Bold else FontWeight.Normal,
             )
-            if (cell.status == HabitCheckInStatus.SKIPPED) {
+            AnimatedVisibility(
+                visible = cell.status == HabitCheckInStatus.SKIPPED,
+                enter = fadeIn(MintTheme.effects()) + expandVertically(MintTheme.spec()),
+                exit = fadeOut(MintTheme.fastEffects()) + shrinkVertically(MintTheme.tuckExit()),
+            ) {
                 Text(
                     text = "-",
                     style = MaterialTheme.typography.labelSmall,
