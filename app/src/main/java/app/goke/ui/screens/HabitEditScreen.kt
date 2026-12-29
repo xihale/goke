@@ -79,6 +79,7 @@ import java.time.LocalTime
 fun HabitEditScreen(
     id: String?,
     onBack: () -> Unit,
+    onDeleted: () -> Unit = onBack,
 ) {
     val ctx = LocalContext.current
     val resources = LocalResources.current
@@ -515,7 +516,7 @@ fun HabitEditScreen(
                                 now = System.currentTimeMillis(),
                             ),
                         )
-                        onBack()
+                        onDeleted()
                     },
                 ) {
                     Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error)

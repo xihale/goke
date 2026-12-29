@@ -2142,11 +2142,12 @@ internal class LocalMcpTools(
 
     private suspend fun restoreTrash(args: JsonObject): JsonElement {
         val id = args.str("id")?.trim()?.takeIf { it.isNotEmpty() } ?: throw McpToolError("id 不能为空")
+        val snap = repo.snapshot.value
         val target =
-            repo.snapshot.value
+            snap
                 .find(id)
                 ?.takeIf { it.deletedAt != null } ?: throw McpToolError("回收站中未找到记录：$id")
-        repo.restoreFromTrash(listOf(target))
+        repo.restoreFromTrash(Edits.trashCascadeRecords(snap, target))
         return buildJsonObject {
             put("restored", true)
             put("id", id)

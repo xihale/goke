@@ -1036,7 +1036,13 @@ internal fun RouteStackHost(
                             scope = scope,
                             reduce = reduce,
                         ) { onBack ->
-                            RouteContent(route = entry.route, onBack = onBack)
+                            RouteContent(
+                                route = entry.route,
+                                onBack = onBack,
+                                onHabitDeleted = { habitId ->
+                                    nav.popDeletedHabit(habitId = habitId, entryId = entry.id)
+                                },
+                            )
                         }
                     }
                 }
@@ -1111,6 +1117,7 @@ private fun RouteHost(
 private fun RouteContent(
     route: Route,
     onBack: () -> Unit,
+    onHabitDeleted: (String) -> Unit,
 ) {
     when (route) {
         is Route.EditTimetable -> {
@@ -1324,7 +1331,18 @@ private fun RouteContent(
         }
 
         is Route.HabitEdit -> {
-            HabitEditScreen(id = route.id, onBack = onBack)
+            HabitEditScreen(
+                id = route.id,
+                onBack = onBack,
+                onDeleted = {
+                    val habitId = route.id
+                    if (habitId != null) {
+                        onHabitDeleted(habitId)
+                    } else {
+                        onBack()
+                    }
+                },
+            )
         }
 
         is Route.HabitDetail -> {
