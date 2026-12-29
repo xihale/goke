@@ -519,10 +519,11 @@ internal fun createTaskListRecord(
     )
 }
 
-/** 新建 / 重命名清单对话框：自动聚焦并拦截空白名称。 */
+/** 名称输入对话框（清单 / 模板新建或重命名）：自动聚焦并拦截空白名称。 */
 @Composable
-internal fun TaskListNameDialog(
+internal fun NameInputDialog(
     title: String,
+    placeholder: String,
     confirmLabel: String,
     onConfirm: (String) -> Unit,
     onDismiss: () -> Unit,
@@ -548,7 +549,7 @@ internal fun TaskListNameDialog(
                 label = "",
                 value = name,
                 onChange = { name = it },
-                placeholder = stringResource(R.string.list_name_hint),
+                placeholder = placeholder,
                 singleLine = true,
                 imeAction = ImeAction.Done,
                 onImeAction = ::submit,
