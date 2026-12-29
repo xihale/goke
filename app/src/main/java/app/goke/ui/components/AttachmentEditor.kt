@@ -40,7 +40,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -761,7 +760,7 @@ private fun ExpandedImageTile(
                 when (downloadState) {
                     TileDownloadState.Downloading -> {
                         val downloadingDesc = stringResource(R.string.attachment_downloading)
-                        CircularProgressIndicator(
+                        MintProgressIndicator(
                             modifier = Modifier.size(24.dp).semantics { contentDescription = downloadingDesc },
                             strokeWidth = 2.dp,
                         )
@@ -896,7 +895,7 @@ private fun AttachmentChip(
             when {
                 downloadState == TileDownloadState.Downloading -> {
                     val downloadingDesc = stringResource(R.string.attachment_downloading)
-                    CircularProgressIndicator(
+                    MintProgressIndicator(
                         modifier = Modifier.size(16.dp).semantics { contentDescription = downloadingDesc },
                         strokeWidth = 2.dp,
                     )

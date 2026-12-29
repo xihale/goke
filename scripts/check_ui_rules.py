@@ -55,6 +55,10 @@ SPATIAL_TYPE_EFFECTS_RE = re.compile(
 MINT_THEME_VAR_RE = re.compile(r"\b(?:val|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*MintTheme\.")
 USING_TRANSFORM_RE = re.compile(r"(?:\.\s*using\s*\(|\busing\b)")
 REDUCE_IF_RE = re.compile(r"\bif\s*\([^)]*reduce[^)]*\)\s*\{")
+REDUCE_GUARD_IF_RE = re.compile(r"\bif\s*\([^)]*(?:LocalReduceMotion|reduce)[^)]*\)\s*\{")
+ELSE_BLOCK_RE = re.compile(r"\s*else\s*\{")
+DETERMINATE_PROGRESS_ARG_RE = re.compile(r"\bprogress\s*=")
+DETERMINATE_PROGRESS_LAMBDA_RE = re.compile(r"^(?:Circular|Linear)ProgressIndicator\s*\(\s*\{")
 ALPHA_IDENTIFIER_RE = re.compile(r"(?:alpha|opacity)", re.IGNORECASE)
 LABEL_ARG_RE = re.compile(r'\blabel\s*=\s*"([^"]*)"')
 ADHOC_MOTION_SPEC_RE = re.compile(r"(?<![.\w])(?:spring|tween)\s*(?:<[^>]+>\s*)?\(")
@@ -1091,6 +1095,65 @@ def check_motion_rules(path: pathlib.Path, violations: list[tuple[str, str, int,
                         rel,
                         i,
                         "禁止在 Theme.kt 外内联 spring() / tween()，请复用 MintTheme 动效令牌（特殊物理效果请加 // ui-lint-ok:）",
+                    )
+                )
+
+    code_text = re.sub(r"//[^\n]*", lambda m: " " * len(m.group(0)), text)
+
+    # 15. no-unguarded-infinite-transition
+    guarded_spans: list[tuple[int, int]] = []
+    for m_guard in REDUCE_GUARD_IF_RE.finditer(code_text):
+        open_brace = m_guard.end() - 1
+        end_brace = find_balanced_braces(code_text, open_brace)
+        if end_brace is None:
+            continue
+        guarded_spans.append((open_brace, end_brace))
+        m_else = ELSE_BLOCK_RE.match(code_text, end_brace)
+        if m_else:
+            else_open = m_else.end() - 1
+            else_end = find_balanced_braces(code_text, else_open)
+            if else_end is not None:
+                guarded_spans.append((else_open, else_end))
+
+    for _name, start, _call in iter_calls(code_text, ("rememberInfiniteTransition",)):
+        call_start_line = text[:start].count("\n") + 1
+        stripped = lines[call_start_line - 1].lstrip()
+        if stripped.startswith("*") or stripped.startswith("import "):
+            continue
+        in_reduce_guard = any(
+            span_start <= start < span_end for span_start, span_end in guarded_spans
+        )
+        if not in_reduce_guard and not has_opt_out(lines, call_start_line, KT_OPT_OUT):
+            violations.append(
+                (
+                    "no-unguarded-infinite-transition",
+                    rel,
+                    call_start_line,
+                    "禁止无保护使用 rememberInfiniteTransition()，请在 LocalReduceMotion 分支内降级为静态表现或加 // ui-lint-ok:",
+                )
+            )
+
+    # 16. no-unguarded-indeterminate-progress-indicator (scoped to ui/components/)
+    components_dir = UI_DIR / "components"
+    if path.is_relative_to(components_dir):
+        for name, start, call in iter_calls(
+            code_text, ("CircularProgressIndicator", "LinearProgressIndicator")
+        ):
+            call_start_line = text[:start].count("\n") + 1
+            stripped = lines[call_start_line - 1].lstrip()
+            if stripped.startswith("*") or stripped.startswith("import "):
+                continue
+            is_determinate = bool(
+                DETERMINATE_PROGRESS_ARG_RE.search(call)
+                or DETERMINATE_PROGRESS_LAMBDA_RE.match(call)
+            )
+            if not is_determinate and not has_opt_out(lines, call_start_line, KT_OPT_OUT):
+                violations.append(
+                    (
+                        "no-unguarded-indeterminate-progress-indicator",
+                        rel,
+                        call_start_line,
+                        f"components/ 禁止直接使用不确定 {name}()，请改用支持 LocalReduceMotion 的 MintProgressIndicator（确定进度请传 progress 参数，特殊情况请加 // ui-lint-ok:）",
                     )
                 )
 

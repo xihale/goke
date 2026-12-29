@@ -33,7 +33,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -681,7 +680,7 @@ private fun ZoomableImagePage(
 
             downloading -> {
                 val downloadingDesc = stringResource(R.string.attachment_downloading)
-                CircularProgressIndicator(
+                MintProgressIndicator(
                     color = Color.White,
                     modifier = Modifier.size(36.dp).semantics { contentDescription = downloadingDesc },
                     strokeWidth = 3.dp,

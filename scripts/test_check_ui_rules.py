@@ -1179,6 +1179,98 @@ class CheckUiRulesMotionTokensTest(unittest.TestCase):
         )
         self.assertEqual(allowed, [])
 
+    def test_flags_unguarded_infinite_transition_and_allows_reduce_guard_or_opt_out(self) -> None:
+        flagged = self._check_motion(
+            """
+            @Composable
+            fun Demo() {
+                val reduce = LocalReduceMotion.current
+                val transition = rememberInfiniteTransition(label = "pulse")
+            }
+            """,
+            rel_subpath="screens/SampleScreen.kt",
+        )
+        self.assertEqual([v[0] for v in flagged], ["no-unguarded-infinite-transition"])
+
+        flagged_component = self._check_motion(
+            """
+            @Composable
+            fun Spinner() {
+                val transition = rememberInfiniteTransition(label = "spin")
+            }
+            """,
+            rel_subpath="components/Spinner.kt",
+        )
+        self.assertEqual([v[0] for v in flagged_component], ["no-unguarded-infinite-transition"])
+
+        allowed = self._check_motion(
+            """
+            @Composable
+            fun Demo() {
+                // rememberInfiniteTransition(label = "commented")
+                val reduce = LocalReduceMotion.current
+                if (!reduce) {
+                    val transition = rememberInfiniteTransition(label = "guarded-if")
+                }
+                if (LocalReduceMotion.current) {
+                    Text("static")
+                } else {
+                    val transition = rememberInfiniteTransition(label = "guarded-else")
+                }
+                // ui-lint-ok: test exemption
+                val optedOut = rememberInfiniteTransition(label = "opt-out")
+            }
+            """,
+            rel_subpath="screens/SampleScreen.kt",
+        )
+        self.assertEqual(allowed, [])
+
+    def test_flags_unguarded_indeterminate_progress_indicators_in_components_only(self) -> None:
+        flagged = self._check_motion(
+            """
+            @Composable
+            fun Loader() {
+                CircularProgressIndicator()
+                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+            """,
+            rel_subpath="components/Loader.kt",
+        )
+        self.assertEqual(
+            [v[0] for v in flagged],
+            ["no-unguarded-indeterminate-progress-indicator"] * 3,
+        )
+
+        allowed_in_components = self._check_motion(
+            """
+            @Composable
+            fun CompliantLoader(ratio: Float) {
+                // CircularProgressIndicator()
+                MintProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                CircularProgressIndicator(progress = { ratio }, modifier = Modifier.size(20.dp))
+                CircularProgressIndicator({ ratio })
+                LinearProgressIndicator(progress = { ratio }, modifier = Modifier.fillMaxWidth())
+                // ui-lint-ok: canonical reduced-motion wrapper
+                CircularProgressIndicator(modifier = Modifier.size(20.dp))
+            }
+            """,
+            rel_subpath="components/Kit.kt",
+        )
+        self.assertEqual(allowed_in_components, [])
+
+        screen_level_not_flagged = self._check_motion(
+            """
+            @Composable
+            fun LegacyScreen() {
+                CircularProgressIndicator()
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+            """,
+            rel_subpath="screens/LegacyScreen.kt",
+        )
+        self.assertEqual(screen_level_not_flagged, [])
+
 
 class CheckUiRulesTonalSurfaceAndCardNestingTest(unittest.TestCase):
     def _check_snippet(

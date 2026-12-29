@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -183,7 +182,7 @@ fun SliderCaptchaSheet(
                     ) {
                         if (loading) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.dp)
+                                MintProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.dp)
                                 Spacer(Modifier.height(12.dp))
                                 Text(
                                     text = stringResource(R.string.jxfw_captcha_loading),
