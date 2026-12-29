@@ -7,8 +7,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -28,6 +30,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -82,5 +85,38 @@ class TodoTopBarLayoutTest {
         rule.onNodeWithText(app.getString(R.string.focus_stats_title)).assertIsDisplayed()
         rule.onNodeWithText(app.getString(R.string.global_search_open)).assertIsDisplayed()
         rule.onNodeWithText(app.getString(R.string.priority_3)).assertIsDisplayed()
+    }
+
+    @Test
+    fun wideViewportShowsGlobalSearchInlineWithoutOverflowDuplicate() {
+        val app = ApplicationProvider.getApplicationContext<GokeApp>()
+        runBlocking { app.repo.ready.first { it } }
+        val nav = Nav(initialTab = Tab.TODO)
+        val actions = Actions(app, app.scope, nav)
+        rule.setContent {
+            GokeTheme(Settings(darkMode = DarkMode.LIGHT)) {
+                CompositionLocalProvider(
+                    LocalApp provides app,
+                    LocalActions provides actions,
+                    LocalNav provides nav,
+                ) {
+                    Surface(Modifier.widthIn(max = 392.dp)) { TodoScreen() }
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        val globalSearchDesc = app.getString(R.string.global_search_open)
+        val moreDesc = app.getString(R.string.more_options)
+        rule.onNodeWithContentDescription(globalSearchDesc).assertIsDisplayed().performClick()
+        rule.waitForIdle()
+        assertTrue(nav.globalSearchOpen)
+
+        rule.runOnIdle { nav.globalSearchOpen = false }
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription(moreDesc).performClick()
+        rule.waitForIdle()
+        rule.onAllNodesWithText(globalSearchDesc).assertCountEquals(0)
+        rule.onNodeWithText(app.getString(R.string.todo_multi_select)).assertIsDisplayed()
     }
 }

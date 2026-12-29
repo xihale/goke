@@ -2,20 +2,12 @@ package app.goke.ui.screens
 
 import android.app.TimePickerDialog
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -26,13 +18,11 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -44,12 +34,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.goke.R
 import app.goke.core.change.Edits
@@ -58,21 +47,26 @@ import app.goke.core.model.HabitCheckInMode
 import app.goke.core.model.HabitScheduleType
 import app.goke.core.util.Ids
 import app.goke.ui.LocalActions
+import app.goke.ui.components.ColorPicker
+import app.goke.ui.components.ExpressiveGroup
+import app.goke.ui.components.ExpressiveGroupItem
 import app.goke.ui.components.HabitEditFormSnapshot
+import app.goke.ui.components.InlineTabStrip
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintContentSwap
 import app.goke.ui.components.MintEditorScreen
+import app.goke.ui.components.SectionLabel
+import app.goke.ui.components.SegmentedPill
 import app.goke.ui.components.SwitchRow
 import app.goke.ui.components.TonalField
+import app.goke.ui.components.WeekdaySelector
 import app.goke.ui.components.isHabitEditDraftDirty
-import app.goke.ui.components.mintClickable
 import app.goke.ui.liveSnapshot
 import app.goke.ui.theme.MintTheme
 import java.time.LocalDate
 import java.time.LocalTime
 
 /** 新建或编辑习惯页：配置名称、打卡模式、定量目标/步长、计划频率、多时间提醒、归档与删除。 */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HabitEditScreen(
     id: String?,
@@ -137,7 +131,6 @@ fun HabitEditScreen(
                 ),
             baseline = initialSnapshot,
         )
-    val mintColors = MintTheme.colors
 
     fun saveHabit() {
         if (committed) return
@@ -240,50 +233,10 @@ fun HabitEditScreen(
                         style = MaterialTheme.typography.labelLarge,
                     )
                     Spacer(Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        for (idx in 0 until 8) {
-                            val selected = idx == colorIndex
-                            val ringColor by animateColorAsState(
-                                targetValue = if (selected) MaterialTheme.colorScheme.onSurface else Color.Transparent,
-                                animationSpec = MintTheme.effects(),
-                                label = "habit-color-ring",
-                            )
-                            Box(
-                                modifier =
-                                    Modifier
-                                        .size(48.dp)
-                                        .clip(CircleShape)
-                                        .mintClickable(onClick = { colorIndex = idx }),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Box(
-                                    modifier =
-                                        Modifier
-                                            .size(30.dp)
-                                            .clip(CircleShape)
-                                            .background(mintColors.fg(idx))
-                                            .border(2.dp, ringColor, CircleShape),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    androidx.compose.animation.AnimatedVisibility(
-                                        visible = selected,
-                                        enter = fadeIn(MintTheme.effects()) + scaleIn(MintTheme.expressivePop(), initialScale = 0.7f),
-                                        exit = fadeOut(MintTheme.fastEffects()) + scaleOut(MintTheme.tuckExit(), targetScale = 0.7f),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Check,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.surface,
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    ColorPicker(
+                        selected = colorIndex,
+                        onSelect = { colorIndex = it },
+                    )
                 }
             }
 
@@ -295,24 +248,17 @@ fun HabitEditScreen(
                         fontWeight = FontWeight.SemiBold,
                     )
                     Spacer(Modifier.height(8.dp))
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        val modeItems =
-                            listOf(
-                                HabitCheckInMode.COMPLETE_ALL to R.string.habit_mode_complete_all,
-                                HabitCheckInMode.AUTO_INCREMENT to R.string.habit_mode_auto_increment,
-                                HabitCheckInMode.MANUAL to R.string.habit_mode_manual,
-                            )
-                        modeItems.forEach { (m, labelRes) ->
-                            HabitOptionPill(
-                                label = stringResource(labelRes),
-                                selected = mode == m,
-                                onClick = { mode = m },
-                            )
-                        }
-                    }
+                    val modeOptions =
+                        listOf(
+                            HabitCheckInMode.COMPLETE_ALL to stringResource(R.string.habit_mode_complete_all),
+                            HabitCheckInMode.AUTO_INCREMENT to stringResource(R.string.habit_mode_auto_increment),
+                            HabitCheckInMode.MANUAL to stringResource(R.string.habit_mode_manual),
+                        )
+                    SegmentedPill(
+                        options = modeOptions,
+                        selected = mode,
+                        onSelect = { mode = it },
+                    )
                     AnimatedVisibility(
                         visible = mode != HabitCheckInMode.COMPLETE_ALL,
                         enter = fadeIn(MintTheme.effects()) + expandVertically(MintTheme.spec()),
@@ -370,24 +316,17 @@ fun HabitEditScreen(
                         fontWeight = FontWeight.SemiBold,
                     )
                     Spacer(Modifier.height(8.dp))
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        val scheduleItems =
-                            listOf(
-                                HabitScheduleType.DAILY to R.string.habit_schedule_daily,
-                                HabitScheduleType.WEEKDAYS to R.string.habit_schedule_weekdays,
-                                HabitScheduleType.WEEKLY_COUNT to R.string.habit_schedule_weekly_count,
-                            )
-                        scheduleItems.forEach { (st, labelRes) ->
-                            HabitOptionPill(
-                                label = stringResource(labelRes),
-                                selected = scheduleType == st,
-                                onClick = { scheduleType = st },
-                            )
-                        }
-                    }
+                    val scheduleOptions =
+                        listOf(
+                            HabitScheduleType.DAILY to stringResource(R.string.habit_schedule_daily),
+                            HabitScheduleType.WEEKDAYS to stringResource(R.string.habit_schedule_weekdays),
+                            HabitScheduleType.WEEKLY_COUNT to stringResource(R.string.habit_schedule_weekly_count),
+                        )
+                    SegmentedPill(
+                        options = scheduleOptions,
+                        selected = scheduleType,
+                        onSelect = { scheduleType = it },
+                    )
                     MintContentSwap(
                         targetState = scheduleType,
                         animateSize = true,
@@ -401,54 +340,29 @@ fun HabitEditScreen(
                             HabitScheduleType.WEEKDAYS -> {
                                 Column {
                                     Spacer(Modifier.height(8.dp))
-                                    val dayLabels =
-                                        listOf(
-                                            1 to R.string.dow_short_1,
-                                            2 to R.string.dow_short_2,
-                                            3 to R.string.dow_short_3,
-                                            4 to R.string.dow_short_4,
-                                            5 to R.string.dow_short_5,
-                                            6 to R.string.dow_short_6,
-                                            7 to R.string.dow_short_7,
-                                        )
-                                    FlowRow(
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        dayLabels.forEach { (dow, resId) ->
-                                            val selected = dow in weekdays
-                                            HabitOptionPill(
-                                                label = stringResource(resId),
-                                                selected = selected,
-                                                onClick = {
-                                                    weekdays =
-                                                        if (selected && weekdays.size > 1) {
-                                                            weekdays - dow
-                                                        } else {
-                                                            weekdays + dow
-                                                        }
-                                                },
-                                            )
-                                        }
-                                    }
+                                    WeekdaySelector(
+                                        selectedDays = weekdays,
+                                        onSelectedDaysChange = { weekdays = it },
+                                        label = null,
+                                        requireAtLeastOne = true,
+                                    )
                                 }
                             }
 
                             HabitScheduleType.WEEKLY_COUNT -> {
                                 Column {
                                     Spacer(Modifier.height(8.dp))
-                                    FlowRow(
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        for (days in 1..7) {
-                                            HabitOptionPill(
-                                                label = stringResource(R.string.habit_weekly_days_chip, days),
-                                                selected = weeklyTargetDays == days,
-                                                onClick = { weeklyTargetDays = days },
-                                            )
+                                    val weeklyOptions =
+                                        (1..7).map { days ->
+                                            days to stringResource(R.string.habit_weekly_days_chip, days)
                                         }
-                                    }
+                                    InlineTabStrip(
+                                        options = weeklyOptions,
+                                        selected = weeklyTargetDays,
+                                        onSelect = { weeklyTargetDays = it },
+                                        contentPadding = PaddingValues(horizontal = 4.dp),
+                                        itemSpacing = 12.dp,
+                                    )
                                 }
                             }
                         }
@@ -457,16 +371,15 @@ fun HabitEditScreen(
             }
 
             item(key = "reminders") {
-                MintCard(contentPadding = PaddingValues(16.dp)) {
+                Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Text(
+                        SectionLabel(
                             text = stringResource(R.string.habit_field_reminders),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f),
                         )
                         TextButton(
                             onClick = {
@@ -492,33 +405,51 @@ fun HabitEditScreen(
                         label = "habit-reminders-content",
                     ) { isEmpty ->
                         if (isEmpty) {
-                            Text(
-                                text = stringResource(R.string.habit_reminders_empty),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                            ExpressiveGroupItem(index = 0, count = 1) {
+                                Text(
+                                    text = stringResource(R.string.habit_reminders_empty),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                                )
+                            }
                         } else {
-                            Column {
-                                Spacer(Modifier.height(6.dp))
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    reminderTimes.forEach { t ->
-                                        val label = "%02d:%02d".format(t.hour, t.minute)
-                                        HabitOptionPill(
-                                            label = label,
-                                            selected = true,
-                                            onClick = { reminderTimes = reminderTimes.filterNot { it == t } },
-                                            trailing = {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                reminderTimes.forEachIndexed { index, t ->
+                                    val label = "%02d:%02d".format(t.hour, t.minute)
+                                    ExpressiveGroupItem(index = index, count = reminderTimes.size) {
+                                        Row(
+                                            modifier =
+                                                Modifier
+                                                    .fillMaxWidth()
+                                                    .heightIn(min = 48.dp)
+                                                    .padding(start = 16.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                        ) {
+                                            Text(
+                                                text = label,
+                                                style = MaterialTheme.typography.bodyLarge,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            IconButton(
+                                                onClick = { reminderTimes = reminderTimes.filterNot { it == t } },
+                                                modifier = Modifier.size(48.dp),
+                                            ) {
                                                 Icon(
                                                     imageVector = Icons.Rounded.Close,
                                                     contentDescription = stringResource(R.string.delete),
-                                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                                    modifier = Modifier.size(16.dp),
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(20.dp),
                                                 )
-                                            },
-                                        )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -529,24 +460,16 @@ fun HabitEditScreen(
 
             if (existing != null) {
                 item(key = "archive") {
-                    MintCard(contentPadding = PaddingValues(16.dp)) {
-                        SwitchRow(
-                            title = stringResource(R.string.habit_archive_toggle),
-                            subtitle = stringResource(R.string.habit_archive_desc),
-                            checked = archived,
-                            onChange = { archived = it },
-                        )
+                    ExpressiveGroup {
+                        item {
+                            SwitchRow(
+                                title = stringResource(R.string.habit_archive_toggle),
+                                subtitle = stringResource(R.string.habit_archive_desc),
+                                checked = archived,
+                                onChange = { archived = it },
+                            )
+                        }
                     }
-                }
-            }
-
-            item(key = "save-btn") {
-                Button(
-                    onClick = ::saveHabit,
-                    enabled = !committed && canSave,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                ) {
-                    Text(stringResource(R.string.save))
                 }
             }
         }

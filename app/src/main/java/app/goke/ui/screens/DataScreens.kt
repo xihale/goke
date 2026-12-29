@@ -41,11 +41,9 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -131,12 +129,16 @@ import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintContentSwap
 import app.goke.ui.components.MintErrorBanner
+import app.goke.ui.components.MintLinearProgressIndicator
+import app.goke.ui.components.MintProgressIndicator
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.NavRow
 import app.goke.ui.components.SegmentedPill
 import app.goke.ui.components.SwitchRow
 import app.goke.ui.components.TonalField
 import app.goke.ui.components.mintClickable
+import app.goke.ui.components.openAppDetailsSettings
+import app.goke.ui.components.rememberRuntimePermissionRequester
 import app.goke.ui.fullDate
 import app.goke.ui.icons.Cloud
 import app.goke.ui.icons.DeleteOutline
@@ -755,7 +757,7 @@ fun DataScreen(onBack: () -> Unit) {
     MintScreen(title = stringResource(R.string.data_title), onBack = onBack) {
         Column(Modifier.fillMaxSize()) {
             if (busy) {
-                LinearProgressIndicator(Modifier.fillMaxWidth())
+                MintLinearProgressIndicator(Modifier.fillMaxWidth())
             }
             LazyColumn(
                 modifier =
@@ -1651,7 +1653,7 @@ fun ImportScreen(
                         }
 
                         ImportState.Loading -> {
-                            Row(Modifier.fillMaxWidth().padding(24.dp), horizontalArrangement = Arrangement.Center) { CircularProgressIndicator() }
+                            Row(Modifier.fillMaxWidth().padding(24.dp), horizontalArrangement = Arrangement.Center) { MintProgressIndicator() }
                         }
 
                         is ImportState.Failed -> {
@@ -1850,7 +1852,7 @@ fun ImportScreen(
 
                                 if (!parseDone) {
                                     Row(Modifier.fillMaxWidth().padding(24.dp), horizontalArrangement = Arrangement.Center) {
-                                        CircularProgressIndicator()
+                                        MintProgressIndicator()
                                     }
                                     return@Column
                                 }
@@ -1922,7 +1924,7 @@ fun ImportScreen(
                                 }
                                 if (!parseDone) {
                                     Row(Modifier.fillMaxWidth().padding(24.dp), horizontalArrangement = Arrangement.Center) {
-                                        CircularProgressIndicator()
+                                        MintProgressIndicator()
                                     }
                                     return@Column
                                 }
@@ -2272,7 +2274,7 @@ fun ImportScreen(
                             }
                             val p = plan
                             if (p == null) {
-                                LinearProgressIndicator(Modifier.fillMaxWidth())
+                                MintLinearProgressIndicator(Modifier.fillMaxWidth())
                             } else {
                                 if (p.errors.isNotEmpty()) {
                                     MintErrorBanner(message = p.errors.joinToString("\n"))
@@ -2573,8 +2575,11 @@ internal fun ImportShareScreenContent(
         }
     }
 
+    var cameraPermanentlyDenied by remember { mutableStateOf(false) }
+
     fun fetch(raw: String) {
         if ((uiState as? ShareImportUiState.Loading)?.phase == ShareImportLoadingPhase.FETCHING) return
+        cameraPermanentlyDenied = false
         val parsedRef = TimetableShareClient.parseShareInput(raw)
         if (parsedRef == null) {
             uiState = ShareImportUiState.Error(resources.getString(R.string.share_import_invalid_input))
@@ -2667,21 +2672,26 @@ internal fun ImportShareScreenContent(
         }
     }
 
-    val cameraPermissionLauncher =
-        rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+    val requestCameraPermission =
+        rememberRuntimePermissionRequester(Manifest.permission.CAMERA) { granted, permanentlyDenied ->
             if (granted) {
                 if (uiState is ShareImportUiState.Error) {
                     uiState = ShareImportUiState.Idle
                 }
                 showScanner = true
             } else {
+                cameraPermanentlyDenied = permanentlyDenied
                 uiState = ShareImportUiState.Error(resources.getString(R.string.share_import_camera_denied))
+                if (permanentlyDenied) {
+                    openAppDetailsSettings(ctx)
+                }
             }
         }
 
     val galleryPickerLauncher =
         rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
             if (uri == null || uiState is ShareImportUiState.Loading) return@rememberLauncherForActivityResult
+            cameraPermanentlyDenied = false
             uiState = ShareImportUiState.Loading(ShareImportLoadingPhase.DECODING_IMAGE)
             scope.launch {
                 val decoded = withContext(Dispatchers.Default) { decodeQrUri(ctx, uri) }
@@ -2729,9 +2739,10 @@ internal fun ImportShareScreenContent(
                                 if (uiState is ShareImportUiState.Error) {
                                     uiState = ShareImportUiState.Idle
                                 }
+                                cameraPermanentlyDenied = false
                                 showScanner = true
                             } else {
-                                cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                requestCameraPermission()
                             }
                         },
                         enabled = !busy,
@@ -2740,7 +2751,11 @@ internal fun ImportShareScreenContent(
                     ) {
                         Icon(Icons.Rounded.QrCodeScanner, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text(stringResource(R.string.share_import_scan), maxLines = 1)
+                        Text(
+                            stringResource(R.string.share_import_scan),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                     FilledTonalButton(
                         onClick = {
@@ -2754,7 +2769,11 @@ internal fun ImportShareScreenContent(
                     ) {
                         Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text(stringResource(R.string.share_import_gallery), maxLines = 1)
+                        Text(
+                            stringResource(R.string.share_import_gallery),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                     FilledTonalButton(
                         onClick = {
@@ -2775,7 +2794,13 @@ internal fun ImportShareScreenContent(
                         enabled = !busy,
                         modifier = Modifier.weight(1f),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                    ) { Text(stringResource(R.string.share_import_paste), maxLines = 1) }
+                    ) {
+                        Text(
+                            stringResource(R.string.share_import_paste),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
                 Spacer(Modifier.height(8.dp))
                 Button(
@@ -2804,7 +2829,7 @@ internal fun ImportShareScreenContent(
                 enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
                 exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
             ) {
-                LinearProgressIndicator(Modifier.fillMaxWidth())
+                MintLinearProgressIndicator(Modifier.fillMaxWidth())
             }
 
             val errorState = uiState as? ShareImportUiState.Error
@@ -2819,7 +2844,16 @@ internal fun ImportShareScreenContent(
             ) {
                 val displayError = lastErrorState ?: return@AnimatedVisibility
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MintErrorBanner(message = displayError.message)
+                    MintErrorBanner(
+                        message = displayError.message,
+                        primaryActionLabel = if (cameraPermanentlyDenied) stringResource(R.string.error_banner_open_settings) else null,
+                        onPrimaryAction =
+                            if (cameraPermanentlyDenied) {
+                                { openAppDetailsSettings(ctx) }
+                            } else {
+                                null
+                            },
+                    )
                     if (displayError.warnings.isNotEmpty()) {
                         ImportWarningsList(skipped = emptyList(), warnings = displayError.warnings)
                     }

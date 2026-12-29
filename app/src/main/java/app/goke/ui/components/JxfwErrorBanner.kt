@@ -37,6 +37,8 @@ fun JxfwErrorBanner(
     reloginLabel: String = stringResource(R.string.error_banner_relogin),
     onStartCaptcha: (() -> Unit)? = null,
     onPortalSelfCheck: (() -> Unit)? = null,
+    onOfflineImport: (() -> Unit)? = null,
+    offlineImportLabel: String = stringResource(R.string.jxfw_offline_import_fallback),
 ) {
     val app = LocalApp.current
     val message = ErrorMessageMapper.mapJxfwMessage(kind, raw)
@@ -44,10 +46,10 @@ fun JxfwErrorBanner(
     val suggestsSelfCheck = ErrorMessageMapper.suggestsPortalSelfCheck(raw, kind)
     val isUnexpected =
         kind == null ||
-            kind == JxfwException.Kind.NETWORK ||
             kind == JxfwException.Kind.PROTOCOL ||
             kind == JxfwException.Kind.OTHER
     val host = app.jxfw.portalHost
+    val showOfflineImport = (isUnexpected || kind == JxfwException.Kind.UNSUPPORTED) && onOfflineImport != null
     val showCaptcha = kind == JxfwException.Kind.CAPTCHA && onStartCaptcha != null
     val showSms = kind == JxfwException.Kind.SMS && host.isNotBlank()
     val showCopy = isUnexpected && !raw.isNullOrBlank()
@@ -73,8 +75,20 @@ fun JxfwErrorBanner(
         onSecondaryAction = if (needsRelogin) onOpenJxfw else null,
         onPortalSelfCheck = if (suggestsSelfCheck) onPortalSelfCheck else null,
         trailingAction =
-            if (showCaptcha || showSms || showCopy) {
+            if (showOfflineImport || showCaptcha || showSms || showCopy) {
                 {
+                    if (showOfflineImport) {
+                        TextButton(
+                            onClick = onOfflineImport,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                            colors =
+                                ButtonDefaults.textButtonColors(
+                                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                                ),
+                        ) {
+                            Text(offlineImportLabel)
+                        }
+                    }
                     if (showCaptcha) {
                         TextButton(
                             onClick = onStartCaptcha,

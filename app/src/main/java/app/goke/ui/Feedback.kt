@@ -12,6 +12,7 @@ import android.os.VibratorManager
 import android.view.HapticFeedbackConstants
 import android.view.View
 import androidx.annotation.RequiresApi
+import androidx.annotation.VisibleForTesting
 import androidx.core.view.HapticFeedbackConstantsCompat
 import app.goke.R
 import app.goke.core.agenda.Agenda
@@ -64,10 +65,14 @@ class FeedbackEngine(
     private var pendingPlaySoundId: Int = 0
     private var pendingPlayVolume: Float = 0.6f
 
+    @VisibleForTesting
+    internal var onEventPlayedForTest: ((FeedbackEvent) -> Unit)? = null
+
     fun play(
         event: FeedbackEvent,
         view: View? = null,
     ) {
+        onEventPlayedForTest?.invoke(event)
         val st = settings()
         val ringerMode = currentRingerMode()
         if (shouldVibrate(st.hapticFeedback, ringerMode)) {

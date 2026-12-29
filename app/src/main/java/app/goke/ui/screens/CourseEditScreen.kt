@@ -80,12 +80,16 @@ import app.goke.ui.LocalActions
 import app.goke.ui.LocalNav
 import app.goke.ui.Route
 import app.goke.ui.components.AttachmentEditor
+import app.goke.ui.components.DiscardChangesDialog
 import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintEditorScreen
+import app.goke.ui.components.SlotEditorFormSnapshot
 import app.goke.ui.components.TonalField
 import app.goke.ui.components.ValueRow
+import app.goke.ui.components.WeekdaySelector
+import app.goke.ui.components.isSlotEditorDraftDirty
 import app.goke.ui.components.mintClickable
 import app.goke.ui.components.rememberFileAttachmentPicker
 import app.goke.ui.components.rememberImageAttachmentPicker
@@ -944,8 +948,38 @@ internal fun SlotEditorSheet(
 ) {
     val scheme = MaterialTheme.colorScheme
     var draft by remember(slot) { mutableStateOf(slot) }
+    var showDiscardConfirm by remember(slot) { mutableStateOf(false) }
+    val isDirty =
+        isSlotEditorDraftDirty(
+            current =
+                SlotEditorFormSnapshot(
+                    dayOfWeek = draft.dayOfWeek,
+                    startPeriod = draft.startPeriod,
+                    endPeriod = draft.endPeriod,
+                    weeks = draft.weeks,
+                    room = draft.room,
+                    teacher = draft.teacher,
+                    startTime = draft.startTime,
+                    endTime = draft.endTime,
+                ),
+            baseline =
+                SlotEditorFormSnapshot(
+                    dayOfWeek = slot.dayOfWeek,
+                    startPeriod = slot.startPeriod,
+                    endPeriod = slot.endPeriod,
+                    weeks = slot.weeks,
+                    room = slot.room,
+                    teacher = slot.teacher,
+                    startTime = slot.startTime,
+                    endTime = slot.endTime,
+                ),
+        )
 
-    MintBottomSheet(onDismissRequest = onDismiss) {
+    MintBottomSheet(
+        onDismissRequest = onDismiss,
+        needsConfirmOnDismiss = isDirty,
+        onDismissConfirmRequest = { showDiscardConfirm = true },
+    ) {
         Column(
             Modifier
                 .fillMaxWidth()
@@ -993,310 +1027,16 @@ internal fun SlotEditorSheet(
             }
         }
     }
-}
 
-/** 8 组植物课表色 + 可选自定义取色器：选中时描同色系深色边并落一个勾。 */
-@Composable
-fun ColorPicker(
-    selected: Int,
-    onSelect: (Int) -> Unit,
-    customColor: Int? = null,
-    onCustomColorChange: ((Int?) -> Unit)? = null,
-) {
-    val colors = MintTheme.colors
-    val scheme = MaterialTheme.colorScheme
-    val showCustom = onCustomColorChange != null
-    val swatchSize = if (showCustom) 30.dp else 36.dp
-    var showCustomDialog by remember { mutableStateOf(false) }
-    Row(
-        Modifier.fillMaxWidth().padding(top = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(if (showCustom) 2.dp else 4.dp),
-    ) {
-        for (i in 0 until 8) {
-            val sel = customColor == null && i == selected
-            val ring by animateColorAsState(
-                if (sel) colors.fg(i) else Color.Transparent,
-                MintTheme.effects(),
-                label = "color-ring",
-            )
-            val name = stringResource(R.string.color_n, i + 1)
-            Box(
-                Modifier
-                    .weight(1f)
-                    .heightIn(min = 48.dp)
-                    .mintClickable(pressedScale = 0.96f, role = Role.RadioButton, selected = sel) {
-                        onSelect(i)
-                        onCustomColorChange?.invoke(null)
-                    }.semantics { contentDescription = name },
-                contentAlignment = Alignment.Center,
-            ) {
-                Box(
-                    Modifier
-                        .size(swatchSize)
-                        .clip(CircleShape)
-                        .background(colors.bg(i))
-                        .border(2.dp, ring, CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (sel) Icon(Icons.Rounded.Check, null, tint = colors.fg(i), modifier = Modifier.size(16.dp))
-                }
-            }
-        }
-        if (showCustom) {
-            val customSel = customColor != null
-            val customBg = if (customSel) colors.resolveBg(selected, customColor) else scheme.surfaceContainerHigh
-            val customFg = if (customSel) colors.resolveFg(selected, customColor) else scheme.onSurfaceVariant
-            val customRing by animateColorAsState(
-                if (customSel) customFg else scheme.outlineVariant,
-                MintTheme.effects(),
-                label = "custom-color-ring",
-            )
-            val customDesc = stringResource(R.string.course_custom_color)
-            Box(
-                Modifier
-                    .weight(1f)
-                    .heightIn(min = 48.dp)
-                    .mintClickable(pressedScale = 0.96f, role = Role.Button, selected = customSel) {
-                        showCustomDialog = true
-                    }.semantics { contentDescription = customDesc },
-                contentAlignment = Alignment.Center,
-            ) {
-                Box(
-                    Modifier
-                        .size(swatchSize)
-                        .clip(CircleShape)
-                        .background(customBg)
-                        .border(if (customSel) 2.dp else 1.dp, customRing, CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        if (customSel) Icons.Rounded.Check else Icons.Rounded.Palette,
-                        null,
-                        tint = customFg,
-                        modifier = Modifier.size(16.dp),
-                    )
-                }
-            }
-        }
-    }
-    if (showCustomDialog && onCustomColorChange != null) {
-        val initialArgb =
-            Course.normalizeCustomColor(customColor)
-                ?: colors.fg(selected).toArgb()
-        CourseCustomColorDialog(
-            initialArgb = initialArgb,
-            fallbackColorIndex = selected,
-            onDismiss = { showCustomDialog = false },
-            onConfirm = { picked ->
-                onCustomColorChange(Course.normalizeCustomColor(picked))
-                showCustomDialog = false
+    if (showDiscardConfirm) {
+        DiscardChangesDialog(
+            onConfirm = {
+                showDiscardConfirm = false
+                onDismiss()
             },
+            onDismiss = { showDiscardConfirm = false },
         )
     }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun CourseCustomColorDialog(
-    initialArgb: Int,
-    fallbackColorIndex: Int,
-    onDismiss: () -> Unit,
-    onConfirm: (Int) -> Unit,
-) {
-    val colors = MintTheme.colors
-    val scheme = MaterialTheme.colorScheme
-    val typography = MaterialTheme.typography
-    val initOpaque = initialArgb or 0xFF000000.toInt()
-    val hsvInit = remember(initOpaque) { FloatArray(3).also { android.graphics.Color.colorToHSV(initOpaque, it) } }
-    val hueState = remember(initOpaque) { SliderState(value = hsvInit[0], trackRange = 0f..360f) }
-    val satState = remember(initOpaque) { SliderState(value = hsvInit[1], trackRange = 0f..1f) }
-    val valueState = remember(initOpaque) { SliderState(value = hsvInit[2], trackRange = 0f..1f) }
-    var hexText by remember(initOpaque) { mutableStateOf(String.format("#%06X", 0xFFFFFF and initOpaque)) }
-
-    fun syncFromArgb(argb: Int) {
-        val opaque = argb or 0xFF000000.toInt()
-        val hsv = FloatArray(3).also { android.graphics.Color.colorToHSV(opaque, it) }
-        hueState.value = hsv[0]
-        satState.value = hsv[1]
-        valueState.value = hsv[2]
-        hexText = String.format("#%06X", 0xFFFFFF and opaque)
-    }
-
-    fun syncHexFromSliders() {
-        val argb = android.graphics.Color.HSVToColor(floatArrayOf(hueState.value, satState.value, valueState.value))
-        hexText = String.format("#%06X", 0xFFFFFF and argb)
-    }
-
-    val parsedHex =
-        Regex("^#?([0-9A-Fa-f]{6})$")
-            .find(hexText.trim())
-            ?.groupValues
-            ?.get(1)
-            ?.toInt(16)
-            ?.or(0xFF000000.toInt())
-    val activeArgb =
-        parsedHex ?: (android.graphics.Color.HSVToColor(floatArrayOf(hueState.value, satState.value, valueState.value)) or 0xFF000000.toInt())
-    val previewBg = colors.resolveBg(fallbackColorIndex, activeArgb)
-    val previewFg = colors.resolveFg(fallbackColorIndex, activeArgb)
-
-    MintAlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.course_custom_color)) },
-        text = {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                // 课表卡片即时预览（展示深浅色自适应后的真实底色与字色）
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(previewBg)
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            stringResource(R.string.course_custom_color_preview_title),
-                            style = typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = previewFg,
-                        )
-                        Text(
-                            stringResource(R.string.course_custom_color_preview_meta),
-                            style = typography.bodySmall,
-                            color = previewFg.copy(alpha = 0.8f),
-                        )
-                    }
-                    Box(
-                        Modifier
-                            .size(22.dp)
-                            .clip(CircleShape)
-                            .background(Color(activeArgb))
-                            .border(1.dp, previewFg.copy(alpha = 0.4f), CircleShape),
-                    )
-                }
-
-                // 扩展预设色板（2 行 × 6 色）
-                Text(
-                    stringResource(R.string.course_custom_color_presets),
-                    style = typography.labelMedium,
-                    color = scheme.onSurfaceVariant,
-                )
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    ExtendedCourseColorPresets.chunked(6).forEach { rowPresets ->
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            rowPresets.forEach { presetArgb ->
-                                val presetSel = (activeArgb and 0xFFFFFF) == (presetArgb and 0xFFFFFF)
-                                val presetBg = colors.resolveBg(fallbackColorIndex, presetArgb)
-                                val presetFg = colors.resolveFg(fallbackColorIndex, presetArgb)
-                                val hexLabel = String.format("#%06X", 0xFFFFFF and presetArgb)
-                                Box(
-                                    Modifier
-                                        .weight(1f)
-                                        .heightIn(min = 48.dp)
-                                        .mintClickable(pressedScale = 0.94f, role = Role.RadioButton, selected = presetSel) {
-                                            syncFromArgb(presetArgb)
-                                        }.semantics { contentDescription = hexLabel },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Box(
-                                        Modifier
-                                            .size(28.dp)
-                                            .clip(CircleShape)
-                                            .background(presetBg)
-                                            .border(
-                                                if (presetSel) 2.dp else 1.dp,
-                                                if (presetSel) presetFg else scheme.outlineVariant,
-                                                CircleShape,
-                                            ),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        if (presetSel) {
-                                            Icon(Icons.Rounded.Check, null, tint = presetFg, modifier = Modifier.size(14.dp))
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // HSV 滑块微调
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(stringResource(R.string.theme_hue), style = typography.bodySmall, color = scheme.onSurfaceVariant)
-                    Slider(
-                        state = hueState,
-                        onValueChange = {
-                            hueState.value = it
-                            syncHexFromSliders()
-                        },
-                    )
-                    Text(stringResource(R.string.theme_saturation), style = typography.bodySmall, color = scheme.onSurfaceVariant)
-                    Slider(
-                        state = satState,
-                        onValueChange = {
-                            satState.value = it
-                            syncHexFromSliders()
-                        },
-                    )
-                    Text(stringResource(R.string.theme_lightness), style = typography.bodySmall, color = scheme.onSurfaceVariant)
-                    Slider(
-                        state = valueState,
-                        onValueChange = {
-                            valueState.value = it
-                            syncHexFromSliders()
-                        },
-                    )
-                }
-
-                // HEX 精确输入
-                TonalField(
-                    label = stringResource(R.string.theme_hex),
-                    value = hexText,
-                    onChange = { raw ->
-                        val cleaned = raw.filter { it == '#' || it in '0'..'9' || it in 'A'..'F' || it in 'a'..'f' }.take(7)
-                        hexText = cleaned
-                        val maybe =
-                            Regex("^#?([0-9A-Fa-f]{6})$")
-                                .find(cleaned)
-                                ?.groupValues
-                                ?.get(1)
-                                ?.toInt(16)
-                                ?.or(0xFF000000.toInt())
-                        if (maybe != null) {
-                            val hsv = FloatArray(3).also { android.graphics.Color.colorToHSV(maybe, it) }
-                            hueState.value = hsv[0]
-                            satState.value = hsv[1]
-                            valueState.value = hsv[2]
-                        }
-                    },
-                    isError = parsedHex == null,
-                    supporting = if (parsedHex == null) stringResource(R.string.theme_hex_invalid) else null,
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = parsedHex != null,
-                onClick = { onConfirm(parsedHex!!) },
-            ) {
-                Text(stringResource(R.string.ok))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.cancel))
-            }
-        },
-    )
 }
 
 /**

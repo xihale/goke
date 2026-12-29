@@ -70,6 +70,7 @@ import app.goke.core.util.Ids
 import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
+import app.goke.ui.components.ColorPicker
 import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.DatePickerDlg
 import app.goke.ui.components.DiscardChangesDialog

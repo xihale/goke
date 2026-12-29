@@ -29,7 +29,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -75,6 +74,7 @@ import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintContentSwap
 import app.goke.ui.components.MintErrorBanner
+import app.goke.ui.components.MintProgressIndicator
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.NavRow
 import app.goke.ui.components.SegmentedPill
@@ -397,7 +397,7 @@ fun HotWaterScreen(onBack: () -> Unit) {
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 if (state.busy) {
-                                    CircularProgressIndicator(
+                                    MintProgressIndicator(
                                         modifier = Modifier.size(18.dp),
                                         strokeWidth = 2.dp,
                                         color = MaterialTheme.colorScheme.onPrimary,
@@ -637,7 +637,7 @@ fun HotWaterScreen(onBack: () -> Unit) {
                                     ) {
                                         when (btnState) {
                                             HotWaterValveButtonState.WORKING -> {
-                                                CircularProgressIndicator(
+                                                MintProgressIndicator(
                                                     modifier = Modifier.size(18.dp),
                                                     strokeWidth = 2.dp,
                                                     color = scheme.onPrimary,
@@ -803,37 +803,23 @@ fun HotWaterScreen(onBack: () -> Unit) {
     }
 
     offHoursConfirmSupply?.let { dialogSupply ->
-        MintAlertDialog(
-            onDismissRequest = { offHoursConfirmSupply = null },
-            title = { Text(stringResource(R.string.hotwater_off_hours_title)) },
-            text = {
-                Text(
-                    stringResource(
-                        R.string.hotwater_off_hours_body,
-                        dialogSupply.nextWindow.startLabel,
-                        dialogSupply.nextWindow.rangeLabel,
-                    ),
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        offHoursConfirmSupply = null
-                        app.scope.launch {
-                            if (app.hotWater.toggleValve().ok) {
-                                actions.feedback(FeedbackEvent.SUCCESS)
-                            }
-                        }
-                    },
-                ) {
-                    Text(stringResource(R.string.hotwater_off_hours_force_open))
+        ConfirmDialog(
+            title = stringResource(R.string.hotwater_off_hours_title),
+            text =
+                stringResource(
+                    R.string.hotwater_off_hours_body,
+                    dialogSupply.nextWindow.startLabel,
+                    dialogSupply.nextWindow.rangeLabel,
+                ),
+            confirm = stringResource(R.string.hotwater_off_hours_force_open),
+            onConfirm = {
+                app.scope.launch {
+                    if (app.hotWater.toggleValve().ok) {
+                        actions.feedback(FeedbackEvent.SUCCESS)
+                    }
                 }
             },
-            dismissButton = {
-                TextButton(onClick = { offHoursConfirmSupply = null }) {
-                    Text(stringResource(R.string.cancel))
-                }
-            },
+            onDismiss = { offHoursConfirmSupply = null },
         )
     }
 

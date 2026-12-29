@@ -1,6 +1,7 @@
 package app.goke.ui.screens
 
 import android.content.Context
+import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -10,12 +11,16 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextClearance
+import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import app.goke.GokeApp
 import app.goke.R
@@ -43,7 +48,9 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowToast
 import java.time.LocalDate
 import java.time.LocalTime
 
@@ -606,6 +613,353 @@ class EditTimetableSemesterRoutingTest {
         rule.onNodeWithText(ctx.getString(R.string.semester_schedule_label)).performClick()
         rule.waitForIdle()
         assertEquals(Route.Periods(semesterId = primary.id), nav.topEntry?.route)
+    }
+
+    @Test
+    fun `EditTimetableScreen 名称清空后退出仍保存其余修改并保留原名称弹提示`() {
+        ShadowToast.reset()
+        val primary =
+            Semester(
+                id = "sem-blank-exit",
+                name = "2026 秋主课表",
+                week1Monday = LocalDate.of(2026, 9, 7),
+                totalWeeks = 18,
+                isCurrent = true,
+                isReference = false,
+                updatedAt = 10L,
+            )
+        seedSemesters(primary)
+
+        val nav = Nav(initialTab = Tab.TIMETABLE)
+        val actions = testActions(nav)
+        var showEdit by mutableStateOf(true)
+
+        rule.setContent {
+            CompositionLocalProvider(
+                LocalApp provides app,
+                LocalNav provides nav,
+                LocalActions provides actions,
+            ) {
+                GokeTheme(Settings()) {
+                    if (showEdit) {
+                        EditTimetableScreen(onBack = { showEdit = false }, semesterId = primary.id)
+                    }
+                }
+            }
+        }
+
+        rule.onNodeWithText(primary.name).performTextClearance()
+        rule.onNodeWithText("+").performClick()
+        rule.waitForIdle()
+
+        rule.onNodeWithContentDescription(ctx.getString(R.string.back)).performClick()
+        rule.waitForIdle()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        rule.waitUntil(5_000) {
+            app.repo.snapshot.value
+                .live()
+                .semesters
+                .firstOrNull { it.id == primary.id }
+                ?.totalWeeks == 19
+        }
+
+        val saved =
+            app.repo.snapshot.value
+                .live()
+                .semesters
+                .first { it.id == primary.id }
+        assertEquals(primary.name, saved.name)
+        assertEquals(19, saved.totalWeeks)
+        assertEquals(ctx.getString(R.string.semester_name_kept_previous_toast), ShadowToast.getTextOfLatestToast())
+    }
+
+    @Test
+    fun `EditTimetableScreen 名称清空后切换主课表仍刷新保存其余修改并保留原名称`() {
+        ShadowToast.reset()
+        val primary =
+            Semester(
+                id = "sem-blank-switch-primary",
+                name = "2026 春主课表",
+                week1Monday = LocalDate.of(2026, 3, 2),
+                totalWeeks = 18,
+                isCurrent = true,
+                isReference = false,
+                updatedAt = 10L,
+            )
+        val secondary =
+            Semester(
+                id = "sem-blank-switch-secondary",
+                name = "2026 秋备用课表",
+                week1Monday = LocalDate.of(2026, 9, 7),
+                totalWeeks = 16,
+                isCurrent = false,
+                isReference = false,
+                updatedAt = 10L,
+            )
+        seedSemesters(primary, secondary)
+
+        val nav = Nav(initialTab = Tab.TIMETABLE)
+        val actions = testActions(nav)
+
+        rule.setContent {
+            CompositionLocalProvider(
+                LocalApp provides app,
+                LocalNav provides nav,
+                LocalActions provides actions,
+            ) {
+                GokeTheme(Settings()) {
+                    EditTimetableScreen(onBack = {}, semesterId = primary.id)
+                }
+            }
+        }
+
+        rule.onNode(hasSetTextAction()).performTextClearance()
+        rule.onNodeWithText("+").performClick()
+        rule.waitForIdle()
+
+        rule.onNodeWithText(ctx.getString(R.string.semester_switch_title)).performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText(secondary.name).performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText(ctx.getString(R.string.semester_switch_confirm_action)).performClick()
+        rule.waitForIdle()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        rule.waitUntil(5_000) {
+            val live =
+                app.repo.snapshot.value
+                    .live()
+            live.currentSemester?.id == secondary.id &&
+                live.semesters.firstOrNull { it.id == primary.id }?.totalWeeks == 19
+        }
+
+        val liveSnap =
+            app.repo.snapshot.value
+                .live()
+        val updatedPrimary = liveSnap.semesters.first { it.id == primary.id }
+        assertEquals(primary.name, updatedPrimary.name)
+        assertEquals(19, updatedPrimary.totalWeeks)
+        assertEquals(ctx.getString(R.string.semester_name_kept_previous_toast), ShadowToast.getTextOfLatestToast())
+    }
+
+    @Test
+    fun `EditTimetableScreen 名称清空后复制到下学期仍刷新保存其余修改并保留原名称`() {
+        ShadowToast.reset()
+        val primary =
+            Semester(
+                id = "sem-blank-copy-primary",
+                name = "2026 春主课表",
+                week1Monday = LocalDate.of(2026, 3, 2),
+                totalWeeks = 18,
+                isCurrent = true,
+                isReference = false,
+                updatedAt = 10L,
+            )
+        seedSemesters(primary)
+
+        val nav = Nav(initialTab = Tab.TIMETABLE)
+        val actions = testActions(nav)
+
+        rule.setContent {
+            CompositionLocalProvider(
+                LocalApp provides app,
+                LocalNav provides nav,
+                LocalActions provides actions,
+            ) {
+                GokeTheme(Settings()) {
+                    EditTimetableScreen(onBack = {}, semesterId = primary.id)
+                }
+            }
+        }
+
+        rule.onNode(hasSetTextAction()).performTextClearance()
+        rule.onNodeWithText("+").performClick()
+        rule.waitForIdle()
+
+        rule.onNodeWithText(ctx.getString(R.string.copy_next_semester)).performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onAllNodes(hasSetTextAction())[1].performTextInput("2026 秋新学期")
+        rule.waitForIdle()
+        rule.onNodeWithText(ctx.getString(R.string.ok)).performClick()
+        rule.waitForIdle()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        rule.waitUntil(5_000) {
+            val live =
+                app.repo.snapshot.value
+                    .live()
+            live.semesters.size == 2 &&
+                live.semesters.firstOrNull { it.id == primary.id }?.totalWeeks == 19
+        }
+
+        val liveSnap =
+            app.repo.snapshot.value
+                .live()
+        val updatedPrimary = liveSnap.semesters.first { it.id == primary.id }
+        assertEquals(primary.name, updatedPrimary.name)
+        assertEquals(19, updatedPrimary.totalWeeks)
+        assertEquals(ctx.getString(R.string.semester_name_kept_previous_toast), ShadowToast.getTextOfLatestToast())
+    }
+
+    @Test
+    fun `PeriodsScreen 末节结束于 23_15 时新增节次钳制到 23_59 并正常保存`() {
+        val latePeriods =
+            listOf(
+                PeriodTime(1, LocalTime.of(22, 30), LocalTime.of(23, 15)),
+            )
+        val sem =
+            Semester(
+                id = "sem-late-clamp",
+                name = "深夜课表",
+                week1Monday = LocalDate.of(2026, 9, 7),
+                totalWeeks = 18,
+                periods = latePeriods,
+                isCurrent = true,
+                updatedAt = 10L,
+            )
+        seedSemesters(sem)
+
+        val nav = Nav(initialTab = Tab.TIMETABLE)
+        val actions = testActions(nav)
+        var showPeriods by mutableStateOf(true)
+
+        rule.setContent {
+            CompositionLocalProvider(
+                LocalApp provides app,
+                LocalNav provides nav,
+                LocalActions provides actions,
+            ) {
+                GokeTheme(Settings()) {
+                    if (showPeriods) {
+                        PeriodsScreen(onBack = { showPeriods = false }, semesterId = sem.id)
+                    }
+                }
+            }
+        }
+
+        rule.onNodeWithText(ctx.getString(R.string.add_period)).performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("23:20").assertIsDisplayed()
+        rule.onNodeWithText("23:59").assertIsDisplayed()
+
+        rule.onNodeWithContentDescription(ctx.getString(R.string.back)).performClick()
+        rule.waitForIdle()
+
+        rule.waitUntil(5_000) {
+            app.repo.snapshot.value
+                .live()
+                .semesters
+                .firstOrNull { it.id == sem.id }
+                ?.periods
+                ?.size == 2
+        }
+
+        val savedPeriods =
+            app.repo.snapshot.value
+                .live()
+                .semesters
+                .first { it.id == sem.id }
+                .periods
+        assertEquals(PeriodTime(2, LocalTime.of(23, 20), LocalTime.of(23, 59)), savedPeriods[1])
+    }
+
+    @Test
+    fun `PeriodsScreen 末节结束于 23_55 时阻止跨午夜新增并提示用户`() {
+        ShadowToast.reset()
+        val boundaryPeriods =
+            listOf(
+                PeriodTime(1, LocalTime.of(23, 0), LocalTime.of(23, 55)),
+            )
+        val sem =
+            Semester(
+                id = "sem-late-block",
+                name = "午夜边界课表",
+                week1Monday = LocalDate.of(2026, 9, 7),
+                totalWeeks = 18,
+                periods = boundaryPeriods,
+                isCurrent = true,
+                updatedAt = 10L,
+            )
+        seedSemesters(sem)
+
+        val nav = Nav(initialTab = Tab.TIMETABLE)
+        val actions = testActions(nav)
+
+        rule.setContent {
+            CompositionLocalProvider(
+                LocalApp provides app,
+                LocalNav provides nav,
+                LocalActions provides actions,
+            ) {
+                GokeTheme(Settings()) {
+                    PeriodsScreen(onBack = {}, semesterId = sem.id)
+                }
+            }
+        }
+
+        rule.onNodeWithText(ctx.getString(R.string.add_period)).performClick()
+        rule.waitForIdle()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        rule.onAllNodesWithText(ctx.getString(R.string.period_n, 2)).assertCountEquals(0)
+        assertEquals(ctx.getString(R.string.period_add_midnight_limit), ShadowToast.getTextOfLatestToast())
+    }
+
+    @Test
+    fun `PeriodsScreen 退出自动保存拦截含非法时段的节次列表并弹提示`() {
+        ShadowToast.reset()
+        val invalidSeed =
+            listOf(
+                PeriodTime(1, LocalTime.of(23, 30), LocalTime.of(0, 15)),
+                PeriodTime(2, LocalTime.of(8, 0), LocalTime.of(8, 45)),
+            )
+        val sem =
+            Semester(
+                id = "sem-invalid-exit",
+                name = "非法节次课表",
+                week1Monday = LocalDate.of(2026, 9, 7),
+                totalWeeks = 18,
+                periods = invalidSeed,
+                isCurrent = true,
+                updatedAt = 10L,
+            )
+        seedSemesters(sem)
+
+        val nav = Nav(initialTab = Tab.TIMETABLE)
+        val actions = testActions(nav)
+        var showPeriods by mutableStateOf(true)
+
+        rule.setContent {
+            CompositionLocalProvider(
+                LocalApp provides app,
+                LocalNav provides nav,
+                LocalActions provides actions,
+            ) {
+                GokeTheme(Settings()) {
+                    if (showPeriods) {
+                        PeriodsScreen(onBack = { showPeriods = false }, semesterId = sem.id)
+                    }
+                }
+            }
+        }
+
+        // 删除最后一节使 next != s.periods，但剩余列表仍含 start >= end 的非法条目
+        rule.onNodeWithText(ctx.getString(R.string.remove_last_period)).performClick()
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription(ctx.getString(R.string.back)).performClick()
+        rule.waitForIdle()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(ctx.getString(R.string.period_time_invalid), ShadowToast.getTextOfLatestToast())
+        assertEquals(
+            invalidSeed,
+            app.repo.snapshot.value
+                .live()
+                .semesters
+                .first { it.id == sem.id }
+                .periods,
+        )
     }
 
     private fun ComponentActivity.lifecycleScopeOrMain() = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main)

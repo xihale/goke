@@ -65,11 +65,11 @@ import app.goke.core.util.Ids
 import app.goke.ui.LocalActions
 import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.DatePickerDlg
+import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.HoldDragMenu
 import app.goke.ui.components.HoldDragOption
-import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintBottomSheet
-import app.goke.ui.components.TonalField
+import app.goke.ui.components.SingleFieldInputDialog
 import app.goke.ui.components.expressiveItemShape
 import app.goke.ui.components.mintClickable
 import app.goke.ui.dueLabel
@@ -369,6 +369,7 @@ internal fun MorningSheet(
     }
 }
 
+// ui-lint-ok: overdue tidy action button in sheet
 @Composable
 private fun TidyActionPill(
     label: String,
@@ -530,43 +531,16 @@ internal fun NameInputDialog(
     initialName: String = "",
 ) {
     var name by remember(initialName) { mutableStateOf(initialName) }
-    val focusRequester = remember { FocusRequester() }
     val canSubmit = name.trim().isNotEmpty()
-    LaunchedEffect(Unit) { focusRequester.requestFocus() }
-
-    fun submit() {
-        val trimmed = name.trim()
-        if (trimmed.isEmpty()) return
-        onConfirm(trimmed)
-        onDismiss()
-    }
-
-    MintAlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = {
-            TonalField(
-                label = "",
-                value = name,
-                onChange = { name = it },
-                placeholder = placeholder,
-                singleLine = true,
-                imeAction = ImeAction.Done,
-                onImeAction = ::submit,
-                focusRequester = focusRequester,
-            )
-        },
-        confirmButton = {
-            TextButton(
-                enabled = canSubmit,
-                onClick = ::submit,
-            ) {
-                Text(confirmLabel)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
-        },
+    SingleFieldInputDialog(
+        title = title,
+        value = name,
+        onValueChange = { name = it },
+        onConfirm = { onConfirm(name.trim()) },
+        onDismiss = onDismiss,
+        confirmLabel = confirmLabel,
+        placeholder = placeholder,
+        canSubmit = canSubmit,
     )
 }
 
@@ -596,45 +570,65 @@ internal fun TaskListManageDialog(
     onDismiss: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    MintAlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(list.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .mintClickable(pressedScale = 0.98f, role = Role.Button) {
-                            onDismiss()
-                            onRename()
-                        }.heightIn(min = 48.dp)
-                        .padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Icon(Icons.Rounded.Edit, null, tint = scheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
-                    Text(stringResource(R.string.list_rename_action), style = MaterialTheme.typography.bodyLarge, color = scheme.onSurface)
+    MintBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(top = 4.dp, bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = list.name,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = scheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            ExpressiveGroup {
+                item {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .mintClickable(pressedScale = 0.98f, role = Role.Button) {
+                                onDismiss()
+                                onRename()
+                            }.heightIn(min = 48.dp)
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(Icons.Rounded.Edit, null, tint = scheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                        Text(
+                            stringResource(R.string.list_rename_action),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = scheme.onSurface,
+                        )
+                    }
                 }
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .mintClickable(pressedScale = 0.98f, role = Role.Button) {
-                            onDismiss()
-                            onDelete()
-                        }.heightIn(min = 48.dp)
-                        .padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Icon(Icons.Rounded.Delete, null, tint = scheme.error, modifier = Modifier.size(20.dp))
-                    Text(stringResource(R.string.list_delete_action), style = MaterialTheme.typography.bodyLarge, color = scheme.error)
+                item {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .mintClickable(pressedScale = 0.98f, role = Role.Button) {
+                                onDismiss()
+                                onDelete()
+                            }.heightIn(min = 48.dp)
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(Icons.Rounded.Delete, null, tint = scheme.error, modifier = Modifier.size(20.dp))
+                        Text(
+                            stringResource(R.string.list_delete_action),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = scheme.error,
+                        )
+                    }
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
-        },
-    )
+        }
+    }
 }

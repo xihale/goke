@@ -18,8 +18,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -32,15 +30,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -58,6 +59,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -75,14 +80,20 @@ import app.goke.ui.LocalNav
 import app.goke.ui.Route
 import app.goke.ui.components.DiscardChangesDialog
 import app.goke.ui.components.EmptyState
+import app.goke.ui.components.ExpressiveGroupItem
+import app.goke.ui.components.FlatOptionGroup
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintContentSwap
 import app.goke.ui.components.MintScreen
+import app.goke.ui.components.SectionLabel
 import app.goke.ui.components.Tag
 import app.goke.ui.components.TonalField
+import app.goke.ui.components.adjustedAmountForStatusChange
 import app.goke.ui.components.isHabitCheckInDraftDirty
+import app.goke.ui.components.isHabitCheckInPartialAmountValid
 import app.goke.ui.components.mintClickable
+import app.goke.ui.components.supportsPartialCheckIn
 import app.goke.ui.liveSnapshot
 import app.goke.ui.rememberNowGatedState
 import app.goke.ui.rememberTodayGated
@@ -141,16 +152,17 @@ fun HabitsScreen(onBack: () -> Unit) {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     item(key = "summary") {
                         MintCard(
                             modifier =
-                                Modifier.animateItem(
-                                    fadeInSpec = MintTheme.effects(),
-                                    placementSpec = MintTheme.spec(),
-                                    fadeOutSpec = MintTheme.fastEffects(),
-                                ),
+                                Modifier
+                                    .animateItem(
+                                        fadeInSpec = MintTheme.effects(),
+                                        placementSpec = MintTheme.spec(),
+                                        fadeOutSpec = MintTheme.fastEffects(),
+                                    ).padding(bottom = 10.dp),
                             contentPadding = PaddingValues(16.dp),
                         ) {
                             Row(
@@ -177,7 +189,7 @@ fun HabitsScreen(onBack: () -> Unit) {
                         }
                     }
 
-                    items(active, key = { it.id }) { habit ->
+                    itemsIndexed(active, key = { _, it -> it.id }) { index, habit ->
                         val habitCheckIns = checkInMaps[habit.id].orEmpty()
                         val checkIn = habitCheckIns[today]
                         val streak =
@@ -188,6 +200,8 @@ fun HabitsScreen(onBack: () -> Unit) {
                             habit = habit,
                             checkIn = checkIn,
                             streak = streak,
+                            index = index,
+                            count = active.size,
                             onOpenDetail = { nav.push(Route.HabitDetail(habit.id)) },
                             onQuickCheckIn = {
                                 if (habit.checkInMode == HabitCheckInMode.MANUAL) {
@@ -223,14 +237,13 @@ fun HabitsScreen(onBack: () -> Unit) {
                                             placementSpec = MintTheme.spec(),
                                             fadeOutSpec = MintTheme.fastEffects(),
                                         ).fillMaxWidth()
-                                        .padding(top = 8.dp),
+                                        .padding(top = 12.dp, bottom = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
-                                Text(
+                                SectionLabel(
                                     text = stringResource(R.string.habit_archived_section, archived.size),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f),
                                 )
                                 TextButton(onClick = { showArchived = !showArchived }) {
                                     Text(
@@ -242,19 +255,26 @@ fun HabitsScreen(onBack: () -> Unit) {
                             }
                         }
                         if (showArchived) {
-                            items(archived, key = { "arch-${it.id}" }) { habit ->
-                                MintCard(
-                                    onClick = { nav.push(Route.HabitDetail(habit.id)) },
+                            itemsIndexed(archived, key = { _, it -> "arch-${it.id}" }) { index, habit ->
+                                ExpressiveGroupItem(
+                                    index = index,
+                                    count = archived.size,
                                     modifier =
                                         Modifier.animateItem(
                                             fadeInSpec = MintTheme.effects(),
                                             placementSpec = MintTheme.spec(),
                                             fadeOutSpec = MintTheme.fastEffects(),
                                         ),
-                                    contentPadding = PaddingValues(14.dp),
                                 ) {
                                     Row(
-                                        modifier = Modifier.fillMaxWidth(),
+                                        modifier =
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 48.dp)
+                                                .mintClickable(
+                                                    pressedScale = 0.98f,
+                                                    onClick = { nav.push(Route.HabitDetail(habit.id)) },
+                                                ).padding(14.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                     ) {
@@ -319,6 +339,18 @@ fun HabitsScreen(onBack: () -> Unit) {
                 )
                 manualTarget = null
             },
+            onClear = {
+                actions.commit(
+                    Edits.clearHabitCheckIn(
+                        s = snap,
+                        habit = target,
+                        date = today,
+                        description = resources.getString(R.string.habit_checkin_clear_desc, target.name),
+                        now = System.currentTimeMillis(),
+                    ),
+                )
+                manualTarget = null
+            },
         )
     }
 }
@@ -328,6 +360,8 @@ private fun HabitRowCard(
     habit: Habit,
     checkIn: HabitCheckIn?,
     streak: Int,
+    index: Int,
+    count: Int,
     onOpenDetail: () -> Unit,
     onQuickCheckIn: () -> Unit,
     modifier: Modifier = Modifier,
@@ -358,13 +392,17 @@ private fun HabitRowCard(
     var lastPositiveStreak by remember { mutableIntStateOf(streak.coerceAtLeast(1)) }
     if (streak > 0) lastPositiveStreak = streak
 
-    MintCard(
-        onClick = onOpenDetail,
+    ExpressiveGroupItem(
+        index = index,
+        count = count,
         modifier = modifier,
-        contentPadding = PaddingValues(14.dp),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .mintClickable(pressedScale = 0.98f, onClick = onOpenDetail)
+                    .padding(14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -550,25 +588,69 @@ fun HabitEntryCard(
         }
         if (displayList.isNotEmpty()) {
             Spacer(Modifier.height(8.dp))
-            Row(
+            val previewHabits = displayList.take(3)
+            val scheme = MaterialTheme.colorScheme
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                displayList.take(3).forEach { habit ->
+                previewHabits.forEachIndexed { index, habit ->
                     val ci = checkInMaps[habit.id]?.get(date)
                     val achieved = HabitLogic.isAchieved(habit, ci)
-                    HabitOptionPill(
-                        label = habit.name,
-                        selected = achieved,
-                        onClick = {
-                            if (habit.checkInMode == HabitCheckInMode.MANUAL) {
-                                onOpenDetail(habit.id)
-                            } else {
-                                onQuickCheckIn(habit)
-                            }
-                        },
-                        modifier = Modifier.weight(1f, fill = false),
+                    val labelColor by animateColorAsState(
+                        targetValue = if (achieved) scheme.primary else scheme.onSurface,
+                        animationSpec = MintTheme.fastEffects(),
+                        label = "habit-entry-label",
                     )
+                    ExpressiveGroupItem(
+                        index = index,
+                        count = previewHabits.size,
+                        color = scheme.surfaceContainerHigh,
+                    ) {
+                        Row(
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .semantics { toggleableState = ToggleableState(achieved) }
+                                    .mintClickable(
+                                        pressedScale = 0.98f,
+                                        role = Role.Checkbox,
+                                        onClick = {
+                                            if (habit.checkInMode == HabitCheckInMode.MANUAL) {
+                                                onOpenDetail(habit.id)
+                                            } else {
+                                                onQuickCheckIn(habit)
+                                            }
+                                        },
+                                    ).padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text(
+                                text = habit.name,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = if (achieved) FontWeight.SemiBold else FontWeight.Normal,
+                                color = labelColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Box(
+                                modifier = Modifier.size(18.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (achieved) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        tint = scheme.primary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -576,7 +658,6 @@ fun HabitEntryCard(
 }
 
 /** 单日打卡/补签底部抽屉（供手动定量打卡与历史日期补签/跳过共用）。 */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HabitCheckInSheet(
     habit: Habit,
@@ -584,17 +665,22 @@ fun HabitCheckInSheet(
     existing: HabitCheckIn?,
     onDismiss: () -> Unit,
     onSave: (status: HabitCheckInStatus, amount: Int, note: String) -> Unit,
+    onClear: (() -> Unit)? = null,
 ) {
+    val allowPartial = supportsPartialCheckIn(habit)
     val initialStatus =
-        remember(habit.id, date, existing?.id) {
-            HabitLogic.effectiveStatus(habit, existing) ?: HabitCheckInStatus.COMPLETED
+        remember(habit.id, date, existing?.id, allowPartial) {
+            HabitLogic
+                .effectiveStatus(habit, existing)
+                ?.takeUnless { it == HabitCheckInStatus.PARTIAL && !allowPartial }
+                ?: HabitCheckInStatus.COMPLETED
         }
     val initialAmountText =
         remember(habit.id, date, existing?.id) {
             (existing?.amount?.takeIf { it > 0 } ?: habit.effectiveTarget).toString()
         }
     val initialNote = remember(habit.id, date, existing?.id) { existing?.note.orEmpty() }
-    var status by remember(habit.id, date, existing?.id) { mutableStateOf(initialStatus) }
+    var status by remember(habit.id, date, existing?.id, allowPartial) { mutableStateOf(initialStatus) }
     var amountText by remember(habit.id, date, existing?.id) { mutableStateOf(initialAmountText) }
     var note by remember(habit.id, date, existing?.id) { mutableStateOf(initialNote) }
     var showDiscardConfirm by remember(habit.id, date, existing?.id) { mutableStateOf(false) }
@@ -602,6 +688,9 @@ fun HabitCheckInSheet(
     val showAmountField =
         habit.checkInMode != HabitCheckInMode.COMPLETE_ALL &&
             (status == HabitCheckInStatus.COMPLETED || status == HabitCheckInStatus.PARTIAL)
+    val partialAmountValid = isHabitCheckInPartialAmountValid(habit, status, amountText)
+    val partialAmountError = status == HabitCheckInStatus.PARTIAL && !partialAmountValid
+    val hasExistingRecord = existing != null && existing.deletedAt == null
     val isDirty =
         isHabitCheckInDraftDirty(
             status = status,
@@ -630,6 +719,7 @@ fun HabitCheckInSheet(
             modifier =
                 Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .navigationBarsPadding()
                     .padding(horizontal = 20.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -640,26 +730,29 @@ fun HabitCheckInSheet(
                 fontWeight = FontWeight.SemiBold,
             )
 
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                val options =
-                    listOf(
-                        HabitCheckInStatus.COMPLETED to R.string.habit_status_completed,
-                        HabitCheckInStatus.PARTIAL to R.string.habit_status_partial,
-                        HabitCheckInStatus.SKIPPED to R.string.habit_status_skipped,
-                        HabitCheckInStatus.UNACHIEVED to R.string.habit_status_unachieved,
-                    )
-                options.forEach { (st, labelRes) ->
-                    HabitOptionPill(
-                        label = stringResource(labelRes),
-                        selected = status == st,
-                        onClick = { status = st },
-                    )
+            val statusOptions =
+                buildList {
+                    add(HabitCheckInStatus.COMPLETED to stringResource(R.string.habit_status_completed))
+                    if (allowPartial) {
+                        add(HabitCheckInStatus.PARTIAL to stringResource(R.string.habit_status_partial))
+                    }
+                    add(HabitCheckInStatus.SKIPPED to stringResource(R.string.habit_status_skipped))
+                    add(HabitCheckInStatus.UNACHIEVED to stringResource(R.string.habit_status_unachieved))
                 }
-            }
+            FlatOptionGroup(
+                options = statusOptions,
+                selected = status,
+                onSelect = { st ->
+                    status = st
+                    amountText =
+                        adjustedAmountForStatusChange(
+                            habit = habit,
+                            targetStatus = st,
+                            currentAmountText = amountText,
+                            initialAmountText = initialAmountText,
+                        )
+                },
+            )
 
             AnimatedVisibility(
                 visible = showAmountField,
@@ -677,6 +770,13 @@ fun HabitCheckInSheet(
                     onChange = { input -> amountText = input.filter { it.isDigit() } },
                     number = true,
                     singleLine = true,
+                    isError = partialAmountError,
+                    supporting =
+                        if (status == HabitCheckInStatus.PARTIAL) {
+                            stringResource(R.string.habit_checkin_partial_amount_hint, habit.effectiveTarget)
+                        } else {
+                            null
+                        },
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -692,19 +792,40 @@ fun HabitCheckInSheet(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                TextButton(onClick = ::requestDismiss) {
-                    Text(stringResource(R.string.cancel))
+                if (hasExistingRecord && onClear != null) {
+                    TextButton(
+                        onClick = onClear,
+                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    ) {
+                        Text(stringResource(R.string.habit_checkin_clear_action))
+                    }
+                } else {
+                    Spacer(Modifier.width(1.dp))
                 }
-                Spacer(Modifier.width(8.dp))
-                Button(
-                    onClick = {
-                        val parsed = amountText.toIntOrNull() ?: habit.effectiveTarget
-                        onSave(status, parsed, note)
-                    },
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(stringResource(R.string.save))
+                    TextButton(onClick = ::requestDismiss) {
+                        Text(stringResource(R.string.cancel))
+                    }
+                    Button(
+                        onClick = {
+                            val parsed =
+                                when (status) {
+                                    HabitCheckInStatus.PARTIAL -> amountText.trim().toIntOrNull() ?: return@Button
+                                    HabitCheckInStatus.COMPLETED -> amountText.trim().toIntOrNull() ?: habit.effectiveTarget
+                                    HabitCheckInStatus.SKIPPED, HabitCheckInStatus.UNACHIEVED -> 0
+                                }
+                            onSave(status, parsed, note)
+                        },
+                        enabled = partialAmountValid,
+                    ) {
+                        Text(stringResource(R.string.save))
+                    }
                 }
             }
         }
@@ -718,54 +839,5 @@ fun HabitCheckInSheet(
             },
             onDismiss = { showDiscardConfirm = false },
         )
-    }
-}
-
-/** 符合设计系统的无描边色调选择胶囊（满足 ≥48dp 触控热区）。 */
-@Composable
-internal fun HabitOptionPill(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    trailing: (@Composable () -> Unit)? = null,
-) {
-    val scheme = MaterialTheme.colorScheme
-    val bg by animateColorAsState(
-        targetValue = if (selected) scheme.primaryContainer else scheme.surfaceContainerHigh,
-        animationSpec = MintTheme.fastEffects(),
-        label = "habit-pill-bg",
-    )
-    val fg by animateColorAsState(
-        targetValue = if (selected) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
-        animationSpec = MintTheme.fastEffects(),
-        label = "habit-pill-fg",
-    )
-    Box(
-        modifier =
-            modifier
-                .heightIn(min = 48.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .mintClickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Row(
-            modifier =
-                Modifier
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(bg)
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge,
-                color = fg,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            trailing?.invoke()
-        }
     }
 }
