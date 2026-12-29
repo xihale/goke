@@ -247,6 +247,7 @@ interface JxfwAdapter {
         searchKey: String = "",
         searchValue: String = "",
         page: Int = 1,
+        refresh: Boolean = true,
     ): Result<Unit>
 
     suspend fun loadCourseDetail(item: XkCourseItem): Result<XkCourseDetail>

@@ -239,6 +239,7 @@ private class UnavailableJxfwAdapter(
         searchKey: String,
         searchValue: String,
         page: Int,
+        refresh: Boolean,
     ): Result<Unit> {
         val err = unsupported()
         _xkState.update { it.copy(loading = false, loadingMore = false, lastError = err.message, lastErrorKind = err.kind) }

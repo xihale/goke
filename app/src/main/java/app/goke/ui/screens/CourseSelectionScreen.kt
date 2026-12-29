@@ -227,6 +227,7 @@ fun CourseSelectionScreen(onBack: () -> Unit) {
                     searchKey = key,
                     searchValue = value,
                     page = 1,
+                    refresh = false,
                 )
             }
         },
