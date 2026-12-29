@@ -2,8 +2,10 @@ package app.goke.focus
 
 import android.app.AlarmManager
 import android.app.PendingIntent
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.service.quicksettings.TileService
 import androidx.core.app.AlarmManagerCompat
 import app.goke.R
 import app.goke.core.change.Edits
@@ -14,6 +16,7 @@ import app.goke.core.model.FocusSession
 import app.goke.core.util.IdGenerator
 import app.goke.core.util.Ids
 import app.goke.data.Repository
+import app.goke.links.FocusTileService
 import app.goke.notify.Notifications
 import app.goke.widget.FocusWidgetProvider
 import app.goke.widget.WidgetKit
@@ -686,6 +689,12 @@ class FocusTimerManager(
                                 }
                             if (!shouldRun) break
                             runCatching { FocusWidgetProvider.refreshAll(context, rescheduleTick = false) }
+                            runCatching {
+                                TileService.requestListeningState(
+                                    context,
+                                    ComponentName(context, FocusTileService::class.java),
+                                )
+                            }
                         }
                     } finally {
                         synchronized(widgetRefreshLock) {

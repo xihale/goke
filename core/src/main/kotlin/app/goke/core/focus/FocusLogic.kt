@@ -3,13 +3,17 @@ package app.goke.core.focus
 import app.goke.core.model.FocusMode
 import app.goke.core.model.FocusSession
 import app.goke.core.model.FocusSessionStatus
+import app.goke.core.model.Semester
 import app.goke.core.model.Snapshot
 import app.goke.core.util.IdGenerator
 import app.goke.core.util.Ids
 import kotlinx.serialization.Serializable
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
 import java.time.ZoneId
+import java.time.temporal.ChronoUnit
 
 @Serializable
 enum class FocusPhase {
@@ -221,8 +225,33 @@ data class FocusTimerState(
     }
 }
 
+enum class FocusRange { WEEK, MONTH, SEMESTER, ALL }
+
+enum class FocusSessionValidationError {
+    MISSING_TASK,
+    INVALID_DURATION,
+    FUTURE_TIMESTAMP,
+}
+
+sealed interface FocusSessionBuildResult {
+    data class Valid(
+        val session: FocusSession,
+    ) : FocusSessionBuildResult
+
+    data class Invalid(
+        val error: FocusSessionValidationError,
+    ) : FocusSessionBuildResult
+}
+
 data class DailyFocusPoint(
     val date: LocalDate,
+    val focusedMinutes: Int,
+    val sessionCount: Int,
+)
+
+data class FocusTrendBucket(
+    val startDate: LocalDate,
+    val endDate: LocalDate,
     val focusedMinutes: Int,
     val sessionCount: Int,
 )
@@ -267,9 +296,93 @@ data class FocusAnalyticsSummary(
     val taskSummaries: List<TaskFocusSummary>,
     val courseSummaries: List<CourseFocusSummary>,
     val timeline: List<FocusTimelineEntry>,
+    val range: FocusRange = FocusRange.WEEK,
+    val periodMinutes: Int = weekMinutes,
+    val periodSessions: Int = totalSessions,
+    val trendBuckets: List<FocusTrendBucket> =
+        dailyTrend.map {
+            FocusTrendBucket(
+                startDate = it.date,
+                endDate = it.date,
+                focusedMinutes = it.focusedMinutes,
+                sessionCount = it.sessionCount,
+            )
+        },
 )
 
 object FocusAnalytics {
+    const val MIN_MANUAL_MINUTES = 1
+    const val MAX_MANUAL_MINUTES = 480
+    private const val MONTH_RANGE_DAYS = 30
+    private const val FALLBACK_SEMESTER_DAYS = 120
+    private const val MULTI_DAY_BUCKET_COUNT = 6
+
+    /**
+     * Validates and constructs a manual or edited [FocusSession], ensuring duration is within
+     * 1..480 minutes, timestamps are not in the future, and `endedAt` matches `startedAt + focusedMinutes`.
+     */
+    fun buildManualSession(
+        taskId: String?,
+        courseId: String?,
+        mode: FocusMode,
+        date: LocalDate,
+        startTime: LocalTime,
+        focusedMinutes: Int,
+        note: String?,
+        nowMs: Long,
+        zone: ZoneId = ZoneId.systemDefault(),
+        existing: FocusSession? = null,
+        ids: IdGenerator = Ids,
+    ): FocusSessionBuildResult {
+        val cleanTaskId = taskId?.trim().orEmpty()
+        if (cleanTaskId.isEmpty()) {
+            return FocusSessionBuildResult.Invalid(FocusSessionValidationError.MISSING_TASK)
+        }
+        if (focusedMinutes !in MIN_MANUAL_MINUTES..MAX_MANUAL_MINUTES) {
+            return FocusSessionBuildResult.Invalid(FocusSessionValidationError.INVALID_DURATION)
+        }
+        val startedAt =
+            LocalDateTime
+                .of(date, startTime)
+                .atZone(zone)
+                .toInstant()
+                .toEpochMilli()
+        val endedAt = startedAt + focusedMinutes * 60_000L
+        if (startedAt > nowMs || endedAt > nowMs) {
+            return FocusSessionBuildResult.Invalid(FocusSessionValidationError.FUTURE_TIMESTAMP)
+        }
+        val cleanNote = note?.trim()?.takeIf { it.isNotEmpty() }
+        val session =
+            if (existing != null) {
+                existing.copy(
+                    taskId = cleanTaskId,
+                    courseId = courseId,
+                    mode = mode,
+                    startedAt = startedAt,
+                    endedAt = endedAt,
+                    focusedMinutes = focusedMinutes,
+                    status = FocusSessionStatus.COMPLETED,
+                    updatedAt = nowMs,
+                    deletedAt = null,
+                    note = cleanNote,
+                )
+            } else {
+                FocusSession(
+                    id = ids.next(),
+                    taskId = cleanTaskId,
+                    courseId = courseId,
+                    mode = mode,
+                    startedAt = startedAt,
+                    endedAt = endedAt,
+                    focusedMinutes = focusedMinutes,
+                    status = FocusSessionStatus.COMPLETED,
+                    updatedAt = nowMs,
+                    note = cleanNote,
+                )
+            }
+        return FocusSessionBuildResult.Valid(session)
+    }
+
     /** Returns completed focused minutes keyed by taskId (excluding deleted and <1m cancelled sessions). */
     fun focusedMinutesByTask(snapshot: Snapshot): Map<String, Int> {
         val out = HashMap<String, Int>()
@@ -311,6 +424,7 @@ object FocusAnalytics {
         nowMs: Long,
         zone: ZoneId = ZoneId.systemDefault(),
         trendDays: Int = 7,
+        range: FocusRange = FocusRange.WEEK,
     ): FocusAnalyticsSummary {
         val live = snapshot.live()
         val tasksById = live.tasks.associateBy { it.id }
@@ -327,10 +441,14 @@ object FocusAnalytics {
         val trendMinutes = HashMap<LocalDate, Int>(daysCount)
         val trendCounts = HashMap<LocalDate, Int>(daysCount)
 
+        val dateRange = resolveDateWindow(range, today, daysCount, live.currentSemester)
+
         var todayMinutes = 0
         var todaySessions = 0
         var totalMinutes = 0
+        var periodMinutes = 0
 
+        val inRangeSessions = ArrayList<Pair<FocusSession, LocalDate>>(completed.size)
         val taskAgg = LinkedHashMap<String, Pair<Int, Int>>()
         val courseAgg = LinkedHashMap<String?, Pair<Int, Int>>()
 
@@ -344,12 +462,23 @@ object FocusAnalytics {
             trendMinutes[sessionDate] = (trendMinutes[sessionDate] ?: 0) + s.focusedMinutes
             trendCounts[sessionDate] = (trendCounts[sessionDate] ?: 0) + 1
 
-            val prevTask = taskAgg[s.taskId]
-            taskAgg[s.taskId] = ((prevTask?.first ?: 0) + s.focusedMinutes) to ((prevTask?.second ?: 0) + 1)
+            val included =
+                if (dateRange == null) {
+                    true
+                } else {
+                    !sessionDate.isBefore(dateRange.first) && !sessionDate.isAfter(dateRange.second)
+                }
+            if (included) {
+                inRangeSessions += s to sessionDate
+                periodMinutes += s.focusedMinutes
 
-            val resolvedCourseId = s.courseId ?: tasksById[s.taskId]?.courseId
-            val prevCourse = courseAgg[resolvedCourseId]
-            courseAgg[resolvedCourseId] = ((prevCourse?.first ?: 0) + s.focusedMinutes) to ((prevCourse?.second ?: 0) + 1)
+                val prevTask = taskAgg[s.taskId]
+                taskAgg[s.taskId] = ((prevTask?.first ?: 0) + s.focusedMinutes) to ((prevTask?.second ?: 0) + 1)
+
+                val resolvedCourseId = s.courseId ?: tasksById[s.taskId]?.courseId
+                val prevCourse = courseAgg[resolvedCourseId]
+                courseAgg[resolvedCourseId] = ((prevCourse?.first ?: 0) + s.focusedMinutes) to ((prevCourse?.second ?: 0) + 1)
+            }
         }
 
         val dailyTrend =
@@ -362,11 +491,20 @@ object FocusAnalytics {
             }
         val weekMinutes = dailyTrend.sumOf { it.focusedMinutes }
 
+        val trendBuckets =
+            buildTrendBuckets(
+                range = range,
+                today = today,
+                dailyTrend = dailyTrend,
+                dateWindow = dateRange,
+                inRangeSessions = inRangeSessions,
+            )
+
         val taskSummaries =
             taskAgg.entries
                 .map { (taskId, pair) ->
                     val task = tasksById[taskId]
-                    val cid = task?.courseId ?: completed.firstOrNull { it.taskId == taskId }?.courseId
+                    val cid = task?.courseId ?: inRangeSessions.firstOrNull { it.first.taskId == taskId }?.first?.courseId
                     TaskFocusSummary(
                         taskId = taskId,
                         taskTitle = task?.title.orEmpty(),
@@ -393,7 +531,7 @@ object FocusAnalytics {
                 }.sortedByDescending { it.focusedMinutes }
 
         val timeline =
-            completed.map { s ->
+            inRangeSessions.map { (s, _) ->
                 val task = tasksById[s.taskId]
                 val cid = s.courseId ?: task?.courseId
                 FocusTimelineEntry(
@@ -413,6 +551,124 @@ object FocusAnalytics {
             taskSummaries = taskSummaries,
             courseSummaries = courseSummaries,
             timeline = timeline,
+            range = range,
+            periodMinutes = periodMinutes,
+            periodSessions = inRangeSessions.size,
+            trendBuckets = trendBuckets,
         )
+    }
+
+    private fun resolveDateWindow(
+        range: FocusRange,
+        today: LocalDate,
+        weekDays: Int,
+        currentSemester: Semester?,
+    ): Pair<LocalDate, LocalDate>? =
+        when (range) {
+            FocusRange.WEEK -> {
+                today.minusDays((weekDays - 1).toLong()) to today
+            }
+
+            FocusRange.MONTH -> {
+                today.minusDays((MONTH_RANGE_DAYS - 1).toLong()) to today
+            }
+
+            FocusRange.SEMESTER -> {
+                if (currentSemester != null) {
+                    val start = currentSemester.week1Monday
+                    val weeks = currentSemester.totalWeeks.coerceAtLeast(1).toLong()
+                    val end = start.plusWeeks(weeks).minusDays(1)
+                    start to end
+                } else {
+                    today.minusDays((FALLBACK_SEMESTER_DAYS - 1).toLong()) to today
+                }
+            }
+
+            FocusRange.ALL -> {
+                null
+            }
+        }
+
+    private fun buildTrendBuckets(
+        range: FocusRange,
+        today: LocalDate,
+        dailyTrend: List<DailyFocusPoint>,
+        dateWindow: Pair<LocalDate, LocalDate>?,
+        inRangeSessions: List<Pair<FocusSession, LocalDate>>,
+    ): List<FocusTrendBucket> {
+        if (range == FocusRange.WEEK) {
+            return dailyTrend.map {
+                FocusTrendBucket(
+                    startDate = it.date,
+                    endDate = it.date,
+                    focusedMinutes = it.focusedMinutes,
+                    sessionCount = it.sessionCount,
+                )
+            }
+        }
+        val (start, end) =
+            when {
+                dateWindow != null -> {
+                    dateWindow
+                }
+
+                inRangeSessions.isEmpty() -> {
+                    return dailyTrend.map {
+                        FocusTrendBucket(
+                            startDate = it.date,
+                            endDate = it.date,
+                            focusedMinutes = 0,
+                            sessionCount = 0,
+                        )
+                    }
+                }
+
+                else -> {
+                    val minDate = inRangeSessions.minOf { it.second }
+                    val maxDate = maxOf(today, inRangeSessions.maxOf { it.second })
+                    minDate to maxDate
+                }
+            }
+        val totalDays = (ChronoUnit.DAYS.between(start, end) + 1).coerceAtLeast(1)
+        if (totalDays <= 7L) {
+            val bucketStart = end.minusDays(6)
+            val bounds =
+                (0 until 7).map { offset ->
+                    val d = bucketStart.plusDays(offset.toLong())
+                    d to d
+                }
+            return aggregateIntoBuckets(bounds, inRangeSessions)
+        }
+        val bucketCount = MULTI_DAY_BUCKET_COUNT.coerceAtMost(totalDays.toInt())
+        val bounds =
+            (0 until bucketCount).map { i ->
+                val fromOffset = (i * totalDays) / bucketCount
+                val toOffset = (((i + 1) * totalDays) / bucketCount - 1).coerceAtLeast(fromOffset)
+                start.plusDays(fromOffset) to start.plusDays(toOffset)
+            }
+        return aggregateIntoBuckets(bounds, inRangeSessions)
+    }
+
+    private fun aggregateIntoBuckets(
+        bounds: List<Pair<LocalDate, LocalDate>>,
+        sessions: List<Pair<FocusSession, LocalDate>>,
+    ): List<FocusTrendBucket> {
+        val minutes = IntArray(bounds.size)
+        val counts = IntArray(bounds.size)
+        for ((session, date) in sessions) {
+            val idx = bounds.indexOfFirst { (s, e) -> !date.isBefore(s) && !date.isAfter(e) }
+            if (idx >= 0) {
+                minutes[idx] += session.focusedMinutes
+                counts[idx] += 1
+            }
+        }
+        return bounds.mapIndexed { idx, (s, e) ->
+            FocusTrendBucket(
+                startDate = s,
+                endDate = e,
+                focusedMinutes = minutes[idx],
+                sessionCount = counts[idx],
+            )
+        }
     }
 }

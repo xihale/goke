@@ -5,16 +5,18 @@ import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
-import androidx.core.net.toUri
 import app.goke.DeepLinks
 import app.goke.R
 import app.goke.core.model.Snapshot
 import app.goke.core.todo.TaskLogic
+import app.goke.core.todo.TodoWidgetFilter
+import app.goke.core.todo.TodoWidgetListScope
 import app.goke.core.todo.TodoWidgetRange
 import app.goke.gokeApp
 import app.goke.ui.EmptyPoetry
@@ -33,9 +35,9 @@ class TodoWidgetProvider : AppWidgetProvider() {
             manager = manager,
             appWidgetIds = appWidgetIds,
             listViewId = R.id.widget_list,
-            prepare = { HashMap<TodoWidgetRange, Pair<List<Row>, Int>>() },
-            build = { id, now, size, rowsByRange ->
-                build(context, id, now = now, size = size, precomputedRowsByRange = rowsByRange)
+            prepare = { HashMap<TodoWidgetFilter, Pair<List<Row>, Int>>() },
+            build = { id, now, size, rowsByFilter ->
+                build(context, id, now = now, size = size, precomputedRowsByFilter = rowsByFilter)
             },
         )
     }
@@ -53,9 +55,9 @@ class TodoWidgetProvider : AppWidgetProvider() {
             appWidgetId = appWidgetId,
             newOptions = newOptions,
             listViewId = R.id.widget_list,
-            prepare = { _, _, _, _ -> HashMap<TodoWidgetRange, Pair<List<Row>, Int>>() },
-            build = { appCtx, _, _, now, size, rowsByRange ->
-                build(appCtx, appWidgetId, now = now, size = size, precomputedRowsByRange = rowsByRange)
+            prepare = { _, _, _, _ -> HashMap<TodoWidgetFilter, Pair<List<Row>, Int>>() },
+            build = { appCtx, _, _, now, size, rowsByFilter ->
+                build(appCtx, appWidgetId, now = now, size = size, precomputedRowsByFilter = rowsByFilter)
             },
         )
     }
@@ -103,6 +105,7 @@ class TodoWidgetProvider : AppWidgetProvider() {
                 TodoWidgetRange.TODAY -> R.string.widget_todo_range_today
                 TodoWidgetRange.THIS_WEEK -> R.string.widget_todo_range_week
                 TodoWidgetRange.THIS_MONTH -> R.string.widget_todo_range_month
+                TodoWidgetRange.ALL -> R.string.widget_todo_range_all
             }
 
         internal fun emptyKind(range: TodoWidgetRange): EmptyPoetry.Kind =
@@ -110,7 +113,132 @@ class TodoWidgetProvider : AppWidgetProvider() {
                 TodoWidgetRange.TODAY -> EmptyPoetry.Kind.TODO_TODAY
                 TodoWidgetRange.THIS_WEEK -> EmptyPoetry.Kind.TODO_WEEK
                 TodoWidgetRange.THIS_MONTH -> EmptyPoetry.Kind.TODO_MONTH
+                TodoWidgetRange.ALL -> EmptyPoetry.Kind.TODO_ALL
             }
+
+        internal fun priorityShortLabelRes(minPriority: Int): Int? =
+            when (minPriority) {
+                1 -> R.string.widget_todo_priority_low_short
+                2 -> R.string.widget_todo_priority_mid_short
+                3 -> R.string.widget_todo_priority_high_short
+                else -> null
+            }
+
+        internal fun resolveFilter(
+            snap: Snapshot,
+            filter: TodoWidgetFilter,
+        ): Pair<TodoWidgetFilter, String?> {
+            val normalized = filter.normalized()
+            return when (val scope = normalized.listScope) {
+                is TodoWidgetListScope.Specific -> {
+                    val list = snap.live().lists.firstOrNull { it.id == scope.listId }
+                    if (list != null) {
+                        normalized to list.name
+                    } else {
+                        normalized.copy(listScope = TodoWidgetListScope.All) to null
+                    }
+                }
+
+                else -> {
+                    normalized to null
+                }
+            }
+        }
+
+        internal fun headerLabels(
+            ctx: Context,
+            filter: TodoWidgetFilter,
+            resolvedListName: String?,
+        ): Pair<String, String> {
+            val normalized = filter.normalized()
+            val title =
+                when (normalized.listScope) {
+                    TodoWidgetListScope.All -> ctx.getString(R.string.tab_todo)
+                    TodoWidgetListScope.Inbox -> ctx.getString(R.string.bucket_inbox)
+                    is TodoWidgetListScope.Specific -> resolvedListName ?: ctx.getString(R.string.tab_todo)
+                }
+            val parts =
+                buildList {
+                    add(ctx.getString(rangeLabelRes(normalized.range)))
+                    normalized.tag?.let { add("@$it") }
+                    priorityShortLabelRes(normalized.minPriority)?.let { add(ctx.getString(it)) }
+                }
+            return title to parts.joinToString(" · ")
+        }
+
+        internal fun serviceUri(
+            widgetId: Int,
+            compact: Boolean,
+            filter: TodoWidgetFilter,
+        ): Uri {
+            val normalized = filter.normalized()
+            return Uri
+                .Builder()
+                .scheme("goke")
+                .authority("widget")
+                .appendPath("todo")
+                .appendPath(widgetId.toString())
+                .appendQueryParameter("compact", compact.toString())
+                .appendQueryParameter("range", normalized.range.name)
+                .apply {
+                    when (val scope = normalized.listScope) {
+                        TodoWidgetListScope.All -> {
+                            Unit
+                        }
+
+                        TodoWidgetListScope.Inbox -> {
+                            appendQueryParameter("listScope", "inbox")
+                        }
+
+                        is TodoWidgetListScope.Specific -> {
+                            appendQueryParameter("listScope", "specific")
+                            appendQueryParameter("listId", scope.listId)
+                        }
+                    }
+                    normalized.tag?.let { appendQueryParameter("tag", it) }
+                    if (normalized.minPriority > 0) {
+                        appendQueryParameter("minPriority", normalized.minPriority.toString())
+                    }
+                }.build()
+        }
+
+        internal fun parseServiceUriFilter(uri: Uri): TodoWidgetFilter? {
+            val rawRange = uri.getQueryParameter("range")
+            val rawListScope = uri.getQueryParameter("listScope")
+            val rawListId = uri.getQueryParameter("listId")
+            val rawTag = uri.getQueryParameter("tag")
+            val rawMinPriority = uri.getQueryParameter("minPriority")
+            if (rawRange == null && rawListScope == null && rawListId == null && rawTag == null && rawMinPriority == null) {
+                return null
+            }
+            val range =
+                rawRange?.let { runCatching { TodoWidgetRange.valueOf(it) }.getOrNull() } ?: TodoWidgetRange.TODAY
+            val listScope =
+                when (rawListScope) {
+                    "inbox" -> {
+                        TodoWidgetListScope.Inbox
+                    }
+
+                    "specific" -> {
+                        rawListId
+                            ?.trim()
+                            ?.takeIf { it.isNotEmpty() }
+                            ?.let { TodoWidgetListScope.Specific(it) }
+                            ?: TodoWidgetListScope.All
+                    }
+
+                    else -> {
+                        TodoWidgetListScope.All
+                    }
+                }
+            val minPriority = rawMinPriority?.toIntOrNull()?.coerceIn(0, 3) ?: 0
+            return TodoWidgetFilter(
+                range = range,
+                listScope = listScope,
+                tag = rawTag,
+                minPriority = minPriority,
+            ).normalized()
+        }
 
         fun refreshWidget(
             ctx: Context,
@@ -121,9 +249,9 @@ class TodoWidgetProvider : AppWidgetProvider() {
                 manager = AppWidgetManager.getInstance(ctx),
                 appWidgetIds = intArrayOf(appWidgetId),
                 listViewId = R.id.widget_list,
-                prepare = { HashMap<TodoWidgetRange, Pair<List<Row>, Int>>() },
-                build = { id, now, size, rowsByRange ->
-                    build(ctx, id, now = now, size = size, precomputedRowsByRange = rowsByRange)
+                prepare = { HashMap<TodoWidgetFilter, Pair<List<Row>, Int>>() },
+                build = { id, now, size, rowsByFilter ->
+                    build(ctx, id, now = now, size = size, precomputedRowsByFilter = rowsByFilter)
                 },
             )
         }
@@ -137,9 +265,9 @@ class TodoWidgetProvider : AppWidgetProvider() {
                 providerClass = TodoWidgetProvider::class.java,
                 rescheduleTick = rescheduleTick,
                 listViewId = R.id.widget_list,
-                prepare = { HashMap<TodoWidgetRange, Pair<List<Row>, Int>>() },
-                build = { id, now, size, rowsByRange ->
-                    build(ctx, id, now = now, size = size, precomputedRowsByRange = rowsByRange)
+                prepare = { HashMap<TodoWidgetFilter, Pair<List<Row>, Int>>() },
+                build = { id, now, size, rowsByFilter ->
+                    build(ctx, id, now = now, size = size, precomputedRowsByFilter = rowsByFilter)
                 },
             )
         }
@@ -149,17 +277,24 @@ class TodoWidgetProvider : AppWidgetProvider() {
             ctx: Context,
             now: LocalDateTime = LocalDateTime.now(),
             range: TodoWidgetRange = TodoWidgetRange.TODAY,
-        ): List<Row> = loadRows(ctx, now, range).first
+        ): List<Row> = rows(ctx, now, TodoWidgetFilter(range = range))
+
+        /** 按完整筛选条件加载当前小组件应显示的行。 */
+        fun rows(
+            ctx: Context,
+            now: LocalDateTime = LocalDateTime.now(),
+            filter: TodoWidgetFilter,
+        ): List<Row> = loadRows(ctx, now, filter).first
 
         private fun loadRows(
             ctx: Context,
             now: LocalDateTime,
-            range: TodoWidgetRange,
+            filter: TodoWidgetFilter,
         ): Pair<List<Row>, Int> {
             onLoadRowsForTest?.invoke()
             val app = ctx.gokeApp
             if (!app.repo.ready.value) return emptyList<Row>() to 0
-            return buildRows(ctx, app.repo.snapshot.value, now, range)
+            return buildRows(ctx, app.repo.snapshot.value, now, filter)
         }
 
         internal fun buildRows(
@@ -167,9 +302,17 @@ class TodoWidgetProvider : AppWidgetProvider() {
             snap: Snapshot,
             now: LocalDateTime = LocalDateTime.now(),
             range: TodoWidgetRange = TodoWidgetRange.TODAY,
+        ): Pair<List<Row>, Int> = buildRows(ctx, snap, now, TodoWidgetFilter(range = range))
+
+        internal fun buildRows(
+            ctx: Context,
+            snap: Snapshot,
+            now: LocalDateTime = LocalDateTime.now(),
+            filter: TodoWidgetFilter,
         ): Pair<List<Row>, Int> {
             val live = snap.live()
-            val allInRange = TaskLogic.forWidgetRange(live.tasks, range, now)
+            val (effectiveFilter, _) = resolveFilter(snap, filter)
+            val allInRange = TaskLogic.forWidgetFilter(live.tasks, effectiveFilter, now)
             val totalCount = allInRange.size
             val listNames = live.lists.associate { it.id to it.name }
             val date = now.toLocalDate()
@@ -348,22 +491,30 @@ class TodoWidgetProvider : AppWidgetProvider() {
             widgetId: Int,
             now: LocalDateTime = LocalDateTime.now(),
             size: WidgetKit.SizeClass = WidgetKit.SizeClass(),
-            precomputedRowsByRange: MutableMap<TodoWidgetRange, Pair<List<Row>, Int>>? = null,
+            precomputedRowsByFilter: MutableMap<TodoWidgetFilter, Pair<List<Row>, Int>>? = null,
         ): RemoteViews {
-            val range = TodoWidgetPrefs.getRange(ctx, widgetId)
+            val savedFilter = TodoWidgetPrefs.getFilter(ctx, widgetId)
+            val app = ctx.gokeApp
+            val (effectiveFilter, resolvedListName) =
+                if (app.repo.ready.value) {
+                    resolveFilter(app.repo.snapshot.value, savedFilter)
+                } else {
+                    savedFilter.normalized() to null
+                }
             val (todoRows, count) =
-                precomputedRowsByRange?.getOrPut(range) { loadRows(ctx, now, range) }
-                    ?: loadRows(ctx, now, range)
+                precomputedRowsByFilter?.getOrPut(effectiveFilter) { loadRows(ctx, now, effectiveFilter) }
+                    ?: loadRows(ctx, now, effectiveFilter)
             if (size.isMini) {
-                return buildMini(ctx, widgetId, todoRows, count, range, now, size)
+                return buildMini(ctx, widgetId, todoRows, count, effectiveFilter.range, now, size)
             }
             val views = RemoteViews(ctx.packageName, R.layout.widget_todo)
-            views.setTextViewText(R.id.widget_title, ctx.getString(R.string.tab_todo))
+            val (headerTitle, headerRange) = headerLabels(ctx, effectiveFilter, resolvedListName)
+            views.setTextViewText(R.id.widget_title, headerTitle)
             views.setTextViewTextSize(R.id.widget_title, TypedValue.COMPLEX_UNIT_SP, if (size.compactWidth) 14f else 15f)
-            views.setTextViewText(R.id.widget_range, ctx.getString(rangeLabelRes(range)))
+            views.setTextViewText(R.id.widget_range, headerRange)
             views.setTextViewText(
                 R.id.widget_empty,
-                EmptyPoetry.pick(ctx, emptyKind(range), size.poetryTier(), now.toLocalDate(), multiline = true),
+                EmptyPoetry.pick(ctx, emptyKind(effectiveFilter.range), size.poetryTier(), now.toLocalDate(), multiline = true),
             )
             views.setViewPadding(
                 R.id.widget_header,
@@ -387,7 +538,7 @@ class TodoWidgetProvider : AppWidgetProvider() {
             views.setRemoteAdapter(
                 R.id.widget_list,
                 Intent(ctx, TodoWidgetService::class.java)
-                    .setData("goke://widget/todo/$widgetId?compact=${size.compactWidth}&range=${range.name}".toUri()),
+                    .setData(serviceUri(widgetId, size.compactWidth, effectiveFilter)),
             )
             views.setEmptyView(R.id.widget_list, R.id.widget_empty)
             views.setPendingIntentTemplate(

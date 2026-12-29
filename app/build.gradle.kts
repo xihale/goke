@@ -405,6 +405,11 @@ dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.core.splashscreen)
     implementation(libs.androidx.exifinterface)
+    implementation(libs.androidx.camera.core)
+    implementation(libs.androidx.camera.camera2)
+    implementation(libs.androidx.camera.lifecycle)
+    implementation(libs.androidx.camera.view)
+    implementation(libs.zxing.core)
     // 手写 baseline profile（baseline-prof.txt）在装包时 AOT 生效的载体
     implementation(libs.androidx.profileinstaller)
     implementation(libs.androidx.work.runtime)

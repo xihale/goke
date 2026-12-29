@@ -8,6 +8,8 @@ import app.goke.core.jxfw.GpaScale
 import app.goke.core.model.Reminders
 import app.goke.core.repair.RepairQuickDraftPrefs
 import app.goke.core.todo.QuickAddConfig
+import app.goke.core.todo.TodoGroupBy
+import app.goke.core.todo.TodoSortBy
 import app.goke.core.workstudy.WorkStudyBalancePlanner
 import app.goke.core.workstudy.WorkStudyCarryoverRecord
 import app.goke.core.workstudy.WorkStudyPolicy
@@ -255,6 +257,10 @@ data class Settings(
     val focusAutoStartBreak: Boolean = false,
     /** 休息完成后是否自动开始下一轮专注。 */
     val focusAutoStartNextWork: Boolean = false,
+    /** 待办页分组方式（默认按日期时间线）。 */
+    val todoGroupBy: TodoGroupBy = TodoGroupBy.DATE,
+    /** 待办页排序方式（默认按截止时间）。 */
+    val todoSortBy: TodoSortBy = TodoSortBy.DUE_DATE,
 ) {
     val focusAmbientConfig: FocusAmbientConfig
         get() =
@@ -548,6 +554,14 @@ class SettingsStore(
                 ),
             focusAutoStartBreak = sp.getBoolean("focusAutoStartBreak", d.focusAutoStartBreak),
             focusAutoStartNextWork = sp.getBoolean("focusAutoStartNextWork", d.focusAutoStartNextWork),
+            todoGroupBy =
+                runCatching {
+                    TodoGroupBy.valueOf(sp.getString("todoGroupBy", d.todoGroupBy.name)!!)
+                }.getOrDefault(d.todoGroupBy),
+            todoSortBy =
+                runCatching {
+                    TodoSortBy.valueOf(sp.getString("todoSortBy", d.todoSortBy.name)!!)
+                }.getOrDefault(d.todoSortBy),
         )
     }
 
@@ -804,6 +818,8 @@ class SettingsStore(
             if (n.focusAutoStartNextWork != prev.focusAutoStartNextWork) {
                 putBoolean("focusAutoStartNextWork", n.focusAutoStartNextWork)
             }
+            if (n.todoGroupBy != prev.todoGroupBy) putString("todoGroupBy", n.todoGroupBy.name)
+            if (n.todoSortBy != prev.todoSortBy) putString("todoSortBy", n.todoSortBy.name)
         }
         _flow.value = n
     }

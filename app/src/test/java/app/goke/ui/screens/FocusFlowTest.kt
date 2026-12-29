@@ -39,10 +39,12 @@ import app.goke.SmokeTestApp
 import app.goke.core.change.Change
 import app.goke.core.change.ChangeSet
 import app.goke.core.focus.FocusPhase
+import app.goke.core.focus.FocusRange
 import app.goke.core.model.Course
 import app.goke.core.model.FocusMode
 import app.goke.core.model.FocusSession
 import app.goke.core.model.FocusSessionStatus
+import app.goke.core.model.Semester
 import app.goke.core.model.Source
 import app.goke.core.model.Task
 import app.goke.data.CURRENT_TELEMETRY_NOTICE_VERSION
@@ -1583,5 +1585,316 @@ class FocusFlowTest {
         rule.onNodeWithTag("focus_cycle_progress").assertIsDisplayed()
         rule.onNodeWithText(ctx.getString(R.string.focus_cycle_progress, 2, 3)).assertIsDisplayed()
         saveShot("focus_active_cycle_progress")
+    }
+
+    @Test
+    fun focusStatsManualBackfillFromEmptyStateCreatesSessionWithNote() {
+        val course =
+            Course(
+                id = "c-backfill",
+                semesterId = "sem-1",
+                name = "离散数学",
+                dayOfWeek = 1,
+                startPeriod = 1,
+                endPeriod = 2,
+                weeks = setOf(1, 2),
+                colorIndex = 0,
+            )
+        val task = Task(id = "t-backfill", title = "图论课后作业", courseId = course.id, estimateMinutes = 60)
+        seedFocusHistory(listOf(course), listOf(task), emptyList())
+
+        lateinit var actionsRef: Actions
+        rule.setContent {
+            val nav = rememberNav(initialTab = Tab.TODO)
+            val scope = rememberCoroutineScope()
+            val actions = remember { Actions(app, scope, nav) }
+            actionsRef = actions
+            GokeTheme(settings = Settings(themeSource = ThemeSource.DYNAMIC, darkMode = DarkMode.LIGHT)) {
+                CompositionLocalProvider(LocalApp provides app, LocalActions provides actions, LocalNav provides nav) {
+                    FocusStatsScreen(onBack = {})
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        // Empty state still exposes top-bar Add action
+        rule.onNodeWithTag("focus_stats_pick_task_btn").assertIsDisplayed()
+        rule.onNodeWithTag("focus_stats_add_btn").assertIsDisplayed().performClick()
+        rule.waitForIdle()
+
+        rule.onNodeWithTag("focus_session_editor_sheet").assertIsDisplayed()
+        rule.onNodeWithText(app.getString(R.string.focus_minutes_short, 45)).performClick()
+        rule.onNodeWithContentDescription(app.getString(R.string.focus_session_field_note)).performTextInput("完成第 5 章最短路径习题")
+        rule.waitForIdle()
+        saveShot("focus_stats_manual_add_sheet")
+
+        rule.onNodeWithTag("focus_sheet_save_btn").performClick()
+        rule.waitUntil(5_000) {
+            app.repo.snapshot.value
+                .live()
+                .focusSessions.size == 1
+        }
+        rule.waitForIdle()
+
+        val saved =
+            app.repo.snapshot.value
+                .live()
+                .focusSessions
+                .single()
+        assertEquals(task.id, saved.taskId)
+        assertEquals(course.id, saved.courseId)
+        assertEquals(45, saved.focusedMinutes)
+        assertEquals("完成第 5 章最短路径习题", saved.note)
+        assertNotNull("Saving manual focus session should provide undo prompt", actionsRef.undo)
+
+        rule.onNodeWithTag("focus_stats_list").performScrollToKey("session-${saved.id}")
+        rule.waitForIdle()
+        rule.onNodeWithTag("focus_timeline_row_${saved.id}").assertIsDisplayed()
+        rule.onNodeWithTag("focus_timeline_note_${saved.id}", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithTag("focus_timeline_delete_${saved.id}").assertIsDisplayed()
+        saveShot("focus_stats_with_notes")
+    }
+
+    @Test
+    fun focusStatsTapTimelineRowEditsSessionInPlaceWithUndo() {
+        val course =
+            Course(
+                id = "c-edit",
+                semesterId = "sem-1",
+                name = "计算机组成原理",
+                dayOfWeek = 2,
+                startPeriod = 3,
+                endPeriod = 4,
+                weeks = setOf(1, 2),
+                colorIndex = 1,
+            )
+        val task = Task(id = "t-edit", title = "流水线实验", courseId = course.id, estimateMinutes = 90)
+        val nowMs = System.currentTimeMillis()
+        val original =
+            FocusSession(
+                id = "s-edit-1",
+                taskId = task.id,
+                courseId = course.id,
+                mode = FocusMode.POMODORO,
+                startedAt = nowMs - 120 * 60_000L,
+                endedAt = nowMs - 95 * 60_000L,
+                focusedMinutes = 25,
+                status = FocusSessionStatus.COMPLETED,
+                note = "初版草稿",
+            )
+        seedFocusHistory(listOf(course), listOf(task), listOf(original))
+
+        lateinit var actionsRef: Actions
+        rule.setContent {
+            val nav = rememberNav(initialTab = Tab.TODO)
+            val scope = rememberCoroutineScope()
+            val actions = remember { Actions(app, scope, nav) }
+            actionsRef = actions
+            GokeTheme(settings = Settings(themeSource = ThemeSource.DYNAMIC, darkMode = DarkMode.LIGHT)) {
+                CompositionLocalProvider(LocalApp provides app, LocalActions provides actions, LocalNav provides nav) {
+                    FocusStatsScreen(onBack = {})
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        rule.onNodeWithTag("focus_stats_list").performScrollToKey("session-${original.id}")
+        rule.waitForIdle()
+        rule.onNodeWithTag("focus_timeline_note_${original.id}", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithTag("focus_timeline_row_${original.id}").performClick()
+        rule.waitForIdle()
+
+        rule.onNodeWithTag("focus_session_editor_sheet").assertIsDisplayed()
+        saveShot("focus_stats_edit_sheet")
+
+        // Edit duration to 60 and replace reflection note
+        rule.onNodeWithText(app.getString(R.string.focus_minutes_short, 60)).performClick()
+        val noteField = rule.onNodeWithContentDescription(app.getString(R.string.focus_session_field_note))
+        noteField.performTextClearance()
+        noteField.performTextInput("跑通五级流水线仿真并整理波形图")
+        rule.waitForIdle()
+        rule.onNodeWithTag("focus_sheet_save_btn").performClick()
+
+        rule.waitUntil(5_000) {
+            app.repo.snapshot.value
+                .live()
+                .focusSessions
+                .firstOrNull { it.id == original.id }
+                ?.focusedMinutes == 60
+        }
+        rule.waitForIdle()
+
+        val updated =
+            app.repo.snapshot.value
+                .live()
+                .focusSessions
+                .single()
+        assertEquals(original.id, updated.id)
+        assertEquals(60, updated.focusedMinutes)
+        assertEquals("跑通五级流水线仿真并整理波形图", updated.note)
+        assertNotNull("Editing focus session should provide undo prompt", actionsRef.undo)
+
+        // Note and delete button both remain visible without clipping
+        rule.onNodeWithTag("focus_timeline_note_${original.id}", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithTag("focus_timeline_delete_${original.id}").assertIsDisplayed()
+
+        // Undo reverts the session back to original values
+        rule.runOnIdle { actionsRef.undoNow() }
+        rule.waitUntil(5_000) {
+            app.repo.snapshot.value
+                .live()
+                .focusSessions
+                .firstOrNull { it.id == original.id }
+                ?.focusedMinutes == 25
+        }
+        assertEquals(
+            "初版草稿",
+            app.repo.snapshot.value
+                .live()
+                .focusSessions
+                .single()
+                .note,
+        )
+    }
+
+    @Test
+    fun focusStatsRangeSwitcherUpdatesMetricsCoursesTasksAndTimelineConsistently() {
+        val today = LocalDate.now()
+        val semester =
+            Semester(
+                id = "sem-range",
+                name = "当前学期",
+                week1Monday = today.minusDays(70),
+                totalWeeks = 18,
+                isCurrent = true,
+            )
+        val cMath = Course(id = "c-r-math", semesterId = semester.id, name = "高等数学", dayOfWeek = 1, startPeriod = 1, endPeriod = 2, weeks = setOf(1))
+        val cCs = Course(id = "c-r-cs", semesterId = semester.id, name = "操作系统", dayOfWeek = 2, startPeriod = 3, endPeriod = 4, weeks = setOf(1))
+        val tWeek = Task(id = "t-r-week", title = "本周刷题", courseId = cMath.id)
+        val tMonth = Task(id = "t-r-month", title = "月内实验", courseId = cCs.id)
+        val tSem = Task(id = "t-r-sem", title = "学期项目", courseId = cMath.id)
+        val tAll = Task(id = "t-r-all", title = "历史复习", courseId = cCs.id)
+
+        val nowMs = System.currentTimeMillis()
+        val dayMs = 24 * 60 * 60_000L
+        val sWeek =
+            FocusSession(
+                id = "s-r-week",
+                taskId = tWeek.id,
+                courseId = cMath.id,
+                mode = FocusMode.POMODORO,
+                startedAt = nowMs - 2 * dayMs,
+                endedAt = nowMs - 2 * dayMs + 25 * 60_000L,
+                focusedMinutes = 25,
+                status = FocusSessionStatus.COMPLETED,
+            )
+        val sMonth =
+            FocusSession(
+                id = "s-r-month",
+                taskId = tMonth.id,
+                courseId = cCs.id,
+                mode = FocusMode.STOPWATCH,
+                startedAt = nowMs - 15 * dayMs,
+                endedAt = nowMs - 15 * dayMs + 35 * 60_000L,
+                focusedMinutes = 35,
+                status = FocusSessionStatus.COMPLETED,
+            )
+        val sSem =
+            FocusSession(
+                id = "s-r-sem",
+                taskId = tSem.id,
+                courseId = cMath.id,
+                mode = FocusMode.POMODORO,
+                startedAt = nowMs - 50 * dayMs,
+                endedAt = nowMs - 50 * dayMs + 40 * 60_000L,
+                focusedMinutes = 40,
+                status = FocusSessionStatus.COMPLETED,
+            )
+        val sAll =
+            FocusSession(
+                id = "s-r-all",
+                taskId = tAll.id,
+                courseId = cCs.id,
+                mode = FocusMode.STOPWATCH,
+                startedAt = nowMs - 140 * dayMs,
+                endedAt = nowMs - 140 * dayMs + 50 * 60_000L,
+                focusedMinutes = 50,
+                status = FocusSessionStatus.COMPLETED,
+            )
+
+        runBlocking {
+            app.repo.load()
+            val snap = app.repo.snapshot.value
+            val changes =
+                buildList<Change> {
+                    snap.semesters.forEach { add(Change.Remove(it)) }
+                    snap.courses.forEach { add(Change.Remove(it)) }
+                    snap.tasks.forEach { add(Change.Remove(it)) }
+                    snap.focusSessions.forEach { add(Change.Remove(it)) }
+                    add(Change.Add(semester))
+                    add(Change.Add(cMath))
+                    add(Change.Add(cCs))
+                    add(Change.Add(tWeek))
+                    add(Change.Add(tMonth))
+                    add(Change.Add(tSem))
+                    add(Change.Add(tAll))
+                    add(Change.Add(sWeek))
+                    add(Change.Add(sMonth))
+                    add(Change.Add(sSem))
+                    add(Change.Add(sAll))
+                }
+            app.repo.commit(
+                ChangeSet("seed-focus-ranges-${System.nanoTime()}", "seed", Source.MANUAL, nowMs, changes),
+                record = false,
+            )
+        }
+
+        rule.setContent {
+            val nav = rememberNav(initialTab = Tab.TODO)
+            val scope = rememberCoroutineScope()
+            val actions = remember { Actions(app, scope, nav) }
+            GokeTheme(settings = Settings(themeSource = ThemeSource.DYNAMIC, darkMode = DarkMode.LIGHT)) {
+                CompositionLocalProvider(LocalApp provides app, LocalActions provides actions, LocalNav provides nav) {
+                    FocusStatsScreen(onBack = {})
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        // Default WEEK: 1 session, 25 min
+        rule.onNodeWithText(app.getString(R.string.focus_stats_sessions_count, 1)).assertIsDisplayed()
+        rule.onNodeWithTag("focus_timeline_row_${sWeek.id}").assertExists()
+        rule.onNodeWithTag("focus_timeline_row_${sMonth.id}").assertDoesNotExist()
+
+        // Switch to MONTH: 2 sessions, 60 min
+        rule.onNodeWithText(app.getString(R.string.focus_stats_range_month)).performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText(app.getString(R.string.focus_stats_sessions_count, 2)).assertIsDisplayed()
+        saveShot("focus_stats_range_month")
+        rule.onNodeWithTag("focus_stats_list").performScrollToKey("session-${sMonth.id}")
+        rule.waitForIdle()
+        rule.onNodeWithTag("focus_timeline_row_${sMonth.id}").assertIsDisplayed()
+        rule.onNodeWithTag("focus_timeline_row_${sSem.id}").assertDoesNotExist()
+
+        // Switch to SEMESTER: 3 sessions, 100 min
+        rule.onNodeWithText(app.getString(R.string.focus_stats_range_semester)).performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("focus_stats_list").performScrollToKey("metrics")
+        rule.waitForIdle()
+        rule.onNodeWithText(app.getString(R.string.focus_stats_sessions_count, 3)).assertIsDisplayed()
+        rule.onNodeWithTag("focus_stats_list").performScrollToKey("session-${sSem.id}")
+        rule.waitForIdle()
+        rule.onNodeWithTag("focus_timeline_row_${sSem.id}").assertIsDisplayed()
+        rule.onNodeWithTag("focus_timeline_row_${sAll.id}").assertDoesNotExist()
+
+        // Switch to ALL: 4 sessions, 150 min
+        rule.onNodeWithText(app.getString(R.string.focus_stats_range_all)).performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("focus_stats_list").performScrollToKey("metrics")
+        rule.waitForIdle()
+        rule.onNodeWithText(app.getString(R.string.focus_stats_sessions_count, 4)).assertIsDisplayed()
+        rule.onNodeWithTag("focus_stats_list").performScrollToKey("session-${sAll.id}")
+        rule.waitForIdle()
+        rule.onNodeWithTag("focus_timeline_row_${sAll.id}").assertIsDisplayed()
     }
 }

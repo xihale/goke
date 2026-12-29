@@ -1,11 +1,14 @@
 package app.goke.ui.screens
 
+import android.Manifest
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.text.format.Formatter
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
@@ -66,6 +69,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.GokeApp
@@ -102,6 +106,7 @@ import app.goke.data.Attachments
 import app.goke.data.AutoBackup
 import app.goke.debug.DebugHooks
 import app.goke.share.ShareException
+import app.goke.share.ShareQrDecoder
 import app.goke.share.Sharing
 import app.goke.share.TimetableShareClient
 import app.goke.share.TimetableShareManager
@@ -139,6 +144,7 @@ import app.goke.ui.icons.DeleteSweep
 import app.goke.ui.icons.History
 import app.goke.ui.icons.Image
 import app.goke.ui.icons.IosShare
+import app.goke.ui.icons.QrCodeScanner
 import app.goke.ui.icons.Restore
 import app.goke.ui.icons.UploadFile
 import app.goke.ui.liveSnapshot
@@ -2480,6 +2486,8 @@ fun ImportShareScreen(
 
     var input by remember { mutableStateOf(initialInput.orEmpty()) }
     var loading by remember { mutableStateOf(false) }
+    var decodingImage by remember { mutableStateOf(false) }
+    var showScanner by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var fetchedPayload by remember { mutableStateOf<SharedTimetablePayload?>(null) }
     var parsedImport by remember { mutableStateOf<SharedTimetableImport?>(null) }
@@ -2611,6 +2619,35 @@ fun ImportShareScreen(
         }
     }
 
+    val cameraPermissionLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (granted) {
+                errorMsg = null
+                showScanner = true
+            } else {
+                errorMsg = resources.getString(R.string.share_import_camera_denied)
+            }
+        }
+
+    val galleryPickerLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+            if (uri == null || loading || decodingImage) return@rememberLauncherForActivityResult
+            decodingImage = true
+            errorMsg = null
+            scope.launch {
+                val decoded = withContext(Dispatchers.Default) { ShareQrDecoder.decodeUri(ctx, uri) }
+                decodingImage = false
+                if (decoded.isNullOrBlank()) {
+                    errorMsg = resources.getString(R.string.share_import_qr_not_found)
+                } else {
+                    input = decoded
+                    fetch(decoded)
+                }
+            }
+        }
+
+    val busy = loading || decodingImage
+
     MintScreen(title = stringResource(R.string.share_import_title), onBack = onBack) {
         Column(
             Modifier
@@ -2631,10 +2668,43 @@ fun ImportShareScreen(
                     placeholder = stringResource(R.string.share_import_placeholder),
                     singleLine = true,
                     imeAction = ImeAction.Done,
-                    onImeAction = { if (!loading && input.isNotBlank()) fetch(input) },
+                    onImeAction = { if (!busy && input.isNotBlank()) fetch(input) },
                 )
                 Spacer(Modifier.height(8.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilledTonalButton(
+                        onClick = {
+                            if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) ==
+                                PackageManager.PERMISSION_GRANTED
+                            ) {
+                                errorMsg = null
+                                showScanner = true
+                            } else {
+                                cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                            }
+                        },
+                        enabled = !busy,
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                    ) {
+                        Icon(Icons.Rounded.QrCodeScanner, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(stringResource(R.string.share_import_scan), maxLines = 1)
+                    }
+                    FilledTonalButton(
+                        onClick = {
+                            galleryPickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                            )
+                        },
+                        enabled = !busy,
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                    ) {
+                        Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(stringResource(R.string.share_import_gallery), maxLines = 1)
+                    }
                     FilledTonalButton(
                         onClick = {
                             val cm = ctx.getSystemService(ClipboardManager::class.java)
@@ -2650,20 +2720,23 @@ fun ImportShareScreen(
                                 input = clip
                             }
                         },
-                        enabled = !loading,
-                    ) { Text(stringResource(R.string.share_import_paste)) }
-                    Button(
-                        onClick = { fetch(input) },
-                        enabled = !loading && input.isNotBlank(),
+                        enabled = !busy,
                         modifier = Modifier.weight(1f),
-                    ) {
-                        MintContentSwap(
-                            targetState = loading,
-                            contentAlignment = Alignment.Center,
-                            label = "share-import-fetch-label",
-                        ) { isLoading ->
-                            Text(stringResource(if (isLoading) R.string.share_import_fetching else R.string.share_import_fetch))
-                        }
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                    ) { Text(stringResource(R.string.share_import_paste), maxLines = 1) }
+                }
+                Spacer(Modifier.height(8.dp))
+                Button(
+                    onClick = { fetch(input) },
+                    enabled = !busy && input.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                ) {
+                    MintContentSwap(
+                        targetState = loading,
+                        contentAlignment = Alignment.Center,
+                        label = "share-import-fetch-label",
+                    ) { isLoading ->
+                        Text(stringResource(if (isLoading) R.string.share_import_fetching else R.string.share_import_fetch))
                     }
                 }
                 Spacer(Modifier.height(4.dp))
@@ -2675,7 +2748,7 @@ fun ImportShareScreen(
             }
 
             AnimatedVisibility(
-                visible = loading,
+                visible = busy,
                 enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
                 exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
             ) {
@@ -2729,6 +2802,21 @@ fun ImportShareScreen(
                 )
             }
         }
+    }
+
+    if (showScanner) {
+        ShareQrScannerDialog(
+            onScanned = { decoded ->
+                showScanner = false
+                input = decoded
+                fetch(decoded)
+            },
+            onError = { msg ->
+                showScanner = false
+                errorMsg = msg
+            },
+            onDismiss = { showScanner = false },
+        )
     }
 }
 
