@@ -665,7 +665,12 @@
     <string name="parcel_rules">规则</string>
     <string name="parcel_rules_empty">还没有自定义规则</string>
     <string name="parcel_rules_builtin">内置规则（可停用）</string>
-    <string name="parcel_rules_restore">恢复默认</string>
+    <string name="parcel_rules_restore_builtin">重新启用全部内置规则</string>
+    <string name="parcel_rules_restore">恢复全部默认设置</string>
+    <string name="parcel_rules_reset_confirm_title">恢复全部默认设置？</string>
+    <string name="parcel_rules_reset_confirm_body">将删除 %1$d 条自定义规则、重新启用 %2$d 条已停用的内置规则，并将 %3$d 个噪声词重置为默认配置，且无法撤销。</string>
+    <string name="parcel_rules_reset_confirm_action">确认恢复</string>
+    <string name="parcel_rules_reset_toast">已恢复默认快递规则</string>
     <string name="parcel_rule_add">新建规则</string>
     <string name="parcel_rule_new_title">新建规则</string>
     <string name="parcel_rule_edit_title">编辑规则</string>
