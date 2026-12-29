@@ -1,5 +1,10 @@
 package app.goke.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -670,31 +675,60 @@ private fun JxfwSyncCard(sem: Semester) {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            if (state.busy && state.progress != null) {
-                Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            var lastProgress by remember { mutableStateOf("") }
+            state.progress?.let { lastProgress = it }
+            AnimatedVisibility(
+                visible = state.busy && state.progress != null,
+                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                exit = shrinkVertically(MintTheme.tuckExit()) + fadeOut(MintTheme.fastEffects()),
+            ) {
+                Row(
+                    modifier = Modifier.padding(top = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
-                    Text(state.progress.orEmpty(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        state.progress ?: lastProgress,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
-            if (!state.lastError.isNullOrBlank() || state.lastErrorKind != null) {
-                Spacer(Modifier.height(6.dp))
-                JxfwErrorGuidance(
-                    kind = state.lastErrorKind,
-                    raw = state.lastError,
-                    onRetry =
-                        if (!state.busy) {
-                            { runFullSync(allowAutoCaptcha = true) }
-                        } else {
-                            null
+            val hasError = !state.lastError.isNullOrBlank() || state.lastErrorKind != null
+            var lastErrorSnapshot by remember { mutableStateOf<Pair<JxfwException.Kind?, String?>?>(null) }
+            if (hasError) {
+                lastErrorSnapshot = state.lastErrorKind to state.lastError
+            }
+            AnimatedVisibility(
+                visible = hasError,
+                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                exit = shrinkVertically(MintTheme.tuckExit()) + fadeOut(MintTheme.fastEffects()),
+            ) {
+                val (errorKind, errorRaw) =
+                    if (hasError) {
+                        state.lastErrorKind to state.lastError
+                    } else {
+                        lastErrorSnapshot ?: (null to null)
+                    }
+                Column(Modifier.padding(top = 6.dp)) {
+                    JxfwErrorGuidance(
+                        kind = errorKind,
+                        raw = errorRaw,
+                        onRetry =
+                            if (!state.busy) {
+                                { runFullSync(allowAutoCaptcha = true) }
+                            } else {
+                                null
+                            },
+                        retryEnabled = !state.busy,
+                        onStartCaptcha = onStartCaptcha,
+                        onPortalSelfCheck = {
+                            app.portalChecker.requestAutoCheckOnNextOpen()
+                            nav.push(Route.Reliability)
                         },
-                    retryEnabled = !state.busy,
-                    onStartCaptcha = onStartCaptcha,
-                    onPortalSelfCheck = {
-                        app.portalChecker.requestAutoCheckOnNextOpen()
-                        nav.push(Route.Reliability)
-                    },
-                )
+                    )
+                }
             }
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {

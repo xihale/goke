@@ -812,20 +812,25 @@ private fun TodayDayPage(
                     modifier = Modifier.padding(top = 6.dp, bottom = 4.dp),
                 )
             }
-            item(key = "g-parcel") {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    parcels.forEachIndexed { idx, t ->
-                        ExpressiveGroupItem(index = idx, count = parcels.size) {
-                            TaskRow(
-                                task = t,
-                                onToggle = { task, done ->
-                                    toggle(actions, snap, task, done, nowState.value, resources.getString(R.string.done_toast, task.title))
-                                },
-                                onOpen = { nav.openTask(it) },
-                                subtitle = t.due?.let { ctx.dueLabel(it, t.dueHasTime, today) },
-                            )
-                        }
-                    }
+            itemsIndexed(parcels, key = { _, t -> "parcel-" + t.id }, contentType = { _, _ -> "parcel" }) { idx, t ->
+                ExpressiveGroupItem(
+                    index = idx,
+                    count = parcels.size,
+                    modifier =
+                        Modifier.animateItem(
+                            fadeInSpec = MintTheme.effects(),
+                            placementSpec = MintTheme.spec(),
+                            fadeOutSpec = MintTheme.fastEffects(),
+                        ),
+                ) {
+                    TaskRow(
+                        task = t,
+                        onToggle = { task, done ->
+                            toggle(actions, snap, task, done, nowState.value, resources.getString(R.string.done_toast, task.title))
+                        },
+                        onOpen = { nav.openTask(it) },
+                        subtitle = t.due?.let { ctx.dueLabel(it, t.dueHasTime, today) },
+                    )
                 }
             }
         }
@@ -955,24 +960,25 @@ private fun TodayDayPage(
                     )
                 }
             }
-            item(key = "g-done") {
-                AnimatedVisibility(
-                    visible = showDone,
-                    enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
-                    exit = shrinkVertically(MintTheme.tuckExit()) + fadeOut(MintTheme.fastEffects()),
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        doneItems.forEachIndexed { idx, item ->
-                            val task = if (item is TaskItem) item.task else (item as BlockItem).task
-                            val doneMessage = stringResource(R.string.done_toast, task.title)
-                            ExpressiveGroupItem(index = idx, count = doneItems.size) {
-                                TaskRow(
-                                    task,
-                                    { t, done -> toggle(actions, snap, t, done, nowState.value, doneMessage) },
-                                    { nav.openTask(it) },
-                                )
-                            }
-                        }
+            if (showDone) {
+                itemsIndexed(doneItems, key = { _, it -> "done-" + itemKey(it) }, contentType = { _, _ -> "done" }) { idx, item ->
+                    val task = if (item is TaskItem) item.task else (item as BlockItem).task
+                    val doneMessage = stringResource(R.string.done_toast, task.title)
+                    ExpressiveGroupItem(
+                        index = idx,
+                        count = doneItems.size,
+                        modifier =
+                            Modifier.animateItem(
+                                fadeInSpec = MintTheme.effects(),
+                                placementSpec = MintTheme.spec(),
+                                fadeOutSpec = MintTheme.fastEffects(),
+                            ),
+                    ) {
+                        TaskRow(
+                            task,
+                            { t, done -> toggle(actions, snap, t, done, nowState.value, doneMessage) },
+                            { nav.openTask(it) },
+                        )
                     }
                 }
             }

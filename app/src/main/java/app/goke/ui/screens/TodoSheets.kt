@@ -317,6 +317,12 @@ internal fun MorningSheet(
             LazyColumn(Modifier.heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 itemsIndexed(displayTasks, key = { _, it -> it.id }) { idx, t ->
                     Surface(
+                        modifier =
+                            Modifier.animateItem(
+                                fadeInSpec = MintTheme.effects(),
+                                placementSpec = MintTheme.spec(),
+                                fadeOutSpec = MintTheme.fastEffects(),
+                            ),
                         shape = expressiveItemShape(idx, displayTasks.size),
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     ) {

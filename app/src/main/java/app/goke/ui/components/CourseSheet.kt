@@ -1,13 +1,11 @@
 package app.goke.ui.components
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -159,7 +157,6 @@ fun CourseSheet(
             val o = activeOcc
             val c = o.course
             val liveCourse = snap.courses.firstOrNull { it.id == c.id && it.deletedAt == null } ?: c
-            val fadeSpec = MintTheme.effects<Float>()
 
             fun openEdit(focusWeekPicker: Boolean = false) {
                 if (!visible || submitted) return
@@ -181,9 +178,9 @@ fun CourseSheet(
                 nav.push(Route.TodoEdit(courseId = liveCourse.id, courseWeek = o.originalWeek))
             }
 
-            AnimatedContent(
+            MintContentSwap(
                 targetState = activePrefill != null,
-                transitionSpec = { (fadeIn(fadeSpec) togetherWith fadeOut(fadeSpec)).using(null) },
+                animateSize = true,
                 label = "course-sheet-mode",
             ) { editing ->
                 if (!editing && activeCell != null) {
@@ -232,9 +229,9 @@ fun CourseSheet(
                         actions.commit(Edits.save(snap, updated, msg, ms), msg, undoable = true)
                     }
 
-                    AnimatedContent(
+                    MintContentSwap(
                         targetState = bindingTodos,
-                        transitionSpec = { (fadeIn(fadeSpec) togetherWith fadeOut(fadeSpec)).using(null) },
+                        animateSize = true,
                         label = "course-sheet-todos",
                     ) { isBinding ->
                         if (isBinding) {

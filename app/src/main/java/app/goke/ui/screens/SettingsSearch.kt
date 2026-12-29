@@ -787,6 +787,7 @@ internal fun SettingsSearchBar(
 internal fun SettingsSearchResultRow(
     match: SettingsSearchMatch,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val item = match.item
     val scheme = MaterialTheme.colorScheme
@@ -795,7 +796,7 @@ internal fun SettingsSearchResultRow(
     val meta = if (item.subtitle != null) "${item.section} · ${item.subtitle}" else item.section
 
     Row(
-        Modifier
+        modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
             .mintClickable(pressedScale = 0.98f, onClick = onClick)

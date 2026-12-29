@@ -653,14 +653,16 @@ fun TimetableScreen() {
     // 再次点按「课表」Tab：跳回本周（仅在当前就是课表 Tab 时响应）
     LaunchedEffect(nav.reselect) {
         if (nav.reselect > 0 && nav.tab == Tab.TIMETABLE) {
-            pager.scrollToPage(startPage)
+            if (reduce) pager.scrollToPage(startPage) else pager.animateScrollToPage(startPage)
         }
     }
     // 冲突面板「去查看」：跳到那一天所在的周并选中它
     LaunchedEffect(nav.focusDate) {
         val d = nav.focusDate ?: return@LaunchedEffect
         val w = cal.weekOf(d)
-        if (w in 1..sem.totalWeeks) pager.scrollToPage(w - 1)
+        if (w in 1..sem.totalWeeks) {
+            if (reduce) pager.scrollToPage(w - 1) else pager.animateScrollToPage(w - 1)
+        }
         nav.focusDate = null
     }
     // 深链/实时课程通知点进课程：优先在当前周（其次最近周）打开只读课程详情抽屉，找不到则回退到课程编辑页
