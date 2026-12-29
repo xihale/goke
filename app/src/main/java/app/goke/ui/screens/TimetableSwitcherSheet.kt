@@ -63,7 +63,9 @@ import app.goke.core.model.Source
 import app.goke.core.util.Ids
 import app.goke.ui.LocalActions
 import app.goke.ui.components.ConfirmDialog
+import app.goke.ui.components.CreateTimetableFormSnapshot
 import app.goke.ui.components.DatePickerDlg
+import app.goke.ui.components.DiscardChangesDialog
 import app.goke.ui.components.FieldText
 import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintBottomSheet
@@ -72,6 +74,7 @@ import app.goke.ui.components.SegmentedPill
 import app.goke.ui.components.SwitchRow
 import app.goke.ui.components.Tag
 import app.goke.ui.components.ValueRow
+import app.goke.ui.components.isCreateTimetableDraftDirty
 import app.goke.ui.components.mintClickable
 import app.goke.ui.fullDate
 import app.goke.ui.icons.SwapHoriz
@@ -161,6 +164,7 @@ internal fun TimetableViewingBanner(
                         color = scheme.primary,
                         maxLines = 1,
                         softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
@@ -513,15 +517,53 @@ private fun CreateTimetableDialog(
     val actions = LocalActions.current
     val scheme = MaterialTheme.colorScheme
 
-    var name by remember { mutableStateOf("") }
-    var week1 by remember { mutableStateOf(LocalDate.now().with(DayOfWeek.MONDAY)) }
-    var totalWeeks by remember { mutableIntStateOf(20) }
-    var isReference by remember { mutableStateOf(hasExistingPrimary) }
-    var accentColorIndex by remember { mutableStateOf<Int?>(null) }
-    var weekendOverride by remember { mutableStateOf<Boolean?>(null) }
+    val initialSnapshot =
+        remember {
+            CreateTimetableFormSnapshot(
+                name = "",
+                week1 = LocalDate.now().with(DayOfWeek.MONDAY),
+                totalWeeks = 20,
+                isReference = hasExistingPrimary,
+                accentColorIndex = null,
+                weekendOverride = null,
+            )
+        }
+    var name by remember { mutableStateOf(initialSnapshot.name) }
+    var nameTouched by remember { mutableStateOf(false) }
+    var week1 by remember { mutableStateOf(initialSnapshot.week1) }
+    var totalWeeks by remember { mutableIntStateOf(initialSnapshot.totalWeeks) }
+    var isReference by remember { mutableStateOf(initialSnapshot.isReference) }
+    var accentColorIndex by remember { mutableStateOf(initialSnapshot.accentColorIndex) }
+    var weekendOverride by remember { mutableStateOf(initialSnapshot.weekendOverride) }
     var pickDate by remember { mutableStateOf(false) }
+    var showDiscardConfirm by remember { mutableStateOf(false) }
 
-    MintBottomSheet(onDismissRequest = onDismiss) {
+    val isDirty =
+        isCreateTimetableDraftDirty(
+            current =
+                CreateTimetableFormSnapshot(
+                    name = name,
+                    week1 = week1,
+                    totalWeeks = totalWeeks,
+                    isReference = isReference,
+                    accentColorIndex = accentColorIndex,
+                    weekendOverride = weekendOverride,
+                ),
+            baseline = initialSnapshot,
+        )
+    val requestDismiss = {
+        if (isDirty) {
+            showDiscardConfirm = true
+        } else {
+            onDismiss()
+        }
+    }
+
+    MintBottomSheet(
+        onDismissRequest = onDismiss,
+        needsConfirmOnDismiss = isDirty,
+        onDismissConfirmRequest = { showDiscardConfirm = true },
+    ) {
         Column(
             Modifier
                 .fillMaxWidth()
@@ -543,8 +585,11 @@ private fun CreateTimetableDialog(
                 FieldText(
                     label = stringResource(R.string.label_semester_name),
                     value = name,
-                    onChange = { name = it },
-                    isError = name.isBlank(),
+                    onChange = {
+                        name = it
+                        nameTouched = true
+                    },
+                    isError = nameTouched && name.isBlank(),
                 )
                 ValueRow(
                     label = stringResource(R.string.label_week1_monday),
@@ -581,7 +626,7 @@ private fun CreateTimetableDialog(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 TextButton(
-                    onClick = onDismiss,
+                    onClick = requestDismiss,
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) {
                     Text(stringResource(R.string.cancel))
@@ -617,6 +662,16 @@ private fun CreateTimetableDialog(
 
     if (pickDate) {
         DatePickerDlg(week1, { pickDate = false }) { week1 = it.with(DayOfWeek.MONDAY) }
+    }
+
+    if (showDiscardConfirm) {
+        DiscardChangesDialog(
+            onConfirm = {
+                showDiscardConfirm = false
+                onDismiss()
+            },
+            onDismiss = { showDiscardConfirm = false },
+        )
     }
 }
 

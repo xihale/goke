@@ -802,8 +802,11 @@ open class GokeApp : Application() {
             override val jxfwStrings: JxfwStrings =
                 object : JxfwStrings {
                     override val progressLogin: String get() = getString(R.string.jxfw_progress_login)
+                    override val progressExams: String get() = getString(R.string.jxfw_progress_exams)
                     override val progressSaving: String get() = getString(R.string.jxfw_progress_saving)
                     override val resultSemesterOver: String get() = getString(R.string.jxfw_result_semester_over)
+                    override val resultManualSemester: String get() = getString(R.string.jxfw_result_manual_semester)
+                    override val resultNoSemester: String get() = getString(R.string.jxfw_result_no_semester)
                     override val notifyTitle: String get() = getString(R.string.jxfw_notify_title)
                     override val errNoCredentials: String get() = getString(R.string.jxfw_err_no_credentials)
                     override val errNetwork: String get() = getString(R.string.jxfw_err_network)
@@ -825,6 +828,8 @@ open class GokeApp : Application() {
                         courses: Int,
                         exams: Int,
                     ): String = getString(R.string.jxfw_result_full, courses, exams)
+
+                    override fun resultExams(exams: Int): String = getString(R.string.jxfw_result_exams, exams)
 
                     override fun resultNoChange(week: Int): String = getString(R.string.jxfw_result_nochange, week)
 

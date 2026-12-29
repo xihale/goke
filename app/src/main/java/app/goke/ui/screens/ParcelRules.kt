@@ -31,6 +31,7 @@ import app.goke.core.parcel.ParcelRule
 import app.goke.core.parcel.ParcelRuleEngine
 import app.goke.core.parcel.RuleTemplate
 import app.goke.core.util.Ids
+import app.goke.data.ParcelRuleConfig
 import app.goke.data.ParcelRuleStore
 import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
@@ -54,10 +55,16 @@ data class RuleDraft(
 
 /** 快递规则管理：自定义规则列表（增改停用）、内置开关、噪声词。 */
 @Composable
-fun ParcelRulesSection(store: ParcelRuleStore) {
+fun ParcelRulesSection(
+    store: ParcelRuleStore,
+    onFeedback: ((FeedbackEvent) -> Unit)? = null,
+) {
+    val actions = LocalActions.current
     val cfg by store.flow.collectAsStateWithLifecycle()
     var draft by remember { mutableStateOf<RuleDraft?>(null) }
     var noiseOpen by remember { mutableStateOf(false) }
+    var confirmFullReset by remember { mutableStateOf(false) }
+    val resetToast = stringResource(R.string.parcel_rules_reset_toast)
 
     ExpressiveGroup(title = stringResource(R.string.parcel_rules)) {
         if (cfg.user.isEmpty()) {
@@ -136,19 +143,21 @@ fun ParcelRulesSection(store: ParcelRuleStore) {
                 }
             }
         }
-        item {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .mintClickable(pressedScale = 0.98f) { store.restoreDefaults() }
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    stringResource(R.string.parcel_rules_restore),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                )
+        if (cfg.disabledBuiltins.isNotEmpty()) {
+            item {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .mintClickable(pressedScale = 0.98f) { store.restoreBuiltinDefaults() }
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        stringResource(R.string.parcel_rules_restore_builtin),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
             }
         }
     }
@@ -177,9 +186,50 @@ fun ParcelRulesSection(store: ParcelRuleStore) {
             }
         }
     }
+    if (cfg != ParcelRuleConfig()) {
+        ExpressiveGroup {
+            item {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .mintClickable(pressedScale = 0.98f) { confirmFullReset = true }
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        stringResource(R.string.parcel_rules_restore),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        }
+    }
 
     draft?.let { RuleEditSheet(it, store) { draft = null } }
     if (noiseOpen) NoiseWordsSheet(store, cfg.rejects) { noiseOpen = false }
+    if (confirmFullReset) {
+        val noiseResetCount = if (cfg.rejects == ParcelRuleEngine.DEFAULT_REJECTS) 0 else cfg.rejects.size
+        ConfirmDialog(
+            title = stringResource(R.string.parcel_rules_reset_confirm_title),
+            text =
+                stringResource(
+                    R.string.parcel_rules_reset_confirm_body,
+                    cfg.user.size,
+                    cfg.disabledBuiltins.size,
+                    noiseResetCount,
+                ),
+            confirm = stringResource(R.string.parcel_rules_reset_confirm_action),
+            danger = true,
+            onConfirm = {
+                actions.feedback(FeedbackEvent.DELETE)
+                onFeedback?.invoke(FeedbackEvent.DELETE)
+                store.restoreDefaults()
+                actions.toast(resetToast)
+            },
+            onDismiss = { confirmFullReset = false },
+        )
+    }
 }
 
 /** 规则编辑 sheet：模板 + 截止语义 + 样本实测；内置规则保存即 fork。 */

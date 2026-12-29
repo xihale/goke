@@ -1,5 +1,6 @@
 package app.goke.widget
 
+import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.Intent
 import android.util.TypedValue
@@ -9,6 +10,7 @@ import android.widget.RemoteViewsService
 import app.goke.DeepLinks
 import app.goke.R
 import app.goke.core.todo.TodoWidgetFilter
+import app.goke.gokeApp
 
 /** 待办小组件的列表数据源（RemoteViews 集合）。 */
 class TodoWidgetService : RemoteViewsService() {
@@ -23,15 +25,18 @@ class TodoWidgetService : RemoteViewsService() {
             fallbackLayoutRes = R.layout.widget_todo_item,
             viewTypeCount = 2,
             loadRows = {
-                val filter =
-                    widgetId?.let { id ->
-                        if (TodoWidgetPrefs.hasFilter(ctx, id)) {
-                            TodoWidgetPrefs.getFilter(ctx, id)
-                        } else {
-                            uriFilter ?: TodoWidgetFilter()
-                        }
-                    } ?: uriFilter ?: TodoWidgetFilter()
-                TodoWidgetProvider.rows(ctx, filter = filter)
+                val app = ctx.gokeApp
+                val snap =
+                    app.repo.snapshot.value
+                        .takeIf { app.repo.ready.value }
+                val state =
+                    TodoWidgetProvider.resolveWidgetState(
+                        ctx = ctx,
+                        widgetId = widgetId ?: AppWidgetManager.INVALID_APPWIDGET_ID,
+                        snap = snap,
+                        fallbackFilter = uriFilter ?: TodoWidgetFilter(),
+                    )
+                TodoWidgetProvider.rows(ctx, filter = state.filter)
             },
             stableKey = { it.id },
             renderItem = { itemView(ctx, it, compact = compact) },

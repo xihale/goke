@@ -86,6 +86,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowToast
 import java.io.File
 import java.time.LocalDate
 import kotlin.math.roundToInt
@@ -2138,5 +2139,118 @@ class FocusFlowTest {
                 .single()
                 .taskId == task.id
         }
+    }
+
+    @Test
+    fun breakPhaseShowsSkipAndEndControlsPreservesCycleOnSkipAndEndsWithoutDialogOrToast() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val task = Task(id = "t-break-controls", title = "离散数学复习")
+        seedTasksAndClearSessions(listOf(task))
+        ShadowToast.reset()
+
+        app.focusTimer.start(
+            taskId = task.id,
+            taskTitle = task.title,
+            courseId = null,
+            courseName = null,
+            mode = FocusMode.POMODORO,
+            workMinutes = 25,
+            breakMinutes = 5,
+            longBreakMinutes = 15,
+            longBreakInterval = 4,
+            phase = FocusPhase.BREAK,
+            completedPomodorosInCycle = 2,
+        )
+
+        rule.setContent {
+            val nav = rememberNav(initialTab = Tab.TODO)
+            val scope = rememberCoroutineScope()
+            val actions = remember { Actions(app, scope, nav) }
+            GokeTheme(settings = Settings(themeSource = ThemeSource.DYNAMIC, darkMode = DarkMode.LIGHT)) {
+                CompositionLocalProvider(LocalApp provides app, LocalActions provides actions, LocalNav provides nav) {
+                    FocusTimerScreen(taskId = task.id, onBack = {})
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        // 1. Short break shows Pause, Skip break, and End break instead of Stop & Save and Cancel
+        rule.onNodeWithText(ctx.getString(R.string.focus_phase_break)).assertIsDisplayed()
+        rule.onNodeWithText(ctx.getString(R.string.focus_pause)).assertIsDisplayed()
+        rule.onNodeWithTag("focus_skip_break_btn").assertIsDisplayed()
+        rule.onNodeWithText(ctx.getString(R.string.focus_skip_break)).assertIsDisplayed()
+        rule.onNodeWithTag("focus_end_break_btn").assertIsDisplayed()
+        rule.onNodeWithText(ctx.getString(R.string.focus_end_break)).assertIsDisplayed()
+        rule.onNodeWithText(ctx.getString(R.string.focus_stop_save)).assertDoesNotExist()
+        rule.onAllNodesWithTag("focus_cancel_btn").assertCountEquals(0)
+        saveShot("focus_timer_break_controls")
+
+        // 2. Tapping Skip break during short break transitions to WORK and preserves cycle count = 2
+        rule.onNodeWithTag("focus_skip_break_btn").performClick()
+        rule.waitForIdle()
+        val workAfterShortSkip = requireNotNull(app.focusTimer.state.value.active)
+        assertEquals(FocusPhase.WORK, workAfterShortSkip.phase)
+        assertEquals(2, workAfterShortSkip.completedPomodorosInCycle)
+        rule.onNodeWithText(ctx.getString(R.string.focus_phase_work)).assertIsDisplayed()
+        rule.onNodeWithText(ctx.getString(R.string.focus_stop_save)).assertIsDisplayed()
+        rule.onNodeWithTag("focus_cancel_btn").assertIsDisplayed()
+
+        // 3. Long break: Skip break transitions to WORK and resets completedPomodorosInCycle to 0
+        rule.runOnIdle {
+            app.focusTimer.start(
+                taskId = task.id,
+                taskTitle = task.title,
+                courseId = null,
+                courseName = null,
+                mode = FocusMode.POMODORO,
+                workMinutes = 25,
+                breakMinutes = 5,
+                longBreakMinutes = 15,
+                longBreakInterval = 4,
+                phase = FocusPhase.LONG_BREAK,
+                completedPomodorosInCycle = 4,
+            )
+        }
+        rule.waitForIdle()
+        rule.onNodeWithText(ctx.getString(R.string.focus_phase_long_break)).assertIsDisplayed()
+        rule.onNodeWithTag("focus_skip_break_btn").performClick()
+        rule.waitForIdle()
+        val workAfterLongSkip = requireNotNull(app.focusTimer.state.value.active)
+        assertEquals(FocusPhase.WORK, workAfterLongSkip.phase)
+        assertEquals(0, workAfterLongSkip.completedPomodorosInCycle)
+
+        // 4. End break clears timer immediately without showing FocusCancelConfirmDialog or short-discarded toast
+        rule.runOnIdle {
+            app.focusTimer.start(
+                taskId = task.id,
+                taskTitle = task.title,
+                courseId = null,
+                courseName = null,
+                mode = FocusMode.POMODORO,
+                workMinutes = 25,
+                breakMinutes = 5,
+                longBreakMinutes = 15,
+                longBreakInterval = 4,
+                phase = FocusPhase.BREAK,
+                completedPomodorosInCycle = 1,
+            )
+        }
+        rule.waitForIdle()
+        rule.onNodeWithTag("focus_end_break_btn").performClick()
+        rule.waitForIdle()
+
+        assertNull(app.focusTimer.state.value.active)
+        rule.onAllNodesWithTag("focus_cancel_dialog_discard").assertCountEquals(0)
+        rule.onAllNodesWithTag("focus_cancel_dialog_save").assertCountEquals(0)
+        assertNull(
+            "Ending a break must not show R.string.focus_short_discarded toast",
+            ShadowToast.getTextOfLatestToast(),
+        )
+        assertTrue(
+            app.repo.snapshot.value
+                .live()
+                .focusSessions
+                .isEmpty(),
+        )
     }
 }

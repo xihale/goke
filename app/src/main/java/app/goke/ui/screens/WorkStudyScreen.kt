@@ -33,7 +33,6 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -98,6 +97,7 @@ import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintErrorBanner
 import app.goke.ui.components.MintOverflowMenu
+import app.goke.ui.components.MintProgressIndicator
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SectionLabel
 import app.goke.ui.components.SwitchRow
@@ -449,7 +449,7 @@ fun WorkStudyScreen(onBack: () -> Unit) {
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     ) {
                         if (wsState.phase == WorkStudyPhase.SUBMITTING) {
-                            CircularProgressIndicator(
+                            MintProgressIndicator(
                                 modifier = Modifier.size(16.dp),
                                 strokeWidth = 2.dp,
                                 color = MaterialTheme.colorScheme.onPrimary,
@@ -773,7 +773,7 @@ private fun WorkStudySummaryCard(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = heroFg)
+                        MintProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = heroFg)
                         Text(
                             stringResource(R.string.work_study_cloud_checking),
                             style = MaterialTheme.typography.bodySmall,
@@ -1396,7 +1396,7 @@ private fun WorkStudyPushSheet(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                            MintProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
                             Text(
                                 stringResource(R.string.work_study_push_checking),
                                 style = MaterialTheme.typography.bodyMedium,
