@@ -46,11 +46,8 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.R
 import app.goke.core.change.Edits
-import app.goke.core.model.Course
-import app.goke.core.model.CourseException
 import app.goke.core.model.EntityType
 import app.goke.core.model.Record
-import app.goke.core.model.Task
 import app.goke.core.model.displayTitle
 import app.goke.core.model.entityType
 import app.goke.core.parcel.ParcelInfo
@@ -117,7 +114,7 @@ fun TrashScreen(onBack: () -> Unit) {
     val snap by app.repo.snapshot.collectAsStateWithLifecycle()
     val trashed =
         remember(snap) {
-            snap.allRecords().filter { it.deletedAt != null && it !is CourseException }.sortedByDescending { it.deletedAt }
+            Edits.topLevelTrash(snap)
         }
     var confirmEmpty by remember { mutableStateOf(false) }
     var purgeTarget by remember { mutableStateOf<Record?>(null) }
@@ -163,13 +160,7 @@ fun TrashScreen(onBack: () -> Unit) {
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                                     TextButton(onClick = {
                                         scope.launch {
-                                            val deps: List<Record> =
-                                                when (r) {
-                                                    is Course -> snap.exceptions.filter { it.courseId == r.id && it.deletedAt != null }
-                                                    is Task -> snap.tasks.filter { it.parentId == r.id && it.deletedAt != null }
-                                                    else -> emptyList()
-                                                }
-                                            app.repo.restoreFromTrash(listOf(r) + deps)
+                                            app.repo.restoreFromTrash(Edits.trashCascadeRecords(snap, r))
                                             actions.feedback(FeedbackEvent.UNDO)
                                         }
                                     }) { Text(stringResource(R.string.restore)) }
@@ -199,13 +190,7 @@ fun TrashScreen(onBack: () -> Unit) {
             stringResource(R.string.delete_forever),
             {
                 scope.launch {
-                    val deps: List<Record> =
-                        when (target) {
-                            is Course -> snap.exceptions.filter { it.courseId == target.id && it.deletedAt != null }
-                            is Task -> snap.tasks.filter { it.parentId == target.id && it.deletedAt != null }
-                            else -> emptyList()
-                        }
-                    app.repo.purge(listOf(target) + deps)
+                    app.repo.purge(Edits.trashCascadeRecords(snap, target))
                 }
             },
             { purgeTarget = null },

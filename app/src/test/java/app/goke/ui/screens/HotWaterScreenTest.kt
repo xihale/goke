@@ -7,15 +7,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.core.content.edit
@@ -725,37 +729,275 @@ class HotWaterScreenTest {
         }
     }
 
+    @Test
+    fun hotWaterScreenRetriesFailedSendSmsCodeWithEmptySmsCodeAndDisablesWhenPhoneCleared() {
+        val app = ApplicationProvider.getApplicationContext<GokeApp>()
+        val original = app.hotWater
+        var attempts = 0
+        val fake =
+            FakeHotWaterAdapter(
+                initialState =
+                    HotWaterState(
+                        isBound = false,
+                        config = HotWaterConfig(phone = "13800138000"),
+                    ),
+                onSendSmsCode = { _, updateState ->
+                    attempts++
+                    if (attempts == 1) {
+                        updateState { it.copy(errorCode = HotWaterErrorCode.NETWORK_ERROR, errorDetail = "timeout") }
+                        HotWaterOpResult(ok = false, phase = HotWaterPhase.UNBOUND, errorCode = HotWaterErrorCode.NETWORK_ERROR)
+                    } else {
+                        updateState { it.copy(errorCode = HotWaterErrorCode.NONE, errorDetail = "") }
+                        HotWaterOpResult(ok = true, phase = HotWaterPhase.UNBOUND)
+                    }
+                },
+            )
+        setHotWater(app, fake)
+        try {
+            mountScreen(app) { HotWaterScreen(onBack = {}) }
+            rule.waitForIdle()
+
+            rule.onNodeWithText(app.getString(R.string.hotwater_mode_sms)).performClick()
+            rule.waitForIdle()
+
+            // Send SMS fails while smsCode is empty; Retry must stay enabled
+            rule.onNodeWithText(app.getString(R.string.hotwater_send_sms)).performClick()
+            rule.waitForIdle()
+
+            rule.onNodeWithText(app.getString(R.string.hotwater_err_network)).assertIsDisplayed()
+            rule.onNodeWithText(app.getString(R.string.error_banner_retry)).assertIsDisplayed().assertIsEnabled()
+
+            // Clearing phone disables Retry; restoring phone re-enables Retry
+            rule.onNodeWithContentDescription(app.getString(R.string.hotwater_phone_label)).performTextReplacement("")
+            rule.waitForIdle()
+            rule.onNodeWithText(app.getString(R.string.error_banner_retry)).assertIsNotEnabled()
+
+            rule.onNodeWithContentDescription(app.getString(R.string.hotwater_phone_label)).performTextReplacement("13800138000")
+            rule.waitForIdle()
+            rule.onNodeWithText(app.getString(R.string.error_banner_retry)).assertIsEnabled()
+
+            // Clicking Retry re-invokes sendSmsCode (not loginWithSms) and marks smsSent on success
+            rule.onNodeWithText(app.getString(R.string.error_banner_retry)).performClick()
+            rule.waitForIdle()
+
+            assertEquals(listOf("sendSmsCode:13800138000", "sendSmsCode:13800138000"), fake.bindCalls)
+            rule.onAllNodesWithText(app.getString(R.string.hotwater_err_network)).assertCountEquals(0)
+            rule.onNodeWithText(app.getString(R.string.hotwater_sms_sent)).assertIsDisplayed()
+        } finally {
+            setHotWater(app, original)
+        }
+    }
+
+    @Test
+    fun hotWaterScreenRetriesFailedLoginWithSmsAction() {
+        val app = ApplicationProvider.getApplicationContext<GokeApp>()
+        val original = app.hotWater
+        var attempts = 0
+        val fake =
+            FakeHotWaterAdapter(
+                initialState =
+                    HotWaterState(
+                        isBound = false,
+                        config = HotWaterConfig(phone = "13800138000"),
+                    ),
+                onLoginWithSms = { _, _, updateState ->
+                    attempts++
+                    if (attempts == 1) {
+                        updateState { it.copy(errorCode = HotWaterErrorCode.NETWORK_ERROR, errorDetail = "login fail") }
+                        HotWaterOpResult(ok = false, phase = HotWaterPhase.UNBOUND, errorCode = HotWaterErrorCode.NETWORK_ERROR)
+                    } else {
+                        updateState { it.copy(errorCode = HotWaterErrorCode.NONE, errorDetail = "") }
+                        HotWaterOpResult(ok = true, phase = HotWaterPhase.UNBOUND)
+                    }
+                },
+            )
+        setHotWater(app, fake)
+        try {
+            mountScreen(app) { HotWaterScreen(onBack = {}) }
+            rule.waitForIdle()
+
+            rule.onNodeWithText(app.getString(R.string.hotwater_mode_sms)).performClick()
+            rule.waitForIdle()
+
+            rule.onNodeWithContentDescription(app.getString(R.string.hotwater_sms_code_label)).performTextReplacement("123456")
+            rule.waitForIdle()
+
+            rule.onNodeWithText(app.getString(R.string.hotwater_bind_submit)).performClick()
+            rule.waitForIdle()
+
+            rule.onNodeWithText(app.getString(R.string.hotwater_err_network)).assertIsDisplayed()
+            rule.onNodeWithText(app.getString(R.string.error_banner_retry)).assertIsEnabled().performClick()
+            rule.waitForIdle()
+
+            assertEquals(
+                listOf("loginWithSms:13800138000:123456", "loginWithSms:13800138000:123456"),
+                fake.bindCalls,
+            )
+            rule.onAllNodesWithText(app.getString(R.string.hotwater_err_network)).assertCountEquals(0)
+        } finally {
+            setHotWater(app, original)
+        }
+    }
+
+    @Test
+    fun hotWaterScreenHidesStaleBindErrorWhenSwitchingBindMode() {
+        val app = ApplicationProvider.getApplicationContext<GokeApp>()
+        val original = app.hotWater
+        val fake =
+            FakeHotWaterAdapter(
+                initialState =
+                    HotWaterState(
+                        isBound = false,
+                        config = HotWaterConfig(phone = "13800138000"),
+                    ),
+                onSendSmsCode = { _, updateState ->
+                    updateState { it.copy(errorCode = HotWaterErrorCode.NETWORK_ERROR, errorDetail = "timeout") }
+                    HotWaterOpResult(ok = false, phase = HotWaterPhase.UNBOUND, errorCode = HotWaterErrorCode.NETWORK_ERROR)
+                },
+            )
+        setHotWater(app, fake)
+        try {
+            mountScreen(app) { HotWaterScreen(onBack = {}) }
+            rule.waitForIdle()
+
+            rule.onNodeWithText(app.getString(R.string.hotwater_mode_sms)).performClick()
+            rule.waitForIdle()
+
+            rule.onNodeWithText(app.getString(R.string.hotwater_send_sms)).performClick()
+            rule.waitForIdle()
+            rule.onNodeWithText(app.getString(R.string.hotwater_err_network)).assertIsDisplayed()
+
+            // Switching bindMode hides the stale error banner
+            rule.onNodeWithText(app.getString(R.string.hotwater_mode_password)).performClick()
+            rule.waitForIdle()
+            rule.onAllNodesWithText(app.getString(R.string.hotwater_err_network)).assertCountEquals(0)
+
+            // Switching back to SMS keeps the stale error hidden until a new action runs
+            rule.onNodeWithText(app.getString(R.string.hotwater_mode_sms)).performClick()
+            rule.waitForIdle()
+            rule.onAllNodesWithText(app.getString(R.string.hotwater_err_network)).assertCountEquals(0)
+        } finally {
+            setHotWater(app, original)
+        }
+    }
+
+    @Test
+    fun hotWaterScreenResetsSmsSentWhenPhoneChanges() {
+        val app = ApplicationProvider.getApplicationContext<GokeApp>()
+        val original = app.hotWater
+        val fake =
+            FakeHotWaterAdapter(
+                initialState =
+                    HotWaterState(
+                        isBound = false,
+                        config = HotWaterConfig(phone = "13800138000"),
+                    ),
+                onSendSmsCode = { _, _ ->
+                    HotWaterOpResult(ok = true, phase = HotWaterPhase.UNBOUND)
+                },
+            )
+        setHotWater(app, fake)
+        try {
+            mountScreen(app) { HotWaterScreen(onBack = {}) }
+            rule.waitForIdle()
+
+            rule.onNodeWithText(app.getString(R.string.hotwater_mode_sms)).performClick()
+            rule.waitForIdle()
+
+            rule.onNodeWithText(app.getString(R.string.hotwater_send_sms)).performClick()
+            rule.waitForIdle()
+            rule.onNodeWithText(app.getString(R.string.hotwater_sms_sent)).assertIsDisplayed()
+
+            // Editing phone in SMS mode resets smsSent
+            rule.onNodeWithContentDescription(app.getString(R.string.hotwater_phone_label)).performTextReplacement("13900139000")
+            rule.waitForIdle()
+            rule.onNodeWithText(app.getString(R.string.hotwater_send_sms)).assertIsDisplayed()
+            rule.onAllNodesWithText(app.getString(R.string.hotwater_sms_sent)).assertCountEquals(0)
+
+            // Send again, then edit phone in PASSWORD mode -> smsSent must also reset
+            rule.onNodeWithText(app.getString(R.string.hotwater_send_sms)).performClick()
+            rule.waitForIdle()
+            rule.onNodeWithText(app.getString(R.string.hotwater_sms_sent)).assertIsDisplayed()
+
+            rule.onNodeWithText(app.getString(R.string.hotwater_mode_password)).performClick()
+            rule.waitForIdle()
+            rule.onNodeWithContentDescription(app.getString(R.string.hotwater_phone_label)).performTextReplacement("13700137000")
+            rule.waitForIdle()
+
+            rule.onNodeWithText(app.getString(R.string.hotwater_mode_sms)).performClick()
+            rule.waitForIdle()
+            rule.onNodeWithText(app.getString(R.string.hotwater_send_sms)).assertIsDisplayed()
+            rule.onAllNodesWithText(app.getString(R.string.hotwater_sms_sent)).assertCountEquals(0)
+        } finally {
+            setHotWater(app, original)
+        }
+    }
+
     private class FakeHotWaterAdapter(
         initialState: HotWaterState,
         private val onFetchOrders: suspend (all: Boolean, pageIndex: Int) -> HotWaterApiResult<HotWaterOrderPage> = { _, _ ->
             HotWaterApiResult.Ok(HotWaterOrderPage(emptyList()))
         },
         private val onCachedShowerRecords: () -> List<HotWaterShowerRecord> = { emptyList() },
+        private val onSendSmsCode: suspend (phone: String, updateState: ((HotWaterState) -> HotWaterState) -> Unit) -> HotWaterOpResult =
+            { _, _ -> HotWaterOpResult(ok = false, phase = HotWaterPhase.UNBOUND) },
+        private val onLoginWithPassword: suspend (
+            phone: String,
+            password: String,
+            updateState: ((HotWaterState) -> HotWaterState) -> Unit,
+        ) -> HotWaterOpResult = { _, _, _ -> HotWaterOpResult(ok = false, phase = HotWaterPhase.UNBOUND) },
+        private val onLoginWithSms: suspend (
+            phone: String,
+            code: String,
+            updateState: ((HotWaterState) -> HotWaterState) -> Unit,
+        ) -> HotWaterOpResult = { _, _, _ -> HotWaterOpResult(ok = false, phase = HotWaterPhase.UNBOUND) },
+        private val onBindWithUserId: suspend (
+            userId: String,
+            uuid: String,
+            updateState: ((HotWaterState) -> HotWaterState) -> Unit,
+        ) -> HotWaterOpResult = { _, _, _ -> HotWaterOpResult(ok = false, phase = HotWaterPhase.UNBOUND) },
     ) : HotWaterAdapter {
         private val _state = MutableStateFlow(initialState)
+        val bindCalls = mutableListOf<String>()
         override val isSupported: Boolean = true
         override val state: StateFlow<HotWaterState> = _state
+
+        private fun updateState(transform: (HotWaterState) -> HotWaterState) {
+            _state.value = transform(_state.value)
+        }
 
         override fun hydrate() = Unit
 
         override suspend fun ensureHydrated() = Unit
 
-        override suspend fun sendSmsCode(phone: String): HotWaterOpResult = HotWaterOpResult(ok = false, phase = _state.value.phase)
+        override suspend fun sendSmsCode(phone: String): HotWaterOpResult {
+            bindCalls.add("sendSmsCode:$phone")
+            return onSendSmsCode(phone, ::updateState)
+        }
 
         override suspend fun loginWithPassword(
             phone: String,
             password: String,
-        ): HotWaterOpResult = HotWaterOpResult(ok = false, phase = _state.value.phase)
+        ): HotWaterOpResult {
+            bindCalls.add("loginWithPassword:$phone")
+            return onLoginWithPassword(phone, password, ::updateState)
+        }
 
         override suspend fun loginWithSms(
             phone: String,
             code: String,
-        ): HotWaterOpResult = HotWaterOpResult(ok = false, phase = _state.value.phase)
+        ): HotWaterOpResult {
+            bindCalls.add("loginWithSms:$phone:$code")
+            return onLoginWithSms(phone, code, ::updateState)
+        }
 
         override suspend fun bindWithUserId(
             userId: String,
             uuid: String,
-        ): HotWaterOpResult = HotWaterOpResult(ok = false, phase = _state.value.phase)
+        ): HotWaterOpResult {
+            bindCalls.add("bindWithUserId:$userId:$uuid")
+            return onBindWithUserId(userId, uuid, ::updateState)
+        }
 
         override fun unbind() = Unit
 

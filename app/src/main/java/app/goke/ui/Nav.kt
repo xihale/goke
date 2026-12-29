@@ -355,6 +355,34 @@ class Nav(
         return true
     }
 
+    /**
+     * 删除习惯后安全退栈：弹出当前 [Route.HabitEdit] 条目，并在其紧邻下层为同 [habitId] 的
+     * [Route.HabitDetail] 时一并弹出，避免回到已删除习惯的空态详情页；不影响其他习惯详情页或更早路由。
+     */
+    fun popDeletedHabit(
+        habitId: String,
+        entryId: Long? = null,
+    ): Boolean {
+        val editIdx =
+            if (entryId != null) {
+                stack.indexOfLast { it.id == entryId }
+            } else {
+                stack.indexOfLast { it.route == Route.HabitEdit(habitId) }
+            }
+        if (editIdx < 0) return false
+        val detailIdx = editIdx - 1
+        val targetIdx =
+            if (detailIdx >= 0 && stack[detailIdx].route == Route.HabitDetail(habitId)) {
+                detailIdx
+            } else {
+                editIdx
+            }
+        while (stack.size > targetIdx) {
+            stack.removeAt(stack.lastIndex)
+        }
+        return true
+    }
+
     /** 关闭全部压栈页，回到 Tab 层（如「预览到课表」）。 */
     fun clearToRoot(): Boolean {
         if (stack.isEmpty()) return false

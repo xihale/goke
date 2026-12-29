@@ -72,6 +72,7 @@ import app.goke.core.jxfw.JxfwParse
 import app.goke.jxfw.JxfwEvalBatchFailure
 import app.goke.jxfw.JxfwEvalBatchPhase
 import app.goke.jxfw.JxfwEvaluationState
+import app.goke.jxfw.JxfwException
 import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
@@ -128,6 +129,7 @@ fun EvaluationScreen(
     var activeForm by remember { mutableStateOf<EvalForm?>(null) }
     var formLoading by remember { mutableStateOf(false) }
     var formError by remember { mutableStateOf<String?>(null) }
+    var formErrorKind by remember { mutableStateOf<JxfwException.Kind?>(null) }
     var pendingResubmit by remember { mutableStateOf<Pair<EvalForm, EvalSubmission>?>(null) }
     var selectedPreset by rememberSaveable { mutableStateOf(EvalPreset.EXCELLENT) }
     var showBatchConfirm by remember { mutableStateOf(false) }
@@ -153,20 +155,31 @@ fun EvaluationScreen(
 
     val onOpenItem: (EvalItem) -> Unit = { item ->
         if (!evalState.batchRunning && evalState.submittingPdm == null) {
-            activeItem = item
-            activeForm = null
-            formError = null
-            formLoading = true
-            scope.launch {
-                app.jxfw
-                    .loadEvaluationForm(item)
-                    .onSuccess { form ->
-                        activeForm = form
-                        formLoading = false
-                    }.onFailure { err ->
-                        formError = ErrorMessageMapper.mapJxfwMessage(ctx, err)
-                        formLoading = false
-                    }
+            val blockedReason = evalState.blockedReasons[item.pdm]
+            if (!item.evaluated && !blockedReason.isNullOrBlank()) {
+                activeItem = item
+                activeForm = null
+                formError = ErrorMessageMapper.mapJxfwMessage(ctx, JxfwException.Kind.REJECTED, blockedReason)
+                formErrorKind = JxfwException.Kind.REJECTED
+                formLoading = false
+            } else {
+                activeItem = item
+                activeForm = null
+                formError = null
+                formErrorKind = null
+                formLoading = true
+                scope.launch {
+                    app.jxfw
+                        .loadEvaluationForm(item)
+                        .onSuccess { form ->
+                            activeForm = form
+                            formLoading = false
+                        }.onFailure { err ->
+                            formErrorKind = (err as? JxfwException)?.kind
+                            formError = ErrorMessageMapper.mapJxfwMessage(ctx, err)
+                            formLoading = false
+                        }
+                }
             }
         }
     }
@@ -262,7 +275,9 @@ fun EvaluationScreen(
                     activeItem = null
                     activeForm = null
                     formError = null
+                    formErrorKind = null
                 }.onFailure { err ->
+                    formErrorKind = (err as? JxfwException)?.kind
                     formError = ErrorMessageMapper.mapJxfwMessage(ctx, err)
                 }
         }
@@ -274,6 +289,7 @@ fun EvaluationScreen(
             form = activeForm,
             loading = formLoading,
             error = formError,
+            errorKind = formErrorKind,
             defaultPreset = selectedPreset,
             submitting = evalState.submittingPdm == item.pdm,
             onRetry = { onOpenItem(item) },
@@ -282,6 +298,7 @@ fun EvaluationScreen(
                     activeItem = null
                     activeForm = null
                     formError = null
+                    formErrorKind = null
                 }
             },
             onSubmit = { form, submission ->
@@ -464,6 +481,7 @@ internal fun EvaluationContent(
                         itemsIndexed(pendingItems, key = { _, it -> it.pdm }) { idx, item ->
                             EvalItemRow(
                                 item = item,
+                                blockedReason = evalState.blockedReasons[item.pdm],
                                 submitting = evalState.submittingPdm == item.pdm,
                                 enabled = !evalState.batchRunning && evalState.submittingPdm == null,
                                 shape = expressiveItemShape(idx, pendingItems.size),
@@ -517,13 +535,14 @@ private fun EvalSummaryCard(
     onRequestBatch: () -> Unit,
 ) {
     val pending = evalState.pendingCount
+    val blocked = evalState.blockedCount
     val done = evalState.doneCount
     val total = evalState.items.size
     val headline =
-        if (pending > 0) {
-            stringResource(R.string.eval_pending_count, pending)
-        } else {
-            stringResource(R.string.eval_all_done)
+        when {
+            pending > 0 -> stringResource(R.string.eval_pending_count, pending)
+            blocked > 0 -> stringResource(R.string.eval_blocked_count, blocked)
+            else -> stringResource(R.string.eval_all_done)
         }
     val metaParts =
         buildList {
@@ -668,7 +687,7 @@ private fun EvalBatchFailuresCard(
         }
         failures.forEachIndexed { idx, batchFailure ->
             val targetItem = itemsByPdm[batchFailure.pdm]
-            val canOpen = enabled && targetItem != null
+            val canOpen = enabled && batchFailure.retryable && targetItem != null
             ExpressiveGroupItem(
                 index = idx + 1,
                 count = totalCount,
@@ -702,12 +721,12 @@ private fun EvalBatchFailuresCard(
                                 fallbackRes = R.string.error_banner_generic,
                             ),
                             style = MaterialTheme.typography.bodySmall,
-                            color = scheme.error,
+                            color = if (batchFailure.retryable) scheme.error else scheme.onSurfaceVariant,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    if (targetItem != null) {
+                    if (batchFailure.retryable && targetItem != null) {
                         Text(
                             stringResource(R.string.eval_batch_failure_open),
                             style = MaterialTheme.typography.labelMedium,
@@ -749,6 +768,7 @@ private fun EvalItemRow(
     item: EvalItem,
     submitting: Boolean,
     enabled: Boolean,
+    blockedReason: String? = null,
     shape: Shape = MaterialTheme.shapes.large,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -757,6 +777,7 @@ private fun EvalItemRow(
         listOf(item.teacherName, item.linkName)
             .filter { it.isNotBlank() }
             .joinToString(" · ")
+    val isBlocked = !item.evaluated && !blockedReason.isNullOrBlank()
 
     MintCard(
         modifier = modifier,
@@ -785,11 +806,21 @@ private fun EvalItemRow(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+                if (isBlocked) {
+                    Text(
+                        blockedReason,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
             val rowStatus =
                 when {
                     submitting -> EvalRowStatus.SUBMITTING
                     item.evaluated -> EvalRowStatus.DONE
+                    isBlocked -> EvalRowStatus.BLOCKED
                     else -> EvalRowStatus.PENDING
                 }
             MintContentSwap(
@@ -810,6 +841,14 @@ private fun EvalItemRow(
                         )
                     }
 
+                    EvalRowStatus.BLOCKED -> {
+                        Tag(
+                            text = stringResource(R.string.eval_status_not_open),
+                            bg = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            fg = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+
                     EvalRowStatus.PENDING -> {
                         Tag(
                             text = stringResource(R.string.eval_status_pending),
@@ -826,6 +865,7 @@ private fun EvalItemRow(
 private enum class EvalRowStatus {
     SUBMITTING,
     DONE,
+    BLOCKED,
     PENDING,
 }
 
@@ -888,7 +928,7 @@ private fun ResubmitConfirmDialog(
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
-private fun EvaluationDetailSheet(
+internal fun EvaluationDetailSheet(
     item: EvalItem,
     form: EvalForm?,
     loading: Boolean,
@@ -898,6 +938,7 @@ private fun EvaluationDetailSheet(
     onRetry: () -> Unit,
     onDismiss: () -> Unit,
     onSubmit: (EvalForm, EvalSubmission) -> Unit,
+    errorKind: JxfwException.Kind? = null,
 ) {
     val initialAnswers =
         remember(form) {
@@ -981,6 +1022,7 @@ private fun EvaluationDetailSheet(
             val detailBodyState =
                 when {
                     loading -> EvalDetailBodyState.LOADING
+                    form == null && errorKind == JxfwException.Kind.REJECTED -> EvalDetailBodyState.REJECTED
                     form == null -> EvalDetailBodyState.ERROR
                     else -> EvalDetailBodyState.FORM
                 }
@@ -1011,6 +1053,22 @@ private fun EvaluationDetailSheet(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
+                            }
+                        }
+
+                        EvalDetailBodyState.REJECTED -> {
+                            if (!error.isNullOrBlank()) {
+                                Text(
+                                    error,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            FilledTonalButton(
+                                onClick = onDismiss,
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                            ) {
+                                Text(stringResource(R.string.close))
                             }
                         }
 
@@ -1176,6 +1234,7 @@ private enum class EvalScreenBodyState {
 
 private enum class EvalDetailBodyState {
     LOADING,
+    REJECTED,
     ERROR,
     FORM,
 }

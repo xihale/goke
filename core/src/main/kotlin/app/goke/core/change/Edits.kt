@@ -2,7 +2,9 @@ package app.goke.core.change
 
 import app.goke.core.habit.HabitLogic
 import app.goke.core.model.Course
+import app.goke.core.model.CourseException
 import app.goke.core.model.Habit
+import app.goke.core.model.HabitCheckIn
 import app.goke.core.model.HabitCheckInStatus
 import app.goke.core.model.Record
 import app.goke.core.model.Recurrence
@@ -66,7 +68,7 @@ object Edits {
         return ChangeSet(ids.next(), description, Source.MANUAL, now, changes)
     }
 
-    /** 删除并级联：课程 → 其调课记录；待办 → 子任务；清单 → 其下待办改为无清单。 */
+    /** 删除并级联：课程 → 其调课记录；待办 → 子任务；清单 → 其下待办改为无清单；习惯 → 其打卡记录。 */
     fun delete(
         s: Snapshot,
         r: Record,
@@ -99,6 +101,31 @@ object Edits {
         }
         return ChangeSet(ids.next(), description, Source.MANUAL, now, changes)
     }
+
+    /** 回收站顶层展示条目：过滤从属子记录（调课记录、习惯打卡记录），按删除时间倒序排列。 */
+    fun topLevelTrash(s: Snapshot): List<Record> =
+        s
+            .allRecords()
+            .filter { it.deletedAt != null && it !is CourseException && it !is HabitCheckIn }
+            .sortedByDescending { it.deletedAt }
+
+    /** 收集随 [r] 一起软删除的从属记录（课程 → 调课记录；待办 → 子任务；习惯 → 打卡记录），供回收站恢复与永久删除级联复用。 */
+    fun trashedDependents(
+        s: Snapshot,
+        r: Record,
+    ): List<Record> =
+        when (r) {
+            is Course -> s.exceptions.filter { it.courseId == r.id && it.deletedAt != null }
+            is Task -> s.tasks.filter { it.parentId == r.id && it.deletedAt != null }
+            is Habit -> s.habitCheckIns.filter { it.habitId == r.id && it.deletedAt != null }
+            else -> emptyList()
+        }
+
+    /** 返回 [r] 及其已软删除的从属记录，供回收站恢复与永久删除直接传入仓储。 */
+    fun trashCascadeRecords(
+        s: Snapshot,
+        r: Record,
+    ): List<Record> = listOf(r) + trashedDependents(s, r)
 
     /** 一键习惯打卡：根据习惯模式（二元/自动累加/手动）计算并提交单日打卡记录。 */
     fun quickCheckInHabit(
