@@ -18,6 +18,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -71,6 +73,7 @@ import app.goke.core.model.Snapshot
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalNav
 import app.goke.ui.Route
+import app.goke.ui.components.DiscardChangesDialog
 import app.goke.ui.components.EmptyState
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
@@ -78,6 +81,7 @@ import app.goke.ui.components.MintContentSwap
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.Tag
 import app.goke.ui.components.TonalField
+import app.goke.ui.components.isHabitCheckInDraftDirty
 import app.goke.ui.components.mintClickable
 import app.goke.ui.liveSnapshot
 import app.goke.ui.rememberNowGatedState
@@ -572,6 +576,7 @@ fun HabitEntryCard(
 }
 
 /** 单日打卡/补签底部抽屉（供手动定量打卡与历史日期补签/跳过共用）。 */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HabitCheckInSheet(
     habit: Habit,
@@ -580,15 +585,47 @@ fun HabitCheckInSheet(
     onDismiss: () -> Unit,
     onSave: (status: HabitCheckInStatus, amount: Int, note: String) -> Unit,
 ) {
-    val initialStatus = HabitLogic.effectiveStatus(habit, existing) ?: HabitCheckInStatus.COMPLETED
+    val initialStatus =
+        remember(habit.id, date, existing?.id) {
+            HabitLogic.effectiveStatus(habit, existing) ?: HabitCheckInStatus.COMPLETED
+        }
+    val initialAmountText =
+        remember(habit.id, date, existing?.id) {
+            (existing?.amount?.takeIf { it > 0 } ?: habit.effectiveTarget).toString()
+        }
+    val initialNote = remember(habit.id, date, existing?.id) { existing?.note.orEmpty() }
     var status by remember(habit.id, date, existing?.id) { mutableStateOf(initialStatus) }
-    var amountText by remember(habit.id, date, existing?.id) {
-        val initAmt = existing?.amount?.takeIf { it > 0 } ?: habit.effectiveTarget
-        mutableStateOf(initAmt.toString())
-    }
-    var note by remember(habit.id, date, existing?.id) { mutableStateOf(existing?.note.orEmpty()) }
+    var amountText by remember(habit.id, date, existing?.id) { mutableStateOf(initialAmountText) }
+    var note by remember(habit.id, date, existing?.id) { mutableStateOf(initialNote) }
+    var showDiscardConfirm by remember(habit.id, date, existing?.id) { mutableStateOf(false) }
 
-    MintBottomSheet(onDismissRequest = onDismiss) {
+    val showAmountField =
+        habit.checkInMode != HabitCheckInMode.COMPLETE_ALL &&
+            (status == HabitCheckInStatus.COMPLETED || status == HabitCheckInStatus.PARTIAL)
+    val isDirty =
+        isHabitCheckInDraftDirty(
+            status = status,
+            amountText = amountText,
+            note = note,
+            showAmountField = showAmountField,
+            initialStatus = initialStatus,
+            initialAmountText = initialAmountText,
+            initialNote = initialNote,
+        )
+
+    fun requestDismiss() {
+        if (isDirty) {
+            showDiscardConfirm = true
+        } else {
+            onDismiss()
+        }
+    }
+
+    MintBottomSheet(
+        onDismissRequest = onDismiss,
+        needsConfirmOnDismiss = isDirty,
+        onDismissConfirmRequest = { showDiscardConfirm = true },
+    ) {
         Column(
             modifier =
                 Modifier
@@ -603,9 +640,10 @@ fun HabitCheckInSheet(
                 fontWeight = FontWeight.SemiBold,
             )
 
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 val options =
                     listOf(
@@ -623,9 +661,6 @@ fun HabitCheckInSheet(
                 }
             }
 
-            val showAmountField =
-                habit.checkInMode != HabitCheckInMode.COMPLETE_ALL &&
-                    (status == HabitCheckInStatus.COMPLETED || status == HabitCheckInStatus.PARTIAL)
             AnimatedVisibility(
                 visible = showAmountField,
                 enter = fadeIn(MintTheme.effects()) + expandVertically(MintTheme.spec()),
@@ -659,7 +694,7 @@ fun HabitCheckInSheet(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.End,
             ) {
-                TextButton(onClick = onDismiss) {
+                TextButton(onClick = ::requestDismiss) {
                     Text(stringResource(R.string.cancel))
                 }
                 Spacer(Modifier.width(8.dp))
@@ -673,6 +708,16 @@ fun HabitCheckInSheet(
                 }
             }
         }
+    }
+
+    if (showDiscardConfirm) {
+        DiscardChangesDialog(
+            onConfirm = {
+                showDiscardConfirm = false
+                onDismiss()
+            },
+            onDismiss = { showDiscardConfirm = false },
+        )
     }
 }
 
