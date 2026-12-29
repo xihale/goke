@@ -206,6 +206,35 @@ class CheckUiRulesReducedMotionTest(unittest.TestCase):
         )
         self.assertEqual([v[0] for v in feature_component_violations], ["no-raw-alert-dialog"])
 
+    def test_flags_legacy_time_and_date_picker_dialogs(self) -> None:
+        violations = self._check_snippet(
+            """
+            @Composable
+            fun Demo(ctx: Context) {
+                TimePickerDialog(ctx, { _, _, _ -> }, 9, 0, true).show()
+                DatePickerDialog(ctx, { _, _, _, _ -> }, 2026, 0, 1).show()
+                android.app.TimePickerDialog(ctx, { _, _, _ -> }, 9, 0, true).show()
+                android.app.DatePickerDialog(ctx, { _, _, _, _ -> }, 2026, 0, 1).show()
+            }
+            """
+        )
+        rules = [v[0] for v in violations]
+        self.assertEqual(rules.count("no-legacy-picker-dialog"), 4)
+
+    def test_allows_compose_time_and_date_picker_dlgs(self) -> None:
+        violations = self._check_snippet(
+            """
+            @Composable
+            fun Demo() {
+                TimePickerDlg(initial = LocalTime.of(9, 0), onDismiss = {}) {}
+                DatePickerDlg(initial = LocalDate.now(), onDismiss = {}) {}
+                // ui-lint-ok: test exemption
+                TimePickerDialog(ctx, { _, _, _ -> }, 9, 0, true).show()
+            }
+            """
+        )
+        self.assertEqual(violations, [])
+
 
 class CheckUiRulesComponentPrimitivesTest(unittest.TestCase):
     def _check_component(self, content: str, filename: str) -> list[tuple[str, str, int, str]]:
@@ -739,7 +768,6 @@ class CheckUiRulesNewGuardrailsTest(unittest.TestCase):
                         IconButton(onClick = {}) {}
                         IconButton(onClick = {}) {}
                     },
->>>>>>> origin/main
                 ) {}
             }
             """

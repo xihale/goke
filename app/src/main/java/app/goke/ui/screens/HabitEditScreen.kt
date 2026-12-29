@@ -1,6 +1,5 @@
 package app.goke.ui.screens
 
-import android.app.TimePickerDialog
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -34,7 +33,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -58,6 +56,7 @@ import app.goke.ui.components.MintEditorScreen
 import app.goke.ui.components.SectionLabel
 import app.goke.ui.components.SegmentedPill
 import app.goke.ui.components.SwitchRow
+import app.goke.ui.components.TimePickerDlg
 import app.goke.ui.components.TonalField
 import app.goke.ui.components.WeekdaySelector
 import app.goke.ui.components.isHabitEditDraftDirty
@@ -73,10 +72,10 @@ fun HabitEditScreen(
     onBack: () -> Unit,
     onDeleted: () -> Unit = onBack,
 ) {
-    val ctx = LocalContext.current
     val resources = LocalResources.current
     val actions = LocalActions.current
     val snap = liveSnapshot()
+    var reminderPickerInitial by remember { mutableStateOf<LocalTime?>(null) }
     val existing = remember(snap.habits, id) { id?.let { target -> snap.habits.firstOrNull { it.id == target } } }
 
     val initialSnapshot =
@@ -383,16 +382,7 @@ fun HabitEditScreen(
                         )
                         TextButton(
                             onClick = {
-                                val defaultTime = reminderTimes.lastOrNull()?.plusHours(1) ?: LocalTime.of(9, 0)
-                                TimePickerDialog(
-                                    ctx,
-                                    { _, h, m ->
-                                        reminderTimes = (reminderTimes + LocalTime.of(h, m)).distinct().sorted()
-                                    },
-                                    defaultTime.hour,
-                                    defaultTime.minute,
-                                    true,
-                                ).show()
+                                reminderPickerInitial = reminderTimes.lastOrNull()?.plusHours(1) ?: LocalTime.of(9, 0)
                             },
                         ) {
                             Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -473,5 +463,15 @@ fun HabitEditScreen(
                 }
             }
         }
+    }
+
+    reminderPickerInitial?.let { initialTime ->
+        TimePickerDlg(
+            initial = initialTime,
+            onDismiss = { reminderPickerInitial = null },
+            onPick = { picked ->
+                reminderTimes = (reminderTimes + picked).distinct().sorted()
+            },
+        )
     }
 }

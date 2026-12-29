@@ -462,6 +462,8 @@ fun <T> SegmentedPill(
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    allowReselect: Boolean = false,
+    optionTestTag: ((T) -> String?)? = null,
 ) {
     if (options.isEmpty()) return
     val maxIndex = (options.size - 1).coerceAtLeast(0).toFloat()
@@ -672,10 +674,12 @@ fun <T> SegmentedPill(
                     MintTheme.fastEffects(),
                     label = "seg-pill-fg",
                 )
+                val tag = optionTestTag?.invoke(v)
                 Box(
                     Modifier
                         .weight(1f)
                         .fillMaxHeight()
+                        .let { if (tag != null) it.testTag(tag) else it }
                         .clip(CircleShape)
                         .selectable(
                             selected = on,
@@ -683,7 +687,7 @@ fun <T> SegmentedPill(
                             interactionSource = interaction,
                             indication = null,
                             role = Role.RadioButton,
-                            onClick = { if (!on) onSelect(v) },
+                            onClick = { if (allowReselect || !on) onSelect(v) },
                         ),
                     contentAlignment = Alignment.Center,
                 ) {

@@ -86,45 +86,30 @@ class GestureAndDialMotionTest {
         )
 
     @Test
-    fun shortestArcTargetWrapsAcrossZeroInBothDirections() {
-        assertEquals(370f, shortestArcTarget(350f, 10f), 0.001f)
-        assertEquals(-10f, shortestArcTarget(10f, 350f), 0.001f)
-        assertEquals(350f, shortestArcTarget(370f, 350f), 0.001f)
-        assertEquals(390f, shortestArcTarget(330f, 30f), 0.001f)
-        assertEquals(-30f, shortestArcTarget(30f, 330f), 0.001f)
-        assertEquals(90f, shortestArcTarget(90f, 90f), 0.001f)
-    }
-
-    @Test
-    fun dialPickerSelectsPresetAndSwitchesModes() {
+    fun durationPickerSelectsPresetAndConfirms() {
         val app = ApplicationProvider.getApplicationContext<GokeApp>()
         var picked = -1
         rule.setContent {
             GokeTheme(settings = lightSettings) {
                 CompositionLocalProvider(LocalReduceMotion provides false) {
-                    MinutesDialSheet(
+                    DurationPickerDlg(
+                        title = app.getString(R.string.label_lasting),
                         initialMinutes = 15,
+                        range = 0..(24 * 60),
+                        presets = listOf(15, 30, 45, 60, 90),
                         onDismiss = {},
-                        onPick = { picked = it },
+                        onConfirm = { picked = it },
                     )
                 }
             }
         }
         rule.waitForIdle()
 
-        rule.onNodeWithText("45m").performClick()
+        rule.onNodeWithText(app.getString(R.string.focus_minutes_short, 45)).performClick()
         rule.waitForIdle()
-        rule.onNodeWithText("45").assertIsDisplayed()
-
-        // Switch from HOUR to MINUTE face and pick 30.
-        rule.onNodeWithText("45").performClick()
-        rule.waitForIdle()
-        rule.onNodeWithText("30").performClick()
-        rule.waitForIdle()
-
         rule.onNodeWithText(app.getString(R.string.ok)).performClick()
         rule.waitForIdle()
-        assertEquals(30, picked)
+        assertEquals(45, picked)
     }
 
     @Test

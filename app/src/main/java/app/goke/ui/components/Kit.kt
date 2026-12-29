@@ -151,6 +151,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -1786,6 +1787,95 @@ fun TimePickerDlg(
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
         text = { TimeWheels(hour, minute, { hour = it }, { minute = it }) },
         shape = RoundedCornerShape(28.dp),
+    )
+}
+
+/**
+ * 统一的数字时长输入弹窗：支持范围校验、可选快捷预设、可选零值提示与键盘 Done 确认。
+ */
+@Composable
+fun DurationPickerDlg(
+    title: String,
+    initialMinutes: Int,
+    range: IntRange,
+    onDismiss: () -> Unit,
+    onConfirm: (Int) -> Unit,
+    fieldLabel: String = stringResource(R.string.focus_custom_minutes_label),
+    zeroHint: String? = null,
+    presets: List<Int> = emptyList(),
+    inputTestTag: String? = null,
+    confirmTestTag: String? = null,
+) {
+    var input by remember(initialMinutes, range) { mutableStateOf(initialMinutes.toString()) }
+    var handled by remember { mutableStateOf(false) }
+    val parsed = input.trim().toIntOrNull()
+    val isValid = parsed != null && parsed in range
+    val filteredPresets = remember(presets, range) { presets.filter { it in range } }
+
+    fun confirm() {
+        if (handled || parsed == null || !isValid) return
+        handled = true
+        onConfirm(parsed)
+        onDismiss()
+    }
+
+    MintAlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (filteredPresets.isNotEmpty()) {
+                    val presetOptions =
+                        filteredPresets.map { minutes ->
+                            val label =
+                                when {
+                                    minutes < 60 -> stringResource(R.string.focus_minutes_short, minutes)
+                                    minutes % 60 == 0 -> stringResource(R.string.dur_h, minutes / 60)
+                                    else -> stringResource(R.string.dur_h_m, minutes / 60, minutes % 60)
+                                }
+                            minutes as Int? to label
+                        }
+                    InlineTabStrip(
+                        options = presetOptions,
+                        selected = parsed?.takeIf { it in filteredPresets },
+                        onSelect = { picked ->
+                            if (picked != null) input = picked.toString()
+                        },
+                        contentPadding = PaddingValues(0.dp),
+                    )
+                }
+                TonalField(
+                    label = fieldLabel,
+                    value = input,
+                    onChange = { raw -> input = raw.filter { it.isDigit() }.take(6) },
+                    number = true,
+                    isError = input.isNotBlank() && !isValid,
+                    supporting =
+                        when {
+                            !isValid -> stringResource(R.string.focus_custom_minutes_range, range.first, range.last)
+                            zeroHint != null -> zeroHint
+                            else -> stringResource(R.string.focus_custom_minutes_range, range.first, range.last)
+                        },
+                    imeAction = ImeAction.Done,
+                    onImeAction = ::confirm,
+                    modifier = if (inputTestTag != null) Modifier.testTag(inputTestTag) else Modifier,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = ::confirm,
+                enabled = isValid && !handled,
+                modifier = if (confirmTestTag != null) Modifier.testTag(confirmTestTag) else Modifier,
+            ) {
+                Text(stringResource(R.string.ok))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.cancel))
+            }
+        },
     )
 }
 

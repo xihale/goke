@@ -1504,7 +1504,7 @@ class FocusFlowTest {
         }
         rule.waitForIdle()
 
-        // 1. Open custom work duration dialog, validate bounds, and save 50 min
+        // 1. Open custom work duration dialog from SegmentedPill custom segment, validate bounds, and save 50 min
         rule.onNodeWithTag("focus_work_custom_btn").performClick()
         rule.waitForIdle()
         val minutesField = rule.onNodeWithContentDescription(ctx.getString(R.string.focus_custom_minutes_label))
@@ -1522,6 +1522,18 @@ class FocusFlowTest {
         rule.onNodeWithText("50:00").assertIsDisplayed()
         saveShot("focus_custom_duration_idle")
 
+        // 1b. Tapping the already-selected custom work segment re-opens the shared numeric duration dialog
+        rule.onNodeWithTag("focus_work_custom_btn").performClick()
+        rule.waitForIdle()
+        val reselectField = rule.onNodeWithContentDescription(ctx.getString(R.string.focus_custom_minutes_label))
+        reselectField.performTextClearance()
+        reselectField.performTextInput("40")
+        rule.waitForIdle()
+        rule.onNodeWithTag("focus_custom_minutes_confirm").performClick()
+        rule.waitForIdle()
+        assertEquals(40, app.settings.value.focusWorkMinutes)
+        rule.onNodeWithText("40:00").assertIsDisplayed()
+
         // 2. Open cycle settings bottom sheet, adjust interval & auto-start toggles, capture screenshot
         rule.onNodeWithTag("focus_cycle_summary_card").performClick()
         rule.waitForIdle()
@@ -1533,6 +1545,27 @@ class FocusFlowTest {
         rule.waitForIdle()
         assertTrue(app.settings.value.focusAutoStartBreak)
         saveShot("focus_cycle_settings_sheet")
+
+        // 2b. Tapping long break custom segment opens and re-opens the shared duration dialog
+        rule.onNodeWithTag("focus_long_break_custom_btn").performClick()
+        rule.waitForIdle()
+        val longBreakField = rule.onNodeWithContentDescription(ctx.getString(R.string.focus_custom_minutes_label))
+        longBreakField.performTextClearance()
+        longBreakField.performTextInput("25")
+        rule.waitForIdle()
+        rule.onNodeWithTag("focus_custom_minutes_confirm").performClick()
+        rule.waitForIdle()
+        assertEquals(25, app.settings.value.focusLongBreakMinutes)
+
+        rule.onNodeWithTag("focus_long_break_custom_btn").performClick()
+        rule.waitForIdle()
+        val longBreakReselectField = rule.onNodeWithContentDescription(ctx.getString(R.string.focus_custom_minutes_label))
+        longBreakReselectField.performTextClearance()
+        longBreakReselectField.performTextInput("35")
+        rule.waitForIdle()
+        rule.onNodeWithTag("focus_custom_minutes_confirm").performClick()
+        rule.waitForIdle()
+        assertEquals(35, app.settings.value.focusLongBreakMinutes)
     }
 
     @Test

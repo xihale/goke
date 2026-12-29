@@ -135,6 +135,7 @@ import app.goke.ui.LocalRecompositionCounter
 import app.goke.ui.LocalTabVisible
 import app.goke.ui.Route
 import app.goke.ui.Tab
+import app.goke.ui.components.DurationPickerDlg
 import app.goke.ui.components.EmptyState
 import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.ExpressiveHeroCard
@@ -148,7 +149,6 @@ import app.goke.ui.components.MintContentSwap
 import app.goke.ui.components.MintLinearProgressIndicator
 import app.goke.ui.components.MintProgressIndicator
 import app.goke.ui.components.MintScreen
-import app.goke.ui.components.MinutesDialSheet
 import app.goke.ui.components.NavListInset
 import app.goke.ui.components.NavRow
 import app.goke.ui.components.QqGroupCardDialog
@@ -157,7 +157,7 @@ import app.goke.ui.components.SegmentedPill
 import app.goke.ui.components.SingleFieldInputDialog
 import app.goke.ui.components.SwitchRow
 import app.goke.ui.components.Tag
-import app.goke.ui.components.TimeDialSheet
+import app.goke.ui.components.TimePickerDlg
 import app.goke.ui.components.TimetableWallpaperLayer
 import app.goke.ui.components.TonalField
 import app.goke.ui.components.TonalIconBadge
@@ -604,9 +604,16 @@ fun PreferencesScreen(onBack: () -> Unit) {
                     var blockDial by remember { mutableStateOf(false) }
                     ValueRow(stringResource(R.string.default_block_minutes), durationLabel(st.defaultBlockMinutes), onClick = { blockDial = true })
                     if (blockDial) {
-                        MinutesDialSheet(st.defaultBlockMinutes, onDismiss = { blockDial = false }) { v ->
-                            app.settings.update { it.copy(defaultBlockMinutes = v) }
-                        }
+                        DurationPickerDlg(
+                            title = stringResource(R.string.default_block_minutes),
+                            initialMinutes = st.defaultBlockMinutes,
+                            range = 1..(24 * 60),
+                            presets = listOf(15, 30, 45, 60, 90),
+                            onDismiss = { blockDial = false },
+                            onConfirm = { v ->
+                                app.settings.update { it.copy(defaultBlockMinutes = v) }
+                            },
+                        )
                     }
                 }
                 item {
@@ -981,7 +988,7 @@ fun RemindersScreen(onBack: () -> Unit) {
                                     onClick = { pickTime = true },
                                 )
                                 if (pickTime) {
-                                    TimeDialSheet(LocalTime.of(st.digestHour, st.digestMinute), onDismiss = { pickTime = false }) { time ->
+                                    TimePickerDlg(LocalTime.of(st.digestHour, st.digestMinute), onDismiss = { pickTime = false }) { time ->
                                         app.settings.update { it.copy(digestHour = time.hour, digestMinute = time.minute) }
                                     }
                                 }
@@ -1012,7 +1019,7 @@ fun RemindersScreen(onBack: () -> Unit) {
                                     onClick = { pickEveningTime = true },
                                 )
                                 if (pickEveningTime) {
-                                    TimeDialSheet(
+                                    TimePickerDlg(
                                         LocalTime.of(st.eveningDigestHour, st.eveningDigestMinute),
                                         onDismiss = { pickEveningTime = false },
                                     ) { time ->
@@ -3126,10 +3133,85 @@ internal fun MinutesChoiceRow(
         contentPadding = PaddingValues(0.dp),
     )
     if (editing) {
-        MinutesDialog(range = range, initial = current, title = dialogTitle, zeroHint = zeroHint, onDismiss = { editing = false }, onConfirm = onSelect)
+        DurationPickerDlg(
+            title = dialogTitle,
+            initialMinutes = current,
+            range = range,
+            fieldLabel = "",
+            zeroHint = zeroHint,
+            onDismiss = { editing = false },
+            onConfirm = onSelect,
+        )
     }
 }
 
+/** HEX 精确输入：合法值实时预览，确定才持久化，取消不改。 */
+@Composable
+private fun HexColorDialog(
+    current: Int,
+    onDismiss: () -> Unit,
+    onConfirm: (Int) -> Unit,
+) {
+    var text by remember { mutableStateOf(String.format("#%06X", 0xFFFFFF and current)) }
+    val parsed =
+        Regex("^#?([0-9A-Fa-f]{6})$")
+            .find(text)
+            ?.groupValues
+            ?.get(1)
+            ?.toInt(16)
+            ?.or(0xFF000000.toInt())
+    MintAlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.theme_hex)) },
+        text = {
+            Column {
+                TonalField(
+                    label = "",
+                    value = text,
+                    onChange = { t ->
+                        text = t.filter { it == '#' || it in '0'..'9' || it in 'A'..'F' || it in 'a'..'f' }.take(7)
+                    },
+                    isError = parsed == null,
+                    supporting = if (parsed == null) stringResource(R.string.theme_hex_invalid) else null,
+                )
+                Spacer(Modifier.height(12.dp))
+                // 未输入合法值时用当前色阶托底预览，不硬编码颜色
+                val newPreview = if (parsed != null) Color(parsed) else MaterialTheme.colorScheme.surfaceContainerHighest
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .height(32.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Color(current)),
+                        )
+                        Text(stringResource(R.string.theme_hex_current), style = MaterialTheme.typography.labelSmall)
+                    }
+                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .height(32.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(newPreview),
+                        )
+                        Text(stringResource(R.string.theme_hex_new), style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = parsed != null, onClick = {
+                onConfirm(parsed!!)
+                onDismiss()
+            }) { Text(stringResource(R.string.ok)) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
+    )
+}
+
+/** 分钟数输入：统一走 SingleFieldInputDialog，范围校验 + 0 提示。 */
 @Composable
 private fun MinutesDialog(
     range: IntRange,
