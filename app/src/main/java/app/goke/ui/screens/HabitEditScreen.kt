@@ -27,13 +27,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -52,7 +50,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import app.goke.R
 import app.goke.core.change.Edits
@@ -61,12 +58,13 @@ import app.goke.core.model.HabitCheckInMode
 import app.goke.core.model.HabitScheduleType
 import app.goke.core.util.Ids
 import app.goke.ui.LocalActions
-import app.goke.ui.components.MintAlertDialog
+import app.goke.ui.components.HabitEditFormSnapshot
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintContentSwap
-import app.goke.ui.components.MintScreen
+import app.goke.ui.components.MintEditorScreen
 import app.goke.ui.components.SwitchRow
 import app.goke.ui.components.TonalField
+import app.goke.ui.components.isHabitEditDraftDirty
 import app.goke.ui.components.mintClickable
 import app.goke.ui.liveSnapshot
 import app.goke.ui.theme.MintTheme
@@ -87,26 +85,65 @@ fun HabitEditScreen(
     val snap = liveSnapshot()
     val existing = remember(snap.habits, id) { id?.let { target -> snap.habits.firstOrNull { it.id == target } } }
 
-    var name by remember(existing?.id) { mutableStateOf(existing?.name.orEmpty()) }
-    var note by remember(existing?.id) { mutableStateOf(existing?.note.orEmpty()) }
-    var colorIndex by remember(existing?.id) { mutableIntStateOf(existing?.colorIndex ?: 0) }
-    var mode by remember(existing?.id) { mutableStateOf(existing?.checkInMode ?: HabitCheckInMode.COMPLETE_ALL) }
-    var targetText by remember(existing?.id) { mutableStateOf((existing?.targetAmount ?: 20).toString()) }
-    var incrementText by remember(existing?.id) { mutableStateOf((existing?.incrementAmount ?: 5).toString()) }
-    var unit by remember(existing?.id) { mutableStateOf(existing?.unit.orEmpty()) }
-    var scheduleType by remember(existing?.id) { mutableStateOf(existing?.scheduleType ?: HabitScheduleType.DAILY) }
-    var weekdays by remember(existing?.id) { mutableStateOf(existing?.weekdays ?: setOf(1, 2, 3, 4, 5, 6, 7)) }
-    var weeklyTargetDays by remember(existing?.id) { mutableIntStateOf(existing?.weeklyTargetDays ?: 5) }
-    var reminderTimes by remember(existing?.id) { mutableStateOf(existing?.effectiveReminderTimes ?: emptyList()) }
-    var archived by remember(existing?.id) { mutableStateOf(existing?.archived ?: false) }
-    var confirmDelete by remember { mutableStateOf(false) }
+    val initialSnapshot =
+        remember(existing?.id) {
+            HabitEditFormSnapshot(
+                name = existing?.name.orEmpty(),
+                note = existing?.note.orEmpty(),
+                colorIndex = existing?.colorIndex ?: 0,
+                mode = existing?.checkInMode ?: HabitCheckInMode.COMPLETE_ALL,
+                targetText = (existing?.targetAmount ?: 20).toString(),
+                incrementText = (existing?.incrementAmount ?: 5).toString(),
+                unit = existing?.unit.orEmpty(),
+                scheduleType = existing?.scheduleType ?: HabitScheduleType.DAILY,
+                weekdays = existing?.weekdays ?: setOf(1, 2, 3, 4, 5, 6, 7),
+                weeklyTargetDays = existing?.weeklyTargetDays ?: 5,
+                reminderTimes = existing?.effectiveReminderTimes ?: emptyList(),
+                archived = existing?.archived ?: false,
+            )
+        }
+
+    var name by remember(existing?.id) { mutableStateOf(initialSnapshot.name) }
+    var note by remember(existing?.id) { mutableStateOf(initialSnapshot.note) }
+    var colorIndex by remember(existing?.id) { mutableIntStateOf(initialSnapshot.colorIndex) }
+    var mode by remember(existing?.id) { mutableStateOf(initialSnapshot.mode) }
+    var targetText by remember(existing?.id) { mutableStateOf(initialSnapshot.targetText) }
+    var incrementText by remember(existing?.id) { mutableStateOf(initialSnapshot.incrementText) }
+    var unit by remember(existing?.id) { mutableStateOf(initialSnapshot.unit) }
+    var scheduleType by remember(existing?.id) { mutableStateOf(initialSnapshot.scheduleType) }
+    var weekdays by remember(existing?.id) { mutableStateOf(initialSnapshot.weekdays) }
+    var weeklyTargetDays by remember(existing?.id) { mutableIntStateOf(initialSnapshot.weeklyTargetDays) }
+    var reminderTimes by remember(existing?.id) { mutableStateOf(initialSnapshot.reminderTimes) }
+    var archived by remember(existing?.id) { mutableStateOf(initialSnapshot.archived) }
+    var committed by remember(existing?.id) { mutableStateOf(false) }
 
     val canSave = name.trim().isNotEmpty()
+    val dirty =
+        isHabitEditDraftDirty(
+            current =
+                HabitEditFormSnapshot(
+                    name = name,
+                    note = note,
+                    colorIndex = colorIndex,
+                    mode = mode,
+                    targetText = targetText,
+                    incrementText = incrementText,
+                    unit = unit,
+                    scheduleType = scheduleType,
+                    weekdays = weekdays,
+                    weeklyTargetDays = weeklyTargetDays,
+                    reminderTimes = reminderTimes,
+                    archived = archived,
+                ),
+            baseline = initialSnapshot,
+        )
     val mintColors = MintTheme.colors
 
     fun saveHabit() {
+        if (committed) return
         val trimmedName = name.trim()
         if (trimmedName.isEmpty()) return
+        committed = true
         val now = System.currentTimeMillis()
         val resolvedTarget =
             if (mode == HabitCheckInMode.COMPLETE_ALL) 1 else (targetText.toIntOrNull() ?: 1).coerceAtLeast(1)
@@ -139,14 +176,40 @@ fun HabitEditScreen(
         onBack()
     }
 
-    MintScreen(
+    MintEditorScreen(
         title = stringResource(if (existing == null) R.string.habit_create_title else R.string.habit_edit_title),
+        dirty = dirty,
+        committed = committed,
+        confirmEnabled = !committed && canSave,
+        confirmLabel = stringResource(R.string.save),
+        onConfirm = ::saveHabit,
         onBack = onBack,
-        actions = {
-            TextButton(onClick = ::saveHabit, enabled = canSave) {
-                Text(stringResource(R.string.save))
+        onDiscard = {
+            if (!committed) {
+                committed = true
+                onBack()
             }
         },
+        deleteTitle = existing?.let { stringResource(R.string.habit_delete_confirm_title) },
+        deleteText = existing?.let { stringResource(R.string.habit_delete_confirm_message, it.name) }.orEmpty(),
+        deleteConfirmLabel = stringResource(R.string.habit_delete_action),
+        onDelete =
+            existing?.let { target ->
+                {
+                    if (!committed) {
+                        committed = true
+                        actions.commit(
+                            Edits.delete(
+                                s = snap,
+                                r = target,
+                                description = resources.getString(R.string.habit_deleted_desc, target.name),
+                                now = System.currentTimeMillis(),
+                            ),
+                        )
+                        onDeleted()
+                    }
+                }
+            },
     ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -465,7 +528,7 @@ fun HabitEditScreen(
             }
 
             if (existing != null) {
-                item(key = "archive-delete") {
+                item(key = "archive") {
                     MintCard(contentPadding = PaddingValues(16.dp)) {
                         SwitchRow(
                             title = stringResource(R.string.habit_archive_toggle),
@@ -473,16 +536,6 @@ fun HabitEditScreen(
                             checked = archived,
                             onChange = { archived = it },
                         )
-                        Spacer(Modifier.height(12.dp))
-                        FilledTonalButton(
-                            onClick = { confirmDelete = true },
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                        ) {
-                            Text(
-                                text = stringResource(R.string.habit_delete_action),
-                                color = MaterialTheme.colorScheme.error,
-                            )
-                        }
                     }
                 }
             }
@@ -490,43 +543,12 @@ fun HabitEditScreen(
             item(key = "save-btn") {
                 Button(
                     onClick = ::saveHabit,
-                    enabled = canSave,
+                    enabled = !committed && canSave,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 ) {
                     Text(stringResource(R.string.save))
                 }
             }
         }
-    }
-
-    if (confirmDelete && existing != null) {
-        MintAlertDialog(
-            onDismissRequest = { confirmDelete = false },
-            title = { Text(stringResource(R.string.habit_delete_confirm_title)) },
-            text = { Text(stringResource(R.string.habit_delete_confirm_message, existing.name)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        confirmDelete = false
-                        actions.commit(
-                            Edits.delete(
-                                s = snap,
-                                r = existing,
-                                description = resources.getString(R.string.habit_deleted_desc, existing.name),
-                                now = System.currentTimeMillis(),
-                            ),
-                        )
-                        onDeleted()
-                    },
-                ) {
-                    Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmDelete = false }) {
-                    Text(stringResource(R.string.cancel))
-                }
-            },
-        )
     }
 }

@@ -1,6 +1,9 @@
 package app.goke.ui.components
 
 import app.goke.core.model.DayScheduleOverrideMode
+import app.goke.core.model.HabitCheckInMode
+import app.goke.core.model.HabitCheckInStatus
+import app.goke.core.model.HabitScheduleType
 import app.goke.core.parcel.ParcelRule
 import app.goke.core.subscription.SubscriptionRefreshInterval
 import java.time.LocalDate
@@ -177,3 +180,56 @@ internal fun isDayOverrideDraftDirty(
         (current.mode == DayScheduleOverrideMode.MOVE && current.targetDate != baseline.targetDate) ||
         current.label.trim() != baseline.label.trim() ||
         current.includeExamsAndShifts != baseline.includeExamsAndShifts
+
+internal data class HabitEditFormSnapshot(
+    val name: String,
+    val note: String,
+    val colorIndex: Int,
+    val mode: HabitCheckInMode,
+    val targetText: String,
+    val incrementText: String,
+    val unit: String,
+    val scheduleType: HabitScheduleType,
+    val weekdays: Set<Int>,
+    val weeklyTargetDays: Int,
+    val reminderTimes: List<LocalTime>,
+    val archived: Boolean,
+)
+
+internal fun isHabitEditDraftDirty(
+    current: HabitEditFormSnapshot,
+    baseline: HabitEditFormSnapshot,
+): Boolean =
+    current.name.trim() != baseline.name.trim() ||
+        current.note.trim() != baseline.note.trim() ||
+        current.colorIndex != baseline.colorIndex ||
+        current.mode != baseline.mode ||
+        (
+            current.mode != HabitCheckInMode.COMPLETE_ALL &&
+                (
+                    current.targetText.trim() != baseline.targetText.trim() ||
+                        current.unit.trim() != baseline.unit.trim()
+                )
+        ) ||
+        (
+            current.mode == HabitCheckInMode.AUTO_INCREMENT &&
+                current.incrementText.trim() != baseline.incrementText.trim()
+        ) ||
+        current.scheduleType != baseline.scheduleType ||
+        (current.scheduleType == HabitScheduleType.WEEKDAYS && current.weekdays != baseline.weekdays) ||
+        (current.scheduleType == HabitScheduleType.WEEKLY_COUNT && current.weeklyTargetDays != baseline.weeklyTargetDays) ||
+        current.reminderTimes.distinct().sorted() != baseline.reminderTimes.distinct().sorted() ||
+        current.archived != baseline.archived
+
+internal fun isHabitCheckInDraftDirty(
+    status: HabitCheckInStatus,
+    amountText: String,
+    note: String,
+    showAmountField: Boolean,
+    initialStatus: HabitCheckInStatus,
+    initialAmountText: String,
+    initialNote: String,
+): Boolean =
+    status != initialStatus ||
+        (showAmountField && amountText.trim() != initialAmountText.trim()) ||
+        note.trim() != initialNote.trim()

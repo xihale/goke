@@ -70,6 +70,7 @@ import app.goke.core.habit.HabitLogic
 import app.goke.core.habit.MonthlyHabitDayCell
 import app.goke.core.habit.MonthlyHabitTable
 import app.goke.core.habit.YearlyHabitHeatmap
+import app.goke.core.model.HabitCheckInMode
 import app.goke.core.model.HabitCheckInStatus
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalNav
@@ -151,15 +152,19 @@ fun HabitDetailScreen(
                 ) {
                     Button(
                         onClick = {
-                            actions.commit(
-                                Edits.quickCheckInHabit(
-                                    s = snap,
-                                    habit = habit,
-                                    date = today,
-                                    description = resources.getString(R.string.habit_checkin_desc, habit.name),
-                                    now = System.currentTimeMillis(),
-                                ),
-                            )
+                            if (habit.checkInMode == HabitCheckInMode.MANUAL) {
+                                editingDate = today
+                            } else {
+                                actions.commit(
+                                    Edits.quickCheckInHabit(
+                                        s = snap,
+                                        habit = habit,
+                                        date = today,
+                                        description = resources.getString(R.string.habit_checkin_desc, habit.name),
+                                        now = System.currentTimeMillis(),
+                                    ),
+                                )
+                            }
                         },
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                     ) {

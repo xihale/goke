@@ -1,6 +1,9 @@
 package app.goke.ui.components
 
 import app.goke.core.model.DayScheduleOverrideMode
+import app.goke.core.model.HabitCheckInMode
+import app.goke.core.model.HabitCheckInStatus
+import app.goke.core.model.HabitScheduleType
 import app.goke.core.parcel.DeadlineSpec
 import app.goke.core.parcel.ParcelRule
 import app.goke.core.subscription.SubscriptionRefreshInterval
@@ -344,5 +347,126 @@ class SheetDraftDirtyStateTest {
         val postApplyBaseline = initial.copy(sourceDate = d1.plusDays(1), label = "")
         assertFalse(isDayOverrideDraftDirty(postApplyBaseline, postApplyBaseline))
         assertTrue(isDayOverrideDraftDirty(postApplyBaseline.copy(includeExamsAndShifts = true), postApplyBaseline))
+    }
+
+    @Test
+    fun habitEditDraftDirtyDetectsChangesAndIgnoresWhitespaceAndIrrelevantFields() {
+        val baseline =
+            HabitEditFormSnapshot(
+                name = "背单词",
+                note = "每天早起",
+                colorIndex = 1,
+                mode = HabitCheckInMode.COMPLETE_ALL,
+                targetText = "20",
+                incrementText = "5",
+                unit = "词",
+                scheduleType = HabitScheduleType.DAILY,
+                weekdays = setOf(1, 2, 3, 4, 5),
+                weeklyTargetDays = 5,
+                reminderTimes = listOf(LocalTime.of(8, 0), LocalTime.of(21, 0)),
+                archived = false,
+            )
+
+        assertFalse(isHabitEditDraftDirty(baseline, baseline))
+        assertFalse(
+            isHabitEditDraftDirty(
+                baseline.copy(
+                    name = "  背单词  ",
+                    note = " 每天早起 ",
+                    targetText = "99",
+                    incrementText = "10",
+                    unit = "页",
+                    weekdays = setOf(1, 3, 5),
+                    weeklyTargetDays = 3,
+                    reminderTimes = listOf(LocalTime.of(21, 0), LocalTime.of(8, 0), LocalTime.of(8, 0)),
+                ),
+                baseline,
+            ),
+        )
+        assertTrue(isHabitEditDraftDirty(baseline.copy(name = "阅读"), baseline))
+        assertTrue(isHabitEditDraftDirty(baseline.copy(note = "睡前阅读"), baseline))
+        assertTrue(isHabitEditDraftDirty(baseline.copy(colorIndex = 3), baseline))
+        assertTrue(isHabitEditDraftDirty(baseline.copy(mode = HabitCheckInMode.MANUAL), baseline))
+        assertTrue(isHabitEditDraftDirty(baseline.copy(scheduleType = HabitScheduleType.WEEKDAYS), baseline))
+        assertTrue(isHabitEditDraftDirty(baseline.copy(reminderTimes = listOf(LocalTime.of(8, 0))), baseline))
+        assertTrue(isHabitEditDraftDirty(baseline.copy(archived = true), baseline))
+
+        val manualBaseline = baseline.copy(mode = HabitCheckInMode.MANUAL)
+        assertFalse(
+            isHabitEditDraftDirty(
+                manualBaseline.copy(unit = " 词 ", targetText = " 20 ", incrementText = "12"),
+                manualBaseline,
+            ),
+        )
+        assertTrue(isHabitEditDraftDirty(manualBaseline.copy(targetText = "30"), manualBaseline))
+        assertTrue(isHabitEditDraftDirty(manualBaseline.copy(unit = "页"), manualBaseline))
+
+        val autoIncBaseline = baseline.copy(mode = HabitCheckInMode.AUTO_INCREMENT)
+        assertTrue(isHabitEditDraftDirty(autoIncBaseline.copy(incrementText = "10"), autoIncBaseline))
+
+        val weekdaysBaseline = baseline.copy(scheduleType = HabitScheduleType.WEEKDAYS)
+        assertTrue(isHabitEditDraftDirty(weekdaysBaseline.copy(weekdays = setOf(1, 2, 3)), weekdaysBaseline))
+
+        val weeklyBaseline = baseline.copy(scheduleType = HabitScheduleType.WEEKLY_COUNT)
+        assertTrue(isHabitEditDraftDirty(weeklyBaseline.copy(weeklyTargetDays = 4), weeklyBaseline))
+    }
+
+    @Test
+    fun habitCheckInDraftDirtyTracksStatusAmountAndNote() {
+        assertFalse(
+            isHabitCheckInDraftDirty(
+                status = HabitCheckInStatus.COMPLETED,
+                amountText = "20",
+                note = "  ",
+                showAmountField = true,
+                initialStatus = HabitCheckInStatus.COMPLETED,
+                initialAmountText = "20",
+                initialNote = "",
+            ),
+        )
+        assertFalse(
+            isHabitCheckInDraftDirty(
+                status = HabitCheckInStatus.COMPLETED,
+                amountText = "10",
+                note = "",
+                showAmountField = false,
+                initialStatus = HabitCheckInStatus.COMPLETED,
+                initialAmountText = "20",
+                initialNote = "",
+            ),
+        )
+        assertTrue(
+            isHabitCheckInDraftDirty(
+                status = HabitCheckInStatus.PARTIAL,
+                amountText = "20",
+                note = "",
+                showAmountField = true,
+                initialStatus = HabitCheckInStatus.COMPLETED,
+                initialAmountText = "20",
+                initialNote = "",
+            ),
+        )
+        assertTrue(
+            isHabitCheckInDraftDirty(
+                status = HabitCheckInStatus.COMPLETED,
+                amountText = "15",
+                note = "",
+                showAmountField = true,
+                initialStatus = HabitCheckInStatus.COMPLETED,
+                initialAmountText = "20",
+                initialNote = "",
+            ),
+        )
+        assertTrue(
+            isHabitCheckInDraftDirty(
+                status = HabitCheckInStatus.COMPLETED,
+                amountText = "20",
+                note = "状态不错",
+                showAmountField = true,
+                initialStatus = HabitCheckInStatus.COMPLETED,
+                initialAmountText = "20",
+                initialNote = "",
+            ),
+        )
     }
 }
