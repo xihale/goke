@@ -12,13 +12,6 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-/** 同步令牌的保管处：真机上由 [SecretStore]（Keystore 加密）实现，测试里可用内存实现。 */
-interface SyncTokenVault {
-    fun syncToken(): String?
-
-    fun setSyncToken(plain: String)
-}
-
 /** 本地 MCP 服务鉴权令牌的保管处。 */
 interface McpTokenVault {
     fun mcpToken(): String?
@@ -46,18 +39,17 @@ interface WebDavCredentialVault {
     fun clearWebDavCredentials()
 }
 
-/** 用 Android Keystore 里的 AES-GCM 密钥加密保存同步令牌、本地 MCP 令牌与教务密码；明文永远不落盘、不进备份与日志。 */
+/** 用 Android Keystore 里的 AES-GCM 密钥加密保存本地 MCP 令牌与教务密码等敏感凭据；明文永远不落盘、不进备份与日志。 */
 class SecretStore(
     context: Context,
-) : SyncTokenVault,
-    McpTokenVault,
+) : McpTokenVault,
     ShareTokenVault,
     WebDavCredentialVault,
     CampusVault {
     private val sp = context.getSharedPreferences("secrets", Context.MODE_PRIVATE)
 
     // Keystore 的 load + getKey 与解密结果按进程缓存：冷启动路径上只做一次加解密，
-    // 之后 syncToken()/jxfwPassword() 的重复调用（同步、教务、状态流重建）零开销。
+    // 之后 mcpToken()/jxfwPassword() 等重复调用（MCP、教务、状态流重建）零开销。
     @Volatile
     private var cachedKey: SecretKey? = null
 
@@ -133,11 +125,6 @@ class SecretStore(
         }.getOrNull().also { cachePut(name, it) }
     }
 
-    /** 同步服务器的设备令牌（登录后由服务器签发，退出登录时清除）。 */
-    override fun setSyncToken(plain: String) = put("sync_token", plain)
-
-    override fun syncToken(): String? = get("sync_token")
-
     /** 教务系统密码：仅为定时登录取课表保存，加密落盘，退出教务登录时清除。 */
     override fun setJxfwPassword(plain: String) = put("jxfw_password", plain)
 
@@ -198,7 +185,7 @@ class SecretStore(
     }
 
     companion object {
-        // 历史命名（曾是 AI Key 的别名）；换名会生成新密钥，导致旧密文（同步令牌/教务密码）无法解密
+        // 历史命名（曾是 AI Key 的别名）；换名会生成新密钥，导致旧密文（如教务密码/MCP 令牌等）无法解密
         private const val ALIAS = "goke_ai_key"
     }
 }
