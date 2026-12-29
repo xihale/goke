@@ -557,9 +557,6 @@ interface RepairAdapter {
      */
     fun grantCleartextLoginConsent() = Unit
 
-    /** 撤销明文登录授权并清理内存会话。 */
-    fun revokeCleartextLoginConsent() = Unit
-
     /** 拉取我的报修单列表并更新状态快照。 */
     suspend fun refreshOrders(): Result<List<RepairOrder>>
 
