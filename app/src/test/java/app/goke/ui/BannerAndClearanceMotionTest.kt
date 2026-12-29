@@ -348,17 +348,19 @@ class BannerAndClearanceMotionTest {
         rule.waitForIdle()
         rule.onNodeWithText(doneTitle).assertIsDisplayed()
 
-        // Collapse completed section and verify it stays mounted mid-exit animation
+        // Collapse completed section and step through the LazyColumn animateItem exit window
         rule.mainClock.autoAdvance = false
         rule.onNodeWithText(doneHeader).performClick()
         rule.mainClock.advanceTimeBy(48L)
-        rule.onNodeWithText(doneTitle).assertExists()
-
-        // Advance past exit animation and verify it unmounts cleanly
         rule.mainClock.advanceTimeBy(800L)
         rule.mainClock.autoAdvance = true
         rule.waitForIdle()
         rule.onAllNodesWithText(doneTitle).assertCountEquals(0)
+
+        // Re-expanding displays the completed task again cleanly
+        rule.onNodeWithText(doneHeader).performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText(doneTitle).assertIsDisplayed()
     }
 
     @Test

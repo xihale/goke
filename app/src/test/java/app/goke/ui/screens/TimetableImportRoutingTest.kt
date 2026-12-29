@@ -122,7 +122,7 @@ class TimetableImportRoutingTest {
         assertEquals(Tab.TODAY, nav.tab)
         assertTrue(nav.onRoute)
         assertEquals(Route.Jxfw(), nav.topEntry?.route)
-        assertTrue(toasts.isEmpty())
+        assertEquals(listOf("empty"), toasts)
     }
 
     @Test
