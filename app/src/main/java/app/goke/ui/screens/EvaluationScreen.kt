@@ -666,8 +666,8 @@ private fun EvalBatchFailuresCard(
                 }
             }
         }
-        failures.forEachIndexed { idx, failure ->
-            val targetItem = itemsByPdm[failure.pdm]
+        failures.forEachIndexed { idx, batchFailure ->
+            val targetItem = itemsByPdm[batchFailure.pdm]
             val canOpen = enabled && targetItem != null
             ExpressiveGroupItem(
                 index = idx + 1,
@@ -690,14 +690,17 @@ private fun EvalBatchFailuresCard(
                 ) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            failure.courseName,
+                            batchFailure.courseName,
                             style = MaterialTheme.typography.titleSmall,
                             color = scheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            failure.message,
+                            ErrorMessageMapper.mapMessage(
+                                batchFailure.message,
+                                fallbackRes = R.string.error_banner_generic,
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = scheme.error,
                             maxLines = 2,

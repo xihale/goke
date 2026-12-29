@@ -7,8 +7,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -300,6 +302,85 @@ class WorkStudyScreenTest {
             rule.onNodeWithText(ctx.getString(R.string.error_banner_retry)).performClick()
             rule.waitForIdle()
             assertEquals(1, refreshedMonths.size)
+        }
+    }
+
+    @Test
+    fun `报送抽屉遇到网络异常时映射文案且不展示重新登录按钮`() {
+        seedCurrentMonthShift()
+        val raw = "java.net.UnknownHostException: Unable to resolve host \"xsgl.gdut.edu.cn\""
+        val (jxfw, _) = fakeJxfw(loggedIn = true)
+        val (ws, _) =
+            fakeWorkStudy(
+                initialState =
+                    WorkStudyState(
+                        phase = WorkStudyPhase.ERROR,
+                        message = raw,
+                    ),
+            )
+
+        withAdapters(jxfw, ws) {
+            val nav = Nav(initialTab = Tab.ME)
+            val lightSettings = Settings(themeSource = ThemeSource.DYNAMIC, darkMode = DarkMode.LIGHT)
+            rule.setContent {
+                val scope = rememberCoroutineScope()
+                val actions = remember { Actions(app, scope, nav) }
+                GokeTheme(settings = lightSettings) {
+                    CompositionLocalProvider(LocalApp provides app, LocalActions provides actions, LocalNav provides nav) {
+                        WorkStudyScreen(onBack = {})
+                    }
+                }
+            }
+            rule.waitForIdle()
+
+            rule.onNodeWithText(ctx.getString(R.string.work_study_push)).performClick()
+            rule.waitForIdle()
+
+            rule.onNodeWithText(ctx.getString(R.string.error_banner_network)).assertIsDisplayed()
+            rule.onAllNodesWithText("UnknownHostException", substring = true).assertCountEquals(0)
+            rule.onNodeWithText(ctx.getString(R.string.work_study_push_retry)).assertIsDisplayed()
+            rule.onAllNodesWithText(ctx.getString(R.string.error_banner_relogin)).assertCountEquals(0)
+        }
+    }
+
+    @Test
+    fun `报送抽屉遇到会话过期异常时映射文案并展示重新登录按钮`() {
+        seedCurrentMonthShift()
+        val raw = "HTTP 401 Unauthorized: session expired"
+        val (jxfw, _) = fakeJxfw(loggedIn = true)
+        val (ws, _) =
+            fakeWorkStudy(
+                initialState =
+                    WorkStudyState(
+                        phase = WorkStudyPhase.ERROR,
+                        message = raw,
+                    ),
+            )
+
+        withAdapters(jxfw, ws) {
+            val nav = Nav(initialTab = Tab.ME)
+            val lightSettings = Settings(themeSource = ThemeSource.DYNAMIC, darkMode = DarkMode.LIGHT)
+            rule.setContent {
+                val scope = rememberCoroutineScope()
+                val actions = remember { Actions(app, scope, nav) }
+                GokeTheme(settings = lightSettings) {
+                    CompositionLocalProvider(LocalApp provides app, LocalActions provides actions, LocalNav provides nav) {
+                        WorkStudyScreen(onBack = {})
+                    }
+                }
+            }
+            rule.waitForIdle()
+
+            rule.onNodeWithText(ctx.getString(R.string.work_study_push)).performClick()
+            rule.waitForIdle()
+
+            rule.onNodeWithText(ctx.getString(R.string.error_banner_session_expired)).assertIsDisplayed()
+            rule.onAllNodesWithText("Unauthorized", substring = true).assertCountEquals(0)
+            rule.onNodeWithText(ctx.getString(R.string.error_banner_relogin)).assertIsDisplayed()
+
+            rule.onNodeWithText(ctx.getString(R.string.error_banner_relogin)).performClick()
+            rule.waitForIdle()
+            assertEquals(Route.Jxfw(returnToCaller = true), nav.topEntry?.route)
         }
     }
 }

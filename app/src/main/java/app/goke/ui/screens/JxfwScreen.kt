@@ -181,15 +181,10 @@ internal fun jxfwErrorText(
     kind: JxfwException.Kind?,
     raw: String?,
 ): String? =
-    when (kind) {
-        null -> raw
-        JxfwException.Kind.CREDENTIALS -> stringResource(R.string.jxfw_err_credentials)
-        JxfwException.Kind.CAPTCHA -> stringResource(R.string.jxfw_err_captcha)
-        JxfwException.Kind.SMS -> stringResource(R.string.jxfw_err_sms)
-        JxfwException.Kind.BLOCKED -> stringResource(R.string.jxfw_err_blocked)
-        JxfwException.Kind.NETWORK -> stringResource(R.string.jxfw_err_network)
-        JxfwException.Kind.UNSUPPORTED -> stringResource(R.string.jxfw_err_unsupported)
-        else -> raw
+    if (kind == null && raw.isNullOrBlank()) {
+        null
+    } else {
+        ErrorMessageMapper.mapJxfwMessage(kind, raw)
     }
 
 private data class JxfwErrorSnapshot(
@@ -256,7 +251,7 @@ internal fun JxfwErrorGuidance(
                         }
                     }
                 CopyErrorButton(
-                    errorSummary = activeMsg,
+                    errorSummary = activeRaw?.takeIf { it.isNotBlank() } ?: activeMsg,
                     extraContext = extraContext,
                 )
             } else {

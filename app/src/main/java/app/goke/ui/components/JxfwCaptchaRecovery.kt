@@ -8,6 +8,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import app.goke.R
 import app.goke.core.jxfw.JxfwSliderChallenge
@@ -33,7 +34,7 @@ internal class JxfwCaptchaRecovery(
     private val prepareChallenge: suspend (username: String) -> Result<JxfwSliderChallenge?>,
     private val verifyChallenge: suspend (canvasLength: Int, moveLength: Int, tracks: List<JxfwSliderTrack>) -> Result<Boolean>,
     private val failedMessage: String,
-    private val networkErrorMessage: String,
+    private val mapError: (Throwable?) -> String,
 ) {
     /** 抽屉是否打开。 */
     var visible by mutableStateOf(false)
@@ -157,7 +158,7 @@ internal class JxfwCaptchaRecovery(
                 }
                 error =
                     if (failure != null) {
-                        failure.message?.takeIf { it.isNotBlank() } ?: networkErrorMessage
+                        mapError(failure)
                     } else {
                         failedMessage
                     }
@@ -200,7 +201,7 @@ internal class JxfwCaptchaRecovery(
             }
         } else {
             challenge = null
-            error = result.exceptionOrNull()?.message?.takeIf { it.isNotBlank() } ?: networkErrorMessage
+            error = mapError(result.exceptionOrNull())
         }
     }
 
@@ -221,11 +222,11 @@ internal fun rememberJxfwCaptchaRecovery(
     scope: CoroutineScope = rememberCoroutineScope(),
 ): JxfwCaptchaRecovery {
     val app = LocalApp.current
+    val ctx = LocalContext.current
     val latestUsername by rememberUpdatedState(username)
     val latestOnRetry by rememberUpdatedState(onRetry)
     val failedMessage = stringResource(R.string.jxfw_captcha_failed)
-    val networkErrorMessage = stringResource(R.string.jxfw_err_network)
-    return remember(app, scope, failedMessage, networkErrorMessage) {
+    return remember(app, ctx, scope, failedMessage) {
         JxfwCaptchaRecovery(
             scope = scope,
             usernameProvider = { latestUsername },
@@ -235,7 +236,9 @@ internal fun rememberJxfwCaptchaRecovery(
                 app.jxfw.verifyLoginCaptcha(canvasLength, moveLength, tracks)
             },
             failedMessage = failedMessage,
-            networkErrorMessage = networkErrorMessage,
+            mapError = { failure ->
+                ErrorMessageMapper.mapJxfwMessage(ctx, failure, fallbackRes = R.string.jxfw_err_network)
+            },
         )
     }
 }
