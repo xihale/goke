@@ -173,8 +173,6 @@ data class TodoRowModel(
     val courseName: String? = null,
     val dueText: String? = null,
     val isOverdue: Boolean = false,
-    val subtasksDone: Int = 0,
-    val subtasksTotal: Int = 0,
     val metaText: String = "",
     val hasSubtasks: Boolean = false,
     val expanded: Boolean = false,
@@ -261,8 +259,6 @@ fun buildTodoRowModel(
         courseName = course?.name,
         dueText = dueText,
         isOverdue = overdue,
-        subtasksDone = done,
-        subtasksTotal = total,
         metaText = meta,
         hasSubtasks = total > 0,
         expanded = expanded && total > 0,
@@ -272,26 +268,6 @@ fun buildTodoRowModel(
         subtitleText = subtitleText,
     )
 }
-
-/** 兼容旧版 Set<String> 签名的重载。 */
-fun buildTodoRowModel(
-    task: Task,
-    snap: Snapshot,
-    now: LocalDateTime,
-    index: TodoIndex,
-    expanded: Set<String>,
-    selected: Set<String>,
-    context: android.content.Context,
-): TodoRowModel =
-    buildTodoRowModel(
-        task = task,
-        snap = snap,
-        now = now,
-        index = index,
-        expanded = task.id in expanded,
-        selected = task.id in selected,
-        context = context,
-    )
 
 /** 拆分后的高性能单行视图：精简冗余动画状态，直接通过 static 颜色与 mintClickable 呈现。 */
 @Composable
@@ -713,57 +689,6 @@ internal fun TodoRow(
             onStartFocus = onStartFocus,
         )
     }
-}
-
-/** 兼容旧版 TodoRow 签名的重载。 */
-@Composable
-internal fun TodoRow(
-    task: Task,
-    snap: Snapshot,
-    now: LocalDateTime,
-    swipeEnabled: Boolean,
-    selectMode: Boolean,
-    selected: Boolean,
-    swapSwipe: Boolean = false,
-    expanded: Boolean?,
-    onToggleExpand: (() -> Unit)?,
-    onClick: () -> Unit,
-    onLongClick: (() -> Unit)? = null,
-    onSwipeLeft: () -> Unit,
-    index: TodoIndex? = null,
-    modifier: Modifier = Modifier,
-) {
-    val ctx = LocalContext.current
-    val resources = LocalResources.current
-    val actions = LocalActions.current
-    val actualIndex = index ?: remember(snap, now) { todoIndexOf(snap, now) }
-    val isExpanded = expanded == true
-    val model =
-        remember(task, actualIndex.due[task.id], actualIndex.progress[task.id], actualIndex.listById[task.listId]) {
-            buildTodoRowModel(
-                task = task,
-                snap = snap,
-                now = now,
-                index = actualIndex,
-                expanded = false,
-                selected = false,
-                context = ctx,
-            )
-        }
-    TodoRow(
-        model = model,
-        swipeEnabled = swipeEnabled,
-        selectMode = selectMode,
-        selected = selected,
-        expanded = isExpanded,
-        swapSwipe = swapSwipe,
-        onToggle = { t, d -> toggle(actions, snap, t, d, now, resources.getString(R.string.done_toast, t.title)) },
-        onClick = { onClick() },
-        onLongClick = onLongClick?.let { l -> { l() } },
-        onSwipeLeft = { onSwipeLeft() },
-        onToggleExpand = onToggleExpand?.let { e -> { e() } },
-        modifier = modifier,
-    )
 }
 
 /** 展开后缩进显示的子任务行：移除冗余 animateFloatAsState 与行级图层。 */
