@@ -22,6 +22,8 @@ import androidx.test.core.app.ApplicationProvider
 import app.goke.GokeApp
 import app.goke.R
 import app.goke.SmokeTestApp
+import app.goke.core.habit.HabitHeatmapDay
+import app.goke.core.habit.YearlyHabitHeatmap
 import app.goke.core.model.Snapshot
 import app.goke.data.Settings
 import app.goke.ui.Actions
@@ -33,6 +35,7 @@ import app.goke.ui.LocalRecompositionCounter
 import app.goke.ui.LocalTabVisible
 import app.goke.ui.rememberNav
 import app.goke.ui.theme.GokeTheme
+import app.goke.widget.HabitHeatmapRenderer
 import app.goke.widget.WeeklyTimetableRenderer
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.runBlocking
@@ -495,6 +498,147 @@ class WidgetsScreenRecompositionTest {
         } finally {
             supersededRelease.countDown()
             disposedRelease.countDown()
+            bgDispatcher.close()
+        }
+    }
+
+    @Test
+    fun habitPreviewsIgnoreSameDayThirtySecondTicksAndUpdateAtMidnight() {
+        val app = ApplicationProvider.getApplicationContext<GokeApp>()
+        val baseDate = LocalDate.of(2026, 9, 7)
+        val fakeNow = mutableStateOf(LocalDateTime.of(baseDate, LocalTime.of(9, 1, 0)))
+        val counts = mutableMapOf<String, Int>()
+
+        mountWidgetsScreen(app, fakeNow, counts)
+
+        rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(app.getString(R.string.widget_habit_today_name)))
+        rule.waitForIdle()
+        rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(app.getString(R.string.widget_habit_heatmap_name)))
+        rule.waitForIdle()
+
+        val rootBaseline = counts["WidgetsScreen"] ?: 0
+        val habitTodayBaseline = counts["HabitTodayWidgetPreview"] ?: 0
+        val habitHeatmapBaseline = counts["HabitHeatmapWidgetPreview"] ?: 0
+        assertTrue("HabitTodayWidgetPreview should have composed", habitTodayBaseline > 0)
+        assertTrue("HabitHeatmapWidgetPreview should have composed", habitHeatmapBaseline > 0)
+
+        // Same-day 30s ticks must not recompose either habit preview
+        fakeNow.value = LocalDateTime.of(baseDate, LocalTime.of(9, 1, 30))
+        rule.waitForIdle()
+        fakeNow.value = LocalDateTime.of(baseDate, LocalTime.of(23, 59, 30))
+        rule.waitForIdle()
+
+        assertEquals("WidgetsScreen root must not recompose on same-day ticks", rootBaseline, counts["WidgetsScreen"] ?: 0)
+        assertEquals("HabitTodayWidgetPreview must not recompose on same-day 30s ticks", habitTodayBaseline, counts["HabitTodayWidgetPreview"] ?: 0)
+        assertEquals("HabitHeatmapWidgetPreview must not recompose on same-day 30s ticks", habitHeatmapBaseline, counts["HabitHeatmapWidgetPreview"] ?: 0)
+
+        // Midnight rollover recomposes both habit previews
+        fakeNow.value = LocalDateTime.of(baseDate.plusDays(1), LocalTime.of(0, 0, 0))
+        rule.waitForIdle()
+
+        assertEquals("WidgetsScreen root must not recompose on midnight rollover", rootBaseline, counts["WidgetsScreen"] ?: 0)
+        assertTrue("HabitTodayWidgetPreview must recompose on midnight rollover", (counts["HabitTodayWidgetPreview"] ?: 0) > habitTodayBaseline)
+        assertTrue("HabitHeatmapWidgetPreview must recompose on midnight rollover", (counts["HabitHeatmapWidgetPreview"] ?: 0) > habitHeatmapBaseline)
+    }
+
+    private fun fakeHabitHeatmapResult(
+        date: LocalDate,
+        activeDays: Int,
+        totalCompleted: Int,
+        createdBitmaps: MutableList<Bitmap>? = null,
+    ): HabitHeatmapRenderer.RenderedHeatmap {
+        val bmp = createBitmap(16, 16)
+        createdBitmaps?.add(bmp)
+        return HabitHeatmapRenderer.RenderedHeatmap(
+            bitmap = bmp,
+            heatmap =
+                YearlyHabitHeatmap(
+                    startDate = date.minusDays(6),
+                    endDate = date,
+                    days = listOf(HabitHeatmapDay(date = date, intensityLevel = 3, achievedCount = 1, totalAmount = 1)),
+                    activeDays = activeDays,
+                    totalCompleted = totalCompleted,
+                ),
+        )
+    }
+
+    @Test
+    fun habitHeatmapWidgetPreviewRendersOffMainThreadAndRecyclesSupersededAndDisposedBitmaps() {
+        val app = ApplicationProvider.getApplicationContext<GokeApp>()
+        val nowState = mutableStateOf(LocalDateTime.of(LocalDate.of(2026, 9, 7), LocalTime.of(9, 1, 0)))
+        val settingsState = mutableStateOf(Settings())
+        val mounted = mutableStateOf(true)
+        val snap = Snapshot()
+        val renderCalls = AtomicInteger(0)
+        val firstStarted = CountDownLatch(1)
+        val firstRelease = CountDownLatch(1)
+        val ranOnMainThread = AtomicBoolean(true)
+        val createdBitmaps = CopyOnWriteArrayList<Bitmap>()
+        val bgDispatcher = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+
+        try {
+            rule.setContent {
+                val st = settingsState.value
+                GokeTheme(settings = st) {
+                    if (mounted.value) {
+                        HabitHeatmapWidgetPreview(
+                            snap = snap,
+                            st = st,
+                            nowState = nowState,
+                            renderDispatcher = bgDispatcher,
+                            renderHeatmap = { _, _, _, date, _ ->
+                                val call = renderCalls.incrementAndGet()
+                                if (call == 1) {
+                                    ranOnMainThread.set(Looper.myLooper() == Looper.getMainLooper())
+                                    firstStarted.countDown()
+                                    assertTrue("Timed out waiting to release initial heatmap render", firstRelease.await(5, TimeUnit.SECONDS))
+                                }
+                                fakeHabitHeatmapResult(
+                                    date = date,
+                                    activeDays = call,
+                                    totalCompleted = call * 2,
+                                    createdBitmaps = createdBitmaps,
+                                )
+                            },
+                        )
+                    }
+                }
+            }
+
+            assertTrue("Background heatmap render should start", firstStarted.await(5, TimeUnit.SECONDS))
+            assertFalse("HabitHeatmapWidgetPreview must render off the main thread", ranOnMainThread.get())
+            rule.onNodeWithContentDescription(app.getString(R.string.widget_habit_heatmap_name)).assertDoesNotExist()
+            rule.onNodeWithText(app.getString(R.string.widget_habit_heatmap_name)).assertIsDisplayed()
+
+            firstRelease.countDown()
+            rule.waitUntil(5_000L) {
+                rule.onAllNodesWithContentDescription(app.getString(R.string.widget_habit_heatmap_name)).fetchSemanticsNodes().isNotEmpty()
+            }
+            rule.onNodeWithText(app.getString(R.string.widget_habit_heatmap_summary, 1, 2)).assertIsDisplayed()
+            assertEquals(1, createdBitmaps.size)
+            assertFalse("Active bitmap must remain unrecycled", createdBitmaps[0].isRecycled)
+
+            // Same-day 30s tick must not trigger a new render
+            nowState.value = LocalDateTime.of(LocalDate.of(2026, 9, 7), LocalTime.of(9, 1, 30))
+            rule.waitForIdle()
+            assertEquals("Same-day tick must not re-render heatmap", 1, renderCalls.get())
+
+            // Theme change triggers re-render and recycles previous bitmap
+            settingsState.value = settingsState.value.copy(themeScopeWidgets = !settingsState.value.themeScopeWidgets)
+            rule.waitUntil(5_000L) {
+                rule.onAllNodesWithText(app.getString(R.string.widget_habit_heatmap_summary, 2, 4)).fetchSemanticsNodes().isNotEmpty()
+            }
+            rule.waitForIdle()
+            assertEquals(2, createdBitmaps.size)
+            assertTrue("Superseded bitmap must be recycled", createdBitmaps[0].isRecycled)
+            assertFalse("New active bitmap must remain unrecycled", createdBitmaps[1].isRecycled)
+
+            // Disposal recycles the currently displayed bitmap
+            mounted.value = false
+            rule.waitForIdle()
+            assertTrue("Displayed bitmap must be recycled on disposal", createdBitmaps[1].isRecycled)
+        } finally {
+            firstRelease.countDown()
             bgDispatcher.close()
         }
     }

@@ -1065,7 +1065,7 @@ internal object WidgetKit {
             HotWaterWidgetProvider.refreshAll(ctx, rescheduleTick = false, now = now)
         }
         if (WidgetTarget.HABIT_TODAY in effectiveTargets) {
-            TodayHabitsWidgetProvider.refreshAll(ctx, rescheduleTick = false)
+            TodayHabitsWidgetProvider.refreshAll(ctx, snap, st, rescheduleTick = false)
         }
         if (WidgetTarget.HABIT_HEATMAP in effectiveTargets) {
             HabitHeatmapWidgetProvider.refreshAll(ctx, snap, st, rescheduleTick = false)

@@ -258,4 +258,109 @@ class HabitLogicTest {
         assertNull(afterUndo.habits.single().deletedAt)
         assertNull(afterUndo.habitCheckIns.single().deletedAt)
     }
+
+    @Test
+    fun `checkInMapsByHabit deduplicates by updatedAt and ignores soft-deleted rows`() {
+        val d1 = LocalDate.of(2026, 10, 1)
+        val d2 = LocalDate.of(2026, 10, 2)
+        val checkIns =
+            listOf(
+                // Older entry for (h1, d1)
+                HabitCheckIn("c1-old", "h1", d1, HabitCheckInStatus.PARTIAL, 5, updatedAt = 100L),
+                // Newer entry for (h1, d1) should win
+                HabitCheckIn("c1-new", "h1", d1, HabitCheckInStatus.COMPLETED, 20, updatedAt = 200L),
+                // Stale entry arriving later should NOT overwrite newer updatedAt
+                HabitCheckIn("c1-stale", "h1", d1, HabitCheckInStatus.UNACHIEVED, 0, updatedAt = 150L),
+                // Equal updatedAt later in list should win (matches checkInMapFor >= semantics)
+                HabitCheckIn("c1-tie", "h1", d1, HabitCheckInStatus.COMPLETED, 25, updatedAt = 200L),
+                // Soft-deleted entry should be ignored even with higher updatedAt
+                HabitCheckIn("c1-del", "h1", d1, HabitCheckInStatus.UNACHIEVED, 0, updatedAt = 999L, deletedAt = 1000L),
+                HabitCheckIn("c2-del", "h1", d2, HabitCheckInStatus.COMPLETED, 20, updatedAt = 300L, deletedAt = 400L),
+                // Separate habit entry
+                HabitCheckIn("c3-h2", "h2", d2, HabitCheckInStatus.SKIPPED, 0, updatedAt = 500L),
+            )
+
+        val maps = HabitLogic.checkInMapsByHabit(checkIns)
+        assertEquals(setOf("h1", "h2"), maps.keys)
+        assertEquals(HabitLogic.checkInMapFor("h1", checkIns), maps["h1"])
+        assertEquals(HabitLogic.checkInMapFor("h2", checkIns), maps["h2"])
+        assertEquals("c1-tie", maps.getValue("h1").getValue(d1).id)
+        assertEquals(25, maps.getValue("h1").getValue(d1).amount)
+        assertFalse(maps.getValue("h1").containsKey(d2))
+        assertEquals("c3-h2", maps.getValue("h2").getValue(d2).id)
+    }
+
+    @Test
+    fun `map overloads match list overloads across streak, completionRate, stats, monthlyTable, and yearlyHeatmap`() {
+        val today = LocalDate.of(2026, 10, 15)
+        val dailyHabit =
+            Habit(
+                id = "h-daily",
+                name = "Read",
+                checkInMode = HabitCheckInMode.MANUAL,
+                targetAmount = 20,
+                startDate = LocalDate.of(2026, 10, 1),
+            )
+        val weeklyHabit =
+            Habit(
+                id = "h-weekly",
+                name = "Run",
+                scheduleType = HabitScheduleType.WEEKLY_COUNT,
+                weeklyTargetDays = 3,
+                startDate = LocalDate.of(2026, 10, 1),
+            )
+        val checkIns =
+            listOf(
+                HabitCheckIn("d1-old", "h-daily", LocalDate.of(2026, 10, 10), HabitCheckInStatus.PARTIAL, 5, updatedAt = 10L),
+                HabitCheckIn("d1-new", "h-daily", LocalDate.of(2026, 10, 10), HabitCheckInStatus.COMPLETED, 20, updatedAt = 20L),
+                HabitCheckIn("d2", "h-daily", LocalDate.of(2026, 10, 11), HabitCheckInStatus.SKIPPED, 0, updatedAt = 30L),
+                HabitCheckIn("d3", "h-daily", LocalDate.of(2026, 10, 12), HabitCheckInStatus.COMPLETED, 40, updatedAt = 40L),
+                HabitCheckIn("d4", "h-daily", LocalDate.of(2026, 10, 13), HabitCheckInStatus.COMPLETED, 20, updatedAt = 50L),
+                HabitCheckIn("d5", "h-daily", LocalDate.of(2026, 10, 14), HabitCheckInStatus.COMPLETED, 20, updatedAt = 60L),
+                HabitCheckIn("d6", "h-daily", LocalDate.of(2026, 10, 15), HabitCheckInStatus.PARTIAL, 10, updatedAt = 70L),
+                // Future and soft-deleted rows to test filtering parity
+                HabitCheckIn("d7-future", "h-daily", LocalDate.of(2026, 10, 20), HabitCheckInStatus.COMPLETED, 20, updatedAt = 80L),
+                HabitCheckIn("d8-del", "h-daily", LocalDate.of(2026, 10, 14), HabitCheckInStatus.UNACHIEVED, 0, updatedAt = 90L, deletedAt = 95L),
+                // Weekly count habit check-ins
+                HabitCheckIn("w1", "h-weekly", LocalDate.of(2026, 10, 5), HabitCheckInStatus.COMPLETED, 1, updatedAt = 10L),
+                HabitCheckIn("w2", "h-weekly", LocalDate.of(2026, 10, 7), HabitCheckInStatus.COMPLETED, 1, updatedAt = 20L),
+                HabitCheckIn("w3", "h-weekly", LocalDate.of(2026, 10, 9), HabitCheckInStatus.COMPLETED, 1, updatedAt = 30L),
+                HabitCheckIn("w4", "h-weekly", LocalDate.of(2026, 10, 13), HabitCheckInStatus.COMPLETED, 1, updatedAt = 40L),
+            )
+
+        val maps = HabitLogic.checkInMapsByHabit(checkIns)
+        for (habit in listOf(dailyHabit, weeklyHabit)) {
+            val map = maps[habit.id].orEmpty()
+            assertEquals(
+                HabitLogic.currentStreak(habit, checkIns, today),
+                HabitLogic.currentStreak(habit, map, today),
+            )
+            assertEquals(
+                HabitLogic.longestStreak(habit, checkIns, today),
+                HabitLogic.longestStreak(habit, map, today),
+            )
+            assertEquals(
+                HabitLogic.completionRate(habit, checkIns, LocalDate.of(2026, 10, 1), today),
+                HabitLogic.completionRate(habit, map, LocalDate.of(2026, 10, 1), today),
+                0.0001f,
+            )
+            assertEquals(
+                0f,
+                HabitLogic.completionRate(habit, map, today.plusDays(1), today),
+                0.0001f,
+            )
+            assertEquals(
+                HabitLogic.stats(habit, checkIns, today),
+                HabitLogic.stats(habit, map, today),
+            )
+            assertEquals(
+                HabitLogic.monthlyTable(habit, checkIns, YearMonth.of(2026, 10), today),
+                HabitLogic.monthlyTable(habit, map, YearMonth.of(2026, 10), today),
+            )
+            assertEquals(
+                HabitLogic.yearlyHeatmap(habit, checkIns, today, days = 90),
+                HabitLogic.yearlyHeatmap(habit, map, today, days = 90),
+            )
+        }
+    }
 }

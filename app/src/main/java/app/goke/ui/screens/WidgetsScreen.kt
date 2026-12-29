@@ -141,6 +141,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.util.concurrent.atomic.AtomicReference
 import android.provider.Settings as AndroidSettings
@@ -1966,7 +1967,7 @@ private fun HabitTodayWidgetPreview(
     val scheme = MaterialTheme.colorScheme
     val typography = MaterialTheme.typography
     val mintColors = MintTheme.colors
-    val today = nowState.value.toLocalDate()
+    val today by rememberTodayGated(nowState)
     val summary = remember(ctx, snap, today) { TodayHabitsWidgetProvider.buildSummary(ctx, snap, today) }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2014,45 +2015,136 @@ private fun HabitTodayWidgetPreview(
     }
 }
 
+private data class HabitHeatmapPreviewRenderKey(
+    val ctx: Context,
+    val snap: Snapshot,
+    val themeScopeWidgets: Boolean,
+    val paletteStyle: ThemePaletteStyle,
+    val contrastLevel: ThemeContrast,
+    val themeSource: ThemeSource,
+    val seedColor: Int,
+    val amoledBlack: Boolean,
+    val today: LocalDate,
+)
+
 @Composable
-private fun HabitHeatmapWidgetPreview(
+internal fun HabitHeatmapWidgetPreview(
     snap: Snapshot,
     st: Settings,
     nowState: State<LocalDateTime>,
+    renderDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    renderHeatmap: (
+        ctx: Context,
+        snap: Snapshot,
+        settings: Settings,
+        date: LocalDate,
+        size: WidgetKit.SizeClass,
+    ) -> HabitHeatmapRenderer.RenderedHeatmap = HabitHeatmapRenderer::render,
 ) {
     LocalRecompositionCounter.current?.invoke("HabitHeatmapWidgetPreview")
     val ctx = LocalContext.current
+    val today by rememberTodayGated(nowState)
+    val renderKey =
+        HabitHeatmapPreviewRenderKey(
+            ctx = ctx,
+            snap = snap,
+            themeScopeWidgets = st.themeScopeWidgets,
+            paletteStyle = st.paletteStyle,
+            contrastLevel = st.contrastLevel,
+            themeSource = st.themeSource,
+            seedColor = st.seedColor,
+            amoledBlack = st.amoledBlack,
+            today = today,
+        )
+    val renderedState =
+        produceState<HabitHeatmapRenderer.RenderedHeatmap?>(
+            initialValue = null,
+            key1 = renderKey,
+        ) {
+            val pending = AtomicReference<HabitHeatmapRenderer.RenderedHeatmap?>(null)
+            try {
+                val next =
+                    withContext(renderDispatcher) {
+                        ensureActive()
+                        renderHeatmap(
+                            ctx,
+                            snap,
+                            st,
+                            today,
+                            WidgetKit.SizeClass(widthDp = 320, heightDp = 156),
+                        ).also { pending.set(it) }
+                    }
+                if (isActive) {
+                    pending.set(null)
+                    value = next
+                }
+            } finally {
+                pending.getAndSet(null)?.bitmap?.let { bmp ->
+                    if (!bmp.isRecycled) bmp.recycle()
+                }
+            }
+        }
+
+    HabitHeatmapWidgetPreviewContent(renderedState = renderedState)
+}
+
+@Composable
+private fun HabitHeatmapWidgetPreviewContent(renderedState: State<HabitHeatmapRenderer.RenderedHeatmap?>) {
     val scheme = MaterialTheme.colorScheme
     val typography = MaterialTheme.typography
-    val today = nowState.value.toLocalDate()
-    val rendered =
-        remember(ctx, snap, st.themeScopeWidgets, st.themeSource, st.seedColor, today) {
-            HabitHeatmapRenderer.render(
-                ctx = ctx,
-                snap = snap,
-                settings = st,
-                date = today,
-                size = WidgetKit.SizeClass(widthDp = 320, heightDp = 156),
-            )
-        }
-    val imageBitmap = remember(rendered.bitmap) { rendered.bitmap.asImageBitmap() }
+    val rendered = renderedState.value
+    val activeRendered = rendered?.takeUnless { it.bitmap.isRecycled }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.widget_habit_heatmap_name), style = typography.titleSmall, fontWeight = FontWeight.Bold)
             Spacer(Modifier.weight(1f))
-            Text(
-                stringResource(R.string.widget_habit_heatmap_summary, rendered.heatmap.activeDays, rendered.heatmap.totalCompleted),
-                style = typography.labelSmall,
-                color = scheme.onSurfaceVariant,
-            )
+            if (activeRendered != null) {
+                Text(
+                    stringResource(
+                        R.string.widget_habit_heatmap_summary,
+                        activeRendered.heatmap.activeDays,
+                        activeRendered.heatmap.totalCompleted,
+                    ),
+                    style = typography.labelSmall,
+                    color = scheme.onSurfaceVariant,
+                )
+            }
         }
-        Image(
-            bitmap = imageBitmap,
-            contentDescription = stringResource(R.string.widget_habit_heatmap_name),
-            contentScale = ContentScale.FillWidth,
-            modifier = Modifier.fillMaxWidth().height(92.dp),
-        )
+        MintContentSwap(
+            targetState = activeRendered,
+            animateSize = false,
+            label = "habit-heatmap-widget-preview",
+            contentKey = { it != null },
+        ) { slotRendered ->
+            val slotBitmap = slotRendered?.bitmap
+            DisposableEffect(slotBitmap) {
+                onDispose {
+                    if (slotBitmap != null && !slotBitmap.isRecycled) {
+                        slotBitmap.recycle()
+                    }
+                }
+            }
+            val safeRendered = slotRendered?.takeUnless { it.bitmap.isRecycled }
+            if (safeRendered != null) {
+                val imageBitmap = remember(safeRendered.bitmap) { safeRendered.bitmap.asImageBitmap() }
+                Image(
+                    bitmap = imageBitmap,
+                    contentDescription = stringResource(R.string.widget_habit_heatmap_name),
+                    contentScale = ContentScale.FillWidth,
+                    modifier = Modifier.fillMaxWidth().height(92.dp),
+                )
+            } else {
+                Box(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .height(92.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(scheme.surfaceContainerHighest.copy(alpha = 0.5f)),
+                )
+            }
+        }
     }
 }
 
