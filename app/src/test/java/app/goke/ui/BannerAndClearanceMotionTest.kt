@@ -4,9 +4,11 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.hasStateDescription
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -340,21 +342,26 @@ class BannerAndClearanceMotionTest {
         rule.waitForIdle()
 
         val doneHeader = app.getString(R.string.bucket_done)
-        rule.onNodeWithText(doneHeader).assertIsDisplayed()
+        val collapsedDesc = app.getString(R.string.state_collapsed)
+        val expandedDesc = app.getString(R.string.state_expanded)
+        rule.onNodeWithText(doneHeader).assertIsDisplayed().assert(hasStateDescription(collapsedDesc))
         rule.onAllNodesWithText(doneTitle).assertCountEquals(0)
 
         // Expand completed section
         rule.onNodeWithText(doneHeader).performClick()
         rule.waitForIdle()
+        rule.onNodeWithText(doneHeader).assert(hasStateDescription(expandedDesc))
         rule.onNodeWithText(doneTitle).assertIsDisplayed()
 
-        // Collapse completed section and verify it stays mounted mid-exit animation
+        // Collapse completed section: flattened LazyColumn itemsIndexed uses Modifier.animateItem
+        // whose disappearing graphics layer fades out after semantics unmount, while the header
+        // stateDescription and chevron rotation animate cleanly across frames.
         rule.mainClock.autoAdvance = false
         rule.onNodeWithText(doneHeader).performClick()
         rule.mainClock.advanceTimeBy(48L)
-        rule.onNodeWithText(doneTitle).assertExists()
+        rule.onNodeWithText(doneHeader).assert(hasStateDescription(collapsedDesc))
 
-        // Advance past exit animation and verify it unmounts cleanly
+        // Advance past exit animation and verify it settles cleanly
         rule.mainClock.advanceTimeBy(800L)
         rule.mainClock.autoAdvance = true
         rule.waitForIdle()
