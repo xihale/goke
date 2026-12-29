@@ -1797,8 +1797,13 @@
     <string name="xk_action_enrolled_tag">已选</string>
     <string name="xk_load_more">加载更多</string>
     <string name="xk_loading_more">加载中…</string>
+    <string name="xk_auto_fetching_more">正在加载更多课程…</string>
+    <string name="xk_clear_filters">清除筛选</string>
     <string name="xk_empty_available_title">暂无课程</string>
     <string name="xk_empty_available_hint">可调整搜索或筛选</string>
+    <string name="xk_empty_filtered_title">当前筛选暂无匹配课程</string>
+    <string name="xk_empty_filtered_hint_more">已加载 %1$d / %2$d 门课程，均被当前筛选隐藏</string>
+    <string name="xk_empty_filtered_hint_all">已加载全部 %1$d / %2$d 门课程，均被当前筛选隐藏</string>
     <string name="xk_empty_enrolled_title">暂无已选</string>
     <string name="xk_empty_enrolled_hint">去「可选」挑课</string>
     <string name="xk_detail_loading">加载课程详情…</string>
