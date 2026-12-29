@@ -12,6 +12,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -348,6 +349,12 @@ fun SettingsScreen() {
                                     focusManager.clearFocus()
                                     nav.push(match.item.route)
                                 },
+                                modifier =
+                                    Modifier.animateItem(
+                                        fadeInSpec = MintTheme.effects(),
+                                        placementSpec = MintTheme.spec(),
+                                        fadeOutSpec = MintTheme.fastEffects(),
+                                    ),
                             )
                         }
                     }
@@ -2765,61 +2772,78 @@ internal fun UpdateAvailableDialog(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                when (stateForVersion) {
-                    is UpdateDownloadState.Downloading -> {
-                        if (stateForVersion.totalBytes > 0L) {
-                            LinearProgressIndicator(
-                                progress = {
-                                    (stateForVersion.bytesRead.toFloat() / stateForVersion.totalBytes)
-                                        .coerceIn(0f, 1f)
-                                },
+                MintContentSwap(
+                    targetState = stateForVersion,
+                    animateSize = true,
+                    label = "update-download-state",
+                    contentKey = { it::class },
+                ) { downloadState ->
+                    when (downloadState) {
+                        is UpdateDownloadState.Downloading -> {
+                            Column(
                                 modifier = Modifier.fillMaxWidth(),
-                            )
-                            Text(
-                                text =
-                                    stringResource(
-                                        R.string.update_download_progress,
-                                        formatMiB(stateForVersion.bytesRead),
-                                        formatMiB(stateForVersion.totalBytes),
-                                    ),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        } else {
-                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                            Text(
-                                text = formatMiB(stateForVersion.bytesRead),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-
-                    is UpdateDownloadState.ReadyToInstall -> {
-                        if (stateForVersion.needsInstallPermission && !ctx.packageManager.canRequestPackageInstalls()) {
-                            Text(
-                                text = stringResource(R.string.update_install_permission_hint),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                    }
-
-                    is UpdateDownloadState.Failed -> {
-                        val errRes =
-                            if (stateForVersion.error == DownloadError.VERIFY) {
-                                R.string.update_verify_failed
-                            } else {
-                                R.string.update_download_failed
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                if (downloadState.totalBytes > 0L) {
+                                    val targetProgress =
+                                        (downloadState.bytesRead.toFloat() / downloadState.totalBytes)
+                                            .coerceIn(0f, 1f)
+                                    val animatedProgress by animateFloatAsState(
+                                        targetValue = targetProgress,
+                                        animationSpec = MintTheme.spec(),
+                                        label = "update-download-progress",
+                                    )
+                                    LinearProgressIndicator(
+                                        progress = { animatedProgress },
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                    Text(
+                                        text =
+                                            stringResource(
+                                                R.string.update_download_progress,
+                                                formatMiB(downloadState.bytesRead),
+                                                formatMiB(downloadState.totalBytes),
+                                            ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                } else {
+                                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                    Text(
+                                        text = formatMiB(downloadState.bytesRead),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
                             }
-                        Text(
-                            text = stringResource(errRes),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
+                        }
 
-                    UpdateDownloadState.Idle -> {}
+                        is UpdateDownloadState.ReadyToInstall -> {
+                            if (downloadState.needsInstallPermission && !ctx.packageManager.canRequestPackageInstalls()) {
+                                Text(
+                                    text = stringResource(R.string.update_install_permission_hint),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+
+                        is UpdateDownloadState.Failed -> {
+                            val errRes =
+                                if (downloadState.error == DownloadError.VERIFY) {
+                                    R.string.update_verify_failed
+                                } else {
+                                    R.string.update_download_failed
+                                }
+                            Text(
+                                text = stringResource(errRes),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+
+                        UpdateDownloadState.Idle -> {}
+                    }
                 }
             }
         },

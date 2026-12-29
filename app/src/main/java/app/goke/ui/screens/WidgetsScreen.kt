@@ -103,6 +103,7 @@ import app.goke.ui.LocalRecompositionCounter
 import app.goke.ui.components.ExpressiveHeroCard
 import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintCard
+import app.goke.ui.components.MintContentSwap
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.Tag
 import app.goke.ui.components.mintClickable
@@ -436,7 +437,15 @@ fun WidgetsScreen(onBack: () -> Unit) {
         ) {
             if (shortcutPermGranted == false) {
                 item(key = "perm_banner") {
-                    ExpressiveHeroCard(containerColor = MaterialTheme.colorScheme.secondaryContainer) {
+                    ExpressiveHeroCard(
+                        modifier =
+                            Modifier.animateItem(
+                                fadeInSpec = MintTheme.effects(),
+                                placementSpec = MintTheme.spec(),
+                                fadeOutSpec = MintTheme.fastEffects(),
+                            ),
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -471,6 +480,7 @@ fun WidgetsScreen(onBack: () -> Unit) {
                     grades = gradesState.grades,
                     nowState = nowState,
                     onPin = { pin(spec) },
+                    modifier = Modifier.animateItem(placementSpec = MintTheme.spec()),
                 )
             }
         }
@@ -540,6 +550,7 @@ private fun WidgetItemBlock(
     grades: List<JxfwGrade>,
     nowState: State<LocalDateTime>,
     onPin: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     LocalRecompositionCounter.current?.invoke("WidgetItemBlock:${spec.name}")
     val scheme = MaterialTheme.colorScheme
@@ -561,7 +572,7 @@ private fun WidgetItemBlock(
     // ui-lint-ok: desktop widget preview frame
     val border = BorderStroke(0.75.dp, scheme.outlineVariant.copy(alpha = 0.8f))
 
-    Column(Modifier.fillMaxWidth()) {
+    Column(modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -1840,14 +1851,6 @@ private fun WeeklyWidgetPreviewContent(
 ) {
     val typography = MaterialTheme.typography
     val rendered = renderedState.value
-    val currentBitmap = rendered?.bitmap
-    DisposableEffect(currentBitmap) {
-        onDispose {
-            if (currentBitmap != null && !currentBitmap.isRecycled) {
-                currentBitmap.recycle()
-            }
-        }
-    }
     val activeRendered = rendered?.takeUnless { it.bitmap.isRecycled }
     val palette = activeRendered?.palette ?: fallbackPalette
     val bgColor = Color(palette.paperBg)
@@ -1860,22 +1863,38 @@ private fun WeeklyWidgetPreviewContent(
             .fillMaxWidth()
             .background(bgColor),
     ) {
-        if (activeRendered != null) {
-            val imageBitmap = remember(activeRendered.bitmap) { activeRendered.bitmap.asImageBitmap() }
-            Image(
-                bitmap = imageBitmap,
-                contentDescription = stringResource(R.string.widget_weekly_name),
-                contentScale = ContentScale.FillWidth,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        } else {
-            Spacer(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(1f)
-                        .background(bgColor),
-            )
+        MintContentSwap(
+            targetState = activeRendered,
+            animateSize = true,
+            label = "weekly-widget-preview",
+            contentKey = { it != null },
+        ) { slotRendered ->
+            val slotBitmap = slotRendered?.bitmap
+            DisposableEffect(slotBitmap) {
+                onDispose {
+                    if (slotBitmap != null && !slotBitmap.isRecycled) {
+                        slotBitmap.recycle()
+                    }
+                }
+            }
+            val safeRendered = slotRendered?.takeUnless { it.bitmap.isRecycled }
+            if (safeRendered != null) {
+                val imageBitmap = remember(safeRendered.bitmap) { safeRendered.bitmap.asImageBitmap() }
+                Image(
+                    bitmap = imageBitmap,
+                    contentDescription = stringResource(R.string.widget_weekly_name),
+                    contentScale = ContentScale.FillWidth,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            } else {
+                Spacer(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(1f)
+                            .background(bgColor),
+                )
+            }
         }
         Row(
             modifier =

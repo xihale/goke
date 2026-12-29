@@ -410,123 +410,129 @@ fun TimetableStyleScreen(onBack: () -> Unit) {
                     }
                 }
 
-                if (adjustingWallpaper) {
-                    WallpaperAdjustPanel(
-                        adjustDraft = adjustDraft,
-                        onChange = { adjustDraft = it },
-                    )
-                } else {
-                    // 底部可收起 Docked 面板（4 Tab：背景 / 卡片 / 排版 / 显示）
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-                        color = if (activeStyle.hasWallpaper) scheme.surface.copy(alpha = 0.90f) else scheme.surfaceContainerLow,
-                        tonalElevation = 3.dp,
-                    ) {
-                        Column(
-                            Modifier
-                                .fillMaxWidth()
-                                .navigationBarsPadding(),
+                MintContentSwap(
+                    targetState = adjustingWallpaper,
+                    animateSize = true,
+                    label = "timetable-style-bottom-panel",
+                ) { isAdjusting ->
+                    if (isAdjusting) {
+                        WallpaperAdjustPanel(
+                            adjustDraft = adjustDraft,
+                            onChange = { adjustDraft = it },
+                        )
+                    } else {
+                        // 底部可收起 Docked 面板（4 Tab：背景 / 卡片 / 排版 / 显示）
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                            color = if (activeStyle.hasWallpaper) scheme.surface.copy(alpha = 0.90f) else scheme.surfaceContainerLow,
+                            tonalElevation = 3.dp,
                         ) {
-                            // 面板收起/展开把手
-                            val togglePanelDesc =
-                                stringResource(
-                                    if (panelExpanded) {
-                                        R.string.timetable_style_collapse_panel
-                                    } else {
-                                        R.string.timetable_style_expand_panel
-                                    },
-                                )
-                            Box(
+                            Column(
                                 Modifier
                                     .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                                    .mintClickable(pressedScale = 0.98f, role = Role.Button) {
-                                        panelExpanded = !panelExpanded
-                                    }.semantics { contentDescription = togglePanelDesc }
-                                    .padding(top = 10.dp, bottom = 4.dp),
-                                contentAlignment = Alignment.Center,
+                                    .navigationBarsPadding(),
                             ) {
+                                // 面板收起/展开把手
+                                val togglePanelDesc =
+                                    stringResource(
+                                        if (panelExpanded) {
+                                            R.string.timetable_style_collapse_panel
+                                        } else {
+                                            R.string.timetable_style_expand_panel
+                                        },
+                                    )
                                 Box(
                                     Modifier
-                                        .width(36.dp)
-                                        .height(4.dp)
-                                        .clip(CircleShape)
-                                        .background(scheme.onSurfaceVariant.copy(alpha = 0.4f)),
-                                )
-                            }
-
-                            // 4 个无框横排标签栏
-                            InlineTabStrip(
-                                options = StudioTabLabels.map { (idx, labelRes) -> idx to stringResource(labelRes) },
-                                selected = selectedTab,
-                                onSelect = { index ->
-                                    selectedTab = index
-                                    if (!panelExpanded) panelExpanded = true
-                                },
-                                modifier = Modifier.padding(bottom = 4.dp),
-                            )
-
-                            AnimatedVisibility(
-                                visible = panelExpanded,
-                                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
-                                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
-                            ) {
-                                MintContentSwap(
-                                    targetState = selectedTab,
-                                    animateSize = true,
-                                    label = "timetable-style-tab",
-                                ) { activeTab ->
-                                    Column(
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .mintClickable(pressedScale = 0.98f, role = Role.Button) {
+                                            panelExpanded = !panelExpanded
+                                        }.semantics { contentDescription = togglePanelDesc }
+                                        .padding(top = 10.dp, bottom = 4.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Box(
                                         Modifier
-                                            .fillMaxWidth()
-                                            .padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
-                                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                                    ) {
-                                        when (activeTab) {
-                                            0 -> {
-                                                BackgroundTabContent(
-                                                    draftStyle = draftStyle,
-                                                    onDraftChange = { draftStyle = it },
-                                                    onCommit = ::persistStyle,
-                                                    onPickWallpaper = {
-                                                        wallpaperPicker.launch(
-                                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                                                        )
-                                                    },
-                                                    onAdjustWallpaper = {
-                                                        adjustDraft = draftStyle
-                                                        adjustingWallpaper = true
-                                                    },
-                                                    onRemoveWallpaper = { showRemoveWallpaperConfirm = true },
-                                                )
-                                            }
+                                            .width(36.dp)
+                                            .height(4.dp)
+                                            .clip(CircleShape)
+                                            .background(scheme.onSurfaceVariant.copy(alpha = 0.4f)),
+                                    )
+                                }
 
-                                            1 -> {
-                                                CardTabContent(
-                                                    draftStyle = draftStyle,
-                                                    onDraftChange = { draftStyle = it },
-                                                    onCommit = ::persistStyle,
-                                                )
-                                            }
+                                // 4 个无框横排标签栏
+                                InlineTabStrip(
+                                    options = StudioTabLabels.map { (idx, labelRes) -> idx to stringResource(labelRes) },
+                                    selected = selectedTab,
+                                    onSelect = { index ->
+                                        selectedTab = index
+                                        if (!panelExpanded) panelExpanded = true
+                                    },
+                                    modifier = Modifier.padding(bottom = 4.dp),
+                                )
 
-                                            2 -> {
-                                                LayoutTabContent(
-                                                    draftStyle = draftStyle,
-                                                    onDraftChange = { draftStyle = it },
-                                                    onCommit = ::persistStyle,
-                                                )
-                                            }
+                                AnimatedVisibility(
+                                    visible = panelExpanded,
+                                    enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                                    exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
+                                ) {
+                                    MintContentSwap(
+                                        targetState = selectedTab,
+                                        animateSize = true,
+                                        label = "timetable-style-tab",
+                                    ) { activeTab ->
+                                        Column(
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
+                                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                                        ) {
+                                            when (activeTab) {
+                                                0 -> {
+                                                    BackgroundTabContent(
+                                                        draftStyle = draftStyle,
+                                                        onDraftChange = { draftStyle = it },
+                                                        onCommit = ::persistStyle,
+                                                        onPickWallpaper = {
+                                                            wallpaperPicker.launch(
+                                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                                            )
+                                                        },
+                                                        onAdjustWallpaper = {
+                                                            adjustDraft = draftStyle
+                                                            adjustingWallpaper = true
+                                                        },
+                                                        onRemoveWallpaper = { showRemoveWallpaperConfirm = true },
+                                                    )
+                                                }
 
-                                            else -> {
-                                                DisplayTabContent(
-                                                    draftStyle = draftStyle,
-                                                    showTeacher = st.showTeacher,
-                                                    onCommitStyle = ::persistStyle,
-                                                    onToggleTeacher = { enabled ->
-                                                        app.settings.update { it.copy(showTeacher = enabled) }
-                                                    },
-                                                )
+                                                1 -> {
+                                                    CardTabContent(
+                                                        draftStyle = draftStyle,
+                                                        onDraftChange = { draftStyle = it },
+                                                        onCommit = ::persistStyle,
+                                                    )
+                                                }
+
+                                                2 -> {
+                                                    LayoutTabContent(
+                                                        draftStyle = draftStyle,
+                                                        onDraftChange = { draftStyle = it },
+                                                        onCommit = ::persistStyle,
+                                                    )
+                                                }
+
+                                                else -> {
+                                                    DisplayTabContent(
+                                                        draftStyle = draftStyle,
+                                                        showTeacher = st.showTeacher,
+                                                        onCommitStyle = ::persistStyle,
+                                                        onToggleTeacher = { enabled ->
+                                                            app.settings.update { it.copy(showTeacher = enabled) }
+                                                        },
+                                                    )
+                                                }
                                             }
                                         }
                                     }
