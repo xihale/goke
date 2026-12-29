@@ -40,6 +40,7 @@ import app.goke.core.sync.WebDavHttpResponse
 import app.goke.core.sync.WebDavTransport
 import app.goke.core.util.MintJson
 import app.goke.data.Attachments
+import app.goke.data.AutoBackup
 import app.goke.data.MintDb
 import app.goke.data.Repository
 import app.goke.data.WebDavCredentialVault
@@ -60,6 +61,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.IOException
 import java.security.MessageDigest
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -2683,6 +2685,300 @@ class WebDavRepositorySyncTest {
                 assertNull(mgr.state.value.lastBackupRestoreError)
                 assertNull(mgr.state.value.restoringBackupFileName)
             } finally {
+                scope.cancel()
+                db.close()
+            }
+        }
+
+    @Test
+    fun restoreRemoteBackupSavesPreRestoreSnapshotAndPushesBeforeReplacingLocalData() =
+        runBlocking {
+            val db = MintDb(app, name = "webdav-restore-order-${UUID.randomUUID()}.db")
+            val repo = Repository(db = db, clock = { 30_000L })
+            repo.load()
+            val localTask = Task(id = "t-local-before", title = "Current Local Schedule", updatedAt = 30_000L)
+            repo.commit(
+                ChangeSet(
+                    id = "op-local-before",
+                    description = "add local",
+                    changes = listOf(Change.Add(localTask)),
+                    createdAt = 30_000L,
+                ),
+            )
+
+            val backupName = "backup-20260905-100000.json"
+            val remoteTask = Task(id = "t-remote-target", title = "Target Remote Backup", updatedAt = 25_000L)
+            val backupBundle = ExportBundle(exportedAt = 25_000L, snapshot = Snapshot(tasks = listOf(remoteTask)))
+            val backupBytes = SyncCrypto.encodeBundle(backupBundle, passphrase = null)
+
+            val events = CopyOnWriteArrayList<String>()
+            var savedSnapshotFile: java.io.File? = null
+            var localStillPresentDuringPut = false
+            val transport =
+                object : WebDavTransport {
+                    override fun execute(request: WebDavHttpRequest): WebDavHttpResponse =
+                        when {
+                            request.method == "GET" && request.url.endsWith("/backups/$backupName") -> {
+                                events += "GET_BACKUP"
+                                WebDavHttpResponse(200, emptyMap(), backupBytes)
+                            }
+
+                            request.method == "PROPFIND" -> {
+                                WebDavHttpResponse(207)
+                            }
+
+                            request.method == "PUT" -> {
+                                events += "PUT_SNAPSHOT"
+                                // Verify local SQLite has NOT been replaced yet when pushSnapshotDirect executes
+                                localStillPresentDuringPut =
+                                    repo.snapshot.value.find("t-local-before") != null &&
+                                    repo.snapshot.value.find("t-remote-target") == null
+                                WebDavHttpResponse(204, mapOf("ETag" to "\"e-pushed\""))
+                            }
+
+                            else -> {
+                                WebDavHttpResponse(200)
+                            }
+                        }
+                }
+
+            val store = WebDavSyncStore(app)
+            store.clear()
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+            try {
+                val mgr =
+                    WebDavSyncManager(
+                        context = app,
+                        repo = repo,
+                        store = store,
+                        vault = MemoryWebDavVault(),
+                        scope = scope,
+                        client = WebDavClient(transport = transport, clock = { 35_000L }),
+                        clock = { 35_000L },
+                        savePreRestoreSnapshot = { snap ->
+                            events += "SAVE_PRE_RESTORE"
+                            AutoBackup.savePreRestoreSnapshot(app, snap, now = 35_000L).also { res ->
+                                savedSnapshotFile = res.getOrNull()
+                            }
+                        },
+                    )
+                mgr.saveConfig("https://dav.example.com", "u", "p", "/goke-sync", "", false, true)
+
+                val result = mgr.restoreRemoteBackup(backupName)
+                assertTrue(result.isSuccess)
+                assertEquals(listOf("GET_BACKUP", "SAVE_PRE_RESTORE", "PUT_SNAPSHOT"), events)
+                assertTrue("Local data must remain intact until remote PUT succeeds", localStillPresentDuringPut)
+
+                // Verify local SQLite was replaced after PUT succeeded and prefs updated
+                assertNull(repo.snapshot.value.find("t-local-before"))
+                assertNotNull(repo.snapshot.value.find("t-remote-target"))
+                assertEquals("\"e-pushed\"", mgr.state.value.prefs.lastEtag)
+                assertEquals(
+                    WebDavSyncManager.snapshotHash(backupBundle.snapshot),
+                    mgr.state.value.prefs.lastSyncedSnapshotHash,
+                )
+
+                // Verify written pre-restore-*.json file exists and contains the previous local schedule
+                val preRestoreFile = savedSnapshotFile
+                assertNotNull(preRestoreFile)
+                assertTrue(preRestoreFile!!.exists())
+                assertTrue(preRestoreFile.name.startsWith("pre-restore-"))
+                assertTrue(preRestoreFile.name.endsWith(".json"))
+                val recovered = ExportBundle.fromJson(preRestoreFile.readText(Charsets.UTF_8))
+                assertNotNull(recovered.snapshot.find("t-local-before"))
+                assertNull(recovered.snapshot.find("t-remote-target"))
+            } finally {
+                savedSnapshotFile?.delete()
+                scope.cancel()
+                db.close()
+            }
+        }
+
+    @Test
+    fun restoreRemoteBackupAbortsWithoutRemotePushOrLocalWriteWhenPreRestoreSnapshotFails() =
+        runBlocking {
+            val db = MintDb(app, name = "webdav-restore-snapfail-${UUID.randomUUID()}.db")
+            val repo = Repository(db = db, clock = { 40_000L })
+            repo.load()
+            val localTask = Task(id = "t-local-keep", title = "Keep Me", updatedAt = 40_000L)
+            repo.commit(
+                ChangeSet(
+                    id = "op-keep",
+                    description = "add local",
+                    changes = listOf(Change.Add(localTask)),
+                    createdAt = 40_000L,
+                ),
+            )
+
+            val backupName = "backup-20260905-110000.json"
+            val remoteTask = Task(id = "t-remote-aborted", title = "Should Not Apply", updatedAt = 39_000L)
+            val backupBytes =
+                SyncCrypto.encodeBundle(
+                    ExportBundle(exportedAt = 39_000L, snapshot = Snapshot(tasks = listOf(remoteTask))),
+                    passphrase = null,
+                )
+
+            val putCount = AtomicInteger(0)
+            val transport =
+                object : WebDavTransport {
+                    override fun execute(request: WebDavHttpRequest): WebDavHttpResponse =
+                        when {
+                            request.method == "GET" && request.url.endsWith("/backups/$backupName") -> {
+                                WebDavHttpResponse(200, emptyMap(), backupBytes)
+                            }
+
+                            request.method == "PUT" -> {
+                                putCount.incrementAndGet()
+                                WebDavHttpResponse(204, mapOf("ETag" to "\"should-not-happen\""))
+                            }
+
+                            else -> {
+                                WebDavHttpResponse(207)
+                            }
+                        }
+                }
+
+            val store = WebDavSyncStore(app)
+            store.clear()
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+            try {
+                val mgr =
+                    WebDavSyncManager(
+                        context = app,
+                        repo = repo,
+                        store = store,
+                        vault = MemoryWebDavVault(),
+                        scope = scope,
+                        client = WebDavClient(transport = transport, clock = { 45_000L }),
+                        clock = { 45_000L },
+                        savePreRestoreSnapshot = { Result.failure(IOException("disk full")) },
+                    )
+                mgr.saveConfig("https://dav.example.com", "u", "p", "/goke-sync", "", false, true)
+
+                val result = mgr.restoreRemoteBackup(backupName)
+                assertTrue(result.isFailure)
+                assertEquals(0, putCount.get())
+                assertNotNull(repo.snapshot.value.find("t-local-keep"))
+                assertNull(repo.snapshot.value.find("t-remote-aborted"))
+                val err = mgr.state.value.lastBackupRestoreError
+                assertNotNull(err)
+                assertEquals(backupName, err!!.fileName)
+                assertEquals(app.getString(R.string.webdav_error_pre_restore_snapshot_failed), err.message)
+            } finally {
+                scope.cancel()
+                db.close()
+            }
+        }
+
+    @Test
+    fun restoreRemoteBackupPushFailureLeavesLocalSqliteAndSyncMetadataUnchanged() =
+        runBlocking {
+            val db = MintDb(app, name = "webdav-restore-pushfail-${UUID.randomUUID()}.db")
+            val repo = Repository(db = db, clock = { 50_000L })
+            repo.load()
+            val localTask = Task(id = "t-local-intact", title = "Intact Local Task", updatedAt = 50_000L)
+            repo.commit(
+                ChangeSet(
+                    id = "op-intact",
+                    description = "add local",
+                    changes = listOf(Change.Add(localTask)),
+                    createdAt = 50_000L,
+                ),
+            )
+
+            val backupName = "backup-20260905-120000.json"
+            val remoteTask = Task(id = "t-remote-failed-push", title = "Remote Target", updatedAt = 49_000L)
+            val backupBytes =
+                SyncCrypto.encodeBundle(
+                    ExportBundle(exportedAt = 49_000L, snapshot = Snapshot(tasks = listOf(remoteTask))),
+                    passphrase = null,
+                )
+
+            var failPush = false
+            var currentRemoteBytes: ByteArray? = null
+            val transport =
+                object : WebDavTransport {
+                    override fun execute(request: WebDavHttpRequest): WebDavHttpResponse =
+                        when {
+                            request.method == "GET" && request.url.endsWith("/backups/$backupName") -> {
+                                WebDavHttpResponse(200, emptyMap(), backupBytes)
+                            }
+
+                            request.method == "GET" -> {
+                                val bytes = currentRemoteBytes
+                                if (bytes == null) WebDavHttpResponse(404) else WebDavHttpResponse(200, mapOf("ETag" to "\"e-initial\""), bytes)
+                            }
+
+                            request.method == "PUT" && !request.url.contains("/backups/") -> {
+                                if (failPush) {
+                                    throw WebDavException(WebDavErrorCode.NETWORK_ERROR, "connection reset")
+                                }
+                                currentRemoteBytes = request.body
+                                WebDavHttpResponse(204, mapOf("ETag" to "\"e-initial\""))
+                            }
+
+                            request.method == "PROPFIND" -> {
+                                WebDavHttpResponse(207)
+                            }
+
+                            else -> {
+                                WebDavHttpResponse(200)
+                            }
+                        }
+                }
+
+            val store = WebDavSyncStore(app)
+            store.clear()
+            var savedSnapshotFile: java.io.File? = null
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+            try {
+                val mgr =
+                    WebDavSyncManager(
+                        context = app,
+                        repo = repo,
+                        store = store,
+                        vault = MemoryWebDavVault(),
+                        scope = scope,
+                        client = WebDavClient(transport = transport, clock = { 55_000L }),
+                        clock = { 55_000L },
+                        savePreRestoreSnapshot = { snap ->
+                            AutoBackup.savePreRestoreSnapshot(app, snap, now = 55_000L).also { res ->
+                                savedSnapshotFile = res.getOrNull()
+                            }
+                        },
+                    )
+                mgr.saveConfig("https://dav.example.com", "u", "p", "/goke-sync", "", false, true)
+                // Seed initial sync metadata (lastEtag, lastSyncedSnapshotHash)
+                assertTrue(mgr.syncNow().isSuccess)
+                val preRestoreEtag = mgr.state.value.prefs.lastEtag
+                val preRestoreHash = mgr.state.value.prefs.lastSyncedSnapshotHash
+                assertEquals("\"e-initial\"", preRestoreEtag)
+                assertNotNull(preRestoreHash)
+
+                // Now simulate network error during pushSnapshotDirect
+                failPush = true
+                val result = mgr.restoreRemoteBackup(backupName)
+                assertTrue(result.isFailure)
+
+                // Local SQLite records and sync metadata must remain completely unchanged
+                assertNotNull(repo.snapshot.value.find("t-local-intact"))
+                assertNull(repo.snapshot.value.find("t-remote-failed-push"))
+                val persistedDbRecords = db.loadRecords().map { it.id }.toSet()
+                assertTrue("t-local-intact" in persistedDbRecords)
+                assertFalse("t-remote-failed-push" in persistedDbRecords)
+                assertEquals(preRestoreEtag, mgr.state.value.prefs.lastEtag)
+                assertEquals(preRestoreHash, mgr.state.value.prefs.lastSyncedSnapshotHash)
+                assertEquals(preRestoreEtag, store.load().lastEtag)
+                assertEquals(preRestoreHash, store.load().lastSyncedSnapshotHash)
+                assertNotNull(savedSnapshotFile)
+                assertTrue(savedSnapshotFile!!.exists())
+                assertEquals(
+                    app.getString(R.string.webdav_error_network),
+                    mgr.state.value.lastBackupRestoreError
+                        ?.message,
+                )
+            } finally {
+                savedSnapshotFile?.delete()
                 scope.cancel()
                 db.close()
             }
