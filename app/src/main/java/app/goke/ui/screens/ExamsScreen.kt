@@ -23,7 +23,6 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -89,6 +88,7 @@ import app.goke.ui.components.InlineTabStrip
 import app.goke.ui.components.JxfwCaptchaRecoveryHost
 import app.goke.ui.components.JxfwErrorBanner
 import app.goke.ui.components.MintBottomSheet
+import app.goke.ui.components.MintProgressIndicator
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SectionLabel
 import app.goke.ui.components.Tag
@@ -656,7 +656,7 @@ private fun ExamsSummaryCard(
                     ),
             ) {
                 if (busy) {
-                    CircularProgressIndicator(
+                    MintProgressIndicator(
                         modifier = Modifier.size(16.dp),
                         strokeWidth = 2.dp,
                     )

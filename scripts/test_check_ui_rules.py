@@ -1279,7 +1279,7 @@ class CheckUiRulesMotionTokensTest(unittest.TestCase):
         )
         self.assertEqual(allowed, [])
 
-    def test_flags_unguarded_indeterminate_progress_indicators_in_components_only(self) -> None:
+    def test_flags_unguarded_indeterminate_progress_indicators(self) -> None:
         flagged = self._check_motion(
             """
             @Composable
@@ -1302,18 +1302,21 @@ class CheckUiRulesMotionTokensTest(unittest.TestCase):
             fun CompliantLoader(ratio: Float) {
                 // CircularProgressIndicator()
                 MintProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                MintLinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 CircularProgressIndicator(progress = { ratio }, modifier = Modifier.size(20.dp))
                 CircularProgressIndicator({ ratio })
                 LinearProgressIndicator(progress = { ratio }, modifier = Modifier.fillMaxWidth())
                 // ui-lint-ok: canonical reduced-motion wrapper
                 CircularProgressIndicator(modifier = Modifier.size(20.dp))
+                // ui-lint-ok: canonical reduced-motion wrapper
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
             """,
             rel_subpath="components/Kit.kt",
         )
         self.assertEqual(allowed_in_components, [])
 
-        screen_level_not_flagged = self._check_motion(
+        screen_level_flagged = self._check_motion(
             """
             @Composable
             fun LegacyScreen() {
@@ -1323,7 +1326,23 @@ class CheckUiRulesMotionTokensTest(unittest.TestCase):
             """,
             rel_subpath="screens/LegacyScreen.kt",
         )
-        self.assertEqual(screen_level_not_flagged, [])
+        self.assertEqual(
+            [v[0] for v in screen_level_flagged],
+            ["no-unguarded-indeterminate-progress-indicator"] * 2,
+        )
+
+        screen_level_allowed = self._check_motion(
+            """
+            @Composable
+            fun CompliantScreen(ratio: Float) {
+                MintProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                MintLinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                LinearProgressIndicator(progress = { ratio }, modifier = Modifier.fillMaxWidth())
+            }
+            """,
+            rel_subpath="screens/CompliantScreen.kt",
+        )
+        self.assertEqual(screen_level_allowed, [])
 
     def test_flags_unguarded_predictive_back_handler(self) -> None:
         violations = self._check_motion(

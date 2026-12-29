@@ -1357,29 +1357,26 @@ def check_motion_rules(path: pathlib.Path, violations: list[tuple[str, str, int,
                 )
             )
 
-    # 16. no-unguarded-indeterminate-progress-indicator (scoped to ui/components/)
-    components_dir = UI_DIR / "components"
-    if path.is_relative_to(components_dir):
-        for name, start, call in iter_calls(
-            code_text, ("CircularProgressIndicator", "LinearProgressIndicator")
-        ):
-            call_start_line = text[:start].count("\n") + 1
-            stripped = lines[call_start_line - 1].lstrip()
-            if stripped.startswith("*") or stripped.startswith("import "):
-                continue
-            is_determinate = bool(
-                DETERMINATE_PROGRESS_ARG_RE.search(call)
-                or DETERMINATE_PROGRESS_LAMBDA_RE.match(call)
-            )
-            if not is_determinate and not has_opt_out(lines, call_start_line, KT_OPT_OUT):
-                violations.append(
-                    (
-                        "no-unguarded-indeterminate-progress-indicator",
-                        rel,
-                        call_start_line,
-                        f"components/ 禁止直接使用不确定 {name}()，请改用支持 LocalReduceMotion 的 MintProgressIndicator（确定进度请传 progress 参数，特殊情况请加 // ui-lint-ok:）",
-                    )
+    # 16. no-unguarded-indeterminate-progress-indicator
+    for name, start, call in iter_calls(
+        code_text, ("CircularProgressIndicator", "LinearProgressIndicator")
+    ):
+        call_start_line = text[:start].count("\n") + 1
+        stripped = lines[call_start_line - 1].lstrip()
+        if stripped.startswith("*") or stripped.startswith("import "):
+            continue
+        is_determinate = bool(
+            DETERMINATE_PROGRESS_ARG_RE.search(call) or DETERMINATE_PROGRESS_LAMBDA_RE.match(call)
+        )
+        if not is_determinate and not has_opt_out(lines, call_start_line, KT_OPT_OUT):
+            violations.append(
+                (
+                    "no-unguarded-indeterminate-progress-indicator",
+                    rel,
+                    call_start_line,
+                    f"禁止直接使用不确定 {name}()，请改用支持 LocalReduceMotion 的 MintProgressIndicator 或 MintLinearProgressIndicator（确定进度请传 progress 参数，特殊情况请加 // ui-lint-ok:）",
                 )
+            )
 
     # 15. no-unguarded-predictive-back
     for _name, start, call in iter_calls(text, ("PredictiveBackHandler",)):

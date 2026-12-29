@@ -76,6 +76,7 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ProgressIndicatorDefaults
@@ -226,6 +227,54 @@ fun MintProgressIndicator(
             modifier = modifier,
             color = color,
             strokeWidth = strokeWidth,
+            trackColor = trackColor,
+            strokeCap = strokeCap,
+        )
+    }
+}
+
+/**
+ * 统一的不确定线性进度指示器：正常动效下复用 Material 3 [LinearProgressIndicator]，
+ * 开启 [LocalReduceMotion] 时退化为静态水平轨道与居中进度段，保留尺寸、色彩、端点样式与无障碍进度语义。
+ */
+@Composable
+fun MintLinearProgressIndicator(
+    modifier: Modifier = Modifier,
+    color: Color = ProgressIndicatorDefaults.linearColor,
+    trackColor: Color = ProgressIndicatorDefaults.linearTrackColor,
+    strokeCap: StrokeCap = ProgressIndicatorDefaults.LinearStrokeCap,
+) {
+    if (LocalReduceMotion.current) {
+        val resolvedTrackColor = if (trackColor == Color.Transparent) color.copy(alpha = 0.2f) else trackColor
+        Canvas(modifier = modifier.progressSemantics().size(width = 240.dp, height = 4.dp)) {
+            val strokeWidth = size.height
+            if (strokeWidth <= 0f || size.width <= 0f) return@Canvas
+            val yOffset = strokeWidth / 2f
+            val capOffset = if (strokeCap == StrokeCap.Butt || size.height > size.width) 0f else strokeWidth / 2f
+            val trackStart = capOffset
+            val trackEnd = (size.width - capOffset).coerceAtLeast(trackStart)
+            drawLine(
+                color = resolvedTrackColor,
+                start = Offset(trackStart, yOffset),
+                end = Offset(trackEnd, yOffset),
+                strokeWidth = strokeWidth,
+                cap = strokeCap,
+            )
+            val barStart = (size.width * 0.25f).coerceIn(trackStart, trackEnd)
+            val barEnd = (size.width * 0.75f).coerceIn(barStart, trackEnd)
+            drawLine(
+                color = color,
+                start = Offset(barStart, yOffset),
+                end = Offset(barEnd, yOffset),
+                strokeWidth = strokeWidth,
+                cap = strokeCap,
+            )
+        }
+    } else {
+        // ui-lint-ok: MintLinearProgressIndicator 已按 LocalReduceMotion 降级为静态进度条
+        LinearProgressIndicator(
+            modifier = modifier,
+            color = color,
             trackColor = trackColor,
             strokeCap = strokeCap,
         )
