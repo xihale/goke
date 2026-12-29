@@ -3,6 +3,7 @@ package app.goke.ui.screens
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandHorizontally
@@ -960,25 +961,28 @@ private fun TodayDayPage(
                     )
                 }
             }
-            if (showDone) {
-                itemsIndexed(doneItems, key = { _, it -> "done-" + itemKey(it) }, contentType = { _, _ -> "done" }) { idx, item ->
-                    val task = if (item is TaskItem) item.task else (item as BlockItem).task
-                    val doneMessage = stringResource(R.string.done_toast, task.title)
-                    ExpressiveGroupItem(
-                        index = idx,
-                        count = doneItems.size,
-                        modifier =
-                            Modifier.animateItem(
-                                fadeInSpec = MintTheme.effects(),
-                                placementSpec = MintTheme.spec(),
-                                fadeOutSpec = MintTheme.fastEffects(),
-                            ),
+            item(key = "g-done") {
+                AnimatedVisibility(
+                    visible = showDone,
+                    modifier = Modifier.animateItem(placementSpec = MintTheme.spec()),
+                    enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                    exit = shrinkVertically(MintTheme.tuckExit()) + fadeOut(MintTheme.fastEffects()),
+                ) {
+                    Column(
+                        modifier = Modifier.animateContentSize(MintTheme.spec()),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
-                        TaskRow(
-                            task,
-                            { t, done -> toggle(actions, snap, t, done, nowState.value, doneMessage) },
-                            { nav.openTask(it) },
-                        )
+                        doneItems.forEachIndexed { idx, item ->
+                            val task = if (item is TaskItem) item.task else (item as BlockItem).task
+                            val doneMessage = stringResource(R.string.done_toast, task.title)
+                            ExpressiveGroupItem(index = idx, count = doneItems.size) {
+                                TaskRow(
+                                    task,
+                                    { t, done -> toggle(actions, snap, t, done, nowState.value, doneMessage) },
+                                    { nav.openTask(it) },
+                                )
+                            }
+                        }
                     }
                 }
             }
