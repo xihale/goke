@@ -23,7 +23,6 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import android.view.KeyEvent
 import androidx.core.app.ServiceCompat
-import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
 import app.goke.GokeApp
 import app.goke.R
@@ -427,11 +426,11 @@ class ReminderAlertService : Service() {
     private fun stopForegroundCompat(removeNotification: Boolean) {
         val flags =
             if (removeNotification) {
-                ServiceCompat.STOP_FOREGROUND_REMOVE
+                Service.STOP_FOREGROUND_REMOVE
             } else {
-                ServiceCompat.STOP_FOREGROUND_DETACH
+                Service.STOP_FOREGROUND_DETACH
             }
-        runCatching { ServiceCompat.stopForeground(this, flags) }
+        runCatching { stopForeground(flags) }
     }
 
     companion object {
@@ -595,7 +594,7 @@ class ReminderAlertService : Service() {
                         }
                     }
             return runCatching {
-                ContextCompat.startForegroundService(ctx, intent)
+                ctx.startForegroundService(intent)
             }.isSuccess
         }
 

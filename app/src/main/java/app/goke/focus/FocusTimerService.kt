@@ -9,7 +9,6 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.ServiceCompat
-import androidx.core.content.ContextCompat
 import app.goke.GokeApp
 import app.goke.R
 import app.goke.core.focus.FocusPhase
@@ -157,7 +156,7 @@ class FocusTimerService : Service() {
     }
 
     private fun stopForegroundCompat() {
-        runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
+        runCatching { stopForeground(Service.STOP_FOREGROUND_REMOVE) }
     }
 
     companion object {
@@ -167,8 +166,7 @@ class FocusTimerService : Service() {
 
         fun startOrUpdate(context: Context) {
             try {
-                ContextCompat.startForegroundService(
-                    context,
+                context.startForegroundService(
                     Intent(context, FocusTimerService::class.java).setAction(ACTION_START_OR_UPDATE),
                 )
             } catch (e: RuntimeException) {

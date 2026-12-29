@@ -693,8 +693,7 @@ object Notifications {
                 .apply {
                     if (insistent) {
                         val accentColor =
-                            ContextCompat.getColor(
-                                ctx,
+                            ctx.getColor(
                                 if (important) R.color.widget_overdue else R.color.widget_accent,
                             )
                         setColor(accentColor)

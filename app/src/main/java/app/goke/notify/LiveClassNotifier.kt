@@ -732,7 +732,7 @@ object LiveClassNotifier {
         val shortText = formatShortCriticalText(ctx, state)
         val targetEpochMillis = targetMillis(state, zoneId)
         val timeoutMillis = (targetEpochMillis - nowEpochMillis).coerceAtLeast(MIN_TIMEOUT_MILLIS)
-        val accentColor = ContextCompat.getColor(ctx, R.color.widget_accent)
+        val accentColor = ctx.getColor(R.color.widget_accent)
         val progressSegment =
             NotificationCompat.ProgressStyle
                 .Segment(state.progressMax)
@@ -789,7 +789,7 @@ object LiveClassNotifier {
         val expandedDetail = formatExpandedDetail(ctx, state)
         val targetEpochMillis = targetMillis(state, zoneId)
         val timeoutMillis = (targetEpochMillis - nowEpochMillis).coerceAtLeast(MIN_TIMEOUT_MILLIS)
-        val accentColor = ContextCompat.getColor(ctx, R.color.widget_accent)
+        val accentColor = ctx.getColor(R.color.widget_accent)
 
         return NotificationCompat
             .Builder(ctx, CHANNEL_LIVE_CLASS)
