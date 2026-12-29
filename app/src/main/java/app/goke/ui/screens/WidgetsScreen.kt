@@ -49,6 +49,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -328,9 +330,9 @@ fun WidgetsScreen(onBack: () -> Unit) {
     var shortcutPermGranted by remember { mutableStateOf<Boolean?>(null) }
     var fallbackReason by remember { mutableStateOf<PinFallbackReason?>(null) }
     var pendingPin by remember { mutableStateOf<PendingPin?>(null) }
-    var pinSeq by remember { mutableStateOf(0) }
-    var focusLostAtMs by remember { mutableStateOf(0L) }
-    var unfocusedDurationMs by remember { mutableStateOf(0L) }
+    var pinSeq by remember { mutableIntStateOf(0) }
+    var focusLostAtMs by remember { mutableLongStateOf(0L) }
+    var unfocusedDurationMs by remember { mutableLongStateOf(0L) }
     var hadFocusBounce by remember { mutableStateOf(false) }
     var pinConfirmed by remember { mutableStateOf(false) }
 
