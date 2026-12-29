@@ -6,10 +6,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -25,6 +28,8 @@ import app.goke.core.jxfw.XkWindowStatus
 import app.goke.core.jxfw.toWishlistItem
 import app.goke.data.Settings
 import app.goke.jxfw.JxfwCourseSelectionState
+import app.goke.jxfw.JxfwException
+import app.goke.ui.LocalApp
 import app.goke.ui.LocalRecompositionCounter
 import app.goke.ui.theme.GokeTheme
 import org.junit.Assert.assertEquals
@@ -70,13 +75,18 @@ class CourseSelectionScreenTest {
         counts: MutableMap<String, Int> = mutableMapOf(),
         onSearch: (String, String) -> Unit = { _, _ -> },
         onLoadMore: () -> Unit = {},
+        onLoadDetail: suspend (XkCourseItem) -> Result<XkCourseDetail> = { item ->
+            Result.success(XkCourseDetail(kcrwdm = item.kcrwdm))
+        },
         onAddToWishlist: (XkCourseItem, Int) -> Unit = { _, _ -> },
         onRemoveFromWishlist: (String, String) -> Unit = { _, _ -> },
     ) {
+        val app = ApplicationProvider.getApplicationContext<GokeApp>()
         val stateHolder = mutableStateOf(initialState)
         rule.setContent {
             GokeTheme(settings = Settings()) {
                 CompositionLocalProvider(
+                    LocalApp provides app,
                     LocalRecompositionCounter provides { key ->
                         counts[key] = (counts[key] ?: 0) + 1
                     },
@@ -89,7 +99,7 @@ class CourseSelectionScreenTest {
                         onRefresh = {},
                         onSearch = onSearch,
                         onLoadMore = onLoadMore,
-                        onLoadDetail = { item -> Result.success(XkCourseDetail(kcrwdm = item.kcrwdm)) },
+                        onLoadDetail = onLoadDetail,
                         onEnroll = {},
                         onDrop = {},
                         onAddToWishlist = onAddToWishlist,
@@ -264,5 +274,81 @@ class CourseSelectionScreenTest {
         rule.onNodeWithText(app.getString(R.string.xk_wishlist_tier_badge, 1)).performClick()
         rule.waitForIdle()
         assertEquals(listOf("dup-1" to 1), wishlistAdded)
+    }
+
+    @Test
+    fun courseDetailSheetShowsErrorBannerAndRetriesSuccessfullyWhileKeepingSummaryVisible() {
+        val app = ApplicationProvider.getApplicationContext<GokeApp>()
+        val course = sampleCourse(0)
+        var loadCalls = 0
+        val wishlistAdded = mutableListOf<Pair<String, Int>>()
+
+        mountContent(
+            initialState =
+                JxfwCourseSelectionState(
+                    window = sampleWindow(),
+                    available = listOf(course),
+                    availableTotal = 1,
+                ),
+            onLoadDetail = { item ->
+                loadCalls += 1
+                if (loadCalls == 1) {
+                    Result.failure(JxfwException("SocketTimeoutException: timeout", JxfwException.Kind.NETWORK))
+                } else {
+                    Result.success(
+                        XkCourseDetail(
+                            kcrwdm = item.kcrwdm,
+                            zhSyllabus = "Recovered syllabus overview",
+                        ),
+                    )
+                }
+            },
+            onAddToWishlist = { item, tier -> wishlistAdded += item.kcrwdm to tier },
+        )
+
+        rule.onNodeWithText("Course 000").performClick()
+        rule.waitForIdle()
+
+        assertEquals(1, loadCalls)
+        // Error banner with localized error text and retry button is displayed.
+        rule.onNodeWithText(app.getString(R.string.error_banner_timeout)).assertIsDisplayed()
+        rule.onNodeWithText(app.getString(R.string.error_banner_retry)).assertIsDisplayed()
+        // Course summary fields and actions remain visible and usable during error.
+        rule.onNodeWithText("Teacher 0").assertIsDisplayed()
+        rule.onNode(hasText(app.getString(R.string.xk_action_enroll)) and hasClickAction()).assertIsDisplayed()
+        rule.onNodeWithText(app.getString(R.string.xk_wishlist_tier_badge, 1)).performClick()
+        rule.waitForIdle()
+        assertEquals(listOf(course.kcrwdm to 1), wishlistAdded)
+
+        // Tapping retry invokes onLoadDetail again and displays the loaded syllabus on success.
+        rule.onNodeWithText(app.getString(R.string.error_banner_retry)).performClick()
+        rule.waitForIdle()
+
+        assertEquals(2, loadCalls)
+        rule.onNodeWithText("Recovered syllabus overview").assertIsDisplayed()
+        rule.onNodeWithText(app.getString(R.string.error_banner_retry)).assertDoesNotExist()
+    }
+
+    @Test
+    fun courseDetailSheetShowsTbaWithoutErrorBannerOnValidEmptyDetail() {
+        val app = ApplicationProvider.getApplicationContext<GokeApp>()
+        val course = sampleCourse(0)
+
+        mountContent(
+            initialState =
+                JxfwCourseSelectionState(
+                    window = sampleWindow(),
+                    available = listOf(course),
+                    availableTotal = 1,
+                ),
+            onLoadDetail = { item -> Result.success(XkCourseDetail(kcrwdm = item.kcrwdm)) },
+        )
+
+        rule.onNodeWithText("Course 000").performClick()
+        rule.waitForIdle()
+
+        rule.onNodeWithText(app.getString(R.string.xk_detail_schedule_section)).assertIsDisplayed()
+        rule.onAllNodesWithText(app.getString(R.string.xk_schedule_tba)).onLast().assertIsDisplayed()
+        rule.onNodeWithText(app.getString(R.string.error_banner_retry)).assertDoesNotExist()
     }
 }
