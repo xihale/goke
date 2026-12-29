@@ -886,12 +886,13 @@ fun TodoScreen() {
     }
     if (tidy) MorningSheet(overdueTasks, nowState, onDismiss = { tidy = false })
     if (creatingList) {
-        TaskListNameDialog(
+        NameInputDialog(
             title = stringResource(R.string.list_new_title),
+            placeholder = stringResource(R.string.list_name_hint),
             confirmLabel = stringResource(R.string.list_create_action),
             onConfirm = { trimmed ->
                 val nowMs = System.currentTimeMillis()
-                val created = createTaskListRecord(snap, trimmed, nowMs) ?: return@TaskListNameDialog
+                val created = createTaskListRecord(snap, trimmed, nowMs) ?: return@NameInputDialog
                 actions.feedback(FeedbackEvent.SUCCESS)
                 actions.commit(
                     Edits.save(snap, created, resources.getString(R.string.list_created_desc, created.name), nowMs),
@@ -911,8 +912,9 @@ fun TodoScreen() {
         )
     }
     renamingList?.let { target ->
-        TaskListNameDialog(
+        NameInputDialog(
             title = stringResource(R.string.list_rename_title),
+            placeholder = stringResource(R.string.list_name_hint),
             initialName = target.name,
             confirmLabel = stringResource(R.string.save),
             onConfirm = { trimmed ->
@@ -996,8 +998,9 @@ fun TodoScreen() {
         )
     }
     renamingTemplate?.let { target ->
-        TemplateNameDialog(
+        NameInputDialog(
             title = stringResource(R.string.template_rename_title),
+            placeholder = stringResource(R.string.template_name_hint),
             confirmLabel = stringResource(R.string.save),
             initialName = target.name,
             onConfirm = { trimmed ->
@@ -1016,8 +1019,9 @@ fun TodoScreen() {
         )
     }
     savingStarterTemplate?.let { starter ->
-        TemplateNameDialog(
+        NameInputDialog(
             title = stringResource(R.string.template_save_starter_title),
+            placeholder = stringResource(R.string.template_name_hint),
             confirmLabel = stringResource(R.string.template_save_confirm),
             initialName = starter.name,
             onConfirm = { trimmed ->

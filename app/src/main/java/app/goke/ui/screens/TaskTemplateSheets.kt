@@ -19,30 +19,21 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.goke.R
 import app.goke.core.model.TaskTemplate
 import app.goke.ui.components.ExpressiveGroup
-import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.SectionLabel
-import app.goke.ui.components.TonalField
 import app.goke.ui.components.mintClickable
 import app.goke.ui.icons.DeleteOutline
 
@@ -96,56 +87,6 @@ internal fun starterTaskTemplates(resources: Resources): List<TaskTemplate> =
                 ),
         ),
     )
-
-/** 保存 / 重命名模板对话框：自动聚焦并拦截空白名称。 */
-@Composable
-internal fun TemplateNameDialog(
-    title: String,
-    confirmLabel: String,
-    initialName: String,
-    onConfirm: (String) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    var name by remember(initialName) { mutableStateOf(initialName) }
-    val focusRequester = remember { FocusRequester() }
-    val canSubmit = name.trim().isNotEmpty()
-    LaunchedEffect(Unit) { focusRequester.requestFocus() }
-
-    fun submit() {
-        val trimmed = name.trim()
-        if (trimmed.isEmpty()) return
-        onConfirm(trimmed)
-        onDismiss()
-    }
-
-    MintAlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = {
-            TonalField(
-                label = "",
-                value = name,
-                onChange = { name = it },
-                placeholder = stringResource(R.string.template_name_hint),
-                singleLine = true,
-                imeAction = ImeAction.Done,
-                onImeAction = ::submit,
-                focusRequester = focusRequester,
-            )
-        },
-        confirmButton = {
-            TextButton(
-                enabled = canSubmit,
-                onClick = ::submit,
-            ) {
-                Text(confirmLabel)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
-        },
-    )
-}
 
 /** 模板库底部抽屉：展示「我的模板」（实例化 / 重命名 / 删除）与「校园常用模板」（直接实例化 / 保存为我的模板）。 */
 @Composable

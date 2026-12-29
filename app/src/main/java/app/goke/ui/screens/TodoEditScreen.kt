@@ -2001,8 +2001,9 @@ fun TodoEditScreen(
     }
 
     if (savingTemplate) {
-        TemplateNameDialog(
+        NameInputDialog(
             title = stringResource(R.string.template_save_title),
+            placeholder = stringResource(R.string.template_name_hint),
             confirmLabel = stringResource(R.string.template_save_confirm),
             initialName = title,
             onConfirm = { tplName ->
@@ -2096,8 +2097,9 @@ fun TodoEditScreen(
         )
     }
     if (creatingList) {
-        TaskListNameDialog(
+        NameInputDialog(
             title = stringResource(R.string.list_new_title),
+            placeholder = stringResource(R.string.list_name_hint),
             confirmLabel = stringResource(R.string.list_create_action),
             onConfirm = { trimmed ->
                 val existingList = snap.lists.firstOrNull { it.name == trimmed }
@@ -2105,7 +2107,7 @@ fun TodoEditScreen(
                     listId = existingList.id
                 } else {
                     val nowMs = System.currentTimeMillis()
-                    val created = createTaskListRecord(snap, trimmed, nowMs) ?: return@TaskListNameDialog
+                    val created = createTaskListRecord(snap, trimmed, nowMs) ?: return@NameInputDialog
                     actions.feedback(FeedbackEvent.SUCCESS)
                     actions.commit(
                         Edits.save(snap, created, resources.getString(R.string.list_created_desc, created.name), nowMs),

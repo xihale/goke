@@ -660,8 +660,9 @@ internal fun QuickAddSheet(
         onDismiss = { draft.confirmDiscard = false },
     )
     if (creatingList) {
-        TaskListNameDialog(
+        NameInputDialog(
             title = stringResource(R.string.list_new_title),
+            placeholder = stringResource(R.string.list_name_hint),
             confirmLabel = stringResource(R.string.list_create_action),
             onConfirm = { trimmed ->
                 val existingList = snap.lists.firstOrNull { it.name == trimmed }
@@ -670,7 +671,7 @@ internal fun QuickAddSheet(
                         existingList
                     } else {
                         val nowMs = System.currentTimeMillis()
-                        val created = createTaskListRecord(snap, trimmed, nowMs) ?: return@TaskListNameDialog
+                        val created = createTaskListRecord(snap, trimmed, nowMs) ?: return@NameInputDialog
                         actions.feedback(FeedbackEvent.SUCCESS)
                         actions.commit(
                             app.goke.core.change.Edits
