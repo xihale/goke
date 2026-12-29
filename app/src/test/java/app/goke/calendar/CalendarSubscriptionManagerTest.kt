@@ -2,9 +2,12 @@ package app.goke.calendar
 
 import app.goke.core.agenda.Agenda
 import app.goke.core.agenda.EventItem
+import app.goke.core.model.Event
 import app.goke.core.model.Snapshot
 import app.goke.core.subscription.CalendarSubscription
+import app.goke.core.subscription.IcsSubscriptionParser
 import app.goke.core.subscription.SubscriptionRefreshInterval
+import app.goke.core.util.MintJson
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -112,10 +115,45 @@ class CalendarSubscriptionManagerTest {
         file: File,
     ) : CalendarSubscriptionStore(file) {
         val saveCount = AtomicInteger(0)
+        val metadataSaveCount = AtomicInteger(0)
+        val eventSaveCount = AtomicInteger(0)
+        val eventDeleteCount = AtomicInteger(0)
+        val savedEventSubscriptionIds = CopyOnWriteArrayList<String>()
+        val deletedEventSubscriptionIds = CopyOnWriteArrayList<String>()
 
         override fun save(payload: CalendarSubscriptionStorePayload) {
             saveCount.incrementAndGet()
             super.save(payload)
+        }
+
+        override fun saveMetadata(subscriptions: List<CalendarSubscription>) {
+            saveCount.incrementAndGet()
+            metadataSaveCount.incrementAndGet()
+            super.saveMetadata(subscriptions)
+        }
+
+        override fun saveSubscriptionEvents(
+            subscriptionId: String,
+            events: List<Event>,
+        ) {
+            eventSaveCount.incrementAndGet()
+            savedEventSubscriptionIds += subscriptionId
+            super.saveSubscriptionEvents(subscriptionId, events)
+        }
+
+        override fun deleteSubscriptionEvents(subscriptionId: String) {
+            eventDeleteCount.incrementAndGet()
+            deletedEventSubscriptionIds += subscriptionId
+            super.deleteSubscriptionEvents(subscriptionId)
+        }
+
+        fun resetCounts() {
+            saveCount.set(0)
+            metadataSaveCount.set(0)
+            eventSaveCount.set(0)
+            eventDeleteCount.set(0)
+            savedEventSubscriptionIds.clear()
+            deletedEventSubscriptionIds.clear()
         }
     }
 
@@ -1421,4 +1459,536 @@ class CalendarSubscriptionManagerTest {
         assertTrue(SubscriptionRefreshSummary(refreshedCount = 1, notModifiedCount = 0, failedCount = 1).hasFailures)
         assertTrue(SubscriptionRefreshSummary(refreshedCount = 0, notModifiedCount = 0, failedCount = 2).hasFailures)
     }
+
+    @Test
+    fun metadataOnlyMutationsDoNotRewritePerFeedEventFiles() =
+        runBlocking {
+            val storeFile = File(tempDir, "calendar_subscriptions.json")
+            val store = CountingSubscriptionStore(storeFile)
+            val client = FakeFeedClient()
+            client.handler = { IcsFetchResult.Success(sampleIcs, etag = "\"v1\"", lastModified = null) }
+            val manager = createManager(client = client, store = store)
+
+            val sub1 =
+                manager
+                    .addSubscription(
+                        rawUrl = "https://calendar.example.edu/feed-1.ics",
+                        title = "Feed 1",
+                        colorIndex = 0,
+                        refreshInterval = SubscriptionRefreshInterval.HOURS_12,
+                        allowInsecureHttp = false,
+                    ).getOrThrow()
+                    .subscription
+            val sub2 =
+                manager
+                    .addSubscription(
+                        rawUrl = "https://calendar.example.edu/feed-2.ics",
+                        title = "Feed 2",
+                        colorIndex = 1,
+                        refreshInterval = SubscriptionRefreshInterval.HOURS_12,
+                        allowInsecureHttp = false,
+                    ).getOrThrow()
+                    .subscription
+            val sub3 =
+                manager
+                    .addSubscription(
+                        rawUrl = "https://calendar.example.edu/feed-3.ics",
+                        title = "Feed 3",
+                        colorIndex = 2,
+                        refreshInterval = SubscriptionRefreshInterval.HOURS_12,
+                        allowInsecureHttp = false,
+                    ).getOrThrow()
+                    .subscription
+
+            val eventFiles = listOf(sub1.id, sub2.id, sub3.id).map { store.eventCacheFile(it) }
+            val sentinelTime = 1_700_000_000_000L
+            for (f in eventFiles) {
+                assertTrue("Expected per-feed event cache file to exist: $f", f.exists())
+                assertTrue(f.setLastModified(sentinelTime))
+            }
+            val originalBytesByFile = eventFiles.associateWith { it.readBytes() }
+            store.resetCounts()
+
+            // 1. toggleEnabled must write only metadata
+            manager.toggleEnabled(sub1.id, false)
+            assertEquals(1, store.metadataSaveCount.get())
+            assertEquals(0, store.eventSaveCount.get())
+
+            // 2. updateSubscription with unchanged colorIndex must write only metadata
+            manager
+                .updateSubscription(
+                    id = sub2.id,
+                    rawUrl = sub2.url,
+                    title = "Feed 2 Renamed",
+                    colorIndex = sub2.colorIndex,
+                    refreshInterval = SubscriptionRefreshInterval.HOURS_24,
+                    allowInsecureHttp = false,
+                ).getOrThrow()
+            assertEquals(2, store.metadataSaveCount.get())
+            assertEquals(0, store.eventSaveCount.get())
+
+            // 3. refreshOne returning 304 NotModified must write only metadata
+            client.handler = { IcsFetchResult.NotModified(etag = "\"v1\"", lastModified = null) }
+            fakeNow.addAndGet(60_000L)
+            assertTrue(manager.refreshOne(sub2.id) is SubscriptionRefreshOutcome.NotModified)
+            assertEquals(3, store.metadataSaveCount.get())
+            assertEquals(0, store.eventSaveCount.get())
+
+            // 4. refreshOne returning Failed must write only metadata
+            client.handler = { IcsFetchResult.Error(IcsFetchErrorCode.HTTP_STATUS, "503") }
+            fakeNow.addAndGet(60_000L)
+            assertTrue(manager.refreshOne(sub3.id) is SubscriptionRefreshOutcome.Failed)
+            assertEquals(4, store.metadataSaveCount.get())
+            assertEquals(0, store.eventSaveCount.get())
+
+            // 5. refreshAll returning only NotModified and Failed must write only metadata
+            client.handler = { req ->
+                if (req.url == sub2.url) {
+                    IcsFetchResult.NotModified(etag = "\"v1\"", lastModified = null)
+                } else {
+                    IcsFetchResult.Error(IcsFetchErrorCode.NETWORK, "offline")
+                }
+            }
+            fakeNow.addAndGet(60_000L)
+            val summary = manager.refreshAll(dueOnly = false)
+            assertEquals(SubscriptionRefreshSummary(refreshedCount = 0, notModifiedCount = 1, failedCount = 1), summary)
+            assertEquals(5, store.metadataSaveCount.get())
+            assertEquals(0, store.eventSaveCount.get())
+
+            // 6. Initial addSubscription with failing fetch writes only metadata (zero event files)
+            client.handler = { IcsFetchResult.Error(IcsFetchErrorCode.TIMEOUT, "timeout") }
+            val failedAdd =
+                manager
+                    .addSubscription(
+                        rawUrl = "https://calendar.example.edu/offline.ics",
+                        title = "Offline",
+                        colorIndex = 3,
+                        refreshInterval = SubscriptionRefreshInterval.HOURS_12,
+                        allowInsecureHttp = false,
+                    ).getOrThrow()
+            assertEquals(0, store.eventSaveCount.get())
+            assertFalse(store.eventCacheFile(failedAdd.subscription.id).exists())
+
+            // Verify zero event cache files were touched
+            for (f in eventFiles) {
+                assertEquals("Event cache file should not have been rewritten: $f", sentinelTime, f.lastModified())
+                assertTrue(originalBytesByFile.getValue(f).contentEquals(f.readBytes()))
+            }
+
+            // Verify index file contains zero inline events
+            val indexJson = storeFile.readText(Charsets.UTF_8)
+            assertFalse("Index file must not embed eventsBySubscription", indexJson.contains("eventsBySubscription"))
+            assertFalse("Index file must not serialize cached event summaries", indexJson.contains("Lab Seminar"))
+        }
+
+    @Test
+    fun refreshAllSingleUpdatedFeedRewritesOnlyModifiedFeedCacheFile() =
+        runBlocking {
+            val storeFile = File(tempDir, "calendar_subscriptions.json")
+            val store = CountingSubscriptionStore(storeFile)
+            val client = FakeFeedClient()
+            client.handler = { IcsFetchResult.Success(sampleIcs, etag = "\"v1\"", lastModified = null) }
+            val manager = createManager(client = client, store = store)
+
+            val sub1 =
+                manager
+                    .addSubscription(
+                        rawUrl = "https://calendar.example.edu/u1.ics",
+                        title = "Feed 1",
+                        colorIndex = 0,
+                        refreshInterval = SubscriptionRefreshInterval.HOURS_12,
+                        allowInsecureHttp = false,
+                    ).getOrThrow()
+                    .subscription
+            val sub2 =
+                manager
+                    .addSubscription(
+                        rawUrl = "https://calendar.example.edu/u2.ics",
+                        title = "Feed 2",
+                        colorIndex = 1,
+                        refreshInterval = SubscriptionRefreshInterval.HOURS_12,
+                        allowInsecureHttp = false,
+                    ).getOrThrow()
+                    .subscription
+            val sub3 =
+                manager
+                    .addSubscription(
+                        rawUrl = "https://calendar.example.edu/u3.ics",
+                        title = "Feed 3",
+                        colorIndex = 2,
+                        refreshInterval = SubscriptionRefreshInterval.HOURS_12,
+                        allowInsecureHttp = false,
+                    ).getOrThrow()
+                    .subscription
+
+            val f1 = store.eventCacheFile(sub1.id)
+            val f2 = store.eventCacheFile(sub2.id)
+            val f3 = store.eventCacheFile(sub3.id)
+            val sentinelTime = 1_700_000_000_000L
+            assertTrue(f1.setLastModified(sentinelTime))
+            assertTrue(f2.setLastModified(sentinelTime))
+            assertTrue(f3.setLastModified(sentinelTime))
+            store.resetCounts()
+
+            val updatedIcs = sampleIcs.replace("Lab Seminar", "Updated Lab Seminar")
+            client.handler = { req ->
+                when (req.url) {
+                    sub1.url -> IcsFetchResult.Success(updatedIcs, etag = "\"v2\"", lastModified = null)
+                    sub2.url -> IcsFetchResult.NotModified(etag = "\"v1\"", lastModified = null)
+                    else -> IcsFetchResult.Error(IcsFetchErrorCode.HTTP_STATUS, "502")
+                }
+            }
+            fakeNow.addAndGet(60_000L)
+            val summary = manager.refreshAll(dueOnly = false)
+            assertEquals(SubscriptionRefreshSummary(refreshedCount = 1, notModifiedCount = 1, failedCount = 1), summary)
+            assertEquals(1, store.metadataSaveCount.get())
+            assertEquals(1, store.eventSaveCount.get())
+            assertEquals(listOf(sub1.id), store.savedEventSubscriptionIds.toList())
+            assertTrue("Updated feed file must be rewritten", f1.lastModified() > sentinelTime)
+            assertEquals("NotModified feed file must remain untouched", sentinelTime, f2.lastModified())
+            assertEquals("Failed feed file must remain untouched", sentinelTime, f3.lastModified())
+
+            // Reload from disk and verify all 3 feeds' cached events are intact
+            val reloaded = createManager(client = client, store = CalendarSubscriptionStore(storeFile))
+            reloaded.ensureLoaded()
+            assertTrue(
+                reloaded.state.value.eventsBySubscription[sub1.id]
+                    .orEmpty()
+                    .any { it.title == "Updated Lab Seminar" },
+            )
+            assertTrue(
+                reloaded.state.value.eventsBySubscription[sub2.id]
+                    .orEmpty()
+                    .any { it.title == "Lab Seminar" },
+            )
+            assertTrue(
+                reloaded.state.value.eventsBySubscription[sub3.id]
+                    .orEmpty()
+                    .any { it.title == "Lab Seminar" },
+            )
+        }
+
+    @Test
+    fun updateSubscriptionColorChangeRewritesOnlyTargetFeedFile() =
+        runBlocking {
+            val storeFile = File(tempDir, "calendar_subscriptions.json")
+            val store = CountingSubscriptionStore(storeFile)
+            val client = FakeFeedClient()
+            client.handler = { IcsFetchResult.Success(sampleIcs, etag = "\"v1\"", lastModified = null) }
+            val manager = createManager(client = client, store = store)
+
+            val sub1 =
+                manager
+                    .addSubscription(
+                        rawUrl = "https://calendar.example.edu/c1.ics",
+                        title = "Feed 1",
+                        colorIndex = 1,
+                        refreshInterval = SubscriptionRefreshInterval.HOURS_12,
+                        allowInsecureHttp = false,
+                    ).getOrThrow()
+                    .subscription
+            val sub2 =
+                manager
+                    .addSubscription(
+                        rawUrl = "https://calendar.example.edu/c2.ics",
+                        title = "Feed 2",
+                        colorIndex = 2,
+                        refreshInterval = SubscriptionRefreshInterval.HOURS_12,
+                        allowInsecureHttp = false,
+                    ).getOrThrow()
+                    .subscription
+
+            val f1 = store.eventCacheFile(sub1.id)
+            val f2 = store.eventCacheFile(sub2.id)
+            val sentinelTime = 1_700_000_000_000L
+            assertTrue(f1.setLastModified(sentinelTime))
+            assertTrue(f2.setLastModified(sentinelTime))
+            store.resetCounts()
+
+            manager
+                .updateSubscription(
+                    id = sub1.id,
+                    rawUrl = sub1.url,
+                    title = sub1.title,
+                    colorIndex = 5,
+                    refreshInterval = sub1.refreshInterval,
+                    allowInsecureHttp = false,
+                ).getOrThrow()
+
+            assertEquals(1, store.metadataSaveCount.get())
+            assertEquals(1, store.eventSaveCount.get())
+            assertEquals(listOf(sub1.id), store.savedEventSubscriptionIds.toList())
+            assertTrue(f1.lastModified() > sentinelTime)
+            assertEquals(sentinelTime, f2.lastModified())
+
+            val reloaded = createManager(client = client, store = CalendarSubscriptionStore(storeFile))
+            reloaded.ensureLoaded()
+            assertTrue(
+                reloaded.state.value.eventsBySubscription[sub1.id]
+                    .orEmpty()
+                    .all { it.colorIndex == 5 },
+            )
+            assertTrue(
+                reloaded.state.value.eventsBySubscription[sub2.id]
+                    .orEmpty()
+                    .all { it.colorIndex == 2 },
+            )
+        }
+
+    @Test
+    fun deleteSubscriptionRemovesOnlyDeletedEventFileAndLoadPrunesOrphans() =
+        runBlocking {
+            val storeFile = File(tempDir, "calendar_subscriptions.json")
+            val store = CountingSubscriptionStore(storeFile)
+            val client = FakeFeedClient()
+            client.handler = { IcsFetchResult.Success(sampleIcs, etag = "\"v1\"", lastModified = null) }
+            val manager = createManager(client = client, store = store)
+
+            val sub1 =
+                manager
+                    .addSubscription(
+                        rawUrl = "https://calendar.example.edu/d1.ics",
+                        title = "Feed 1",
+                        colorIndex = 0,
+                        refreshInterval = SubscriptionRefreshInterval.HOURS_12,
+                        allowInsecureHttp = false,
+                    ).getOrThrow()
+                    .subscription
+            val sub2 =
+                manager
+                    .addSubscription(
+                        rawUrl = "https://calendar.example.edu/d2.ics",
+                        title = "Feed 2",
+                        colorIndex = 1,
+                        refreshInterval = SubscriptionRefreshInterval.HOURS_12,
+                        allowInsecureHttp = false,
+                    ).getOrThrow()
+                    .subscription
+
+            val f1 = store.eventCacheFile(sub1.id)
+            val f2 = store.eventCacheFile(sub2.id)
+            val sentinelTime = 1_700_000_000_000L
+            assertTrue(f2.setLastModified(sentinelTime))
+            store.resetCounts()
+
+            manager.deleteSubscription(sub1.id)
+            assertEquals(1, store.metadataSaveCount.get())
+            assertEquals(0, store.eventSaveCount.get())
+            assertEquals(1, store.eventDeleteCount.get())
+            assertEquals(listOf(sub1.id), store.deletedEventSubscriptionIds.toList())
+            assertFalse("Deleted feed cache file must be removed", f1.exists())
+            assertTrue("Remaining feed cache file must stay intact", f2.exists())
+            assertEquals(sentinelTime, f2.lastModified())
+
+            // Plant orphaned files in calendar_subscription_events/ and verify load() cleans them up
+            val orphanJson = File(store.eventsDir, "feed_orphan.json").apply { writeText("[]", Charsets.UTF_8) }
+            val orphanTmp = File(store.eventsDir, "feed_orphan.json.tmp").apply { writeText("[]", Charsets.UTF_8) }
+            assertTrue(orphanJson.exists())
+            assertTrue(orphanTmp.exists())
+
+            val reloaded = CalendarSubscriptionStore(storeFile).load()
+            assertFalse("Orphaned cache file must be pruned on load", orphanJson.exists())
+            assertFalse("Orphaned temp file must be pruned on load", orphanTmp.exists())
+            assertTrue(f2.exists())
+            assertEquals(listOf(sub2.id), reloaded.subscriptions.map { it.id })
+            assertEquals(2, reloaded.eventsBySubscription[sub2.id]?.size)
+        }
+
+    @Test
+    fun legacyMonolithicFileMigratesToSplitStorageWithZeroDataLoss() =
+        runBlocking {
+            val storeFile = File(tempDir, "calendar_subscriptions.json")
+            val sub1Id = "sub/one:alpha?1"
+            val sub2Id = "../sub two\\beta"
+            val zone = ZoneId.of("Asia/Shanghai")
+            val events1 =
+                IcsSubscriptionParser
+                    .parseFeed(
+                        subscriptionId = sub1Id,
+                        colorIndex = 1,
+                        icsText = sampleIcs,
+                        nowMillis = fakeNow.get(),
+                        targetZone = zone,
+                    ).value!!
+                    .events
+            val events2 =
+                IcsSubscriptionParser
+                    .parseFeed(
+                        subscriptionId = sub2Id,
+                        colorIndex = 4,
+                        icsText = sampleIcs.replace("Lab Seminar", "Design Review"),
+                        nowMillis = fakeNow.get(),
+                        targetZone = zone,
+                    ).value!!
+                    .events
+
+            val sub1 =
+                CalendarSubscription(
+                    id = sub1Id,
+                    url = "https://calendar.example.edu/legacy-1.ics",
+                    title = "Legacy One",
+                    colorIndex = 1,
+                    enabled = true,
+                    refreshInterval = SubscriptionRefreshInterval.HOURS_12,
+                    eventCount = events1.size,
+                )
+            val sub2 =
+                CalendarSubscription(
+                    id = sub2Id,
+                    url = "https://calendar.example.edu/legacy-2.ics",
+                    title = "Legacy Two",
+                    colorIndex = 4,
+                    enabled = true,
+                    refreshInterval = SubscriptionRefreshInterval.HOURS_24,
+                    eventCount = events2.size,
+                )
+            val legacyPayload =
+                CalendarSubscriptionStorePayload(
+                    subscriptions = listOf(sub1, sub2),
+                    eventsBySubscription =
+                        mapOf(
+                            sub1Id to events1,
+                            sub2Id to events2,
+                            "stale-removed-id" to events1,
+                        ),
+                )
+
+            // Write pre-existing monolithic JSON directly to disk
+            storeFile.writeText(
+                MintJson.encodeToString(CalendarSubscriptionStorePayload.serializer(), legacyPayload),
+                Charsets.UTF_8,
+            )
+            assertTrue(storeFile.readText(Charsets.UTF_8).contains("eventsBySubscription"))
+
+            val expectedOverlays =
+                CalendarSubscriptionsState(
+                    subscriptions = listOf(sub1, sub2),
+                    eventsBySubscription = mapOf(sub1Id to events1, sub2Id to events2),
+                ).enabledOverlayEvents
+
+            val store = CalendarSubscriptionStore(storeFile)
+            val manager = createManager(client = FakeFeedClient(), store = store)
+            manager.ensureLoaded()
+
+            // Verify exact data parity
+            assertEquals(listOf(sub1, sub2), manager.state.value.subscriptions)
+            assertEquals(events1, manager.state.value.eventsBySubscription[sub1Id])
+            assertEquals(events2, manager.state.value.eventsBySubscription[sub2Id])
+            assertNull(manager.state.value.eventsBySubscription["stale-removed-id"])
+            assertEquals(expectedOverlays, manager.enabledOverlayEvents())
+
+            // Verify index was rewritten without inline events and per-feed cache files were created safely
+            val migratedIndex = storeFile.readText(Charsets.UTF_8)
+            assertFalse("Migrated index must not contain eventsBySubscription", migratedIndex.contains("eventsBySubscription"))
+            val f1 = store.eventCacheFile(sub1Id)
+            val f2 = store.eventCacheFile(sub2Id)
+            assertTrue(f1.exists())
+            assertTrue(f2.exists())
+            assertEquals(store.eventsDir, f1.parentFile)
+            assertEquals(store.eventsDir, f2.parentFile)
+            assertFalse(store.eventCacheFile("stale-removed-id").exists())
+
+            // Reload a second time from the migrated split storage and verify identical state
+            val reloadedManager = createManager(client = FakeFeedClient(), store = CalendarSubscriptionStore(storeFile))
+            reloadedManager.ensureLoaded()
+            assertEquals(expectedOverlays, reloadedManager.enabledOverlayEvents())
+        }
+
+    @Test
+    fun benchmarkMetadataToggleAndNotModifiedPollVsMonolithicBaseline() =
+        runBlocking {
+            val feedCount = 6
+            val eventsPerFeed = 250
+            val iterations = 10
+
+            val icsByUrl =
+                (1..feedCount).associate { i ->
+                    "https://calendar.example.edu/bench-$i.ics" to buildLargeIcs(i, eventsPerFeed)
+                }
+            val client = FakeFeedClient()
+            client.handler = { req ->
+                IcsFetchResult.Success(
+                    body = icsByUrl.getValue(req.url),
+                    etag = "\"bench-v1\"",
+                    lastModified = null,
+                )
+            }
+
+            val splitFile = File(tempDir, "calendar_subscriptions.json")
+            val splitStore = CountingSubscriptionStore(splitFile)
+            val manager = createManager(client = client, store = splitStore)
+            val subs =
+                (1..feedCount).map { i ->
+                    manager
+                        .addSubscription(
+                            rawUrl = "https://calendar.example.edu/bench-$i.ics",
+                            title = "Bench Feed $i",
+                            colorIndex = i % 8,
+                            refreshInterval = SubscriptionRefreshInterval.HOURS_12,
+                            allowInsecureHttp = false,
+                        ).getOrThrow()
+                        .subscription
+                }
+
+            val fullPayload =
+                CalendarSubscriptionStorePayload(
+                    subscriptions = manager.state.value.subscriptions,
+                    eventsBySubscription = manager.state.value.eventsBySubscription,
+                )
+
+            // Warmup JIT for both monolithic and split paths
+            client.handler = { IcsFetchResult.NotModified(etag = "\"bench-v1\"", lastModified = null) }
+            MintJson.encodeToString(CalendarSubscriptionStorePayload.serializer(), fullPayload)
+            manager.toggleEnabled(subs[0].id, enabled = false)
+            manager.toggleEnabled(subs[0].id, enabled = true)
+
+            // Monolithic baseline: serializing and atomically writing full payload on each mutation
+            val baselineFile = File(tempDir, "monolithic_baseline.json")
+            val baselineTmp = File(tempDir, "monolithic_baseline.json.tmp")
+            var monolithicBytes = 0L
+            val monolithicStartNs = System.nanoTime()
+            repeat(iterations * 2) {
+                val encoded = MintJson.encodeToString(CalendarSubscriptionStorePayload.serializer(), fullPayload)
+                monolithicBytes += encoded.toByteArray(Charsets.UTF_8).size
+                baselineTmp.writeText(encoded, Charsets.UTF_8)
+                if (!baselineTmp.renameTo(baselineFile)) {
+                    baselineFile.writeText(encoded, Charsets.UTF_8)
+                    baselineTmp.delete()
+                }
+            }
+            val monolithicElapsedNs = System.nanoTime() - monolithicStartNs
+
+            // Split storage: 10 toggles + 10 304 NotModified refreshAll polls
+            splitStore.resetCounts()
+            var splitBytes = 0L
+            val splitStartNs = System.nanoTime()
+            for (i in 0 until iterations) {
+                manager.toggleEnabled(subs[0].id, enabled = i % 2 == 0)
+                splitBytes += splitFile.length()
+            }
+            for (i in 0 until iterations) {
+                fakeNow.addAndGet(60_000L)
+                val summary = manager.refreshAll(dueOnly = false)
+                assertEquals(0, summary.refreshedCount)
+                assertEquals(0, summary.failedCount)
+                splitBytes += splitFile.length()
+            }
+            val splitElapsedNs = System.nanoTime() - splitStartNs
+
+            assertEquals(iterations * 2, splitStore.metadataSaveCount.get())
+            assertEquals(0, splitStore.eventSaveCount.get())
+            assertTrue(
+                "Expected split write bytes ($splitBytes) to be < 10% of monolithic ($monolithicBytes)",
+                splitBytes * 10 < monolithicBytes,
+            )
+            assertTrue(
+                "Expected split write elapsed (${splitElapsedNs / 1_000_000}ms) to be faster than monolithic (${monolithicElapsedNs / 1_000_000}ms)",
+                splitElapsedNs < monolithicElapsedNs,
+            )
+            println(
+                "[CalendarSubscriptionStore Bench] feeds=$feedCount events=${feedCount * eventsPerFeed} ops=${iterations * 2}: " +
+                    "monolithic=${monolithicBytes}B (${monolithicElapsedNs / 1_000_000}ms) vs " +
+                    "split=${splitBytes}B (${splitElapsedNs / 1_000_000}ms)",
+            )
+        }
 }
