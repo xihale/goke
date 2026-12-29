@@ -2,18 +2,11 @@ package app.goke.ui.screens
 
 import android.app.TimePickerDialog
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -24,14 +17,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -46,15 +34,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.toggleableState
-import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -65,6 +47,7 @@ import app.goke.core.model.HabitCheckInMode
 import app.goke.core.model.HabitScheduleType
 import app.goke.core.util.Ids
 import app.goke.ui.LocalActions
+import app.goke.ui.components.ColorPicker
 import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.ExpressiveGroupItem
 import app.goke.ui.components.HabitEditFormSnapshot
@@ -76,8 +59,8 @@ import app.goke.ui.components.SectionLabel
 import app.goke.ui.components.SegmentedPill
 import app.goke.ui.components.SwitchRow
 import app.goke.ui.components.TonalField
+import app.goke.ui.components.WeekdaySelector
 import app.goke.ui.components.isHabitEditDraftDirty
-import app.goke.ui.components.mintClickable
 import app.goke.ui.liveSnapshot
 import app.goke.ui.theme.MintTheme
 import java.time.LocalDate
@@ -148,7 +131,6 @@ fun HabitEditScreen(
                 ),
             baseline = initialSnapshot,
         )
-    val mintColors = MintTheme.colors
 
     fun saveHabit() {
         if (committed) return
@@ -251,50 +233,10 @@ fun HabitEditScreen(
                         style = MaterialTheme.typography.labelLarge,
                     )
                     Spacer(Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        for (idx in 0 until 8) {
-                            val selected = idx == colorIndex
-                            val ringColor by animateColorAsState(
-                                targetValue = if (selected) MaterialTheme.colorScheme.onSurface else Color.Transparent,
-                                animationSpec = MintTheme.effects(),
-                                label = "habit-color-ring",
-                            )
-                            Box(
-                                modifier =
-                                    Modifier
-                                        .size(48.dp)
-                                        .clip(CircleShape)
-                                        .mintClickable(onClick = { colorIndex = idx }),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Box(
-                                    modifier =
-                                        Modifier
-                                            .size(30.dp)
-                                            .clip(CircleShape)
-                                            .background(mintColors.fg(idx))
-                                            .border(2.dp, ringColor, CircleShape),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    androidx.compose.animation.AnimatedVisibility(
-                                        visible = selected,
-                                        enter = fadeIn(MintTheme.effects()) + scaleIn(MintTheme.expressivePop(), initialScale = 0.7f),
-                                        exit = fadeOut(MintTheme.fastEffects()) + scaleOut(MintTheme.tuckExit(), targetScale = 0.7f),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Check,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.surface,
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    ColorPicker(
+                        selected = colorIndex,
+                        onSelect = { colorIndex = it },
+                    )
                 }
             }
 
@@ -398,78 +340,12 @@ fun HabitEditScreen(
                             HabitScheduleType.WEEKDAYS -> {
                                 Column {
                                     Spacer(Modifier.height(8.dp))
-                                    val scheme = MaterialTheme.colorScheme
-                                    val dayLabels =
-                                        listOf(
-                                            1 to R.string.dow_short_1,
-                                            2 to R.string.dow_short_2,
-                                            3 to R.string.dow_short_3,
-                                            4 to R.string.dow_short_4,
-                                            5 to R.string.dow_short_5,
-                                            6 to R.string.dow_short_6,
-                                            7 to R.string.dow_short_7,
-                                        )
-                                    Row(
-                                        modifier =
-                                            Modifier
-                                                .fillMaxWidth()
-                                                .horizontalScroll(rememberScrollState()),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        dayLabels.forEach { (dow, resId) ->
-                                            val selected = dow in weekdays
-                                            val bg by animateColorAsState(
-                                                targetValue = if (selected) scheme.primaryContainer else scheme.surfaceContainerHigh,
-                                                animationSpec = MintTheme.fastEffects(),
-                                                label = "habit-weekday-bg",
-                                            )
-                                            val fg by animateColorAsState(
-                                                targetValue = if (selected) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
-                                                animationSpec = MintTheme.fastEffects(),
-                                                label = "habit-weekday-fg",
-                                            )
-                                            Box(
-                                                modifier =
-                                                    Modifier
-                                                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                                        .clip(RoundedCornerShape(12.dp))
-                                                        .semantics { toggleableState = ToggleableState(selected) }
-                                                        .mintClickable(
-                                                            pressedScale = 0.96f,
-                                                            role = Role.Checkbox,
-                                                            onClick = {
-                                                                weekdays =
-                                                                    if (selected && weekdays.size > 1) {
-                                                                        weekdays - dow
-                                                                    } else {
-                                                                        weekdays + dow
-                                                                    }
-                                                            },
-                                                        ).padding(horizontal = 2.dp, vertical = 2.dp),
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                Box(
-                                                    modifier =
-                                                        Modifier
-                                                            .sizeIn(minWidth = 44.dp, minHeight = 44.dp)
-                                                            .clip(RoundedCornerShape(12.dp))
-                                                            .background(bg)
-                                                            .padding(horizontal = 6.dp),
-                                                    contentAlignment = Alignment.Center,
-                                                ) {
-                                                    Text(
-                                                        text = stringResource(resId),
-                                                        style = MaterialTheme.typography.labelLarge,
-                                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                                        color = fg,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
+                                    WeekdaySelector(
+                                        selectedDays = weekdays,
+                                        onSelectedDaysChange = { weekdays = it },
+                                        label = null,
+                                        requireAtLeastOne = true,
+                                    )
                                 }
                             }
 

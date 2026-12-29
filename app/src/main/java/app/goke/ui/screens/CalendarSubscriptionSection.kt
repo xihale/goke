@@ -59,6 +59,7 @@ import app.goke.core.subscription.UrlValidationResult
 import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
+import app.goke.ui.components.ColorPicker
 import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.DiscardChangesDialog
 import app.goke.ui.components.EmptyState
@@ -472,46 +473,10 @@ private fun SubscriptionEditorSheet(
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                FlowRow(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    for (idx in 0 until Palette.SIZE) {
-                        val selected = idx == colorIndex
-                        Box(
-                            Modifier
-                                .size(48.dp)
-                                .clip(CircleShape)
-                                .mintClickable(role = Role.RadioButton) { colorIndex = idx },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Box(
-                                Modifier
-                                    .size(32.dp)
-                                    .clip(CircleShape)
-                                    .background(colors.fg(idx))
-                                    .then(
-                                        if (selected) {
-                                            Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
-                                        } else {
-                                            Modifier
-                                        },
-                                    ),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                if (selected) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Check,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.surface,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
+                ColorPicker(
+                    selected = colorIndex,
+                    onSelect = { colorIndex = it },
+                )
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {

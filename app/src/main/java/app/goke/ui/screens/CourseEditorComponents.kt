@@ -59,6 +59,7 @@ import app.goke.core.time.WeekSets
 import app.goke.core.util.Ids
 import app.goke.data.Settings
 import app.goke.ui.LocalActions
+import app.goke.ui.components.ColorPicker
 import app.goke.ui.components.ConflictCard
 import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.InlineTabItem
@@ -194,48 +195,6 @@ internal fun CourseIdentitySection(
                     )
                 }
                 extraContent?.invoke(this)
-            }
-        }
-    }
-}
-
-/** 星期单选胶囊行（周一至周日）。 */
-@Composable
-internal fun WeekdaySelector(
-    selectedDay: Int,
-    onSelect: (Int) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val ctx = LocalContext.current
-    val scheme = MaterialTheme.colorScheme
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(
-            stringResource(R.string.weekday_label),
-            style = MaterialTheme.typography.labelMedium,
-            color = scheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = 2.dp),
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            for (d in 1..7) {
-                val on = selectedDay == d
-                Box(
-                    Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .clip(CircleShape)
-                        .background(if (on) scheme.primary else scheme.surfaceContainerHighest)
-                        .mintClickable(pressedScale = 0.96f, role = Role.RadioButton, selected = on) {
-                            onSelect(d)
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        ctx.weekdayShort(d),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = if (on) scheme.onPrimary else scheme.onSurfaceVariant,
-                        fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
-                    )
-                }
             }
         }
     }
