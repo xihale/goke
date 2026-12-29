@@ -134,7 +134,6 @@ import app.goke.core.todo.QuickAdd
 import app.goke.core.todo.QuickAddConfig
 import app.goke.core.todo.QuickTokenKind
 import app.goke.core.todo.TaskLogic
-import app.goke.core.todo.TodoWidgetRange
 import app.goke.data.Settings
 import app.goke.data.Telemetry
 import app.goke.gokeApp
@@ -2811,7 +2810,7 @@ private fun OverlayEventCard(
 }
 
 @Composable
-private fun OverlayWidgetListCard(
+internal fun OverlayWidgetListCard(
     snap: Snapshot,
     settings: Settings,
     kind: WidgetListKind,
@@ -2819,20 +2818,20 @@ private fun OverlayWidgetListCard(
     onToggleTask: (String, Boolean) -> Unit,
     onOpenTarget: (OverlayTarget) -> Unit,
     onOpenInApp: (Uri) -> Unit,
+    now: LocalDateTime = remember { LocalDateTime.now() },
 ) {
     val ctx = LocalContext.current
     val resources = LocalResources.current
     val scheme = MaterialTheme.colorScheme
     val colors = MintTheme.colors
-    val now = remember { LocalDateTime.now() }
     val seatSuffix = stringResource(R.string.widget_exam_seat_suffix)
 
-    val todoRange =
-        remember(kind, widgetId) {
-            if (kind == WidgetListKind.TODO && widgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
-                TodoWidgetPrefs.getRange(ctx, widgetId)
+    val todoWidgetState =
+        remember(kind, widgetId, snap) {
+            if (kind == WidgetListKind.TODO) {
+                TodoWidgetProvider.resolveWidgetState(ctx, widgetId, snap)
             } else {
-                TodoWidgetRange.TODAY
+                null
             }
         }
 
@@ -2877,9 +2876,9 @@ private fun OverlayWidgetListCard(
             }
         }
     val todoData =
-        remember(kind, snap, now, todoRange) {
-            if (kind == WidgetListKind.TODO) {
-                TodoWidgetProvider.buildRows(ctx, snap, now, todoRange)
+        remember(kind, snap, now, todoWidgetState) {
+            if (kind == WidgetListKind.TODO && todoWidgetState != null) {
+                TodoWidgetProvider.buildRows(ctx, snap, now, todoWidgetState.filter)
             } else {
                 emptyList<TodoWidgetProvider.Row>() to 0
             }
@@ -2891,7 +2890,13 @@ private fun OverlayWidgetListCard(
             WidgetListKind.TODAY -> stringResource(R.string.widget_today_name)
             WidgetListKind.SCHEDULE -> stringResource(R.string.widget_schedule_name)
             WidgetListKind.PARCEL -> stringResource(R.string.widget_parcel_title)
-            WidgetListKind.TODO -> "${stringResource(R.string.tab_todo)} · ${stringResource(TodoWidgetProvider.rangeLabelRes(todoRange))}"
+            WidgetListKind.TODO -> todoWidgetState?.headerTitle ?: stringResource(R.string.tab_todo)
+        }
+    val headerSubtitle =
+        if (kind == WidgetListKind.TODO) {
+            todoWidgetState?.headerSubtitle?.takeIf { it.isNotBlank() }
+        } else {
+            null
         }
     val totalCount =
         when (kind) {
@@ -2920,23 +2925,37 @@ private fun OverlayWidgetListCard(
         modifier = Modifier.fillMaxWidth().padding(start = 4.dp, end = 0.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
+        Column(
             modifier = Modifier.weight(1f),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            Text(
-                headerTitle,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (totalCount > 0) {
-                Tag(
-                    stringResource(R.string.widget_overlay_list_count, totalCount),
-                    scheme.secondaryContainer,
-                    scheme.onSecondaryContainer,
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    headerTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (totalCount > 0) {
+                    Tag(
+                        stringResource(R.string.widget_overlay_list_count, totalCount),
+                        scheme.secondaryContainer,
+                        scheme.onSecondaryContainer,
+                    )
+                }
+            }
+            if (headerSubtitle != null) {
+                Text(
+                    headerSubtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
