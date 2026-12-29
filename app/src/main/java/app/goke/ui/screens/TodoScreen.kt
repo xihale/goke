@@ -16,8 +16,11 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -69,6 +72,7 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -83,10 +87,14 @@ import app.goke.core.model.TaskTemplate
 import app.goke.core.recurrence.CourseExpander
 import app.goke.core.todo.Bucket
 import app.goke.core.todo.TaskLogic
+import app.goke.core.todo.TodoGroupBy
 import app.goke.core.todo.TodoSearch
+import app.goke.core.todo.TodoSectionKind
+import app.goke.core.todo.TodoSortBy
 import app.goke.ui.EmptyPoetry
 import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
+import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
 import app.goke.ui.LocalRecompositionCounter
 import app.goke.ui.LocalTabVisible
@@ -98,6 +106,7 @@ import app.goke.ui.components.ExpressiveGroupItem
 import app.goke.ui.components.HoldDragMenu
 import app.goke.ui.components.HoldDragOption
 import app.goke.ui.components.InlineTabStrip
+import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintContentSwap
 import app.goke.ui.components.MintFab
 import app.goke.ui.components.MintOverflowMenu
@@ -111,6 +120,7 @@ import app.goke.ui.icons.Flag
 import app.goke.ui.icons.FolderOpen
 import app.goke.ui.icons.History
 import app.goke.ui.icons.LocalOffer
+import app.goke.ui.icons.Tune
 import app.goke.ui.icons.Widgets
 import app.goke.ui.isClearingTodayTasks
 import app.goke.ui.liveSnapshot
@@ -122,6 +132,7 @@ import app.goke.ui.rememberTodayGated
 import app.goke.ui.settingsState
 import app.goke.ui.theme.MintTheme
 import app.goke.ui.theme.priorityColor
+import java.util.Locale
 
 private val DROPPABLE = listOf(Bucket.TODAY, Bucket.TOMORROW, Bucket.THIS_WEEK, Bucket.LATER, Bucket.INBOX)
 private val FilterTrayShape = RoundedCornerShape(18.dp)
@@ -136,6 +147,7 @@ fun TodoScreen() {
     LocalRecompositionCounter.current?.invoke("TodoScreen")
     val ctx = LocalContext.current
     val resources = LocalResources.current
+    val gokeApp = LocalApp.current
     val nav = LocalNav.current
     val actions = LocalActions.current
     val density = LocalDensity.current
@@ -161,6 +173,7 @@ fun TodoScreen() {
     var tidy by remember { mutableStateOf(false) }
     var listMenu by remember { mutableStateOf(false) }
     var tagMenu by remember { mutableStateOf(false) }
+    var viewOptionsOpen by remember { mutableStateOf(false) }
     var creatingList by remember { mutableStateOf(false) }
     var managingList by remember { mutableStateOf<TaskList?>(null) }
     var renamingList by remember { mutableStateOf<TaskList?>(null) }
@@ -235,10 +248,20 @@ fun TodoScreen() {
                 }.distinct()
         }
     val timelineEpoch by rememberTimeBoundaryEpoch(nowState = nowState, strictBoundaries = timelineBoundaries)
+    val groupBy = settings.todoGroupBy
+    val sortBy = settings.todoSortBy
     val sections =
-        remember(snap, filtered, today, timelineEpoch, todoIndex) {
+        remember(snap, filtered, today, timelineEpoch, todoIndex, groupBy, sortBy) {
             val n = nowState.peek()
-            TaskLogic.timeline(filtered, n) {
+            TaskLogic.sections(
+                tasks = filtered,
+                now = n,
+                groupBy = groupBy,
+                sortBy = sortBy,
+                lists = snap.lists,
+                courses = snap.courses,
+                locale = Locale.getDefault(),
+            ) {
                 if (it.id in todoIndex.due) {
                     todoIndex.due[it.id]
                 } else {
@@ -255,8 +278,7 @@ fun TodoScreen() {
     val overdueTasks =
         remember(sections) {
             sections
-                .firstOrNull()
-                ?.takeIf { it.bucket == Bucket.OVERDUE }
+                .firstOrNull { it.kind == TodoSectionKind.DATE_BUCKET && it.bucket == Bucket.OVERDUE }
                 ?.tasks
                 .orEmpty()
         }
@@ -337,11 +359,11 @@ fun TodoScreen() {
         }
     val currentCollapsedCsv by rememberUpdatedState(collapsedCsv)
     val currentSearchActive by rememberUpdatedState(searchActive)
-    val onToggleSection: (Bucket) -> Unit =
+    val onToggleSection: (String) -> Unit =
         remember {
-            { b ->
+            { key ->
                 if (!currentSearchActive) {
-                    collapsedCsv = toggleIn(currentCollapsedCsv, b.name)
+                    collapsedCsv = toggleIn(currentCollapsedCsv, key)
                 }
             }
         }
@@ -353,10 +375,6 @@ fun TodoScreen() {
                 quickAddOpen = true
                 focusSignal++
             }
-        }
-    val sectionToggleCallbacks =
-        remember {
-            Bucket.entries.associateWith { b -> { onToggleSection(b) } }
         }
     val sectionAddCallbacks =
         remember {
@@ -378,7 +396,7 @@ fun TodoScreen() {
             {
                 selectedCsv =
                     currentSections
-                        .filter { it.bucket != Bucket.DONE }
+                        .filter { it.kind != TodoSectionKind.DONE }
                         .flatMap { s -> s.tasks.map { it.id } }
                         .toSet()
                         .toCsv()
@@ -478,6 +496,14 @@ fun TodoScreen() {
                 priorityFilter = v
             }
         }
+    val onOpenViewOptions: () -> Unit =
+        remember {
+            {
+                listMenu = false
+                tagMenu = false
+                viewOptionsOpen = true
+            }
+        }
     val onOpenQuickAddDefault: () -> Unit =
         remember(focusManager) {
             {
@@ -515,7 +541,7 @@ fun TodoScreen() {
     }
 
     val quickAddVisible = quickAddOpen && !selecting
-    BackHandler(enabled = LocalTabVisible.current.value && !quickAddVisible && (selecting || searching || listMenu || tagMenu)) {
+    BackHandler(enabled = LocalTabVisible.current.value && !quickAddVisible && !viewOptionsOpen && (selecting || searching || listMenu || tagMenu)) {
         when {
             listMenu -> {
                 listMenu = false
@@ -587,6 +613,9 @@ fun TodoScreen() {
                     tagFilter = tagFilter,
                     tagMenu = tagMenu,
                     workspaceTags = workspaceTags,
+                    groupBy = groupBy,
+                    sortBy = sortBy,
+                    viewOptionsOpen = viewOptionsOpen,
                     searchFocus = searchFocus,
                     onQueryChange = onQueryChange,
                     onClearQuery = onClearQuery,
@@ -595,6 +624,7 @@ fun TodoScreen() {
                     onPickListFilter = onPickListFilter,
                     onToggleTagMenu = onToggleTagMenu,
                     onPickTagFilter = onPickTagFilter,
+                    onOpenViewOptions = onOpenViewOptions,
                     onCreateList = { creatingList = true },
                     onRenameList = { l -> renamingList = l },
                     onDeleteList = { l -> deletingList = l },
@@ -652,38 +682,47 @@ fun TodoScreen() {
                 }
             }
             sections.forEachIndexed { secIdx, sec ->
-                val b = sec.bucket
-                val isCollapsed = !searchActive && b.name in collapsed
-                item(key = "h-${b.name}", contentType = "section_header") {
-                    SectionHeader(
-                        bucket = b,
-                        count = sec.tasks.size,
-                        collapsed = isCollapsed,
-                        onToggle = sectionToggleCallbacks.getValue(b),
-                        onAdd =
-                            if (b in dropBuckets && !selecting) {
-                                sectionAddCallbacks[b]
-                            } else {
-                                null
-                            },
-                        modifier =
-                            Modifier
-                                .animateItem(
-                                    fadeInSpec = MintTheme.effects(),
-                                    placementSpec = MintTheme.spec(),
-                                    fadeOutSpec = MintTheme.fastEffects(),
-                                ).padding(top = if (secIdx == 0) 4.dp else 14.dp, bottom = 2.dp),
-                        // 逾期的批量整理挂在分区标题上，不再单独占一张红色提醒卡
-                        action =
-                            if (b == Bucket.OVERDUE && sec.tasks.size >= 2 && !selecting) {
-                                overdueTidyAction
-                            } else {
-                                null
-                            },
-                    )
+                val isDateSection = sec.kind == TodoSectionKind.DATE_BUCKET
+                val isDoneSection = sec.kind == TodoSectionKind.DONE
+                val showHeader = sec.kind != TodoSectionKind.ALL_ACTIVE
+                val isCollapsed = showHeader && !searchActive && sec.key in collapsed
+                if (showHeader) {
+                    val titleRes = sectionTitleRes(sec)
+                    val dateBucket = if (isDateSection) sec.bucket else null
+                    item(key = "h-${sec.key}", contentType = "section_header") {
+                        val sectionTitle = titleRes?.let { stringResource(it) } ?: sec.label.orEmpty()
+                        SectionHeader(
+                            title = sectionTitle,
+                            count = sec.tasks.size,
+                            collapsed = isCollapsed,
+                            onToggle = { onToggleSection(sec.key) },
+                            onAdd =
+                                if (dateBucket != null && dateBucket in dropBuckets && !selecting) {
+                                    sectionAddCallbacks[dateBucket]
+                                } else {
+                                    null
+                                },
+                            modifier =
+                                Modifier
+                                    .animateItem(
+                                        fadeInSpec = MintTheme.effects(),
+                                        placementSpec = MintTheme.spec(),
+                                        fadeOutSpec = MintTheme.fastEffects(),
+                                    ).padding(top = if (secIdx == 0) 4.dp else 14.dp, bottom = 2.dp),
+                            isOverdue = isDateSection && dateBucket == Bucket.OVERDUE,
+                            isMuted = isDoneSection,
+                            // 逾期的批量整理挂在分区标题上，不再单独占一张红色提醒卡
+                            action =
+                                if (isDateSection && dateBucket == Bucket.OVERDUE && sec.tasks.size >= 2 && !selecting) {
+                                    overdueTidyAction
+                                } else {
+                                    null
+                                },
+                        )
+                    }
                 }
                 if (!isCollapsed) {
-                    val isDoneTruncated = b == Bucket.DONE && sec.tasks.size > 100
+                    val isDoneTruncated = isDoneSection && sec.tasks.size > 100
                     val tasksToShow = if (isDoneTruncated) sec.tasks.take(100) else sec.tasks
                     val groupCount = tasksToShow.size
                     tasksToShow.forEachIndexed { taskIdx, t ->
@@ -885,6 +924,27 @@ fun TodoScreen() {
         }
     }
     if (tidy) MorningSheet(overdueTasks, nowState, onDismiss = { tidy = false })
+    if (viewOptionsOpen) {
+        TodoViewOptionsSheet(
+            groupBy = groupBy,
+            sortBy = sortBy,
+            onSelectGroupBy = { next ->
+                gokeApp.settings.update { it.copy(todoGroupBy = next) }
+            },
+            onSelectSortBy = { next ->
+                gokeApp.settings.update { it.copy(todoSortBy = next) }
+            },
+            onReset = {
+                gokeApp.settings.update {
+                    it.copy(
+                        todoGroupBy = TodoGroupBy.DATE,
+                        todoSortBy = TodoSortBy.DUE_DATE,
+                    )
+                }
+            },
+            onDismiss = { viewOptionsOpen = false },
+        )
+    }
     if (creatingList) {
         NameInputDialog(
             title = stringResource(R.string.list_new_title),
@@ -1298,6 +1358,9 @@ private fun TodoFilterBar(
     tagFilter: String?,
     tagMenu: Boolean,
     workspaceTags: List<String>,
+    groupBy: TodoGroupBy,
+    sortBy: TodoSortBy,
+    viewOptionsOpen: Boolean,
     searchFocus: FocusRequester,
     onQueryChange: (String) -> Unit,
     onClearQuery: () -> Unit,
@@ -1306,6 +1369,7 @@ private fun TodoFilterBar(
     onPickListFilter: (String?) -> Unit,
     onToggleTagMenu: () -> Unit,
     onPickTagFilter: (String?) -> Unit,
+    onOpenViewOptions: () -> Unit,
     onCreateList: () -> Unit,
     onRenameList: (TaskList) -> Unit,
     onDeleteList: (TaskList) -> Unit,
@@ -1353,6 +1417,38 @@ private fun TodoFilterBar(
                     onClick = onToggleTagMenu,
                 )
             }
+            val hasCustomGroup = groupBy != TodoGroupBy.DATE
+            val hasCustomSort = sortBy != TodoSortBy.DUE_DATE
+            val hasCustomView = hasCustomGroup || hasCustomSort
+            val viewLabel =
+                when {
+                    hasCustomGroup && hasCustomSort -> {
+                        stringResource(
+                            R.string.todo_view_options_active_both,
+                            stringResource(groupByRes(groupBy)),
+                            stringResource(sortByRes(sortBy)),
+                        )
+                    }
+
+                    hasCustomGroup -> {
+                        stringResource(groupByRes(groupBy))
+                    }
+
+                    hasCustomSort -> {
+                        stringResource(sortByRes(sortBy))
+                    }
+
+                    else -> {
+                        stringResource(R.string.todo_view_options)
+                    }
+                }
+            FilterPill(
+                icon = Icons.Rounded.Tune,
+                label = viewLabel,
+                active = hasCustomView || viewOptionsOpen,
+                expanded = viewOptionsOpen,
+                onClick = onOpenViewOptions,
+            )
         }
         // 同窗口内轻量展开筛选条，彻底消除弹窗 Window 的 Binder 阻塞
         val allListsLabel = stringResource(R.string.todo_all_lists)
@@ -1504,5 +1600,126 @@ private fun FilterPill(
                 )
             }
         }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TodoViewOptionsSheet(
+    groupBy: TodoGroupBy,
+    sortBy: TodoSortBy,
+    onSelectGroupBy: (TodoGroupBy) -> Unit,
+    onSelectSortBy: (TodoSortBy) -> Unit,
+    onReset: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val isCustom = groupBy != TodoGroupBy.DATE || sortBy != TodoSortBy.DUE_DATE
+    MintBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.todo_view_options_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = scheme.onSurface,
+                )
+                Spacer(Modifier.weight(1f))
+                if (isCustom) {
+                    TextButton(onClick = onReset) {
+                        Text(stringResource(R.string.todo_view_options_reset))
+                    }
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = stringResource(R.string.todo_view_options_group_by),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = scheme.onSurfaceVariant,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    TodoGroupBy.entries.forEach { option ->
+                        ViewOptionChip(
+                            label = stringResource(groupByRes(option)),
+                            isSelected = option == groupBy,
+                            onClick = { onSelectGroupBy(option) },
+                        )
+                    }
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = stringResource(R.string.todo_view_options_sort_by),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = scheme.onSurfaceVariant,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    TodoSortBy.entries.forEach { option ->
+                        ViewOptionChip(
+                            label = stringResource(sortByRes(option)),
+                            isSelected = option == sortBy,
+                            onClick = { onSelectSortBy(option) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ViewOptionChip(
+    label: String,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val bg by animateColorAsState(
+        if (isSelected) scheme.primaryContainer else scheme.surfaceContainerHigh,
+        MintTheme.fastEffects(),
+        label = "view-option-chip-bg",
+    )
+    val fg by animateColorAsState(
+        if (isSelected) scheme.onPrimaryContainer else scheme.onSurface,
+        MintTheme.fastEffects(),
+        label = "view-option-chip-fg",
+    )
+    Box(
+        modifier =
+            Modifier
+                .heightIn(min = 48.dp)
+                .clip(CircleShape)
+                .semantics { selected = isSelected }
+                .mintClickable(pressedScale = 0.96f, role = Role.RadioButton, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+            color = fg,
+            maxLines = 1,
+            softWrap = false,
+            modifier =
+                Modifier
+                    .clip(CircleShape)
+                    .background(bg)
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+        )
     }
 }

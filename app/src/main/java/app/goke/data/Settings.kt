@@ -7,6 +7,8 @@ import app.goke.core.jxfw.GpaScale
 import app.goke.core.model.Reminders
 import app.goke.core.repair.RepairQuickDraftPrefs
 import app.goke.core.todo.QuickAddConfig
+import app.goke.core.todo.TodoGroupBy
+import app.goke.core.todo.TodoSortBy
 import app.goke.core.workstudy.WorkStudyBalancePlanner
 import app.goke.core.workstudy.WorkStudyCarryoverRecord
 import app.goke.core.workstudy.WorkStudyPolicy
@@ -242,6 +244,10 @@ data class Settings(
     val focusAmbientVolume: Float = FocusAmbientConfig.DEFAULT_VOLUME,
     /** 专注计时进入休息阶段时是否自动静音环境音。 */
     val focusAmbientMuteOnBreak: Boolean = true,
+    /** 待办页分组方式（默认按日期时间线）。 */
+    val todoGroupBy: TodoGroupBy = TodoGroupBy.DATE,
+    /** 待办页排序方式（默认按截止时间）。 */
+    val todoSortBy: TodoSortBy = TodoSortBy.DUE_DATE,
 ) {
     val focusAmbientConfig: FocusAmbientConfig
         get() =
@@ -513,6 +519,14 @@ class SettingsStore(
                 }.getOrDefault(d.focusAmbientSound),
             focusAmbientVolume = sp.getFloat("focusAmbientVolume", d.focusAmbientVolume).coerceIn(0f, 1f),
             focusAmbientMuteOnBreak = sp.getBoolean("focusAmbientMuteOnBreak", d.focusAmbientMuteOnBreak),
+            todoGroupBy =
+                runCatching {
+                    TodoGroupBy.valueOf(sp.getString("todoGroupBy", d.todoGroupBy.name)!!)
+                }.getOrDefault(d.todoGroupBy),
+            todoSortBy =
+                runCatching {
+                    TodoSortBy.valueOf(sp.getString("todoSortBy", d.todoSortBy.name)!!)
+                }.getOrDefault(d.todoSortBy),
         )
     }
 
@@ -735,6 +749,8 @@ class SettingsStore(
             if (n.focusAmbientMuteOnBreak != prev.focusAmbientMuteOnBreak) {
                 putBoolean("focusAmbientMuteOnBreak", n.focusAmbientMuteOnBreak)
             }
+            if (n.todoGroupBy != prev.todoGroupBy) putString("todoGroupBy", n.todoGroupBy.name)
+            if (n.todoSortBy != prev.todoSortBy) putString("todoSortBy", n.todoSortBy.name)
         }
         _flow.value = n
     }
