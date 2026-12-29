@@ -1,6 +1,7 @@
 package app.goke.ui.components
 
 import app.goke.core.model.DayScheduleOverrideMode
+import app.goke.core.model.Habit
 import app.goke.core.model.HabitCheckInMode
 import app.goke.core.model.HabitCheckInStatus
 import app.goke.core.model.HabitScheduleType
@@ -220,6 +221,73 @@ internal fun isHabitEditDraftDirty(
         (current.scheduleType == HabitScheduleType.WEEKLY_COUNT && current.weeklyTargetDays != baseline.weeklyTargetDays) ||
         current.reminderTimes.distinct().sorted() != baseline.reminderTimes.distinct().sorted() ||
         current.archived != baseline.archived
+
+internal fun supportsPartialCheckIn(habit: Habit): Boolean = habit.checkInMode != HabitCheckInMode.COMPLETE_ALL && habit.effectiveTarget > 1
+
+internal fun suggestedPartialAmount(
+    habit: Habit,
+    currentAmountText: String,
+    initialAmountText: String = "",
+): Int {
+    val target = habit.effectiveTarget
+    val maxPartial = (target - 1).coerceAtLeast(1)
+    val current = currentAmountText.trim().toIntOrNull()
+    if (current != null && current in 1 until target) return current
+    val initial = initialAmountText.trim().toIntOrNull()
+    if (initial != null && initial in 1 until target) return initial
+    if (habit.checkInMode == HabitCheckInMode.AUTO_INCREMENT && habit.effectiveIncrement in 1 until target) {
+        return habit.effectiveIncrement
+    }
+    return (target / 2).coerceIn(1, maxPartial)
+}
+
+internal fun adjustedAmountForStatusChange(
+    habit: Habit,
+    targetStatus: HabitCheckInStatus,
+    currentAmountText: String,
+    initialAmountText: String,
+): String {
+    if (habit.checkInMode == HabitCheckInMode.COMPLETE_ALL) return currentAmountText
+    val target = habit.effectiveTarget
+    return when (targetStatus) {
+        HabitCheckInStatus.PARTIAL -> {
+            if (!supportsPartialCheckIn(habit)) {
+                currentAmountText
+            } else {
+                suggestedPartialAmount(habit, currentAmountText, initialAmountText).toString()
+            }
+        }
+
+        HabitCheckInStatus.COMPLETED -> {
+            val current = currentAmountText.trim().toIntOrNull()
+            if (current != null && current >= target) {
+                currentAmountText
+            } else {
+                val initial = initialAmountText.trim().toIntOrNull()
+                if (initial != null && initial >= target) {
+                    initialAmountText
+                } else {
+                    target.toString()
+                }
+            }
+        }
+
+        HabitCheckInStatus.SKIPPED, HabitCheckInStatus.UNACHIEVED -> {
+            currentAmountText
+        }
+    }
+}
+
+internal fun isHabitCheckInPartialAmountValid(
+    habit: Habit,
+    status: HabitCheckInStatus,
+    amountText: String,
+): Boolean {
+    if (status != HabitCheckInStatus.PARTIAL) return true
+    if (!supportsPartialCheckIn(habit)) return false
+    val parsed = amountText.trim().toIntOrNull() ?: return false
+    return parsed in 1 until habit.effectiveTarget
+}
 
 internal fun isHabitCheckInDraftDirty(
     status: HabitCheckInStatus,

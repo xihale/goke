@@ -41,6 +41,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -81,8 +82,11 @@ import app.goke.ui.components.MintContentSwap
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.Tag
 import app.goke.ui.components.TonalField
+import app.goke.ui.components.adjustedAmountForStatusChange
 import app.goke.ui.components.isHabitCheckInDraftDirty
+import app.goke.ui.components.isHabitCheckInPartialAmountValid
 import app.goke.ui.components.mintClickable
+import app.goke.ui.components.supportsPartialCheckIn
 import app.goke.ui.liveSnapshot
 import app.goke.ui.rememberNowGatedState
 import app.goke.ui.rememberTodayGated
@@ -314,6 +318,18 @@ fun HabitsScreen(onBack: () -> Unit) {
                         amount = amount,
                         note = note,
                         description = resources.getString(R.string.habit_checkin_desc, target.name),
+                        now = System.currentTimeMillis(),
+                    ),
+                )
+                manualTarget = null
+            },
+            onClear = {
+                actions.commit(
+                    Edits.clearHabitCheckIn(
+                        s = snap,
+                        habit = target,
+                        date = today,
+                        description = resources.getString(R.string.habit_checkin_clear_desc, target.name),
                         now = System.currentTimeMillis(),
                     ),
                 )
@@ -584,17 +600,22 @@ fun HabitCheckInSheet(
     existing: HabitCheckIn?,
     onDismiss: () -> Unit,
     onSave: (status: HabitCheckInStatus, amount: Int, note: String) -> Unit,
+    onClear: (() -> Unit)? = null,
 ) {
+    val allowPartial = supportsPartialCheckIn(habit)
     val initialStatus =
-        remember(habit.id, date, existing?.id) {
-            HabitLogic.effectiveStatus(habit, existing) ?: HabitCheckInStatus.COMPLETED
+        remember(habit.id, date, existing?.id, allowPartial) {
+            HabitLogic
+                .effectiveStatus(habit, existing)
+                ?.takeUnless { it == HabitCheckInStatus.PARTIAL && !allowPartial }
+                ?: HabitCheckInStatus.COMPLETED
         }
     val initialAmountText =
         remember(habit.id, date, existing?.id) {
             (existing?.amount?.takeIf { it > 0 } ?: habit.effectiveTarget).toString()
         }
     val initialNote = remember(habit.id, date, existing?.id) { existing?.note.orEmpty() }
-    var status by remember(habit.id, date, existing?.id) { mutableStateOf(initialStatus) }
+    var status by remember(habit.id, date, existing?.id, allowPartial) { mutableStateOf(initialStatus) }
     var amountText by remember(habit.id, date, existing?.id) { mutableStateOf(initialAmountText) }
     var note by remember(habit.id, date, existing?.id) { mutableStateOf(initialNote) }
     var showDiscardConfirm by remember(habit.id, date, existing?.id) { mutableStateOf(false) }
@@ -602,6 +623,9 @@ fun HabitCheckInSheet(
     val showAmountField =
         habit.checkInMode != HabitCheckInMode.COMPLETE_ALL &&
             (status == HabitCheckInStatus.COMPLETED || status == HabitCheckInStatus.PARTIAL)
+    val partialAmountValid = isHabitCheckInPartialAmountValid(habit, status, amountText)
+    val partialAmountError = status == HabitCheckInStatus.PARTIAL && !partialAmountValid
+    val hasExistingRecord = existing != null && existing.deletedAt == null
     val isDirty =
         isHabitCheckInDraftDirty(
             status = status,
@@ -646,17 +670,28 @@ fun HabitCheckInSheet(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 val options =
-                    listOf(
-                        HabitCheckInStatus.COMPLETED to R.string.habit_status_completed,
-                        HabitCheckInStatus.PARTIAL to R.string.habit_status_partial,
-                        HabitCheckInStatus.SKIPPED to R.string.habit_status_skipped,
-                        HabitCheckInStatus.UNACHIEVED to R.string.habit_status_unachieved,
-                    )
+                    buildList {
+                        add(HabitCheckInStatus.COMPLETED to R.string.habit_status_completed)
+                        if (allowPartial) {
+                            add(HabitCheckInStatus.PARTIAL to R.string.habit_status_partial)
+                        }
+                        add(HabitCheckInStatus.SKIPPED to R.string.habit_status_skipped)
+                        add(HabitCheckInStatus.UNACHIEVED to R.string.habit_status_unachieved)
+                    }
                 options.forEach { (st, labelRes) ->
                     HabitOptionPill(
                         label = stringResource(labelRes),
                         selected = status == st,
-                        onClick = { status = st },
+                        onClick = {
+                            status = st
+                            amountText =
+                                adjustedAmountForStatusChange(
+                                    habit = habit,
+                                    targetStatus = st,
+                                    currentAmountText = amountText,
+                                    initialAmountText = initialAmountText,
+                                )
+                        },
                     )
                 }
             }
@@ -677,6 +712,13 @@ fun HabitCheckInSheet(
                     onChange = { input -> amountText = input.filter { it.isDigit() } },
                     number = true,
                     singleLine = true,
+                    isError = partialAmountError,
+                    supporting =
+                        if (status == HabitCheckInStatus.PARTIAL) {
+                            stringResource(R.string.habit_checkin_partial_amount_hint, habit.effectiveTarget)
+                        } else {
+                            null
+                        },
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -692,19 +734,40 @@ fun HabitCheckInSheet(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                TextButton(onClick = ::requestDismiss) {
-                    Text(stringResource(R.string.cancel))
+                if (hasExistingRecord && onClear != null) {
+                    TextButton(
+                        onClick = onClear,
+                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    ) {
+                        Text(stringResource(R.string.habit_checkin_clear_action))
+                    }
+                } else {
+                    Spacer(Modifier.width(1.dp))
                 }
-                Spacer(Modifier.width(8.dp))
-                Button(
-                    onClick = {
-                        val parsed = amountText.toIntOrNull() ?: habit.effectiveTarget
-                        onSave(status, parsed, note)
-                    },
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(stringResource(R.string.save))
+                    TextButton(onClick = ::requestDismiss) {
+                        Text(stringResource(R.string.cancel))
+                    }
+                    Button(
+                        onClick = {
+                            val parsed =
+                                when (status) {
+                                    HabitCheckInStatus.PARTIAL -> amountText.trim().toIntOrNull() ?: return@Button
+                                    HabitCheckInStatus.COMPLETED -> amountText.trim().toIntOrNull() ?: habit.effectiveTarget
+                                    HabitCheckInStatus.SKIPPED, HabitCheckInStatus.UNACHIEVED -> 0
+                                }
+                            onSave(status, parsed, note)
+                        },
+                        enabled = partialAmountValid,
+                    ) {
+                        Text(stringResource(R.string.save))
+                    }
                 }
             }
         }

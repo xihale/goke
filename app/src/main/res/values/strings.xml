@@ -3389,7 +3389,10 @@
     <string name="habit_checkin_today_action">打卡今日</string>
     <string name="habit_log_detail_action">记录详情 / 补卡</string>
     <string name="habit_checkin_desc">习惯打卡：%1$s</string>
+    <string name="habit_checkin_clear_action">清除记录</string>
+    <string name="habit_checkin_clear_desc">清除打卡记录：%1$s</string>
     <string name="habit_checkin_amount_label">完成量（目标 %1$d %2$s）</string>
+    <string name="habit_checkin_partial_amount_hint">需大于 0 且小于目标 %1$d</string>
     <string name="habit_checkin_note_label">备注（可选）</string>
     <string name="habit_progress_label">%1$d/%2$d %3$s</string>
     <string name="habit_streak_short">连胜 %1$d天</string>
