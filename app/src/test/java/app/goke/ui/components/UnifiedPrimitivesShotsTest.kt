@@ -2,6 +2,7 @@ package app.goke.ui.components
 
 import android.graphics.Bitmap
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -23,6 +24,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -36,6 +44,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -244,6 +253,70 @@ class UnifiedPrimitivesShotsTest {
         rule.onNodeWithText("高").assertIsDisplayed().performClick()
         rule.waitForIdle()
         assertEquals(3, pickedPriority)
+    }
+
+    @Test
+    fun holdDragMenuExposesButtonSemanticsAndHandlesOnClickAction() {
+        var menuOpen = false
+        var tapped = 0
+        rule.setContent {
+            GokeTheme(settings = Settings(darkMode = DarkMode.LIGHT, themeSource = ThemeSource.DYNAMIC)) {
+                Surface(Modifier.fillMaxSize()) {
+                    Column(
+                        Modifier.fillMaxSize().padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        HoldDragMenu(
+                            options = listOf(HoldDragOption("a", "Option A"), HoldDragOption("b", "Option B")),
+                            selected = "a",
+                            onSelect = {},
+                            onOpenChange = { menuOpen = it },
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(48.dp)
+                                    .semantics { contentDescription = "Menu trigger" },
+                            )
+                        }
+                        HoldDragMenu(
+                            options = listOf(HoldDragOption("x", "Option X")),
+                            selected = null,
+                            onSelect = {},
+                            onTap = { tapped++ },
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(48.dp)
+                                    .semantics { contentDescription = "Tap trigger" },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        val menuNode = rule.onNodeWithContentDescription("Menu trigger")
+        menuNode
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick))
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+            .performSemanticsAction(SemanticsActions.OnClick)
+        rule.waitForIdle()
+        assertTrue("Expected HoldDragMenu to open on accessibility click", menuOpen)
+        rule.onNodeWithText("Option A").assertIsDisplayed()
+
+        menuNode.performSemanticsAction(SemanticsActions.OnClick)
+        rule.waitForIdle()
+        assertEquals(false, menuOpen)
+
+        val tapNode = rule.onNodeWithContentDescription("Tap trigger")
+        tapNode
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick))
+            .performSemanticsAction(SemanticsActions.OnClick)
+        rule.waitForIdle()
+        assertEquals(1, tapped)
     }
 
     @Test
