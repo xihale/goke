@@ -222,11 +222,18 @@ class CalendarSubscriptionManager(
                     lastError = if (urlChanged) null else existing.lastError,
                 )
             val nextSubs = cur.subscriptions.map { if (it.id == id) nextSub else it }
-            val nextEvents =
-                cur.eventsBySubscription.toMutableMap().apply {
-                    this[id]?.let { list -> this[id] = list.map { it.copy(colorIndex = safeColor) } }
-                }
-            persistLocked(nextSubs, nextEvents)
+            val colorChanged = existing.colorIndex != safeColor
+            val existingEvents = cur.eventsBySubscription[id]
+            if (colorChanged && existingEvents != null) {
+                val updatedEvents = existingEvents.map { it.copy(colorIndex = safeColor) }
+                val nextEvents =
+                    cur.eventsBySubscription.toMutableMap().apply {
+                        this[id] = updatedEvents
+                    }
+                persistLocked(nextSubs, nextEvents, updatedEventIds = listOf(id))
+            } else {
+                persistLocked(nextSubs, cur.eventsBySubscription)
+            }
             updated = nextSub
         }
         val outcome =
@@ -257,7 +264,7 @@ class CalendarSubscriptionManager(
             val cur = _state.value
             val nextSubs = cur.subscriptions.filterNot { it.id == id }
             val nextEvents = cur.eventsBySubscription - id
-            persistLocked(nextSubs, nextEvents)
+            persistLocked(nextSubs, nextEvents, deletedEventIds = listOf(id))
         }
     }
 
@@ -308,18 +315,21 @@ class CalendarSubscriptionManager(
                 val nextSubs = cur.subscriptions.toMutableList()
                 val nextEvents = cur.eventsBySubscription.toMutableMap()
                 var changed = false
+                val updatedEventIds = linkedSetOf<String>()
                 for (result in results) {
                     when (
-                        applyRefreshResult(
-                            subscriptions = nextSubs,
-                            eventsBySubscription = nextEvents,
-                            result = result,
-                            adoptFeedTitleIfEmpty = false,
-                        )
+                        val outcome =
+                            applyRefreshResult(
+                                subscriptions = nextSubs,
+                                eventsBySubscription = nextEvents,
+                                result = result,
+                                adoptFeedTitleIfEmpty = false,
+                            )
                     ) {
                         is SubscriptionRefreshOutcome.Updated -> {
                             refreshed++
                             changed = true
+                            updatedEventIds += outcome.subscription.id
                         }
 
                         is SubscriptionRefreshOutcome.NotModified -> {
@@ -336,7 +346,11 @@ class CalendarSubscriptionManager(
                     }
                 }
                 if (changed) {
-                    persistLocked(nextSubs, nextEvents)
+                    persistLocked(
+                        subscriptions = nextSubs,
+                        eventsBySubscription = nextEvents,
+                        updatedEventIds = updatedEventIds,
+                    )
                 }
             }
         } finally {
@@ -391,8 +405,25 @@ class CalendarSubscriptionManager(
                         result = result,
                         adoptFeedTitleIfEmpty = adoptFeedTitleIfEmpty,
                     )
-                if (outcome != SubscriptionRefreshOutcome.Missing) {
-                    persistLocked(nextSubs, nextEvents)
+                when (outcome) {
+                    is SubscriptionRefreshOutcome.Updated -> {
+                        persistLocked(
+                            subscriptions = nextSubs,
+                            eventsBySubscription = nextEvents,
+                            updatedEventIds = listOf(outcome.subscription.id),
+                        )
+                    }
+
+                    is SubscriptionRefreshOutcome.NotModified,
+                    is SubscriptionRefreshOutcome.Failed,
+                    -> {
+                        persistLocked(
+                            subscriptions = nextSubs,
+                            eventsBySubscription = nextEvents,
+                        )
+                    }
+
+                    SubscriptionRefreshOutcome.Missing -> {}
                 }
                 outcome
             }
@@ -530,6 +561,8 @@ class CalendarSubscriptionManager(
     private suspend fun persistLocked(
         subscriptions: List<CalendarSubscription>,
         eventsBySubscription: Map<String, List<Event>>,
+        updatedEventIds: Collection<String> = emptyList(),
+        deletedEventIds: Collection<String> = emptyList(),
     ) {
         val previousInterval = _state.value.minimumAutomaticIntervalHours
         val next =
@@ -539,12 +572,13 @@ class CalendarSubscriptionManager(
             )
         _state.value = next
         withContext(ioDispatcher) {
-            store.save(
-                CalendarSubscriptionStorePayload(
-                    subscriptions = subscriptions,
-                    eventsBySubscription = eventsBySubscription,
-                ),
-            )
+            for (id in updatedEventIds) {
+                store.saveSubscriptionEvents(id, eventsBySubscription[id].orEmpty())
+            }
+            store.saveMetadata(subscriptions)
+            for (id in deletedEventIds) {
+                store.deleteSubscriptionEvents(id)
+            }
         }
         val nextInterval = next.minimumAutomaticIntervalHours
         if (nextInterval != previousInterval) {
