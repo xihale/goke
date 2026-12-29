@@ -416,11 +416,14 @@ def check_kotlin_file(path: pathlib.Path, violations: list[tuple[str, str, int, 
                     )
                 )
 
+        code_call = re.sub(r"//[^\n]*", "", call)
         if (
             name == "Text"
-            and re.search(r"\bmaxLines\s*=\s*1\b", call)
-            and "overflow" not in call
-            and re.search(r"(\bweight\(|fillMaxWidth|\.width\()", call)
+            and re.search(r"\bmaxLines\s*=\s*1\b", code_call)
+            and "overflow" not in code_call
+            and re.search(
+                r"(\bweight\(|fillMaxWidth|\.width\(|\bsoftWrap\s*=\s*false\b)", code_call
+            )
             and not has_opt_out(lines, call_start_line, KT_OPT_OUT)
         ):
             seen_unellipsized_text_lines.add(call_start_line)
@@ -429,7 +432,7 @@ def check_kotlin_file(path: pathlib.Path, violations: list[tuple[str, str, int, 
                     "no-unellipsized-constrained-single-line-text",
                     rel,
                     call_start_line,
-                    "受限宽度的单行 Text(maxLines = 1) 缺少 overflow = TextOverflow.Ellipsis",
+                    "受限宽度或禁用折行的单行 Text(maxLines = 1) 缺少 overflow = TextOverflow.Ellipsis",
                 )
             )
 
@@ -858,6 +861,7 @@ def check_kotlin_file(path: pathlib.Path, violations: list[tuple[str, str, int, 
             )
 
     seen_nested_mint_card_lines: set[int] = set()
+    seen_switch_in_mint_card_lines: set[int] = set()
     for m_card in re.finditer(r"(?<![.\w])MintCard\s*(?:\(|\{)", text):
         outer_start = m_card.start()
         outer_line = text[:outer_start].count("\n") + 1
@@ -918,6 +922,59 @@ def check_kotlin_file(path: pathlib.Path, violations: list[tuple[str, str, int, 
                         "禁止在 MintCard 内嵌套 MintCard（卡中卡），请改用 ExpressiveGroup / ExpressiveGroupItem 或扁平色调排版（确需豁免请加 // ui-lint-ok:）",
                     )
                 )
+
+            for _sw_name, sw_start, _sw_call in _iter_top_level_calls(
+                text, body_start, body_end, ("SwitchRow",)
+            ):
+                sw_line = text[:sw_start].count("\n") + 1
+                if sw_line in seen_switch_in_mint_card_lines:
+                    continue
+                if has_opt_out(lines, outer_line, KT_OPT_OUT) or has_opt_out(
+                    lines, sw_line, KT_OPT_OUT
+                ):
+                    continue
+                seen_switch_in_mint_card_lines.add(sw_line)
+                violations.append(
+                    (
+                        "no-switch-row-in-mint-card",
+                        rel,
+                        sw_line,
+                        "禁止在 MintCard 内直接嵌套 SwitchRow（会叠加双重内边距并绕过 LocalInExpressiveGroup），请改用单选 ExpressiveGroup { item { SwitchRow(...) } }（确需豁免请加 // ui-lint-ok:）",
+                    )
+                )
+
+    # 8d. no-private-chip-or-pill-composable (outside ui/components/)
+    components_dir = UI_DIR / "components"
+    if not path.is_relative_to(components_dir):
+        for m_fun in re.finditer(
+            r"(?m)^[ \t]*(?:private|internal)\s+fun\s+(?:<[^>]+>\s+)?([A-Za-z_][A-Za-z0-9_]*(?:Chip|Pill))\s*\(",
+            text,
+        ):
+            fun_line = text[: m_fun.start()].count("\n") + 1
+            composable_line: int | None = None
+            for check_line in range(fun_line, max(0, fun_line - 6), -1):
+                raw_line = lines[check_line - 1].strip()
+                if check_line < fun_line and (
+                    not raw_line or raw_line.endswith("}") or raw_line.endswith(";")
+                ):
+                    break
+                if re.search(r"@Composable\b", raw_line):
+                    composable_line = check_line
+                    break
+            if composable_line is None:
+                continue
+            if has_opt_out(lines, fun_line, KT_OPT_OUT) or has_opt_out(
+                lines, composable_line, KT_OPT_OUT
+            ):
+                continue
+            violations.append(
+                (
+                    "no-private-chip-or-pill-composable",
+                    rel,
+                    fun_line,
+                    f"禁止在 ui/components/ 之外定义私有/内部胶囊组件 {m_fun.group(1)}，请改用共享原语 SegmentedPill / InlineTabStrip / FlatOptionGroup / ExpressiveGroup（确需豁免请加 // ui-lint-ok:）",
+                )
+            )
 
     # 9. no-raw-exception-message & 10. no-internal-adapter-jargon
     if path.name != "ErrorMessageMapper.kt":
@@ -1414,29 +1471,26 @@ def check_motion_rules(path: pathlib.Path, violations: list[tuple[str, str, int,
                 )
             )
 
-    # 16. no-unguarded-indeterminate-progress-indicator (scoped to ui/components/)
-    components_dir = UI_DIR / "components"
-    if path.is_relative_to(components_dir):
-        for name, start, call in iter_calls(
-            code_text, ("CircularProgressIndicator", "LinearProgressIndicator")
-        ):
-            call_start_line = text[:start].count("\n") + 1
-            stripped = lines[call_start_line - 1].lstrip()
-            if stripped.startswith("*") or stripped.startswith("import "):
-                continue
-            is_determinate = bool(
-                DETERMINATE_PROGRESS_ARG_RE.search(call)
-                or DETERMINATE_PROGRESS_LAMBDA_RE.match(call)
-            )
-            if not is_determinate and not has_opt_out(lines, call_start_line, KT_OPT_OUT):
-                violations.append(
-                    (
-                        "no-unguarded-indeterminate-progress-indicator",
-                        rel,
-                        call_start_line,
-                        f"components/ 禁止直接使用不确定 {name}()，请改用支持 LocalReduceMotion 的 MintProgressIndicator（确定进度请传 progress 参数，特殊情况请加 // ui-lint-ok:）",
-                    )
+    # 16. no-unguarded-indeterminate-progress-indicator
+    for name, start, call in iter_calls(
+        code_text, ("CircularProgressIndicator", "LinearProgressIndicator")
+    ):
+        call_start_line = text[:start].count("\n") + 1
+        stripped = lines[call_start_line - 1].lstrip()
+        if stripped.startswith("*") or stripped.startswith("import "):
+            continue
+        is_determinate = bool(
+            DETERMINATE_PROGRESS_ARG_RE.search(call) or DETERMINATE_PROGRESS_LAMBDA_RE.match(call)
+        )
+        if not is_determinate and not has_opt_out(lines, call_start_line, KT_OPT_OUT):
+            violations.append(
+                (
+                    "no-unguarded-indeterminate-progress-indicator",
+                    rel,
+                    call_start_line,
+                    f"禁止直接使用不确定 {name}()，请改用支持 LocalReduceMotion 的 MintProgressIndicator 或 MintLinearProgressIndicator（确定进度请传 progress 参数，特殊情况请加 // ui-lint-ok:）",
                 )
+            )
 
     # 15. no-unguarded-predictive-back
     for _name, start, call in iter_calls(text, ("PredictiveBackHandler",)):

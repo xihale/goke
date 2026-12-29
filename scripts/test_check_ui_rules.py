@@ -1279,7 +1279,7 @@ class CheckUiRulesMotionTokensTest(unittest.TestCase):
         )
         self.assertEqual(allowed, [])
 
-    def test_flags_unguarded_indeterminate_progress_indicators_in_components_only(self) -> None:
+    def test_flags_unguarded_indeterminate_progress_indicators(self) -> None:
         flagged = self._check_motion(
             """
             @Composable
@@ -1302,18 +1302,21 @@ class CheckUiRulesMotionTokensTest(unittest.TestCase):
             fun CompliantLoader(ratio: Float) {
                 // CircularProgressIndicator()
                 MintProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                MintLinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 CircularProgressIndicator(progress = { ratio }, modifier = Modifier.size(20.dp))
                 CircularProgressIndicator({ ratio })
                 LinearProgressIndicator(progress = { ratio }, modifier = Modifier.fillMaxWidth())
                 // ui-lint-ok: canonical reduced-motion wrapper
                 CircularProgressIndicator(modifier = Modifier.size(20.dp))
+                // ui-lint-ok: canonical reduced-motion wrapper
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
             """,
             rel_subpath="components/Kit.kt",
         )
         self.assertEqual(allowed_in_components, [])
 
-        screen_level_not_flagged = self._check_motion(
+        screen_level_flagged = self._check_motion(
             """
             @Composable
             fun LegacyScreen() {
@@ -1323,7 +1326,23 @@ class CheckUiRulesMotionTokensTest(unittest.TestCase):
             """,
             rel_subpath="screens/LegacyScreen.kt",
         )
-        self.assertEqual(screen_level_not_flagged, [])
+        self.assertEqual(
+            [v[0] for v in screen_level_flagged],
+            ["no-unguarded-indeterminate-progress-indicator"] * 2,
+        )
+
+        screen_level_allowed = self._check_motion(
+            """
+            @Composable
+            fun CompliantScreen(ratio: Float) {
+                MintProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                MintLinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                LinearProgressIndicator(progress = { ratio }, modifier = Modifier.fillMaxWidth())
+            }
+            """,
+            rel_subpath="screens/CompliantScreen.kt",
+        )
+        self.assertEqual(screen_level_allowed, [])
 
     def test_flags_unguarded_predictive_back_handler(self) -> None:
         violations = self._check_motion(
@@ -1725,6 +1744,157 @@ class CheckUiRulesConstrainedButtonTextTest(unittest.TestCase):
             """
         )
         self.assertEqual(violations, [])
+
+
+class CheckUiRulesFormPrimitivesGuardrailsTest(unittest.TestCase):
+    def _check_file(self, rel_path: str, content: str) -> list[tuple[str, str, int, str]]:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            ui_dir = root / "app" / "src" / "main" / "java" / "app" / "goke" / "ui"
+            target = root / rel_path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content, encoding="utf-8")
+
+            violations: list[tuple[str, str, int, str]] = []
+            with (
+                mock.patch.object(check_ui_rules, "ROOT", root),
+                mock.patch.object(check_ui_rules, "UI_DIR", ui_dir),
+            ):
+                check_ui_rules.check_kotlin_file(target, violations)
+            return violations
+
+    def test_flags_soft_wrap_false_single_line_text_without_overflow(self) -> None:
+        violations = self._check_file(
+            "app/src/main/java/app/goke/ui/screens/SampleScreen.kt",
+            """
+            @Composable
+            fun Demo() {
+                Text(
+                    text = "Option",
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+            """,
+        )
+        self.assertEqual(
+            [v[0] for v in violations], ["no-unellipsized-constrained-single-line-text"]
+        )
+
+    def test_allows_soft_wrap_false_single_line_text_with_overflow_or_opt_out(self) -> None:
+        violations = self._check_file(
+            "app/src/main/java/app/goke/ui/screens/SampleScreen.kt",
+            """
+            @Composable
+            fun Demo() {
+                Text(
+                    text = "Option",
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                // ui-lint-ok: fixed badge text
+                Text(
+                    text = "Badge",
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+            """,
+        )
+        self.assertEqual(violations, [])
+
+    def test_flags_switch_row_directly_inside_mint_card(self) -> None:
+        violations = self._check_file(
+            "app/src/main/java/app/goke/ui/screens/SampleScreen.kt",
+            """
+            @Composable
+            fun Demo(checked: Boolean, onChange: (Boolean) -> Unit) {
+                MintCard(contentPadding = PaddingValues(16.dp)) {
+                    SwitchRow(
+                        title = "Archive",
+                        checked = checked,
+                        onChange = onChange,
+                    )
+                }
+            }
+            """,
+        )
+        self.assertEqual([v[0] for v in violations], ["no-switch-row-in-mint-card"])
+
+    def test_allows_switch_row_in_expressive_group_or_with_opt_out(self) -> None:
+        violations = self._check_file(
+            "app/src/main/java/app/goke/ui/screens/SampleScreen.kt",
+            """
+            @Composable
+            fun Demo(checked: Boolean, onChange: (Boolean) -> Unit) {
+                ExpressiveGroup {
+                    item {
+                        SwitchRow(
+                            title = "Archive",
+                            checked = checked,
+                            onChange = onChange,
+                        )
+                    }
+                }
+                MintCard {
+                    // ui-lint-ok: expandable card combines toggle header with body
+                    SwitchRow(
+                        title = "Simulator",
+                        checked = checked,
+                        onChange = onChange,
+                    )
+                }
+            }
+            """,
+        )
+        self.assertEqual(violations, [])
+
+    def test_flags_private_and_internal_chip_or_pill_composables_outside_components(self) -> None:
+        violations = self._check_file(
+            "app/src/main/java/app/goke/ui/screens/SampleScreen.kt",
+            """
+            @Composable
+            private fun ViewOptionChip(label: String) {
+                Text(label)
+            }
+
+            @Composable
+            internal fun HabitOptionPill(label: String) {
+                Text(label)
+            }
+            """,
+        )
+        self.assertEqual(
+            [v[0] for v in violations],
+            ["no-private-chip-or-pill-composable", "no-private-chip-or-pill-composable"],
+        )
+
+    def test_allows_chip_or_pill_in_components_non_composable_or_opt_out(self) -> None:
+        in_components = self._check_file(
+            "app/src/main/java/app/goke/ui/components/AttachmentEditor.kt",
+            """
+            @Composable
+            private fun AttachmentChip(label: String) {
+                Text(label)
+            }
+            """,
+        )
+        self.assertEqual(in_components, [])
+
+        screen_allowed = self._check_file(
+            "app/src/main/java/app/goke/ui/screens/SampleScreen.kt",
+            """
+            private fun formatChip(label: String): String = label
+
+            // ui-lint-ok: toolbar trigger pill
+            @Composable
+            private fun FilterPill(label: String) {
+                Text(label)
+            }
+            """,
+        )
+        self.assertEqual(screen_allowed, [])
 
 
 if __name__ == "__main__":

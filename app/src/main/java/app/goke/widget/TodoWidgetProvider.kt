@@ -90,6 +90,13 @@ class TodoWidgetProvider : AppWidgetProvider() {
         val isMoreFooter: Boolean get() = moreCount > 0
     }
 
+    data class ResolvedWidgetState(
+        val filter: TodoWidgetFilter,
+        val resolvedListName: String?,
+        val headerTitle: String,
+        val headerSubtitle: String,
+    )
+
     companion object {
         const val EXTRA_OP = "op"
         const val EXTRA_TASK_ID = "task_id"
@@ -164,6 +171,33 @@ class TodoWidgetProvider : AppWidgetProvider() {
                     priorityShortLabelRes(normalized.minPriority)?.let { add(ctx.getString(it)) }
                 }
             return title to parts.joinToString(" · ")
+        }
+
+        internal fun resolveWidgetState(
+            ctx: Context,
+            widgetId: Int,
+            snap: Snapshot?,
+            fallbackFilter: TodoWidgetFilter = TodoWidgetFilter(),
+        ): ResolvedWidgetState {
+            val rawFilter =
+                if (widgetId != AppWidgetManager.INVALID_APPWIDGET_ID && TodoWidgetPrefs.hasFilter(ctx, widgetId)) {
+                    TodoWidgetPrefs.getFilter(ctx, widgetId)
+                } else {
+                    fallbackFilter
+                }
+            val (effectiveFilter, resolvedListName) =
+                if (snap != null) {
+                    resolveFilter(snap, rawFilter)
+                } else {
+                    rawFilter.normalized() to null
+                }
+            val (headerTitle, headerSubtitle) = headerLabels(ctx, effectiveFilter, resolvedListName)
+            return ResolvedWidgetState(
+                filter = effectiveFilter,
+                resolvedListName = resolvedListName,
+                headerTitle = headerTitle,
+                headerSubtitle = headerSubtitle,
+            )
         }
 
         internal fun serviceUri(
@@ -493,14 +527,12 @@ class TodoWidgetProvider : AppWidgetProvider() {
             size: WidgetKit.SizeClass = WidgetKit.SizeClass(),
             precomputedRowsByFilter: MutableMap<TodoWidgetFilter, Pair<List<Row>, Int>>? = null,
         ): RemoteViews {
-            val savedFilter = TodoWidgetPrefs.getFilter(ctx, widgetId)
             val app = ctx.gokeApp
-            val (effectiveFilter, resolvedListName) =
-                if (app.repo.ready.value) {
-                    resolveFilter(app.repo.snapshot.value, savedFilter)
-                } else {
-                    savedFilter.normalized() to null
-                }
+            val snap =
+                app.repo.snapshot.value
+                    .takeIf { app.repo.ready.value }
+            val state = resolveWidgetState(ctx, widgetId, snap)
+            val effectiveFilter = state.filter
             val (todoRows, count) =
                 precomputedRowsByFilter?.getOrPut(effectiveFilter) { loadRows(ctx, now, effectiveFilter) }
                     ?: loadRows(ctx, now, effectiveFilter)
@@ -508,10 +540,9 @@ class TodoWidgetProvider : AppWidgetProvider() {
                 return buildMini(ctx, widgetId, todoRows, count, effectiveFilter.range, now, size)
             }
             val views = RemoteViews(ctx.packageName, R.layout.widget_todo)
-            val (headerTitle, headerRange) = headerLabels(ctx, effectiveFilter, resolvedListName)
-            views.setTextViewText(R.id.widget_title, headerTitle)
+            views.setTextViewText(R.id.widget_title, state.headerTitle)
             views.setTextViewTextSize(R.id.widget_title, TypedValue.COMPLEX_UNIT_SP, if (size.compactWidth) 14f else 15f)
-            views.setTextViewText(R.id.widget_range, headerRange)
+            views.setTextViewText(R.id.widget_range, state.headerSubtitle)
             views.setTextViewText(
                 R.id.widget_empty,
                 EmptyPoetry.pick(ctx, emptyKind(effectiveFilter.range), size.poetryTier(), now.toLocalDate(), multiline = true),

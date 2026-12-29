@@ -506,6 +506,7 @@ internal fun GradesSimulatorCard(
         }
 
     MintCard(modifier = modifier) {
+        // ui-lint-ok: expandable simulator card combines toggle header with inline body
         SwitchRow(
             title = stringResource(R.string.grades_sim_title),
             subtitle =

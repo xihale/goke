@@ -33,7 +33,6 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -94,6 +93,7 @@ import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintContentSwap
 import app.goke.ui.components.MintErrorBanner
+import app.goke.ui.components.MintProgressIndicator
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SectionLabel
 import app.goke.ui.components.Tag
@@ -381,7 +381,7 @@ internal fun EvaluationContent(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.5.dp)
+                            MintProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.5.dp)
                             Text(
                                 stringResource(R.string.eval_loading),
                                 style = MaterialTheme.typography.bodyMedium,
@@ -605,7 +605,7 @@ private fun EvalSummaryCard(
                                         JxfwEvalBatchPhase.IDLE,
                                         -> R.string.eval_batch_progress
                                     }
-                                CircularProgressIndicator(
+                                MintProgressIndicator(
                                     modifier = Modifier.size(16.dp),
                                     strokeWidth = 2.dp,
                                     color = MaterialTheme.colorScheme.onPrimary,
@@ -831,7 +831,7 @@ private fun EvalItemRow(
             ) { status ->
                 when (status) {
                     EvalRowStatus.SUBMITTING -> {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        MintProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                     }
 
                     EvalRowStatus.DONE -> {
@@ -1047,7 +1047,7 @@ internal fun EvaluationDetailSheet(
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
-                                    CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+                                    MintProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
                                     Text(
                                         stringResource(R.string.eval_form_loading),
                                         style = MaterialTheme.typography.bodySmall,
@@ -1187,7 +1187,7 @@ internal fun EvaluationDetailSheet(
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                             ) {
                                 if (submitting) {
-                                    CircularProgressIndicator(
+                                    MintProgressIndicator(
                                         modifier = Modifier.size(16.dp),
                                         strokeWidth = 2.dp,
                                         color = MaterialTheme.colorScheme.onPrimary,

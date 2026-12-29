@@ -53,11 +53,9 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -124,6 +122,8 @@ import app.goke.ui.components.InlineTabStrip
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintErrorBanner
+import app.goke.ui.components.MintLinearProgressIndicator
+import app.goke.ui.components.MintProgressIndicator
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.MintSearchBar
 import app.goke.ui.components.NavRow
@@ -852,7 +852,7 @@ fun RepairScreen(onBack: () -> Unit) {
                     }
                     if (isBusy) {
                         item(key = "loading") {
-                            LinearProgressIndicator(
+                            MintLinearProgressIndicator(
                                 modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(CircleShape),
                             )
                         }
@@ -1610,7 +1610,7 @@ private fun RepairOrderDetailSheet(
             when (val loadState = detailLoadState) {
                 RepairSheetLoadState.Loading -> {
                     Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
+                        MintProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
                     }
                 }
 
@@ -2242,7 +2242,7 @@ private fun RepairProfileEditorSheet(
             )
 
             if (schoolsLoadState == RepairSheetLoadState.Loading || buildingsLoadState == RepairSheetLoadState.Loading) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth().clip(CircleShape))
+                MintLinearProgressIndicator(modifier = Modifier.fillMaxWidth().clip(CircleShape))
             }
 
             SectionLabel(stringResource(R.string.repair_location_section))
@@ -2697,7 +2697,7 @@ private fun RepairQuickSubmitSheet(
             )
 
             if (loadingMeta) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth().clip(CircleShape))
+                MintLinearProgressIndicator(modifier = Modifier.fillMaxWidth().clip(CircleShape))
             }
 
             // 1. 当前报修档案摘要卡（点击切换/管理档案）
@@ -3044,7 +3044,7 @@ private fun RepairQuickSubmitSheet(
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     if (isDeleting) {
-                                        CircularProgressIndicator(
+                                        MintProgressIndicator(
                                             modifier = Modifier.size(12.dp),
                                             strokeWidth = 1.5.dp,
                                         )

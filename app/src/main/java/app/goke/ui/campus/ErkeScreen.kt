@@ -28,7 +28,6 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -90,6 +89,8 @@ import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintContentSwap
 import app.goke.ui.components.MintErrorBanner
+import app.goke.ui.components.MintLinearProgressIndicator
+import app.goke.ui.components.MintProgressIndicator
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.MintSearchBar
 import app.goke.ui.components.SectionLabel
@@ -588,7 +589,7 @@ fun ErkeScreen(onBack: () -> Unit) {
             } else {
                 if (isBusy) {
                     item(key = "loading_bar") {
-                        LinearProgressIndicator(
+                        MintLinearProgressIndicator(
                             modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp).clip(CircleShape),
                         )
                     }
@@ -873,7 +874,7 @@ fun ErkeScreen(onBack: () -> Unit) {
                                         when (bodyState) {
                                             ErkeSquareBodyState.LOADING -> {
                                                 Box(Modifier.fillMaxWidth().padding(vertical = 24.dp), contentAlignment = Alignment.Center) {
-                                                    CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.5.dp)
+                                                    MintProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.5.dp)
                                                 }
                                             }
 
@@ -1344,7 +1345,7 @@ private fun ErkeActivityDetailSheet(
 
             if (loading) {
                 Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
+                    MintProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
                 }
             } else {
                 detail?.content?.takeIf { it.isNotBlank() }?.let { content ->

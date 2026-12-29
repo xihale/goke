@@ -42,6 +42,7 @@ import app.goke.ui.screens.toggleTag
 import app.goke.ui.theme.GokeTheme
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -471,5 +472,154 @@ class TodoEditDraftAndTagTest {
                 .first { it.deletedAt == null && it.title == "交实验报告" }
         assertNotNull(saved.due)
         assertEquals(listOf(15), saved.effectiveRemindMinutes)
+    }
+
+    @Test
+    fun newTodoWithOnlyNotePromptsDiscardOnBack() {
+        val app = ApplicationProvider.getApplicationContext<GokeApp>()
+        runBlocking { app.repo.load() }
+        var backedOut = false
+
+        rule.setContent {
+            val nav = rememberNav()
+            val scope = rememberCoroutineScope()
+            val actions = remember { Actions(app, scope, nav) }
+            GokeTheme(settings = lightSettings) {
+                CompositionLocalProvider(
+                    LocalApp provides app,
+                    LocalActions provides actions,
+                    LocalNav provides nav,
+                ) {
+                    TodoEditScreen(
+                        id = null,
+                        onBack = { backedOut = true },
+                    )
+                }
+            }
+        }
+
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("备注").performTextInput("记得带实验报告")
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("返回").performClick()
+        rule.waitForIdle()
+
+        assertFalse(backedOut)
+        rule.onNodeWithText("放弃未保存的修改？").assertIsDisplayed()
+        rule.onNodeWithText("放弃修改").performClick()
+        rule.waitForIdle()
+
+        assertTrue(backedOut)
+    }
+
+    @Test
+    fun newTodoWithOnlyLocationPromptsDiscardOnBack() {
+        val app = ApplicationProvider.getApplicationContext<GokeApp>()
+        runBlocking { app.repo.load() }
+        var backedOut = false
+
+        rule.setContent {
+            val nav = rememberNav()
+            val scope = rememberCoroutineScope()
+            val actions = remember { Actions(app, scope, nav) }
+            GokeTheme(settings = lightSettings) {
+                CompositionLocalProvider(
+                    LocalApp provides app,
+                    LocalActions provides actions,
+                    LocalNav provides nav,
+                ) {
+                    TodoEditScreen(
+                        id = null,
+                        onBack = { backedOut = true },
+                    )
+                }
+            }
+        }
+
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("地点").performTextInput("图书馆三楼")
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("返回").performClick()
+        rule.waitForIdle()
+
+        assertFalse(backedOut)
+        rule.onNodeWithText("放弃未保存的修改？").assertIsDisplayed()
+        rule.onNodeWithText("放弃修改").performClick()
+        rule.waitForIdle()
+
+        assertTrue(backedOut)
+    }
+
+    @Test
+    fun newTodoWithWhitespaceOnlyNoteAndLocationExitsImmediatelyOnBack() {
+        val app = ApplicationProvider.getApplicationContext<GokeApp>()
+        runBlocking { app.repo.load() }
+        var backedOut = false
+
+        rule.setContent {
+            val nav = rememberNav()
+            val scope = rememberCoroutineScope()
+            val actions = remember { Actions(app, scope, nav) }
+            GokeTheme(settings = lightSettings) {
+                CompositionLocalProvider(
+                    LocalApp provides app,
+                    LocalActions provides actions,
+                    LocalNav provides nav,
+                ) {
+                    TodoEditScreen(
+                        id = null,
+                        onBack = { backedOut = true },
+                    )
+                }
+            }
+        }
+
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("地点").performTextInput("   ")
+        rule.onNodeWithContentDescription("备注").performTextInput(" \n\t ")
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("返回").performClick()
+        rule.waitForIdle()
+
+        assertTrue(backedOut)
+        rule.onNodeWithText("放弃未保存的修改？").assertDoesNotExist()
+    }
+
+    @Test
+    fun newTodoWithPrefilledNoteOrLocationPromptsDiscardOnBack() {
+        val app = ApplicationProvider.getApplicationContext<GokeApp>()
+        runBlocking { app.repo.load() }
+        var backedOut = false
+
+        rule.setContent {
+            val nav = rememberNav()
+            val scope = rememberCoroutineScope()
+            val actions = remember { Actions(app, scope, nav) }
+            GokeTheme(settings = lightSettings) {
+                CompositionLocalProvider(
+                    LocalApp provides app,
+                    LocalActions provides actions,
+                    LocalNav provides nav,
+                ) {
+                    TodoEditScreen(
+                        id = null,
+                        noteDraft = "草稿备注",
+                        locationArg = "教三 201",
+                        onBack = { backedOut = true },
+                    )
+                }
+            }
+        }
+
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("返回").performClick()
+        rule.waitForIdle()
+
+        assertFalse(backedOut)
+        rule.onNodeWithText("放弃未保存的修改？").assertIsDisplayed()
+        rule.onNodeWithText("放弃修改").performClick()
+        rule.waitForIdle()
+
+        assertTrue(backedOut)
     }
 }

@@ -25,10 +25,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -76,6 +74,8 @@ import app.goke.ui.components.JxfwCaptchaRecoveryHost
 import app.goke.ui.components.JxfwErrorBanner
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintContentSwap
+import app.goke.ui.components.MintLinearProgressIndicator
+import app.goke.ui.components.MintProgressIndicator
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.NavRow
 import app.goke.ui.components.SwitchRow
@@ -400,7 +400,7 @@ private fun LoginPanel(
         ) {
             if (busy) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    CircularProgressIndicator(Modifier.size(18.dp), color = LocalContentColor.current, strokeWidth = 2.dp)
+                    MintProgressIndicator(Modifier.size(18.dp), color = LocalContentColor.current, strokeWidth = 2.dp)
                     Text(state.progress ?: stringResource(R.string.jxfw_progress_login))
                 }
             } else {
@@ -476,17 +476,22 @@ private fun AccountPanel(
                 } else {
                     app.jxfw.weeklySync()
                 }
-            val skippedReason = plan?.skippedReason
-            if (skippedReason != null) {
-                actions.toast(skippedReason)
+            if (
+                !dispatchJxfwSyncFeedback(
+                    plan = plan,
+                    fallbackSkipMessage = app.jxfw.state.value.lastResult,
+                    onSuccessFeedback = { actions.feedback(FeedbackEvent.SUCCESS) },
+                    showToast = actions::toast,
+                )
+            ) {
                 return
             }
-            actions.feedback(FeedbackEvent.SUCCESS)
-            val report = plan?.takeIf { !it.isNoop }?.let { TimetableDiff.fromChangeSet(beforeSnap, it.changeSet) }
-            if (plan != null && report != null && !report.isEmpty) {
-                val afterSnap = beforeSnap.apply(plan.changeSet, plan.changeSet.createdAt)
-                lastSyncDiff = LastSyncDiff(beforeSnap, afterSnap, report, plan.targetSemesterId)
-                app.advanced.stageSyncDiffPreview(beforeSnap, afterSnap, report, semesterId = plan.targetSemesterId)
+            val completedPlan = plan ?: return
+            val report = completedPlan.takeIf { !it.isNoop }?.let { TimetableDiff.fromChangeSet(beforeSnap, it.changeSet) }
+            if (report != null && !report.isEmpty) {
+                val afterSnap = beforeSnap.apply(completedPlan.changeSet, completedPlan.changeSet.createdAt)
+                lastSyncDiff = LastSyncDiff(beforeSnap, afterSnap, report, completedPlan.targetSemesterId)
+                app.advanced.stageSyncDiffPreview(beforeSnap, afterSnap, report, semesterId = completedPlan.targetSemesterId)
                 actions.toast(
                     if (forceReset) {
                         resources.getString(R.string.jxfw_reset_done_toast)
@@ -494,7 +499,7 @@ private fun AccountPanel(
                         resources.getString(R.string.sync_diff_done_toast, report.notificationSummary())
                     },
                 )
-                plan.targetSemesterId?.let { nav.pendingSemesterId = it }
+                completedPlan.targetSemesterId?.let { nav.pendingSemesterId = it }
                 nav.tab = Tab.TIMETABLE
                 nav.clearToRoot()
             } else if (forceReset) {
@@ -560,10 +565,10 @@ private fun AccountPanel(
                     JxfwHeroStatus.BUSY -> {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = heroFg)
+                                MintProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = heroFg)
                                 Text(state.progress.orEmpty(), style = MaterialTheme.typography.bodySmall, color = heroFg)
                             }
-                            LinearProgressIndicator(Modifier.fillMaxWidth(), color = heroFg, trackColor = heroFg.copy(alpha = 0.2f))
+                            MintLinearProgressIndicator(Modifier.fillMaxWidth(), color = heroFg, trackColor = heroFg.copy(alpha = 0.2f))
                         }
                     }
 

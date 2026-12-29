@@ -7,8 +7,15 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -16,6 +23,8 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
 import androidx.test.core.app.ApplicationProvider
 import app.goke.GokeApp
@@ -283,6 +292,63 @@ class TodoViewOptionsUiTest {
         rule.onNodeWithText("视图").assertIsDisplayed()
         rule.onNodeWithText("已逾期").assertIsDisplayed()
         rule.onNodeWithText("整理一下").assertIsDisplayed()
+        assertEquals(TodoGroupBy.DATE, app.settings.value.todoGroupBy)
+        assertEquals(TodoSortBy.DUE_DATE, app.settings.value.todoSortBy)
+    }
+
+    @Test
+    fun viewOptionsSheetExposesRadioSemanticsResetAnd48dpTouchTargets() {
+        val app = ApplicationProvider.getApplicationContext<GokeApp>()
+        setTodoContent(app)
+
+        rule.onNodeWithText("视图").assertIsDisplayed().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("视图选项").assertIsDisplayed()
+
+        val radioRole = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton)
+        val groupLabels = listOf("按日期", "按优先级", "按清单", "按课程", "不分组")
+        val sortLabels = listOf("截止时间", "优先级", "标题", "创建顺序")
+
+        groupLabels.forEach { label ->
+            val node = rule.onNodeWithText(label).performScrollTo()
+            node.assert(radioRole)
+            node.assertHeightIsAtLeast(48.dp)
+            if (label == "按日期") {
+                node.assertIsSelected()
+            } else {
+                node.assertIsNotSelected()
+            }
+        }
+
+        sortLabels.forEach { label ->
+            val node = rule.onNodeWithText(label).performScrollTo()
+            node.assert(radioRole)
+            node.assertHeightIsAtLeast(48.dp)
+            if (label == "截止时间") {
+                node.assertIsSelected()
+            } else {
+                node.assertIsNotSelected()
+            }
+        }
+
+        rule.onNodeWithText("按清单").performScrollTo().performClick()
+        rule.onNodeWithText("标题").performScrollTo().performClick()
+        rule.waitForIdle()
+
+        rule.onNodeWithText("按清单").performScrollTo().assertIsSelected()
+        rule.onNodeWithText("按日期").performScrollTo().assertIsNotSelected()
+        rule.onNodeWithText("标题").performScrollTo().assertIsSelected()
+        rule.onNodeWithText("截止时间").performScrollTo().assertIsNotSelected()
+
+        rule
+            .onNodeWithText("恢复默认")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
+        rule.waitForIdle()
+
+        rule.onNodeWithText("按日期").performScrollTo().assertIsSelected()
+        rule.onNodeWithText("截止时间").performScrollTo().assertIsSelected()
         assertEquals(TodoGroupBy.DATE, app.settings.value.todoGroupBy)
         assertEquals(TodoSortBy.DUE_DATE, app.settings.value.todoSortBy)
     }

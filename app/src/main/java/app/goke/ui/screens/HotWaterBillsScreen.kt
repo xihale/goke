@@ -24,7 +24,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -55,6 +54,7 @@ import app.goke.ui.LocalApp
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintContentSwap
 import app.goke.ui.components.MintErrorBanner
+import app.goke.ui.components.MintProgressIndicator
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SegmentedPill
 import app.goke.ui.components.Tag
@@ -317,7 +317,7 @@ fun HotWaterBillsScreen(onBack: () -> Unit) {
                                 modifier = Modifier.fillMaxWidth().padding(vertical = 36.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                CircularProgressIndicator()
+                                MintProgressIndicator()
                             }
                         }
                     }
@@ -421,7 +421,7 @@ fun HotWaterBillsScreen(onBack: () -> Unit) {
                                         modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
                                     ) {
                                         if (active.loadingMore) {
-                                            CircularProgressIndicator(
+                                            MintProgressIndicator(
                                                 modifier = Modifier.size(16.dp),
                                                 strokeWidth = 2.dp,
                                             )

@@ -26,7 +26,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
@@ -92,6 +91,7 @@ import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintContentSwap
 import app.goke.ui.components.MintErrorBanner
+import app.goke.ui.components.MintProgressIndicator
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SectionLabel
 import app.goke.ui.components.SegmentedPill
@@ -585,7 +585,7 @@ private fun TzcsLoginPanel(
         ) {
             if (busy) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    CircularProgressIndicator(Modifier.size(18.dp), color = LocalContentColor.current, strokeWidth = 2.dp)
+                    MintProgressIndicator(Modifier.size(18.dp), color = LocalContentColor.current, strokeWidth = 2.dp)
                     Text(stringResource(R.string.tzcs_logging_in))
                 }
             } else {
@@ -633,7 +633,7 @@ private fun CaptchaImageTile(
         when {
             loading -> {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                    MintProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                     Text(
                         stringResource(R.string.tzcs_captcha_loading),
                         style = MaterialTheme.typography.labelMedium,
@@ -760,7 +760,7 @@ private fun TzcsSummaryCard(
                     ),
             ) {
                 if (state.busy) {
-                    CircularProgressIndicator(
+                    MintProgressIndicator(
                         modifier = Modifier.size(16.dp),
                         strokeWidth = 2.dp,
                     )
@@ -1049,7 +1049,7 @@ private fun TzcsVerifyRefreshDialog(
                 },
             ) {
                 if (busy) {
-                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                    MintProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                 } else {
                     Text(stringResource(R.string.tzcs_verify_confirm))
                 }
