@@ -1,7 +1,5 @@
 package app.goke.ui.screens
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
@@ -261,10 +259,7 @@ fun TimetableShareScreen(
                         ) {
                             FilledTonalButton(
                                 onClick = {
-                                    val cm = ctx.getSystemService(ClipboardManager::class.java)
-                                    cm?.setPrimaryClip(ClipData.newPlainText("goke-share", activeUrl))
-                                    actions.feedback(FeedbackEvent.SOFT_TICK)
-                                    actions.toast(resources.getString(R.string.share_copied_toast))
+                                    actions.copyToClipboard("goke-share", activeUrl, resources.getString(R.string.share_copied_toast))
                                 },
                             ) {
                                 Icon(Icons.Rounded.ContentCopy, null, Modifier.size(16.dp))

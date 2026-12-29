@@ -41,6 +41,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -1189,34 +1190,16 @@ private fun CalendarHeaderRow(
             )
             Icon(Icons.Rounded.ExpandMore, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Box(
-            Modifier
-                .size(48.dp)
-                .clip(CircleShape)
-                .mintClickable(role = Role.Button, pressedScale = 0.96f, onClick = onOpenSearch)
-                .semantics { contentDescription = searchActionDesc },
-            contentAlignment = Alignment.Center,
-        ) {
+        IconButton(onClick = onOpenSearch) {
             Icon(
                 Icons.Rounded.Search,
-                contentDescription = null,
-                modifier = Modifier.size(20.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                contentDescription = searchActionDesc,
             )
         }
-        Box(
-            Modifier
-                .size(48.dp)
-                .clip(CircleShape)
-                .mintClickable(role = Role.Button, pressedScale = 0.96f, onClick = onOpenSync)
-                .semantics { contentDescription = syncActionDesc },
-            contentAlignment = Alignment.Center,
-        ) {
+        IconButton(onClick = onOpenSync) {
             Icon(
                 Icons.Rounded.Sync,
-                contentDescription = null,
-                modifier = Modifier.size(20.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                contentDescription = syncActionDesc,
             )
         }
     }

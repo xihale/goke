@@ -1,7 +1,5 @@
 package app.goke.ui.components
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -10,7 +8,6 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
-import android.widget.Toast
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -60,6 +57,8 @@ import androidx.core.content.FileProvider
 import androidx.core.net.toUri
 import app.goke.R
 import app.goke.core.util.QrMatrix
+import app.goke.ui.LocalActions
+import app.goke.ui.postToast
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -205,6 +204,7 @@ fun QqGroupCardDialog(
     onDismiss: () -> Unit,
 ) {
     val ctx = LocalContext.current
+    val actions = LocalActions.current
     val scheme = MaterialTheme.colorScheme
     val typography = MaterialTheme.typography
     val scope = rememberCoroutineScope()
@@ -267,9 +267,7 @@ fun QqGroupCardDialog(
                 ) {
                     TextButton(
                         onClick = {
-                            val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            cm.setPrimaryClip(ClipData.newPlainText("qq_group", groupNumber))
-                            Toast.makeText(ctx, copiedToast, Toast.LENGTH_SHORT).show()
+                            actions.copyToClipboard("qq_group", groupNumber, copiedToast)
                         },
                     ) {
                         Text(stringResource(R.string.about_qq_copy_action), maxLines = 1)
@@ -287,7 +285,7 @@ fun QqGroupCardDialog(
                                         }
                                     }.getOrDefault(false)
                                 saving = false
-                                Toast.makeText(ctx, if (ok) savedToast else saveFailedToast, Toast.LENGTH_SHORT).show()
+                                actions.toast(if (ok) savedToast else saveFailedToast)
                             }
                         },
                     ) {
@@ -369,5 +367,5 @@ internal fun openQqGroup(
             }.isSuccess
         if (ok) return
     }
-    Toast.makeText(ctx, R.string.update_open_failed, Toast.LENGTH_SHORT).show()
+    postToast(ctx, R.string.update_open_failed)
 }

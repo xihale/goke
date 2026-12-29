@@ -328,6 +328,84 @@ internal fun JxfwErrorGuidance(
     }
 }
 
+internal enum class JxfwSyncFeedbackKind {
+    SKIPPED,
+    APPLIED,
+    UP_TO_DATE_FULL,
+    UP_TO_DATE_WEEKLY,
+    EMPTY_RESULT,
+}
+
+internal data class JxfwSyncOutcome(
+    val kind: JxfwSyncFeedbackKind,
+    val toastMessage: String?,
+    val playSuccessFeedback: Boolean,
+    val diffReport: SyncDiffReport? = null,
+)
+
+internal fun resolveJxfwSyncOutcome(
+    beforeSnap: Snapshot,
+    plan: JxfwPlan?,
+    full: Boolean,
+    forceReset: Boolean,
+    resources: android.content.res.Resources,
+): JxfwSyncOutcome {
+    val skippedReason = plan?.skippedReason
+    if (skippedReason != null) {
+        return JxfwSyncOutcome(
+            kind = JxfwSyncFeedbackKind.SKIPPED,
+            toastMessage = skippedReason,
+            playSuccessFeedback = false,
+        )
+    }
+    if (plan != null && !plan.isNoop) {
+        val report = TimetableDiff.fromChangeSet(beforeSnap, plan.changeSet)
+        val message =
+            when {
+                forceReset -> resources.getString(R.string.jxfw_reset_done_toast)
+                !report.isEmpty -> resources.getString(R.string.sync_diff_done_toast, report.notificationSummary())
+                else -> resources.getString(R.string.jxfw_done_toast)
+            }
+        return JxfwSyncOutcome(
+            kind = JxfwSyncFeedbackKind.APPLIED,
+            toastMessage = message,
+            playSuccessFeedback = true,
+            diffReport = report.takeIf { !it.isEmpty },
+        )
+    }
+    if (full) {
+        if (plan == null || (plan.courseCount == 0 && plan.examCount == 0)) {
+            return JxfwSyncOutcome(
+                kind = JxfwSyncFeedbackKind.EMPTY_RESULT,
+                toastMessage = resources.getString(R.string.jxfw_empty_sync_toast),
+                playSuccessFeedback = false,
+            )
+        }
+        val message =
+            resources.getString(
+                if (forceReset) R.string.jxfw_reset_done_toast else R.string.jxfw_noop_full_toast,
+            )
+        return JxfwSyncOutcome(
+            kind = JxfwSyncFeedbackKind.UP_TO_DATE_FULL,
+            toastMessage = message,
+            playSuccessFeedback = true,
+        )
+    }
+    return if (plan != null) {
+        JxfwSyncOutcome(
+            kind = JxfwSyncFeedbackKind.UP_TO_DATE_WEEKLY,
+            toastMessage = resources.getString(R.string.jxfw_noop_weekly_toast),
+            playSuccessFeedback = true,
+        )
+    } else {
+        JxfwSyncOutcome(
+            kind = JxfwSyncFeedbackKind.SKIPPED,
+            toastMessage = null,
+            playSuccessFeedback = false,
+        )
+    }
+}
+
 internal fun handleJxfwLoginSuccess(
     beforeSnap: Snapshot,
     plan: JxfwPlan?,
@@ -336,33 +414,29 @@ internal fun handleJxfwLoginSuccess(
     showToast: (String) -> Unit,
     returnToCaller: Boolean = false,
     onReturnToCaller: () -> Unit = { nav.pop() },
+    onFeedback: (FeedbackEvent) -> Unit = {},
 ) {
     if (returnToCaller) {
+        onFeedback(FeedbackEvent.SUCCESS)
         showToast(ctx.getString(R.string.jxfw_login_done_toast))
         nav.jxfwAuthTick++
         onReturnToCaller()
         return
     }
-    val skippedReason = plan?.skippedReason
-    if (skippedReason != null) {
-        showToast(skippedReason)
-        return
+    val outcome =
+        resolveJxfwSyncOutcome(
+            beforeSnap = beforeSnap,
+            plan = plan,
+            full = true,
+            forceReset = false,
+            resources = ctx.resources,
+        )
+    if (outcome.playSuccessFeedback) {
+        onFeedback(FeedbackEvent.SUCCESS)
     }
-    if (plan != null && !plan.isNoop) {
-        val report = TimetableDiff.fromChangeSet(beforeSnap, plan.changeSet)
-        val message =
-            if (!report.isEmpty) {
-                ctx.getString(R.string.sync_diff_done_toast, report.notificationSummary())
-            } else {
-                ctx.getString(R.string.jxfw_done_toast)
-            }
-        showToast(message)
-        plan.targetSemesterId?.let { nav.pendingSemesterId = it }
-        nav.tab = Tab.TIMETABLE
-        nav.clearToRoot()
-    } else if (plan != null) {
-        showToast(ctx.getString(R.string.jxfw_done_toast))
-        plan.targetSemesterId?.let { nav.pendingSemesterId = it }
+    outcome.toastMessage?.let(showToast)
+    if (outcome.kind == JxfwSyncFeedbackKind.APPLIED || outcome.kind == JxfwSyncFeedbackKind.UP_TO_DATE_FULL) {
+        plan?.targetSemesterId?.let { nav.pendingSemesterId = it }
         nav.tab = Tab.TIMETABLE
         nav.clearToRoot()
     }
@@ -397,9 +471,6 @@ private fun LoginPanel(
                     app.jxfw.login(user.trim(), password)
                 }
             password = ""
-            if (returnToCaller || plan?.skippedReason == null) {
-                actions.feedback(FeedbackEvent.SUCCESS)
-            }
             handleJxfwLoginSuccess(
                 beforeSnap = beforeSnap,
                 plan = plan,
@@ -408,6 +479,7 @@ private fun LoginPanel(
                 showToast = { actions.toast(it) },
                 returnToCaller = returnToCaller,
                 onReturnToCaller = onReturnToCaller,
+                onFeedback = { actions.feedback(it) },
             )
         } catch (e: JxfwException) {
             // 错误已写入状态并显示；若登录接口直接触发验证码挑战则拉起滑块
@@ -573,31 +645,27 @@ private fun AccountPanel(
                 } else {
                     app.jxfw.weeklySync()
                 }
-            val skippedReason = plan?.skippedReason
-            if (skippedReason != null) {
-                actions.toast(skippedReason)
-                return
-            }
-            actions.feedback(FeedbackEvent.SUCCESS)
-            val report = plan?.takeIf { !it.isNoop }?.let { TimetableDiff.fromChangeSet(beforeSnap, it.changeSet) }
-            if (plan != null && report != null && !report.isEmpty) {
-                val afterSnap = beforeSnap.apply(plan.changeSet, plan.changeSet.createdAt)
-                lastSyncDiff = LastSyncDiff(beforeSnap, afterSnap, report, plan.targetSemesterId)
-                app.advanced.stageSyncDiffPreview(beforeSnap, afterSnap, report, semesterId = plan.targetSemesterId)
-                actions.toast(
-                    if (forceReset) {
-                        resources.getString(R.string.jxfw_reset_done_toast)
-                    } else {
-                        resources.getString(R.string.sync_diff_done_toast, report.notificationSummary())
-                    },
+            val outcome =
+                resolveJxfwSyncOutcome(
+                    beforeSnap = beforeSnap,
+                    plan = plan,
+                    full = full,
+                    forceReset = forceReset,
+                    resources = resources,
                 )
+            if (outcome.playSuccessFeedback) {
+                actions.feedback(FeedbackEvent.SUCCESS)
+            }
+            if (plan != null && outcome.diffReport != null) {
+                val afterSnap = beforeSnap.apply(plan.changeSet, plan.changeSet.createdAt)
+                lastSyncDiff = LastSyncDiff(beforeSnap, afterSnap, outcome.diffReport, plan.targetSemesterId)
+                app.advanced.stageSyncDiffPreview(beforeSnap, afterSnap, outcome.diffReport, semesterId = plan.targetSemesterId)
+                outcome.toastMessage?.let(actions::toast)
                 plan.targetSemesterId?.let { nav.pendingSemesterId = it }
                 nav.tab = Tab.TIMETABLE
                 nav.clearToRoot()
-            } else if (forceReset) {
-                actions.toast(resources.getString(R.string.jxfw_reset_done_toast))
-            } else if (full) {
-                actions.toast(resources.getString(R.string.jxfw_done_toast))
+            } else {
+                outcome.toastMessage?.let(actions::toast)
             }
         } catch (_: JxfwException) {
             // 错误已写入状态并显示

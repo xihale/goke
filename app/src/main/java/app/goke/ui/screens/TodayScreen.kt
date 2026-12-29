@@ -386,7 +386,6 @@ fun TodayScreen() {
                     Icon(
                         Icons.Rounded.Search,
                         contentDescription = stringResource(R.string.global_search_open),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
