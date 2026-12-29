@@ -31,7 +31,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -76,8 +76,10 @@ import app.goke.ui.LocalActions
 import app.goke.ui.LocalNav
 import app.goke.ui.Route
 import app.goke.ui.components.EmptyState
+import app.goke.ui.components.ExpressiveGroupItem
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintScreen
+import app.goke.ui.components.SectionLabel
 import app.goke.ui.components.mintClickable
 import app.goke.ui.liveSnapshot
 import app.goke.ui.rememberNowGatedState
@@ -143,11 +145,11 @@ fun HabitDetailScreen(
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             item(key = "quick-actions") {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Button(
@@ -180,7 +182,7 @@ fun HabitDetailScreen(
             }
 
             item(key = "stats") {
-                MintCard(contentPadding = PaddingValues(16.dp)) {
+                MintCard(modifier = Modifier.padding(bottom = 10.dp), contentPadding = PaddingValues(16.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -220,7 +222,7 @@ fun HabitDetailScreen(
                 val monthEnterFade = MintTheme.effects<Float>()
                 val monthExitFade = MintTheme.fastEffects<Float>()
                 val monthlyTables = remember(habit, checkInMap, today) { HashMap<YearMonth, MonthlyHabitTable>() }
-                MintCard(contentPadding = PaddingValues(16.dp)) {
+                MintCard(modifier = Modifier.padding(bottom = 10.dp), contentPadding = PaddingValues(16.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -367,7 +369,7 @@ fun HabitDetailScreen(
             }
 
             item(key = "heatmap") {
-                MintCard(contentPadding = PaddingValues(16.dp)) {
+                MintCard(modifier = Modifier.padding(bottom = 10.dp), contentPadding = PaddingValues(16.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -395,10 +397,8 @@ fun HabitDetailScreen(
 
             if (recentLogs.isNotEmpty()) {
                 item(key = "logs-header") {
-                    Text(
+                    SectionLabel(
                         text = stringResource(R.string.habit_logs_title),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier =
                             Modifier.animateItem(
                                 fadeInSpec = MintTheme.effects(),
@@ -407,19 +407,24 @@ fun HabitDetailScreen(
                             ),
                     )
                 }
-                items(recentLogs, key = { it.id }) { ci ->
-                    MintCard(
-                        onClick = { editingDate = ci.date },
+                itemsIndexed(recentLogs, key = { _, it -> it.id }) { index, ci ->
+                    ExpressiveGroupItem(
+                        index = index,
+                        count = recentLogs.size,
                         modifier =
                             Modifier.animateItem(
                                 fadeInSpec = MintTheme.effects(),
                                 placementSpec = MintTheme.spec(),
                                 fadeOutSpec = MintTheme.fastEffects(),
                             ),
-                        contentPadding = PaddingValues(12.dp),
                     ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .mintClickable(pressedScale = 0.98f, onClick = { editingDate = ci.date })
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
@@ -476,6 +481,18 @@ fun HabitDetailScreen(
                         amount = amount,
                         note = note,
                         description = resources.getString(R.string.habit_checkin_desc, habit.name),
+                        now = System.currentTimeMillis(),
+                    ),
+                )
+                editingDate = null
+            },
+            onClear = {
+                actions.commit(
+                    Edits.clearHabitCheckIn(
+                        s = snap,
+                        habit = habit,
+                        date = targetDate,
+                        description = resources.getString(R.string.habit_checkin_clear_desc, habit.name),
                         now = System.currentTimeMillis(),
                     ),
                 )

@@ -29,7 +29,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -84,6 +83,7 @@ import app.goke.ui.components.JxfwErrorBanner
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintContentSwap
+import app.goke.ui.components.MintProgressIndicator
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SectionLabel
 import app.goke.ui.components.Tag
@@ -449,7 +449,7 @@ internal fun GradesContent(
                 },
             ) {
                 if (transcriptBusy) {
-                    CircularProgressIndicator(
+                    MintProgressIndicator(
                         modifier = Modifier.size(16.dp),
                         strokeWidth = 2.dp,
                     )
@@ -551,7 +551,7 @@ internal fun GradesContent(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            CircularProgressIndicator(
+                            MintProgressIndicator(
                                 modifier = Modifier.size(16.dp),
                                 strokeWidth = 2.dp,
                             )
@@ -927,13 +927,13 @@ private fun TranscriptLookupConfirmSheet(
                     onClick = onDismiss,
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                 ) {
-                    Text(stringResource(R.string.cancel), maxLines = 1)
+                    Text(stringResource(R.string.cancel), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Button(
                     onClick = onConfirm,
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                 ) {
-                    Text(stringResource(R.string.grades_transcript_confirm_action), maxLines = 1)
+                    Text(stringResource(R.string.grades_transcript_confirm_action), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -1481,7 +1481,7 @@ private fun GradeDetailSheet(
                                     },
                                     modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                                 ) {
-                                    Text(stringResource(R.string.grades_sim_override_restore), maxLines = 1)
+                                    Text(stringResource(R.string.grades_sim_override_restore), maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                             Button(
@@ -1496,7 +1496,7 @@ private fun GradeDetailSheet(
                                 },
                                 modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                             ) {
-                                Text(stringResource(R.string.grades_sim_override_apply), maxLines = 1)
+                                Text(stringResource(R.string.grades_sim_override_apply), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
@@ -1631,7 +1631,7 @@ private fun GradeDetailSheet(
                         onClick = onOpenEval,
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                     ) {
-                        Text(stringResource(R.string.grades_go_eval), maxLines = 1)
+                        Text(stringResource(R.string.grades_go_eval), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
                 FilledTonalButton(
@@ -1643,6 +1643,7 @@ private fun GradeDetailSheet(
                             if (excluded) R.string.grades_detail_include_action else R.string.grades_detail_exclude_action,
                         ),
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }

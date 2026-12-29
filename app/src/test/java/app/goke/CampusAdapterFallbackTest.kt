@@ -70,8 +70,11 @@ class CampusAdapterFallbackTest {
             override val jxfwStrings: JxfwStrings =
                 object : JxfwStrings {
                     override val progressLogin = ""
+                    override val progressExams = ""
                     override val progressSaving = ""
                     override val resultSemesterOver = ""
+                    override val resultManualSemester = ""
+                    override val resultNoSemester = ""
                     override val notifyTitle = ""
                     override val errNoCredentials = ""
                     override val errNetwork = ""
@@ -93,6 +96,8 @@ class CampusAdapterFallbackTest {
                         courses: Int,
                         exams: Int,
                     ) = ""
+
+                    override fun resultExams(exams: Int) = ""
 
                     override fun resultNoChange(week: Int) = ""
 
@@ -142,6 +147,9 @@ class CampusAdapterFallbackTest {
 
             val loginErr = runCatching { jxfw.login("u", "p") }.exceptionOrNull() as? JxfwException
             assertEquals(JxfwException.Kind.UNSUPPORTED, loginErr?.kind)
+
+            val syncExamsErr = runCatching { jxfw.syncExams("202601") }.exceptionOrNull() as? JxfwException
+            assertEquals(JxfwException.Kind.UNSUPPORTED, syncExamsErr?.kind)
 
             val enrollRes = jxfw.enrollCourse(XkCourseItem(kcrwdm = "1", name = "Course")).getOrThrow()
             assertTrue(enrollRes is XkActionResult.Failure)

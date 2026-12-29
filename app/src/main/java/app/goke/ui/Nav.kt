@@ -1,9 +1,13 @@
 package app.goke.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.view.View
 import android.widget.Toast
+import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
@@ -506,11 +510,39 @@ class Actions(
     }
 
     fun toast(message: String) {
-        // Toast 必须在带 Looper 的线程上创建；组合协程（含 Robolectric）不保证在主线程，投递过去
-        Handler(Looper.getMainLooper()).post {
-            Toast.makeText(app, message, Toast.LENGTH_SHORT).show()
-        }
+        postToast(app, message)
     }
+
+    /** 统一剪贴板复制：写入主剪贴板、触发轻触觉确认并在主线程弹出短提示。 */
+    fun copyToClipboard(
+        label: String,
+        text: String,
+        toastMessage: String,
+    ) {
+        app.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(label, text))
+        feedback(FeedbackEvent.SOFT_TICK)
+        toast(toastMessage)
+    }
+}
+
+/** 在主线程 Looper 上安全展示短 Toast（供组合协程及非 Composable 工具函数复用）。 */
+fun postToast(
+    context: Context,
+    message: String,
+) {
+    val appCtx = context.applicationContext ?: context
+    Handler(Looper.getMainLooper()).post {
+        Toast.makeText(appCtx, message, Toast.LENGTH_SHORT).show()
+    }
+}
+
+/** 在主线程 Looper 上安全展示短 Toast（字符串资源重载）。 */
+fun postToast(
+    context: Context,
+    @StringRes messageRes: Int,
+) {
+    val appCtx = context.applicationContext ?: context
+    postToast(appCtx, appCtx.getString(messageRes))
 }
 
 val LocalActions = compositionLocalOf<Actions> { error("no actions") }

@@ -196,7 +196,7 @@ class AcademicAndSyncTransitionsTest {
             }
         }
         if (reduceMotion) rule.mainClock.advanceTimeByFrame() else rule.waitForIdle()
-        rule.onAllNodesWithText(ctx.getString(R.string.jxfw_err_network)).assertCountEquals(0)
+        rule.onAllNodesWithText(ctx.getString(R.string.error_banner_timeout)).assertCountEquals(0)
 
         rule.runOnUiThread {
             errorKind = JxfwException.Kind.NETWORK
@@ -204,7 +204,7 @@ class AcademicAndSyncTransitionsTest {
             Snapshot.sendApplyNotifications()
         }
         if (reduceMotion) advanceReduceMotionFrames() else rule.waitForIdle()
-        rule.onNodeWithText(ctx.getString(R.string.jxfw_err_network)).assertIsDisplayed()
+        rule.onNodeWithText(ctx.getString(R.string.error_banner_timeout)).assertIsDisplayed()
 
         rule.runOnUiThread {
             errorKind = null
@@ -212,7 +212,7 @@ class AcademicAndSyncTransitionsTest {
             Snapshot.sendApplyNotifications()
         }
         if (reduceMotion) advanceReduceMotionFrames() else rule.waitForIdle()
-        rule.onAllNodesWithText(ctx.getString(R.string.jxfw_err_network)).assertCountEquals(0)
+        rule.onAllNodesWithText(ctx.getString(R.string.error_banner_timeout)).assertCountEquals(0)
     }
 
     @Test

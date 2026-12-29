@@ -105,27 +105,16 @@ internal object WeeklyTimetableRenderer {
         settings: Settings,
         weekOccurrences: List<CourseOccurrence>,
     ): List<Int> {
-        val sevenDays =
-            if (settings.weekStartsMonday) {
-                listOf(1, 2, 3, 4, 5, 6, 7)
-            } else {
-                listOf(7, 1, 2, 3, 4, 5, 6)
+        val showWeekend =
+            when (mode) {
+                LayoutMode.COMPACT_MINIMAP -> false
+                LayoutMode.TALL_GRID -> true
+                LayoutMode.MEDIUM_GRID -> settings.showWeekend || weekOccurrences.any { it.date.dayOfWeek.value >= 6 }
             }
-        val fiveDays = listOf(1, 2, 3, 4, 5)
-        return when (mode) {
-            LayoutMode.COMPACT_MINIMAP -> {
-                fiveDays
-            }
-
-            LayoutMode.TALL_GRID -> {
-                sevenDays
-            }
-
-            LayoutMode.MEDIUM_GRID -> {
-                val hasWeekendCourses = weekOccurrences.any { it.date.dayOfWeek.value >= 6 }
-                if (settings.showWeekend || hasWeekendCourses) sevenDays else fiveDays
-            }
-        }
+        return app.goke.share.resolveTimetableVisibleDays(
+            showWeekend = showWeekend,
+            weekStartsMonday = settings.weekStartsMonday,
+        )
     }
 
     fun computeBitmapSize(

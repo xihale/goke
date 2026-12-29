@@ -25,7 +25,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -60,6 +59,7 @@ import app.goke.core.subscription.UrlValidationResult
 import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
+import app.goke.ui.components.ColorPicker
 import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.DiscardChangesDialog
 import app.goke.ui.components.EmptyState
@@ -67,6 +67,7 @@ import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCheck
 import app.goke.ui.components.MintErrorBanner
+import app.goke.ui.components.MintProgressIndicator
 import app.goke.ui.components.SectionLabel
 import app.goke.ui.components.SegmentedPill
 import app.goke.ui.components.TonalField
@@ -138,6 +139,7 @@ internal fun CalendarSubscriptionSection() {
                         style = MaterialTheme.typography.labelLarge,
                         maxLines = 1,
                         softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
@@ -199,7 +201,7 @@ internal fun CalendarSubscriptionSection() {
                             modifier = Modifier.heightIn(min = 48.dp),
                         ) {
                             if (state.isRefreshingAll) {
-                                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                                MintProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                             } else {
                                 Icon(
                                     imageVector = Icons.Rounded.Sync,
@@ -213,6 +215,7 @@ internal fun CalendarSubscriptionSection() {
                                 style = MaterialTheme.typography.labelLarge,
                                 maxLines = 1,
                                 softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                         Spacer(Modifier.width(8.dp))
@@ -296,7 +299,7 @@ private fun SubscriptionFeedRow(
                 )
             }
             if (isRefreshing) {
-                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                MintProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
             }
             Switch( // ui-lint-ok: 拆分点击行，外层点击编辑订阅，开关独立切换启用状态
                 checked = sub.enabled,
@@ -470,46 +473,10 @@ private fun SubscriptionEditorSheet(
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                FlowRow(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    for (idx in 0 until Palette.SIZE) {
-                        val selected = idx == colorIndex
-                        Box(
-                            Modifier
-                                .size(48.dp)
-                                .clip(CircleShape)
-                                .mintClickable(role = Role.RadioButton) { colorIndex = idx },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Box(
-                                Modifier
-                                    .size(32.dp)
-                                    .clip(CircleShape)
-                                    .background(colors.fg(idx))
-                                    .then(
-                                        if (selected) {
-                                            Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
-                                        } else {
-                                            Modifier
-                                        },
-                                    ),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                if (selected) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Check,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.surface,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
+                ColorPicker(
+                    selected = colorIndex,
+                    onSelect = { colorIndex = it },
+                )
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -603,7 +570,7 @@ private fun SubscriptionEditorSheet(
                         },
                     ) {
                         if (refreshing) {
-                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                            MintProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                         } else {
                             Text(stringResource(R.string.cal_sub_refresh_now))
                         }
@@ -698,7 +665,7 @@ private fun SubscriptionEditorSheet(
                     },
                 ) {
                     if (saving) {
-                        CircularProgressIndicator(
+                        MintProgressIndicator(
                             Modifier.size(16.dp),
                             strokeWidth = 2.dp,
                             color = MaterialTheme.colorScheme.onPrimary,

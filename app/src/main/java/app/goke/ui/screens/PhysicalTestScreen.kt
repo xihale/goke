@@ -21,13 +21,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
@@ -93,6 +91,7 @@ import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintContentSwap
 import app.goke.ui.components.MintErrorBanner
+import app.goke.ui.components.MintProgressIndicator
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SectionLabel
 import app.goke.ui.components.SegmentedPill
@@ -498,66 +497,55 @@ private fun TzcsLoginPanel(
             }
         if (!submitError.isNullOrBlank()) {
             val mappedSubmitError = ErrorMessageMapper.mapMessage(submitError, R.string.tzcs_err_unknown)
-            if (submitUnexpected) {
-                SelectionContainer {
-                    Text(
-                        mappedSubmitError,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.padding(horizontal = 4.dp),
-                    )
-                }
-                val activeKind = if (localError != null) localErrorKind else state.lastErrorKind
-                val extraContext =
-                    remember(activeKind) {
-                        buildMap {
-                            put("source", "Tzcs")
-                            put("stage", "login")
-                            activeKind?.name?.let { put("kind", it) }
-                        }
+            val activeKind = if (localError != null) localErrorKind else state.lastErrorKind
+            val extraContext =
+                remember(activeKind) {
+                    buildMap {
+                        put("source", "Tzcs")
+                        put("stage", "login")
+                        activeKind?.name?.let { put("kind", it) }
                     }
-                CopyErrorButton(
-                    errorSummary = submitError,
-                    extraContext = extraContext,
-                )
-            } else {
-                Text(
-                    mappedSubmitError,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(horizontal = 4.dp),
-                )
-            }
+                }
+            MintErrorBanner(
+                message = mappedSubmitError,
+                trailingAction =
+                    if (submitUnexpected) {
+                        {
+                            CopyErrorButton(
+                                errorSummary = submitError,
+                                extraContext = extraContext,
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                            )
+                        }
+                    } else {
+                        null
+                    },
+            )
         } else if (!captchaError.isNullOrBlank()) {
-            if (captchaErrorUnexpected) {
-                SelectionContainer {
-                    Text(
-                        captchaError!!,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.padding(horizontal = 4.dp),
-                    )
-                }
-                val extraContext =
-                    remember(captchaErrorKind) {
-                        buildMap {
-                            put("source", "Tzcs")
-                            put("stage", "captcha")
-                            captchaErrorKind?.name?.let { put("kind", it) }
-                        }
+            val activeCaptchaError = captchaError!!
+            val extraContext =
+                remember(captchaErrorKind) {
+                    buildMap {
+                        put("source", "Tzcs")
+                        put("stage", "captcha")
+                        captchaErrorKind?.name?.let { put("kind", it) }
                     }
-                CopyErrorButton(
-                    errorSummary = captchaError!!,
-                    extraContext = extraContext,
-                )
-            } else {
-                Text(
-                    captchaError!!,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 4.dp),
-                )
-            }
+                }
+            MintErrorBanner(
+                message = activeCaptchaError,
+                trailingAction =
+                    if (captchaErrorUnexpected) {
+                        {
+                            CopyErrorButton(
+                                errorSummary = activeCaptchaError,
+                                extraContext = extraContext,
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                            )
+                        }
+                    } else {
+                        null
+                    },
+            )
         }
         Spacer(Modifier.height(4.dp))
         val submitLogin: (Boolean) -> Unit = { allowCleartext ->
@@ -597,7 +585,7 @@ private fun TzcsLoginPanel(
         ) {
             if (busy) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    CircularProgressIndicator(Modifier.size(18.dp), color = LocalContentColor.current, strokeWidth = 2.dp)
+                    MintProgressIndicator(Modifier.size(18.dp), color = LocalContentColor.current, strokeWidth = 2.dp)
                     Text(stringResource(R.string.tzcs_logging_in))
                 }
             } else {
@@ -645,7 +633,7 @@ private fun CaptchaImageTile(
         when {
             loading -> {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                    MintProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                     Text(
                         stringResource(R.string.tzcs_captcha_loading),
                         style = MaterialTheme.typography.labelMedium,
@@ -772,7 +760,7 @@ private fun TzcsSummaryCard(
                     ),
             ) {
                 if (state.busy) {
-                    CircularProgressIndicator(
+                    MintProgressIndicator(
                         modifier = Modifier.size(16.dp),
                         strokeWidth = 2.dp,
                     )
@@ -1043,17 +1031,9 @@ private fun TzcsVerifyRefreshDialog(
                     )
                 }
                 if (!errorMsg.isNullOrBlank()) {
-                    Text(
-                        errorMsg!!,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
+                    MintErrorBanner(message = errorMsg!!)
                 } else if (!captchaError.isNullOrBlank()) {
-                    Text(
-                        captchaError!!,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    MintErrorBanner(message = captchaError!!)
                 }
             }
         },
@@ -1069,7 +1049,7 @@ private fun TzcsVerifyRefreshDialog(
                 },
             ) {
                 if (busy) {
-                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                    MintProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                 } else {
                     Text(stringResource(R.string.tzcs_verify_confirm))
                 }

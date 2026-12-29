@@ -10,6 +10,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertContentDescriptionContains
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
@@ -17,6 +18,10 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.down
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.moveTo
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -81,6 +86,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowToast
 import java.io.File
 import java.time.LocalDate
 import kotlin.math.roundToInt
@@ -1896,5 +1902,355 @@ class FocusFlowTest {
         rule.onNodeWithTag("focus_stats_list").performScrollToKey("session-${sAll.id}")
         rule.waitForIdle()
         rule.onNodeWithTag("focus_timeline_row_${sAll.id}").assertIsDisplayed()
+    }
+
+    @Test
+    fun focusStatsDistinguishesQuickFocusFromDeletedTaskAndEditsQuickFocusSession() {
+        val nowMs = System.currentTimeMillis()
+        val quickSession =
+            FocusSession(
+                id = "s-quick-1",
+                taskId = "",
+                mode = FocusMode.POMODORO,
+                startedAt = nowMs - 90 * 60_000L,
+                endedAt = nowMs - 65 * 60_000L,
+                focusedMinutes = 25,
+                status = FocusSessionStatus.COMPLETED,
+                note = "午后自习",
+            )
+        val deletedTaskSession =
+            FocusSession(
+                id = "s-deleted-task-1",
+                taskId = "t-deleted-id",
+                mode = FocusMode.STOPWATCH,
+                startedAt = nowMs - 150 * 60_000L,
+                endedAt = nowMs - 130 * 60_000L,
+                focusedMinutes = 20,
+                status = FocusSessionStatus.COMPLETED,
+            )
+        seedFocusHistory(emptyList(), emptyList(), listOf(quickSession, deletedTaskSession))
+
+        rule.setContent {
+            val nav = rememberNav(initialTab = Tab.TODO)
+            val scope = rememberCoroutineScope()
+            val actions = remember { Actions(app, scope, nav) }
+            GokeTheme(settings = Settings(themeSource = ThemeSource.DYNAMIC, darkMode = DarkMode.LIGHT)) {
+                CompositionLocalProvider(LocalApp provides app, LocalActions provides actions, LocalNav provides nav) {
+                    FocusStatsScreen(onBack = {})
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        val quickTitle = app.getString(R.string.focus_quick_session_title)
+        val deletedTitle = app.getString(R.string.focus_stats_deleted_task)
+
+        // Per-task summary distinguishes Quick Focus from deleted task
+        rule.onNodeWithTag("focus_stats_list").performScrollToKey("task-")
+        rule.waitForIdle()
+        rule
+            .onNodeWithTag("focus_task_summary_quick")
+            .assertIsDisplayed()
+            .assert(hasAnyDescendant(hasText(quickTitle)))
+        rule.onNodeWithTag("focus_stats_list").performScrollToKey("task-t-deleted-id")
+        rule.waitForIdle()
+        rule
+            .onNodeWithTag("focus_task_summary_t-deleted-id")
+            .assertIsDisplayed()
+            .assert(hasAnyDescendant(hasText(deletedTitle)))
+
+        // Timeline distinguishes Quick Focus from deleted task
+        rule.onNodeWithTag("focus_stats_list").performScrollToKey("session-${quickSession.id}")
+        rule.waitForIdle()
+        rule
+            .onNodeWithTag("focus_timeline_row_${quickSession.id}")
+            .assertIsDisplayed()
+            .assert(hasText(quickTitle, substring = true) or hasAnyDescendant(hasText(quickTitle)))
+        rule.onNodeWithTag("focus_stats_list").performScrollToKey("session-${deletedTaskSession.id}")
+        rule.waitForIdle()
+        rule
+            .onNodeWithTag("focus_timeline_row_${deletedTaskSession.id}")
+            .assertIsDisplayed()
+            .assert(hasText(deletedTitle, substring = true) or hasAnyDescendant(hasText(deletedTitle)))
+        saveShot("focus_stats_quick_vs_deleted")
+
+        // Tap Quick Focus session to edit without linking a Todo
+        rule.onNodeWithTag("focus_stats_list").performScrollToKey("session-${quickSession.id}")
+        rule.waitForIdle()
+        rule.onNodeWithTag("focus_timeline_row_${quickSession.id}").performClick()
+        rule.waitForIdle()
+
+        rule.onNodeWithTag("focus_session_editor_sheet").assertIsDisplayed()
+        rule
+            .onNodeWithTag("focus_sheet_task_row")
+            .assert(hasText(quickTitle, substring = true) or hasAnyDescendant(hasText(quickTitle)))
+        rule
+            .onNode(
+                hasText(app.getString(R.string.focus_minutes_short, 45)) and
+                    hasAnyAncestor(hasTestTag("focus_sheet_duration_presets")),
+            ).performClick()
+        rule
+            .onNode(
+                hasText(app.getString(R.string.focus_mode_stopwatch)) and
+                    hasAnyAncestor(hasTestTag("focus_sheet_mode_pill")),
+            ).performClick()
+        val noteField = rule.onNodeWithContentDescription(app.getString(R.string.focus_session_field_note))
+        noteField.performTextClearance()
+        noteField.performTextInput("完成两套英语真题阅读")
+        rule.waitForIdle()
+        rule.onNodeWithTag("focus_sheet_save_btn").performClick()
+
+        rule.waitUntil(5_000) {
+            app.repo.snapshot.value
+                .live()
+                .focusSessions
+                .firstOrNull { it.id == quickSession.id }
+                ?.focusedMinutes == 45
+        }
+        val updated =
+            app.repo.snapshot.value
+                .live()
+                .focusSessions
+                .first { it.id == quickSession.id }
+        assertEquals("", updated.taskId)
+        assertEquals(45, updated.focusedMinutes)
+        assertEquals(FocusMode.STOPWATCH, updated.mode)
+        assertEquals("完成两套英语真题阅读", updated.note)
+    }
+
+    @Test
+    fun focusStatsBackfillWithEmptyTodosDefaultsToQuickFocusAndKeepsCreateTodoInPicker() {
+        seedFocusHistory(emptyList(), emptyList(), emptyList())
+
+        rule.setContent {
+            val nav = rememberNav(initialTab = Tab.TODO)
+            val scope = rememberCoroutineScope()
+            val actions = remember { Actions(app, scope, nav) }
+            GokeTheme(settings = Settings(themeSource = ThemeSource.DYNAMIC, darkMode = DarkMode.LIGHT)) {
+                CompositionLocalProvider(LocalApp provides app, LocalActions provides actions, LocalNav provides nav) {
+                    FocusStatsScreen(onBack = {})
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        rule.onNodeWithTag("focus_stats_add_btn").assertIsDisplayed().performClick()
+        rule.waitForIdle()
+
+        rule.onNodeWithTag("focus_session_editor_sheet").assertIsDisplayed()
+        rule.onNodeWithText(app.getString(R.string.focus_quick_session_title)).assertIsDisplayed()
+
+        // Open task picker with empty Todo list: Quick Focus row and Create Todo action are both visible
+        rule.onNodeWithTag("focus_sheet_task_row").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("focus_sheet_task_option_quick").assertIsDisplayed()
+        rule.onNodeWithTag("focus_sheet_task_create_btn").assertIsDisplayed()
+        saveShot("focus_task_picker_empty_todos")
+
+        // Select Quick Focus row and save manual session
+        rule.onNodeWithTag("focus_sheet_task_option_quick").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription(app.getString(R.string.focus_session_field_note)).performTextInput("图书馆背单词")
+        rule.waitForIdle()
+        rule.onNodeWithTag("focus_sheet_save_btn").performClick()
+
+        rule.waitUntil(5_000) {
+            app.repo.snapshot.value
+                .live()
+                .focusSessions.size == 1
+        }
+        val saved =
+            app.repo.snapshot.value
+                .live()
+                .focusSessions
+                .single()
+        assertEquals("", saved.taskId)
+        assertEquals("图书馆背单词", saved.note)
+    }
+
+    @Test
+    fun focusSessionTaskPickerSwitchesBetweenTodoAndQuickFocus() {
+        val task = Task(id = "t-switch", title = "数据库课程设计")
+        val nowMs = System.currentTimeMillis()
+        val session =
+            FocusSession(
+                id = "s-switch-1",
+                taskId = task.id,
+                mode = FocusMode.POMODORO,
+                startedAt = nowMs - 80 * 60_000L,
+                endedAt = nowMs - 55 * 60_000L,
+                focusedMinutes = 25,
+                status = FocusSessionStatus.COMPLETED,
+            )
+        seedFocusHistory(emptyList(), listOf(task), listOf(session))
+
+        rule.setContent {
+            val nav = rememberNav(initialTab = Tab.TODO)
+            val scope = rememberCoroutineScope()
+            val actions = remember { Actions(app, scope, nav) }
+            GokeTheme(settings = Settings(themeSource = ThemeSource.DYNAMIC, darkMode = DarkMode.LIGHT)) {
+                CompositionLocalProvider(LocalApp provides app, LocalActions provides actions, LocalNav provides nav) {
+                    FocusStatsScreen(onBack = {})
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        // Unlink Todo session -> Quick Focus
+        rule.onNodeWithTag("focus_stats_list").performScrollToKey("session-${session.id}")
+        rule.waitForIdle()
+        rule.onNodeWithTag("focus_timeline_row_${session.id}").performClick()
+        rule.waitForIdle()
+
+        rule.onNodeWithTag("focus_sheet_task_row").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("focus_sheet_task_option_quick").assertIsDisplayed()
+        rule.onNodeWithTag("focus_sheet_task_option_${task.id}").assertIsDisplayed()
+        saveShot("focus_task_picker_with_todos")
+
+        rule.onNodeWithTag("focus_sheet_task_option_quick").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("focus_sheet_save_btn").performClick()
+
+        rule.waitUntil(5_000) {
+            app.repo.snapshot.value
+                .live()
+                .focusSessions
+                .single()
+                .taskId == ""
+        }
+
+        // Re-link Quick Focus session -> Todo task
+        rule.onNodeWithTag("focus_stats_list").performScrollToKey("session-${session.id}")
+        rule.waitForIdle()
+        rule.onNodeWithTag("focus_timeline_row_${session.id}").performClick()
+        rule.waitForIdle()
+
+        rule.onNodeWithTag("focus_sheet_task_row").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("focus_sheet_task_option_${task.id}").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("focus_sheet_save_btn").performClick()
+
+        rule.waitUntil(5_000) {
+            app.repo.snapshot.value
+                .live()
+                .focusSessions
+                .single()
+                .taskId == task.id
+        }
+    }
+
+    @Test
+    fun breakPhaseShowsSkipAndEndControlsPreservesCycleOnSkipAndEndsWithoutDialogOrToast() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val task = Task(id = "t-break-controls", title = "离散数学复习")
+        seedTasksAndClearSessions(listOf(task))
+        ShadowToast.reset()
+
+        app.focusTimer.start(
+            taskId = task.id,
+            taskTitle = task.title,
+            courseId = null,
+            courseName = null,
+            mode = FocusMode.POMODORO,
+            workMinutes = 25,
+            breakMinutes = 5,
+            longBreakMinutes = 15,
+            longBreakInterval = 4,
+            phase = FocusPhase.BREAK,
+            completedPomodorosInCycle = 2,
+        )
+
+        rule.setContent {
+            val nav = rememberNav(initialTab = Tab.TODO)
+            val scope = rememberCoroutineScope()
+            val actions = remember { Actions(app, scope, nav) }
+            GokeTheme(settings = Settings(themeSource = ThemeSource.DYNAMIC, darkMode = DarkMode.LIGHT)) {
+                CompositionLocalProvider(LocalApp provides app, LocalActions provides actions, LocalNav provides nav) {
+                    FocusTimerScreen(taskId = task.id, onBack = {})
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        // 1. Short break shows Pause, Skip break, and End break instead of Stop & Save and Cancel
+        rule.onNodeWithText(ctx.getString(R.string.focus_phase_break)).assertIsDisplayed()
+        rule.onNodeWithText(ctx.getString(R.string.focus_pause)).assertIsDisplayed()
+        rule.onNodeWithTag("focus_skip_break_btn").assertIsDisplayed()
+        rule.onNodeWithText(ctx.getString(R.string.focus_skip_break)).assertIsDisplayed()
+        rule.onNodeWithTag("focus_end_break_btn").assertIsDisplayed()
+        rule.onNodeWithText(ctx.getString(R.string.focus_end_break)).assertIsDisplayed()
+        rule.onNodeWithText(ctx.getString(R.string.focus_stop_save)).assertDoesNotExist()
+        rule.onAllNodesWithTag("focus_cancel_btn").assertCountEquals(0)
+        saveShot("focus_timer_break_controls")
+
+        // 2. Tapping Skip break during short break transitions to WORK and preserves cycle count = 2
+        rule.onNodeWithTag("focus_skip_break_btn").performClick()
+        rule.waitForIdle()
+        val workAfterShortSkip = requireNotNull(app.focusTimer.state.value.active)
+        assertEquals(FocusPhase.WORK, workAfterShortSkip.phase)
+        assertEquals(2, workAfterShortSkip.completedPomodorosInCycle)
+        rule.onNodeWithText(ctx.getString(R.string.focus_phase_work)).assertIsDisplayed()
+        rule.onNodeWithText(ctx.getString(R.string.focus_stop_save)).assertIsDisplayed()
+        rule.onNodeWithTag("focus_cancel_btn").assertIsDisplayed()
+
+        // 3. Long break: Skip break transitions to WORK and resets completedPomodorosInCycle to 0
+        rule.runOnIdle {
+            app.focusTimer.start(
+                taskId = task.id,
+                taskTitle = task.title,
+                courseId = null,
+                courseName = null,
+                mode = FocusMode.POMODORO,
+                workMinutes = 25,
+                breakMinutes = 5,
+                longBreakMinutes = 15,
+                longBreakInterval = 4,
+                phase = FocusPhase.LONG_BREAK,
+                completedPomodorosInCycle = 4,
+            )
+        }
+        rule.waitForIdle()
+        rule.onNodeWithText(ctx.getString(R.string.focus_phase_long_break)).assertIsDisplayed()
+        rule.onNodeWithTag("focus_skip_break_btn").performClick()
+        rule.waitForIdle()
+        val workAfterLongSkip = requireNotNull(app.focusTimer.state.value.active)
+        assertEquals(FocusPhase.WORK, workAfterLongSkip.phase)
+        assertEquals(0, workAfterLongSkip.completedPomodorosInCycle)
+
+        // 4. End break clears timer immediately without showing FocusCancelConfirmDialog or short-discarded toast
+        rule.runOnIdle {
+            app.focusTimer.start(
+                taskId = task.id,
+                taskTitle = task.title,
+                courseId = null,
+                courseName = null,
+                mode = FocusMode.POMODORO,
+                workMinutes = 25,
+                breakMinutes = 5,
+                longBreakMinutes = 15,
+                longBreakInterval = 4,
+                phase = FocusPhase.BREAK,
+                completedPomodorosInCycle = 1,
+            )
+        }
+        rule.waitForIdle()
+        rule.onNodeWithTag("focus_end_break_btn").performClick()
+        rule.waitForIdle()
+
+        assertNull(app.focusTimer.state.value.active)
+        rule.onAllNodesWithTag("focus_cancel_dialog_discard").assertCountEquals(0)
+        rule.onAllNodesWithTag("focus_cancel_dialog_save").assertCountEquals(0)
+        assertNull(
+            "Ending a break must not show R.string.focus_short_discarded toast",
+            ShadowToast.getTextOfLatestToast(),
+        )
+        assertTrue(
+            app.repo.snapshot.value
+                .live()
+                .focusSessions
+                .isEmpty(),
+        )
     }
 }

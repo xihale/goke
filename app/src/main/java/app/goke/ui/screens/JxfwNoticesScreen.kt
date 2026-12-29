@@ -385,6 +385,7 @@ private fun NoticeRow(
                         color = if (isInternal) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
                         maxLines = 1,
                         softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
                         modifier =
                             Modifier
                                 .clip(CircleShape)

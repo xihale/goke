@@ -2697,3 +2697,35 @@ private val qrCodeScannerIcon by gokeIcon("Rounded.QrCodeScanner") {
 
 val Icons.Rounded.QrCodeScanner: ImageVector
     get() = qrCodeScannerIcon
+
+private val filterListIcon by gokeIcon("Rounded.FilterList") {
+    solidPath {
+        moveTo(11.0f, 18.0f)
+        horizontalLineToRelative(2.0f)
+        curveToRelative(0.55f, 0.0f, 1.0f, -0.45f, 1.0f, -1.0f)
+        reflectiveCurveToRelative(-0.45f, -1.0f, -1.0f, -1.0f)
+        horizontalLineToRelative(-2.0f)
+        curveToRelative(-0.55f, 0.0f, -1.0f, 0.45f, -1.0f, 1.0f)
+        reflectiveCurveToRelative(0.45f, 1.0f, 1.0f, 1.0f)
+        close()
+        moveTo(3.0f, 7.0f)
+        curveToRelative(0.0f, 0.55f, 0.45f, 1.0f, 1.0f, 1.0f)
+        horizontalLineToRelative(16.0f)
+        curveToRelative(0.55f, 0.0f, 1.0f, -0.45f, 1.0f, -1.0f)
+        reflectiveCurveToRelative(-0.45f, -1.0f, -1.0f, -1.0f)
+        horizontalLineTo(4.0f)
+        curveToRelative(-0.55f, 0.0f, -1.0f, 0.45f, -1.0f, 1.0f)
+        close()
+        moveTo(7.0f, 13.0f)
+        horizontalLineToRelative(10.0f)
+        curveToRelative(0.55f, 0.0f, 1.0f, -0.45f, 1.0f, -1.0f)
+        reflectiveCurveToRelative(-0.45f, -1.0f, -1.0f, -1.0f)
+        horizontalLineTo(7.0f)
+        curveToRelative(-0.55f, 0.0f, -1.0f, 0.45f, -1.0f, 1.0f)
+        reflectiveCurveToRelative(0.45f, 1.0f, 1.0f, 1.0f)
+        close()
+    }
+}
+
+val Icons.Rounded.FilterList: ImageVector
+    get() = filterListIcon

@@ -1,6 +1,5 @@
 package app.goke.ui.screens
 
-import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
@@ -99,16 +98,16 @@ import app.goke.ui.LocalRecompositionCounter
 import app.goke.ui.Route
 import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.EmptyState
+import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.ExpressiveGroupItem
 import app.goke.ui.components.ExpressiveHeroCard
-import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SegmentedPill
+import app.goke.ui.components.SingleFieldInputDialog
 import app.goke.ui.components.SwitchRow
 import app.goke.ui.components.Tag
-import app.goke.ui.components.TonalField
 import app.goke.ui.components.mintClickable
 import app.goke.ui.icons.Checklist
 import app.goke.ui.icons.History
@@ -200,14 +199,18 @@ fun FocusTimerScreen(
 
     fun handleStopAndSave() {
         scope.launch {
+            val stoppingPhase =
+                app.focusTimer.state.value.active
+                    ?.phase
             val saved = app.focusTimer.stopAndSave()
+            if (stoppingPhase != FocusPhase.WORK) return@launch
             val msg =
                 if (saved != null) {
                     res.getString(R.string.focus_saved_toast, saved.focusedMinutes)
                 } else {
                     res.getString(R.string.focus_short_discarded)
                 }
-            Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
+            actions.toast(msg)
         }
     }
 
@@ -217,6 +220,12 @@ fun FocusTimerScreen(
     LaunchedEffect(active?.mode) {
         if (isSameTaskActive) {
             selectedMode = active.mode
+        }
+    }
+
+    LaunchedEffect(active?.phase) {
+        if (active == null || active.phase.isBreak) {
+            confirmCancelOpen = false
         }
     }
 
@@ -657,6 +666,8 @@ fun FocusTimerScreen(
             // Action controls
             var lastRunning by remember(targetTaskId) { mutableStateOf(active?.isRunning ?: true) }
             if (isSameTaskActive) lastRunning = active.isRunning
+            var lastIsBreak by remember(targetTaskId) { mutableStateOf(active?.phase?.isBreak ?: false) }
+            if (isSameTaskActive) lastIsBreak = active.phase.isBreak
             val controlsFadeSpec = MintTheme.fastEffects<Float>()
             val controlsSizeSpec = MintTheme.spec<IntSize>()
             AnimatedContent(
@@ -698,6 +709,7 @@ fun FocusTimerScreen(
                     }
                 } else {
                     val running = active?.isRunning ?: lastRunning
+                    val isBreak = active?.phase?.isBreak ?: lastIsBreak
                     Column(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -712,22 +724,44 @@ fun FocusTimerScreen(
                             ) {
                                 Text(stringResource(if (running) R.string.focus_pause else R.string.focus_resume))
                             }
-                            Button(
-                                onClick = { handleStopAndSave() },
-                                modifier = Modifier.weight(1f).height(50.dp),
-                            ) {
-                                Icon(Icons.Rounded.Check, null, Modifier.size(18.dp))
-                                Spacer(Modifier.size(6.dp))
-                                Text(stringResource(R.string.focus_stop_save))
+                            if (isBreak) {
+                                Button(
+                                    onClick = { app.focusTimer.skipBreak() },
+                                    modifier = Modifier.weight(1f).height(50.dp).testTag("focus_skip_break_btn"),
+                                ) {
+                                    Icon(Icons.Rounded.PlayArrow, null, Modifier.size(18.dp))
+                                    Spacer(Modifier.size(6.dp))
+                                    Text(stringResource(R.string.focus_skip_break))
+                                }
+                            } else {
+                                Button(
+                                    onClick = { handleStopAndSave() },
+                                    modifier = Modifier.weight(1f).height(50.dp),
+                                ) {
+                                    Icon(Icons.Rounded.Check, null, Modifier.size(18.dp))
+                                    Spacer(Modifier.size(6.dp))
+                                    Text(stringResource(R.string.focus_stop_save))
+                                }
                             }
                         }
-                        TextButton(
-                            onClick = { confirmCancelOpen = true },
-                            modifier = Modifier.fillMaxWidth().testTag("focus_cancel_btn"),
-                        ) {
-                            Icon(Icons.Rounded.Close, null, Modifier.size(18.dp))
-                            Spacer(Modifier.size(6.dp))
-                            Text(stringResource(R.string.focus_cancel))
+                        if (isBreak) {
+                            TextButton(
+                                onClick = { app.focusTimer.cancelActive() },
+                                modifier = Modifier.fillMaxWidth().testTag("focus_end_break_btn"),
+                            ) {
+                                Icon(Icons.Rounded.Close, null, Modifier.size(18.dp))
+                                Spacer(Modifier.size(6.dp))
+                                Text(stringResource(R.string.focus_end_break))
+                            }
+                        } else {
+                            TextButton(
+                                onClick = { confirmCancelOpen = true },
+                                modifier = Modifier.fillMaxWidth().testTag("focus_cancel_btn"),
+                            ) {
+                                Icon(Icons.Rounded.Close, null, Modifier.size(18.dp))
+                                Spacer(Modifier.size(6.dp))
+                                Text(stringResource(R.string.focus_cancel))
+                            }
                         }
                     }
                 }
@@ -768,8 +802,8 @@ fun FocusTimerScreen(
         )
     }
 
-    // Cancel confirmation dialog to protect elapsed focus time from accidental single taps
-    if (confirmCancelOpen && active != null) {
+    // Cancel confirmation dialog to protect elapsed work focus time from accidental single taps
+    if (confirmCancelOpen && active != null && !active.phase.isBreak) {
         FocusCancelConfirmDialog(
             active = active,
             nowMsFlow = app.focusTimer.nowMs,
@@ -1074,44 +1108,19 @@ private fun FocusCancelConfirmDialog(
     LocalRecompositionCounter.current?.invoke("FocusCancelConfirmDialog")
     val nowMs by nowMsFlow.collectAsStateWithLifecycle()
     val elapsedLabel = formatTimerClock(active.elapsedMs(nowMs))
-    var handled by remember { mutableStateOf(false) }
-    MintAlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.focus_cancel_confirm_title)) },
-        text = { Text(stringResource(R.string.focus_cancel_confirm_body, elapsedLabel)) },
-        confirmButton = {
-            TextButton(
-                enabled = !handled,
-                onClick = {
-                    if (handled) return@TextButton
-                    handled = true
-                    onSave()
-                },
-                modifier = Modifier.testTag("focus_cancel_dialog_save"),
-            ) {
-                Text(stringResource(R.string.focus_stop_save))
-            }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier.testTag("focus_cancel_dialog_keep"),
-            ) {
-                Text(stringResource(R.string.focus_keep_focusing))
-            }
-            TextButton(
-                enabled = !handled,
-                onClick = {
-                    if (handled) return@TextButton
-                    handled = true
-                    onDiscard()
-                },
-                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                modifier = Modifier.testTag("focus_cancel_dialog_discard"),
-            ) {
-                Text(stringResource(R.string.focus_discard_session))
-            }
-        },
+    ConfirmDialog(
+        title = stringResource(R.string.focus_cancel_confirm_title),
+        text = stringResource(R.string.focus_cancel_confirm_body, elapsedLabel),
+        confirm = stringResource(R.string.focus_stop_save),
+        onConfirm = onSave,
+        onDismiss = onDismiss,
+        dismiss = stringResource(R.string.focus_keep_focusing),
+        neutral = stringResource(R.string.focus_discard_session),
+        onNeutral = onDiscard,
+        neutralDanger = true,
+        confirmTag = "focus_cancel_dialog_save",
+        dismissTag = "focus_cancel_dialog_keep",
+        neutralTag = "focus_cancel_dialog_discard",
     )
 }
 
@@ -1671,82 +1680,88 @@ internal fun FocusCycleSettingsSheet(
                 )
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    Text(
-                        text = stringResource(R.string.focus_long_break_interval),
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = FontWeight.Medium,
-                        color = scheme.onSurface,
-                    )
-                    Text(
-                        text = stringResource(R.string.focus_long_break_interval_desc, longBreakInterval),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = scheme.onSurfaceVariant,
+            ExpressiveGroup {
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.focus_long_break_interval),
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Medium,
+                                color = scheme.onSurface,
+                            )
+                            Text(
+                                text = stringResource(R.string.focus_long_break_interval_desc, longBreakInterval),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.onSurfaceVariant,
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            FilledTonalIconButton(
+                                onClick = {
+                                    onLongBreakIntervalChange(
+                                        (longBreakInterval - 1).coerceAtLeast(FocusTimerState.MIN_LONG_BREAK_INTERVAL),
+                                    )
+                                },
+                                enabled = longBreakInterval > FocusTimerState.MIN_LONG_BREAK_INTERVAL,
+                                modifier = Modifier.testTag("focus_interval_dec"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Remove,
+                                    contentDescription = stringResource(R.string.focus_interval_decrease_cd),
+                                )
+                            }
+                            Text(
+                                text = stringResource(R.string.focus_long_break_interval_value, longBreakInterval),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = scheme.onSurface,
+                                modifier = Modifier.testTag("focus_interval_value"),
+                            )
+                            FilledTonalIconButton(
+                                onClick = {
+                                    onLongBreakIntervalChange(
+                                        (longBreakInterval + 1).coerceAtMost(FocusTimerState.MAX_LONG_BREAK_INTERVAL),
+                                    )
+                                },
+                                enabled = longBreakInterval < FocusTimerState.MAX_LONG_BREAK_INTERVAL,
+                                modifier = Modifier.testTag("focus_interval_inc"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Add,
+                                    contentDescription = stringResource(R.string.focus_interval_increase_cd),
+                                )
+                            }
+                        }
+                    }
+                }
+                item {
+                    SwitchRow(
+                        title = stringResource(R.string.focus_auto_start_break),
+                        subtitle = stringResource(R.string.focus_auto_start_break_desc),
+                        checked = autoStartBreak,
+                        onChange = onAutoStartBreakChange,
                     )
                 }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    FilledTonalIconButton(
-                        onClick = {
-                            onLongBreakIntervalChange(
-                                (longBreakInterval - 1).coerceAtLeast(FocusTimerState.MIN_LONG_BREAK_INTERVAL),
-                            )
-                        },
-                        enabled = longBreakInterval > FocusTimerState.MIN_LONG_BREAK_INTERVAL,
-                        modifier = Modifier.testTag("focus_interval_dec"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Remove,
-                            contentDescription = stringResource(R.string.focus_interval_decrease_cd),
-                        )
-                    }
-                    Text(
-                        text = stringResource(R.string.focus_long_break_interval_value, longBreakInterval),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = scheme.onSurface,
-                        modifier = Modifier.testTag("focus_interval_value"),
+                item {
+                    SwitchRow(
+                        title = stringResource(R.string.focus_auto_start_next_work),
+                        subtitle = stringResource(R.string.focus_auto_start_next_work_desc),
+                        checked = autoStartNextWork,
+                        onChange = onAutoStartNextWorkChange,
                     )
-                    FilledTonalIconButton(
-                        onClick = {
-                            onLongBreakIntervalChange(
-                                (longBreakInterval + 1).coerceAtMost(FocusTimerState.MAX_LONG_BREAK_INTERVAL),
-                            )
-                        },
-                        enabled = longBreakInterval < FocusTimerState.MAX_LONG_BREAK_INTERVAL,
-                        modifier = Modifier.testTag("focus_interval_inc"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Add,
-                            contentDescription = stringResource(R.string.focus_interval_increase_cd),
-                        )
-                    }
                 }
             }
-
-            SwitchRow(
-                title = stringResource(R.string.focus_auto_start_break),
-                subtitle = stringResource(R.string.focus_auto_start_break_desc),
-                checked = autoStartBreak,
-                onChange = onAutoStartBreakChange,
-            )
-
-            SwitchRow(
-                title = stringResource(R.string.focus_auto_start_next_work),
-                subtitle = stringResource(R.string.focus_auto_start_next_work_desc),
-                checked = autoStartNextWork,
-                onChange = onAutoStartNextWorkChange,
-            )
         }
     }
 }
@@ -1764,43 +1779,22 @@ private fun FocusCustomMinutesDialog(
     val parsed = input.trim().toIntOrNull()
     val isValid = parsed != null && parsed in minMinutes..maxMinutes
 
-    MintAlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = {
-            TonalField(
-                label = stringResource(R.string.focus_custom_minutes_label),
-                value = input,
-                onChange = { raw -> input = raw.filter { it.isDigit() }.take(3) },
-                number = true,
-                isError = input.isNotBlank() && !isValid,
-                supporting = stringResource(R.string.focus_custom_minutes_range, minMinutes, maxMinutes),
-                imeAction = ImeAction.Done,
-                onImeAction = {
-                    if (parsed != null && isValid) {
-                        onConfirm(parsed)
-                    }
-                },
-                modifier = Modifier.testTag("focus_custom_minutes_input"),
-            )
-        },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    if (parsed != null && isValid) {
-                        onConfirm(parsed)
-                    }
-                },
-                enabled = isValid,
-                modifier = Modifier.testTag("focus_custom_minutes_confirm"),
-            ) {
-                Text(stringResource(R.string.ok))
+    SingleFieldInputDialog(
+        title = title,
+        value = input,
+        onValueChange = { raw -> input = raw.filter { it.isDigit() }.take(3) },
+        onConfirm = {
+            if (parsed != null && isValid) {
+                onConfirm(parsed)
             }
         },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.cancel))
-            }
-        },
+        onDismiss = onDismiss,
+        fieldLabel = stringResource(R.string.focus_custom_minutes_label),
+        number = true,
+        isError = input.isNotBlank() && !isValid,
+        supporting = stringResource(R.string.focus_custom_minutes_range, minMinutes, maxMinutes),
+        canSubmit = isValid,
+        inputTag = "focus_custom_minutes_input",
+        confirmTag = "focus_custom_minutes_confirm",
     )
 }

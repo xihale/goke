@@ -16,8 +16,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -37,6 +35,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.MoreVert
@@ -72,7 +71,6 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -102,7 +100,9 @@ import app.goke.ui.Route
 import app.goke.ui.Tab
 import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.EmptyState
+import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.ExpressiveGroupItem
+import app.goke.ui.components.FlatOptionRow
 import app.goke.ui.components.HoldDragMenu
 import app.goke.ui.components.HoldDragOption
 import app.goke.ui.components.InlineTabStrip
@@ -116,6 +116,7 @@ import app.goke.ui.components.expressiveItemShape
 import app.goke.ui.components.mintClickable
 import app.goke.ui.icons.Checklist
 import app.goke.ui.icons.ExpandMore
+import app.goke.ui.icons.FilterList
 import app.goke.ui.icons.Flag
 import app.goke.ui.icons.FolderOpen
 import app.goke.ui.icons.History
@@ -1136,7 +1137,7 @@ private fun TodoTopBar(
     val actionSlots =
         remember(measuredWidthPx, measurer, titleText, titleStyle, density) {
             if (measuredWidthPx <= 0) {
-                3
+                4
             } else {
                 with(density) {
                     val titleWidthPx = measurer.measure(titleText, titleStyle).size.width + 8.dp.roundToPx()
@@ -1145,8 +1146,9 @@ private fun TodoTopBar(
                 }
             }
         }
-    val showPriorityInline = actionSlots >= 3
-    val showSearchInline = actionSlots >= 2
+    val showPriorityInline = actionSlots >= 4
+    val showFilterInline = actionSlots >= 3
+    val showGlobalSearchInline = actionSlots >= 2
     val priorityOptions =
         listOf(
             HoldDragOption(3, stringResource(R.string.priority_3), dotColor = colors.priorityColor(3)),
@@ -1239,7 +1241,7 @@ private fun TodoTopBar(
                         }
                     }
                 }
-                if (showSearchInline) {
+                if (showFilterInline) {
                     IconButton(onClick = onToggleSearch) {
                         MintContentSwap(
                             targetState = searching,
@@ -1247,10 +1249,18 @@ private fun TodoTopBar(
                             label = "todo-search-icon",
                         ) { isSearching ->
                             Icon(
-                                if (isSearching) Icons.Rounded.Close else Icons.Rounded.Search,
+                                if (isSearching) Icons.Rounded.Close else Icons.Rounded.FilterList,
                                 stringResource(if (isSearching) R.string.cancel else R.string.todo_search),
                             )
                         }
+                    }
+                }
+                if (showGlobalSearchInline) {
+                    IconButton(onClick = onOpenGlobalSearch) {
+                        Icon(
+                            Icons.Rounded.Search,
+                            stringResource(R.string.global_search_open),
+                        )
                     }
                 }
                 Box {
@@ -1266,10 +1276,20 @@ private fun TodoTopBar(
                         expanded = moreMenuOpen,
                         onDismissRequest = { moreMenuOpen = false },
                     ) {
-                        if (!showSearchInline) {
+                        if (!showGlobalSearchInline) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.global_search_open)) },
+                                leadingIcon = { Icon(Icons.Rounded.Search, null) },
+                                onClick = {
+                                    moreMenuOpen = false
+                                    onOpenGlobalSearch()
+                                },
+                            )
+                        }
+                        if (!showFilterInline) {
                             DropdownMenuItem(
                                 text = { Text(stringResource(if (searching) R.string.cancel else R.string.todo_search)) },
-                                leadingIcon = { Icon(if (searching) Icons.Rounded.Close else Icons.Rounded.Search, null) },
+                                leadingIcon = { Icon(if (searching) Icons.Rounded.Close else Icons.Rounded.FilterList, null) },
                                 onClick = {
                                     moreMenuOpen = false
                                     onToggleSearch()
@@ -1298,14 +1318,6 @@ private fun TodoTopBar(
                             onClick = {
                                 moreMenuOpen = false
                                 onOpenFocusStats()
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.global_search_open)) },
-                            leadingIcon = { Icon(Icons.Rounded.Search, null) },
-                            onClick = {
-                                moreMenuOpen = false
-                                onOpenGlobalSearch()
                             },
                         )
                         if (!showPriorityInline) {
@@ -1537,6 +1549,7 @@ private fun TodoFilterBar(
     }
 }
 
+// ui-lint-ok: toolbar filter trigger capsule
 @Composable
 private fun FilterPill(
     icon: ImageVector,
@@ -1590,6 +1603,7 @@ private fun FilterPill(
                 color = labelColor,
                 maxLines = 1,
                 softWrap = false,
+                overflow = TextOverflow.Ellipsis,
             )
             if (showChevron) {
                 Icon(
@@ -1603,7 +1617,6 @@ private fun FilterPill(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TodoViewOptionsSheet(
     groupBy: TodoGroupBy,
@@ -1620,8 +1633,10 @@ private fun TodoViewOptionsSheet(
             modifier =
                 Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
                     .padding(horizontal = 20.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1640,86 +1655,32 @@ private fun TodoViewOptionsSheet(
                     }
                 }
             }
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = stringResource(R.string.todo_view_options_group_by),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = scheme.onSurfaceVariant,
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    TodoGroupBy.entries.forEach { option ->
-                        ViewOptionChip(
+            ExpressiveGroup(
+                title = stringResource(R.string.todo_view_options_group_by),
+            ) {
+                TodoGroupBy.entries.forEach { option ->
+                    item {
+                        FlatOptionRow(
                             label = stringResource(groupByRes(option)),
-                            isSelected = option == groupBy,
+                            selected = option == groupBy,
                             onClick = { onSelectGroupBy(option) },
                         )
                     }
                 }
             }
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = stringResource(R.string.todo_view_options_sort_by),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = scheme.onSurfaceVariant,
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    TodoSortBy.entries.forEach { option ->
-                        ViewOptionChip(
+            ExpressiveGroup(
+                title = stringResource(R.string.todo_view_options_sort_by),
+            ) {
+                TodoSortBy.entries.forEach { option ->
+                    item {
+                        FlatOptionRow(
                             label = stringResource(sortByRes(option)),
-                            isSelected = option == sortBy,
+                            selected = option == sortBy,
                             onClick = { onSelectSortBy(option) },
                         )
                     }
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun ViewOptionChip(
-    label: String,
-    isSelected: Boolean,
-    onClick: () -> Unit,
-) {
-    val scheme = MaterialTheme.colorScheme
-    val bg by animateColorAsState(
-        if (isSelected) scheme.primaryContainer else scheme.surfaceContainerHigh,
-        MintTheme.fastEffects(),
-        label = "view-option-chip-bg",
-    )
-    val fg by animateColorAsState(
-        if (isSelected) scheme.onPrimaryContainer else scheme.onSurface,
-        MintTheme.fastEffects(),
-        label = "view-option-chip-fg",
-    )
-    Box(
-        modifier =
-            Modifier
-                .heightIn(min = 48.dp)
-                .clip(CircleShape)
-                .semantics { selected = isSelected }
-                .mintClickable(pressedScale = 0.96f, role = Role.RadioButton, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-            color = fg,
-            maxLines = 1,
-            softWrap = false,
-            modifier =
-                Modifier
-                    .clip(CircleShape)
-                    .background(bg)
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-        )
     }
 }
