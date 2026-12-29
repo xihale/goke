@@ -9,6 +9,8 @@
 | Jetpack Compose（BOM、`ui`、`material3`、`material-icons-core`） | `:app` | Apache-2.0 | UI 与官方动画（`material3` 1.5.0-beta02 起含 Expressive API）；扩展图标路径按需沉淀于 `GokeIcons.kt`（Apache-2.0） |
 | `core-splashscreen` | `:app` | Apache-2.0 | Android 12+ 规范启动画面，冷启动数据加载期间避免白屏 |
 | `androidx.exifinterface` | `:app` | Apache-2.0 | 附件、报修照片与课表背景图读取 EXIF 方向，兼容 API 26+ 避免平台旧实现缺陷 |
+| `androidx.camera`（`camera-core`、`camera-camera2`、`camera-lifecycle`、`camera-view`） | `:app` | Apache-2.0 | 分享课表导入页离线相机二维码扫描预览与帧分析 |
+| `com.google.zxing:core` | `:app` | Apache-2.0 | 纯 Java 离线二维码解码（支持相机 YUV 帧与相册图片，无需 GMS） |
 | `work-runtime-ktx` | `:app` | Apache-2.0 | 登录后 15 分钟后台周期同步与系统日历对账 |
 | `profileinstaller` | `:app` | Apache-2.0 | 安装 Baseline Profile，配合 Macrobenchmark 测量 AOT 启动收益 |
 | `material-kolor` | `:app` | MIT | 由种子色生成预设与自定义主题的 M3 配色 |
