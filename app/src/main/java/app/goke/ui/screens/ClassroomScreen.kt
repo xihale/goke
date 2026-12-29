@@ -1678,63 +1678,26 @@ internal fun ClassroomBuildingPickerSheet(
                                                 val cats = ClassroomPickerLogic.categoriesForCampus(allBuildings, campus)
                                                 val totalCount = cats.sumOf { it.second.size }
                                                 val isCurrent = campus == curCampus
-                                                Row(
-                                                    modifier =
-                                                        Modifier
-                                                            .fillMaxWidth()
-                                                            .heightIn(min = 52.dp)
-                                                            .then(
-                                                                if (isCurrent) {
-                                                                    Modifier.background(scheme.primaryContainer)
-                                                                } else {
-                                                                    Modifier
-                                                                },
-                                                            ).mintClickable(pressedScale = 0.98f, role = Role.Button) {
-                                                                pickedCampus = campus
-                                                                if (cats.size == 1) {
-                                                                    pickedCategory = cats.first().first
-                                                                    step = BuildingPickerStep.BUILDING
-                                                                } else {
-                                                                    pickedCategory = null
-                                                                    step = BuildingPickerStep.CATEGORY
-                                                                }
-                                                            }.padding(horizontal = 16.dp, vertical = 14.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                ) {
-                                                    Text(
-                                                        campus,
-                                                        style = MaterialTheme.typography.titleSmall,
-                                                        fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
-                                                        color = if (isCurrent) scheme.onPrimaryContainer else scheme.onSurface,
-                                                        modifier = Modifier.weight(1f),
-                                                    )
-                                                    Text(
+                                                BuildingPickerStepRow(
+                                                    title = campus,
+                                                    countText =
                                                         stringResource(
                                                             R.string.classroom_picker_count_categories,
                                                             cats.size,
                                                             totalCount,
                                                         ),
-                                                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                                                        color =
-                                                            if (isCurrent) {
-                                                                scheme.onPrimaryContainer.copy(alpha = 0.8f)
-                                                            } else {
-                                                                scheme.onSurfaceVariant
-                                                            },
-                                                    )
-                                                    Spacer(Modifier.width(4.dp))
-                                                    Icon(
-                                                        Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                                                        contentDescription = null,
-                                                        tint =
-                                                            if (isCurrent) {
-                                                                scheme.onPrimaryContainer
-                                                            } else {
-                                                                scheme.onSurfaceVariant
-                                                            },
-                                                        modifier = Modifier.size(18.dp),
-                                                    )
-                                                }
+                                                    isCurrent = isCurrent,
+                                                    onClick = {
+                                                        pickedCampus = campus
+                                                        if (cats.size == 1) {
+                                                            pickedCategory = cats.first().first
+                                                            step = BuildingPickerStep.BUILDING
+                                                        } else {
+                                                            pickedCategory = null
+                                                            step = BuildingPickerStep.CATEGORY
+                                                        }
+                                                    },
+                                                )
                                             }
                                         }
                                     }
@@ -1747,53 +1710,15 @@ internal fun ClassroomBuildingPickerSheet(
                                         categoriesInCampus.forEach { (cat, list) ->
                                             item {
                                                 val isCurrent = cat == pickedCategory
-                                                Row(
-                                                    modifier =
-                                                        Modifier
-                                                            .fillMaxWidth()
-                                                            .heightIn(min = 52.dp)
-                                                            .then(
-                                                                if (isCurrent) {
-                                                                    Modifier.background(scheme.primaryContainer)
-                                                                } else {
-                                                                    Modifier
-                                                                },
-                                                            ).mintClickable(pressedScale = 0.98f, role = Role.Button) {
-                                                                pickedCategory = cat
-                                                                step = BuildingPickerStep.BUILDING
-                                                            }.padding(horizontal = 16.dp, vertical = 14.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                ) {
-                                                    Text(
-                                                        cat.label(),
-                                                        style = MaterialTheme.typography.titleSmall,
-                                                        fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
-                                                        color = if (isCurrent) scheme.onPrimaryContainer else scheme.onSurface,
-                                                        modifier = Modifier.weight(1f),
-                                                    )
-                                                    Text(
-                                                        stringResource(R.string.classroom_picker_count_buildings, list.size),
-                                                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                                                        color =
-                                                            if (isCurrent) {
-                                                                scheme.onPrimaryContainer.copy(alpha = 0.8f)
-                                                            } else {
-                                                                scheme.onSurfaceVariant
-                                                            },
-                                                    )
-                                                    Spacer(Modifier.width(4.dp))
-                                                    Icon(
-                                                        Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                                                        contentDescription = null,
-                                                        tint =
-                                                            if (isCurrent) {
-                                                                scheme.onPrimaryContainer
-                                                            } else {
-                                                                scheme.onSurfaceVariant
-                                                            },
-                                                        modifier = Modifier.size(18.dp),
-                                                    )
-                                                }
+                                                BuildingPickerStepRow(
+                                                    title = cat.label(),
+                                                    countText = stringResource(R.string.classroom_picker_count_buildings, list.size),
+                                                    isCurrent = isCurrent,
+                                                    onClick = {
+                                                        pickedCategory = cat
+                                                        step = BuildingPickerStep.BUILDING
+                                                    },
+                                                )
                                             }
                                         }
                                     }
@@ -1836,6 +1761,61 @@ internal fun ClassroomBuildingPickerSheet(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun BuildingPickerStepRow(
+    title: String,
+    countText: String,
+    isCurrent: Boolean,
+    onClick: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 52.dp)
+                .then(
+                    if (isCurrent) {
+                        Modifier.background(scheme.primaryContainer)
+                    } else {
+                        Modifier
+                    },
+                ).mintClickable(pressedScale = 0.98f, role = Role.Button, onClick = onClick)
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            title,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
+            color = if (isCurrent) scheme.onPrimaryContainer else scheme.onSurface,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            countText,
+            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+            color =
+                if (isCurrent) {
+                    scheme.onPrimaryContainer.copy(alpha = 0.8f)
+                } else {
+                    scheme.onSurfaceVariant
+                },
+        )
+        Spacer(Modifier.width(4.dp))
+        Icon(
+            Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+            contentDescription = null,
+            tint =
+                if (isCurrent) {
+                    scheme.onPrimaryContainer
+                } else {
+                    scheme.onSurfaceVariant
+                },
+            modifier = Modifier.size(18.dp),
+        )
     }
 }
 
