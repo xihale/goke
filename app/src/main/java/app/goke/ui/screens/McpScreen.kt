@@ -54,13 +54,13 @@ import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.CopyErrorButton
 import app.goke.ui.components.ErrorMessageMapper
 import app.goke.ui.components.ExpressiveGroup
-import app.goke.ui.components.FlatOptionGroup
 import app.goke.ui.components.LocalInExpressiveGroup
-import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintErrorBanner
 import app.goke.ui.components.MintScreen
+import app.goke.ui.components.OptionPickerItem
+import app.goke.ui.components.OptionPickerSheet
+import app.goke.ui.components.SingleFieldInputDialog
 import app.goke.ui.components.SwitchRow
-import app.goke.ui.components.TonalField
 import app.goke.ui.components.ValueRow
 import app.goke.ui.components.mintClickable
 import app.goke.ui.icons.ContentCopy
@@ -349,28 +349,16 @@ private fun PortDialog(
     var text by remember { mutableStateOf(initial.toString()) }
     val parsed = text.toIntOrNull()
     val valid = parsed != null && parsed in 1024..65535
-    MintAlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.mcp_port)) },
-        text = {
-            TonalField(
-                label = "",
-                value = text,
-                onChange = { t -> if (t.length <= 5 && t.all(Char::isDigit)) text = t },
-                number = true,
-                isError = !valid,
-                supporting = if (!valid) stringResource(R.string.detail_minutes_invalid, 1024, 65535) else null,
-            )
-        },
-        confirmButton = {
-            TextButton(
-                enabled = valid,
-                onClick = { onConfirm(parsed!!) },
-            ) { Text(stringResource(R.string.ok)) }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
-        },
+    SingleFieldInputDialog(
+        title = stringResource(R.string.mcp_port),
+        value = text,
+        onValueChange = { t -> if (t.length <= 5 && t.all(Char::isDigit)) text = t },
+        onConfirm = { onConfirm(parsed!!) },
+        onDismiss = onDismiss,
+        number = true,
+        isError = !valid,
+        supporting = if (!valid) stringResource(R.string.detail_minutes_invalid, 1024, 65535) else null,
+        canSubmit = valid,
     )
 }
 
@@ -388,20 +376,13 @@ private fun AutoCloseDialog(
     onDismiss: () -> Unit,
     onSelect: (Int) -> Unit,
 ) {
-    val options = McpPrefs.AUTO_CLOSE_OPTIONS.map { it to autoCloseLabel(it) }
-    MintAlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.mcp_auto_close)) },
-        text = {
-            FlatOptionGroup(
-                options = options,
-                selected = selected,
-                onSelect = onSelect,
-            )
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
-        },
+    val options = McpPrefs.AUTO_CLOSE_OPTIONS.map { OptionPickerItem(value = it, label = autoCloseLabel(it)) }
+    OptionPickerSheet(
+        title = stringResource(R.string.mcp_auto_close),
+        options = options,
+        selected = selected,
+        onSelect = onSelect,
+        onDismiss = onDismiss,
     )
 }
 

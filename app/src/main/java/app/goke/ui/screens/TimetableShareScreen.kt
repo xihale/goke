@@ -67,9 +67,9 @@ import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.CuteQrCode
 import app.goke.ui.components.ErrorMessageMapper
 import app.goke.ui.components.InlineTabStrip
-import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintScreen
+import app.goke.ui.components.SingleFieldInputDialog
 import app.goke.ui.components.TonalField
 import app.goke.ui.components.ValueRow
 import app.goke.ui.components.mintClickable
@@ -474,47 +474,25 @@ fun TimetableShareScreen(
     }
 
     if (showServerDialog) {
-        MintAlertDialog(
-            onDismissRequest = { showServerDialog = false },
-            title = { Text(stringResource(R.string.share_server_dialog_title)) },
-            text = {
-                TonalField(
-                    label = "",
-                    value = serverDraft,
-                    onChange = { serverDraft = it },
-                    placeholder = TimetableShareManager.DEFAULT_SERVER_URL,
-                )
+        val trimmed = serverDraft.trim()
+        val normalized = if (trimmed.isEmpty()) "" else TimetableShareClient.normalizeUrl(trimmed)
+        val isInvalid = trimmed.isNotEmpty() && normalized == null
+        SingleFieldInputDialog(
+            title = stringResource(R.string.share_server_dialog_title),
+            value = serverDraft,
+            onValueChange = { serverDraft = it },
+            onConfirm = {
+                app.timetableShare.updateDraft(serverUrl = normalized.orEmpty())
             },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        app.timetableShare.updateDraft(serverUrl = "")
-                        showServerDialog = false
-                    },
-                ) {
-                    Text(stringResource(R.string.share_server_reset))
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        val trimmed = serverDraft.trim()
-                        if (trimmed.isEmpty()) {
-                            app.timetableShare.updateDraft(serverUrl = "")
-                            showServerDialog = false
-                        } else {
-                            val normalized = TimetableShareClient.normalizeUrl(trimmed)
-                            if (normalized == null) {
-                                actions.toast(resources.getString(R.string.share_empty_server_err))
-                            } else {
-                                app.timetableShare.updateDraft(serverUrl = normalized)
-                                showServerDialog = false
-                            }
-                        }
-                    },
-                ) {
-                    Text(stringResource(R.string.save))
-                }
+            onDismiss = { showServerDialog = false },
+            confirmLabel = stringResource(R.string.save),
+            placeholder = TimetableShareManager.DEFAULT_SERVER_URL,
+            isError = isInvalid,
+            supporting = if (isInvalid) stringResource(R.string.share_empty_server_err) else null,
+            canSubmit = !isInvalid,
+            neutralLabel = stringResource(R.string.share_server_reset),
+            onNeutral = {
+                app.timetableShare.updateDraft(serverUrl = "")
             },
         )
     }

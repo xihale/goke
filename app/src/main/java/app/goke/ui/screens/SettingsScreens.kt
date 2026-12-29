@@ -152,6 +152,7 @@ import app.goke.ui.components.NavRow
 import app.goke.ui.components.QqGroupCardDialog
 import app.goke.ui.components.SectionLabel
 import app.goke.ui.components.SegmentedPill
+import app.goke.ui.components.SingleFieldInputDialog
 import app.goke.ui.components.SwitchRow
 import app.goke.ui.components.Tag
 import app.goke.ui.components.TimeDialSheet
@@ -1111,30 +1112,19 @@ fun RemindersScreen(onBack: () -> Unit) {
             }
             if (kwDlg) {
                 var draft by remember { mutableStateOf(kw) }
-                MintAlertDialog(
-                    onDismissRequest = { kwDlg = false },
-                    title = { Text(stringResource(R.string.quick_remind_keyword)) },
-                    text = {
-                        TonalField(
-                            label = "",
-                            value = draft,
-                            onChange = { raw ->
-                                val cleaned = raw.replace(Regex("[\\s!！#@/]"), "").take(8)
-                                draft = cleaned
-                            },
-                            supporting = stringResource(R.string.quick_remind_keyword_hint),
-                        )
+                SingleFieldInputDialog(
+                    title = stringResource(R.string.quick_remind_keyword),
+                    value = draft,
+                    onValueChange = { raw ->
+                        val cleaned = raw.replace(Regex("[\\s!！#@/]"), "").take(8)
+                        draft = cleaned
                     },
-                    confirmButton = {
-                        TextButton(
-                            onClick = {
-                                val saved = draft.replace(Regex("[\\s!！#@/]"), "").take(8)
-                                app.settings.update { it.copy(quickRemindKeyword = saved) }
-                                kwDlg = false
-                            },
-                        ) { Text(stringResource(R.string.ok)) }
+                    onConfirm = {
+                        val saved = draft.replace(Regex("[\\s!！#@/]"), "").take(8)
+                        app.settings.update { it.copy(quickRemindKeyword = saved) }
                     },
-                    dismissButton = { TextButton(onClick = { kwDlg = false }) { Text(stringResource(R.string.cancel)) } },
+                    onDismiss = { kwDlg = false },
+                    supporting = stringResource(R.string.quick_remind_keyword_hint),
                 )
             }
             if (normalDlg) {
@@ -3176,33 +3166,21 @@ private fun MinutesDialog(
     var text by remember { mutableStateOf(initial.toString()) }
     val parsed = text.toIntOrNull()
     val valid = parsed != null && parsed in range
-    MintAlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = {
-            Column {
-                TonalField(
-                    label = "",
-                    value = text,
-                    onChange = { t -> if (t.length <= 6 && t.all { it.isDigit() }) text = t },
-                    number = true,
-                    isError = !valid,
-                    supporting =
-                        when {
-                            !valid -> stringResource(R.string.detail_minutes_invalid, range.first, range.last)
-                            zeroHint != null -> zeroHint
-                            else -> null
-                        },
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(enabled = valid, onClick = {
-                onConfirm(parsed!!)
-                onDismiss()
-            }) { Text(stringResource(R.string.ok)) }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
+    SingleFieldInputDialog(
+        title = title,
+        value = text,
+        onValueChange = { t -> if (t.length <= 6 && t.all { it.isDigit() }) text = t },
+        onConfirm = { onConfirm(parsed!!) },
+        onDismiss = onDismiss,
+        number = true,
+        isError = !valid,
+        supporting =
+            when {
+                !valid -> stringResource(R.string.detail_minutes_invalid, range.first, range.last)
+                zeroHint != null -> zeroHint
+                else -> null
+            },
+        canSubmit = valid,
     )
 }
 

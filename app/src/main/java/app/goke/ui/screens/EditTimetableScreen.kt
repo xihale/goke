@@ -82,8 +82,10 @@ import app.goke.ui.components.DatePickerDlg
 import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.ExpressiveGroupItem
 import app.goke.ui.components.FieldText
+import app.goke.ui.components.FlatOptionRow
 import app.goke.ui.components.JxfwCaptchaRecoveryHost
 import app.goke.ui.components.MintAlertDialog
+import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintEditorScreen
 import app.goke.ui.components.MintOverflowMenu
@@ -412,71 +414,86 @@ fun EditTimetableScreen(
     }
     if (switchDlg) {
         val allSemesters = remember(snap.semesters) { snap.semesters.sortedByDescending { it.week1Monday } }
-        MintAlertDialog(
-            onDismissRequest = { switchDlg = false },
-            title = { Text(stringResource(R.string.semester_switch_title)) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    allSemesters.forEach { target ->
+        MintBottomSheet(onDismissRequest = { switchDlg = false }) {
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp)
+                        .padding(top = 4.dp, bottom = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.semester_switch_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Column(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 360.dp)
+                            .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    allSemesters.forEachIndexed { index, target ->
                         val isCur = target.id == snap.currentSemester?.id
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .mintClickable(pressedScale = 0.98f) {
-                                    if (target.isReference) {
-                                        actions.toast(resources.getString(R.string.timetable_reference_primary_blocked))
-                                    } else if (!isCur) {
-                                        switchDlg = false
-                                        switchConfirmTarget = target
-                                    } else {
-                                        switchDlg = false
-                                    }
-                                }.padding(horizontal = 8.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(target.name, style = MaterialTheme.typography.bodyLarge, fontWeight = if (isCur) FontWeight.SemiBold else FontWeight.Normal)
-                                Text(
-                                    ctx.fullDate(target.week1Monday),
-                                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        ExpressiveGroupItem(index = index, count = allSemesters.size) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                FlatOptionRow(
+                                    label = target.name,
+                                    detail = ctx.fullDate(target.week1Monday),
+                                    selected = isCur,
+                                    onClick = {
+                                        if (target.isReference) {
+                                            actions.toast(resources.getString(R.string.timetable_reference_primary_blocked))
+                                        } else if (!isCur) {
+                                            switchDlg = false
+                                            switchConfirmTarget = target
+                                        } else {
+                                            switchDlg = false
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f),
                                 )
-                            }
-                            if (isCur) {
-                                Tag(
-                                    stringResource(R.string.semester_current_tag),
-                                    MaterialTheme.colorScheme.primaryContainer,
-                                    MaterialTheme.colorScheme.onPrimaryContainer,
-                                )
-                            } else if (target.isReference) {
-                                Tag(
-                                    stringResource(R.string.timetable_badge_reference),
-                                    MaterialTheme.colorScheme.tertiaryContainer,
-                                    MaterialTheme.colorScheme.onTertiaryContainer,
-                                )
-                            }
-                            if (allSemesters.size > 1) {
-                                IconButton(onClick = {
-                                    switchDlg = false
-                                    deleteTarget = target
-                                }) {
-                                    Icon(
-                                        Icons.Rounded.Delete,
-                                        stringResource(R.string.semester_delete),
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(20.dp),
+                                if (isCur) {
+                                    Tag(
+                                        stringResource(R.string.semester_current_tag),
+                                        MaterialTheme.colorScheme.primaryContainer,
+                                        MaterialTheme.colorScheme.onPrimaryContainer,
                                     )
+                                } else if (target.isReference) {
+                                    Tag(
+                                        stringResource(R.string.timetable_badge_reference),
+                                        MaterialTheme.colorScheme.tertiaryContainer,
+                                        MaterialTheme.colorScheme.onTertiaryContainer,
+                                    )
+                                }
+                                if (allSemesters.size > 1) {
+                                    IconButton(onClick = {
+                                        switchDlg = false
+                                        deleteTarget = target
+                                    }) {
+                                        Icon(
+                                            Icons.Rounded.Delete,
+                                            stringResource(R.string.semester_delete),
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    }
+                                } else {
+                                    Spacer(Modifier.width(12.dp))
                                 }
                             }
                         }
                     }
                 }
-            },
-            confirmButton = { TextButton(onClick = { switchDlg = false }) { Text(stringResource(R.string.close)) } },
-            shape = RoundedCornerShape(28.dp),
-        )
+            }
+        }
     }
     switchConfirmTarget?.let { target ->
         ConfirmDialog(

@@ -803,37 +803,23 @@ fun HotWaterScreen(onBack: () -> Unit) {
     }
 
     offHoursConfirmSupply?.let { dialogSupply ->
-        MintAlertDialog(
-            onDismissRequest = { offHoursConfirmSupply = null },
-            title = { Text(stringResource(R.string.hotwater_off_hours_title)) },
-            text = {
-                Text(
-                    stringResource(
-                        R.string.hotwater_off_hours_body,
-                        dialogSupply.nextWindow.startLabel,
-                        dialogSupply.nextWindow.rangeLabel,
-                    ),
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        offHoursConfirmSupply = null
-                        app.scope.launch {
-                            if (app.hotWater.toggleValve().ok) {
-                                actions.feedback(FeedbackEvent.SUCCESS)
-                            }
-                        }
-                    },
-                ) {
-                    Text(stringResource(R.string.hotwater_off_hours_force_open))
+        ConfirmDialog(
+            title = stringResource(R.string.hotwater_off_hours_title),
+            text =
+                stringResource(
+                    R.string.hotwater_off_hours_body,
+                    dialogSupply.nextWindow.startLabel,
+                    dialogSupply.nextWindow.rangeLabel,
+                ),
+            confirm = stringResource(R.string.hotwater_off_hours_force_open),
+            onConfirm = {
+                app.scope.launch {
+                    if (app.hotWater.toggleValve().ok) {
+                        actions.feedback(FeedbackEvent.SUCCESS)
+                    }
                 }
             },
-            dismissButton = {
-                TextButton(onClick = { offHoursConfirmSupply = null }) {
-                    Text(stringResource(R.string.cancel))
-                }
-            },
+            onDismiss = { offHoursConfirmSupply = null },
         )
     }
 

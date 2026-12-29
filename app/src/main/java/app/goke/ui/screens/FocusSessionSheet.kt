@@ -42,14 +42,13 @@ import app.goke.core.model.Task
 import app.goke.ui.components.DatePickerDlg
 import app.goke.ui.components.EmptyState
 import app.goke.ui.components.ExpressiveGroupItem
-import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintBottomSheet
+import app.goke.ui.components.OptionPickerItem
+import app.goke.ui.components.OptionPickerSheet
 import app.goke.ui.components.SegmentedPill
-import app.goke.ui.components.Tag
 import app.goke.ui.components.TimePickerDlg
 import app.goke.ui.components.TonalField
 import app.goke.ui.components.ValueRow
-import app.goke.ui.components.mintClickable
 import app.goke.ui.icons.Checklist
 import java.time.Instant
 import java.time.LocalDate
@@ -417,87 +416,37 @@ private fun FocusSessionTaskPickerDialog(
     onSelect: (Task) -> Unit,
     onCreateTask: () -> Unit,
 ) {
-    val scheme = MaterialTheme.colorScheme
-    MintAlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text(
-                text = stringResource(R.string.focus_session_pick_task_dialog),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = scheme.onSurface,
-            )
-        },
-        text = {
-            if (tasks.isEmpty()) {
-                EmptyState(
-                    title = stringResource(R.string.focus_picker_no_tasks),
-                    icon = Icons.Rounded.Checklist,
-                    actionLabel = stringResource(R.string.focus_picker_create_task),
-                    onAction = onCreateTask,
+    val doneTag = stringResource(R.string.focus_session_task_done_tag)
+    val options =
+        remember(tasks, coursesById, doneTag) {
+            tasks.map { task ->
+                val courseName = task.courseId?.let { coursesById[it]?.name }
+                val detail = listOfNotNull(courseName, if (task.done) doneTag else null).joinToString(" · ").ifEmpty { null }
+                OptionPickerItem(
+                    value = task.id,
+                    label = task.title,
+                    detail = detail,
+                    testTag = "focus_sheet_task_option_${task.id}",
                 )
-            } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    itemsIndexed(tasks, key = { _, it -> it.id }) { index, task ->
-                        val course = task.courseId?.let { coursesById[it] }
-                        val isSelected = task.id == selectedTaskId
-                        ExpressiveGroupItem(
-                            index = index,
-                            count = tasks.size,
-                            color = scheme.surfaceContainerLowest,
-                            modifier =
-                                Modifier
-                                    .mintClickable(pressedScale = 0.98f, role = Role.Button) { onSelect(task) }
-                                    .testTag("focus_sheet_task_option_${task.id}"),
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(
-                                        text = task.title,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = scheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        if (course != null) {
-                                            Tag(
-                                                text = course.name,
-                                                bg = scheme.secondaryContainer,
-                                                fg = scheme.onSecondaryContainer,
-                                            )
-                                        }
-                                        if (task.done) {
-                                            Tag(
-                                                text = stringResource(R.string.focus_session_task_done_tag),
-                                                bg = scheme.surfaceContainerHighest,
-                                                fg = scheme.onSurfaceVariant,
-                                            )
-                                        }
-                                    }
-                                }
-                                if (isSelected) {
-                                    Icon(
-                                        Icons.Rounded.Check,
-                                        contentDescription = null,
-                                        tint = scheme.primary,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
             }
+        }
+    val tasksById = remember(tasks) { tasks.associateBy { it.id } }
+    OptionPickerSheet(
+        title = stringResource(R.string.focus_session_pick_task_dialog),
+        options = options,
+        selected = selectedTaskId,
+        onSelect = { pickedId ->
+            tasksById[pickedId]?.let(onSelect)
         },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
+        onDismiss = onDismiss,
+        itemKey = { it.value },
+        emptyContent = {
+            EmptyState(
+                title = stringResource(R.string.focus_picker_no_tasks),
+                icon = Icons.Rounded.Checklist,
+                actionLabel = stringResource(R.string.focus_picker_create_task),
+                onAction = onCreateTask,
+            )
         },
     )
 }
@@ -509,84 +458,34 @@ private fun FocusSessionCoursePickerDialog(
     onDismiss: () -> Unit,
     onSelect: (String?) -> Unit,
 ) {
-    val scheme = MaterialTheme.colorScheme
-    val totalCount = courses.size + 1
-    MintAlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text(
-                text = stringResource(R.string.focus_session_pick_course_dialog),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = scheme.onSurface,
-            )
-        },
-        text = {
-            LazyColumn(
-                modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                item(key = "none") {
-                    ExpressiveGroupItem(
-                        index = 0,
-                        count = totalCount,
-                        color = scheme.surfaceContainerLowest,
-                        modifier =
-                            Modifier
-                                .mintClickable(pressedScale = 0.98f, role = Role.Button) { onSelect(null) }
-                                .testTag("focus_sheet_course_option_none"),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                text = stringResource(R.string.focus_session_course_none),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = scheme.onSurfaceVariant,
-                                modifier = Modifier.weight(1f),
-                            )
-                            if (selectedCourseId == null) {
-                                Icon(Icons.Rounded.Check, contentDescription = null, tint = scheme.primary)
-                            }
-                        }
-                    }
-                }
-                itemsIndexed(courses, key = { _, it -> it.id }) { idx, course ->
-                    val isSelected = course.id == selectedCourseId
-                    ExpressiveGroupItem(
-                        index = idx + 1,
-                        count = totalCount,
-                        color = scheme.surfaceContainerLowest,
-                        modifier =
-                            Modifier
-                                .mintClickable(pressedScale = 0.98f, role = Role.Button) { onSelect(course.id) }
-                                .testTag("focus_sheet_course_option_${course.id}"),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                text = course.name,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = scheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            if (isSelected) {
-                                Icon(Icons.Rounded.Check, contentDescription = null, tint = scheme.primary)
-                            }
-                        }
-                    }
+    val noneLabel = stringResource(R.string.focus_session_course_none)
+    val options =
+        remember(courses, noneLabel) {
+            buildList<OptionPickerItem<String?>> {
+                add(
+                    OptionPickerItem(
+                        value = null,
+                        label = noneLabel,
+                        testTag = "focus_sheet_course_option_none",
+                    ),
+                )
+                courses.forEach { course ->
+                    add(
+                        OptionPickerItem(
+                            value = course.id,
+                            label = course.name,
+                            testTag = "focus_sheet_course_option_${course.id}",
+                        ),
+                    )
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
-        },
+        }
+    OptionPickerSheet(
+        title = stringResource(R.string.focus_session_pick_course_dialog),
+        options = options,
+        selected = selectedCourseId,
+        onSelect = onSelect,
+        onDismiss = onDismiss,
+        itemKey = { it.value ?: "none" },
     )
 }
