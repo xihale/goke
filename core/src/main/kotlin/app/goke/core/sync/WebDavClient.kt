@@ -6,6 +6,7 @@ import app.goke.core.model.MAX_ATTACHMENT_BYTES
 import app.goke.core.model.Record
 import app.goke.core.model.Snapshot
 import app.goke.core.model.isSafeAttachmentFileName
+import app.goke.core.net.HttpUrlConnectionHelpers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -210,6 +211,8 @@ class HttpUrlConnectionWebDavTransport
                 } catch (e: Exception) {
                     throw WebDavException(WebDavErrorCode.INVALID_URL, "Invalid WebDAV URL", cause = e)
                 }
+            var shouldDisconnect = true
+            var openedRawStream: InputStream? = null
             try {
                 conn.connectTimeout = connectTimeoutMs
                 conn.readTimeout = readTimeoutMs
@@ -236,21 +239,48 @@ class HttpUrlConnectionWebDavTransport
                     }
                 }
                 val rawStream = if (code in 200..299) conn.inputStream else conn.errorStream
-                val bounded: InputStream =
+                openedRawStream = rawStream
+                val result =
                     if (rawStream != null) {
-                        BoundedInputStream(rawStream, effectiveMaxBytes, code)
+                        val bounded = BoundedInputStream(rawStream, effectiveMaxBytes, code)
+                        val value = onResponse(code, respHeaders, bounded)
+                        when {
+                            bounded.eofReached -> {
+                                if (!bounded.isClosed) {
+                                    try {
+                                        rawStream.close()
+                                    } catch (_: IOException) {
+                                        conn.disconnect()
+                                    }
+                                }
+                            }
+
+                            bounded.isClosed -> {
+                                conn.disconnect()
+                            }
+
+                            else -> {
+                                HttpUrlConnectionHelpers.drainAndClose(conn, rawStream)
+                            }
+                        }
+                        openedRawStream = null
+                        value
                     } else {
-                        ByteArray(0).inputStream()
+                        val value = onResponse(code, respHeaders, ByteArray(0).inputStream())
+                        HttpUrlConnectionHelpers.drainAndClose(conn, code)
+                        value
                     }
-                return bounded.use { stream ->
-                    onResponse(code, respHeaders, stream)
-                }
+                shouldDisconnect = false
+                return result
             } catch (e: WebDavException) {
                 throw e
             } catch (e: IOException) {
                 throw WebDavException(WebDavErrorCode.NETWORK_ERROR, e.message ?: "Network error", cause = e)
             } finally {
-                conn.disconnect()
+                if (shouldDisconnect) {
+                    runCatching { openedRawStream?.close() }
+                    conn.disconnect()
+                }
             }
         }
 
@@ -260,10 +290,16 @@ class HttpUrlConnectionWebDavTransport
             private val statusCode: Int,
         ) : FilterInputStream(input) {
             private var totalRead = 0L
+            var eofReached: Boolean = false
+                private set
+            var isClosed: Boolean = false
+                private set
 
             override fun read(): Int {
                 val b = `in`.read()
-                if (b >= 0) {
+                if (b < 0) {
+                    eofReached = true
+                } else {
                     totalRead++
                     checkLimit()
                 }
@@ -276,11 +312,18 @@ class HttpUrlConnectionWebDavTransport
                 len: Int,
             ): Int {
                 val n = `in`.read(b, off, len)
-                if (n > 0) {
+                if (n < 0) {
+                    eofReached = true
+                } else if (n > 0) {
                     totalRead += n
                     checkLimit()
                 }
                 return n
+            }
+
+            override fun close() {
+                isClosed = true
+                super.close()
             }
 
             private fun checkLimit() {

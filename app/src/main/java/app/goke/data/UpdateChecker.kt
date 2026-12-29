@@ -6,8 +6,11 @@ import android.provider.Settings
 import androidx.core.content.FileProvider
 import androidx.core.net.toUri
 import app.goke.BuildConfig
+import app.goke.core.net.HttpUrlConnectionHelpers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -17,6 +20,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
 import java.io.FileOutputStream
+import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
@@ -265,26 +269,38 @@ class UpdateChecker(
                 var bytesRead = 0L
                 var lastReportBytes = 0L
                 var lastReportAt = System.currentTimeMillis()
+                var eofReached = false
 
-                remote.stream.use { input ->
-                    FileOutputStream(partFile).use { output ->
-                        val buf = ByteArray(16 * 1024)
-                        while (true) {
-                            val n = input.read(buf)
-                            if (n < 0) break
-                            output.write(buf, 0, n)
-                            digest.update(buf, 0, n)
-                            bytesRead += n
-                            val now = System.currentTimeMillis()
-                            if (bytesRead - lastReportBytes >= 64 * 1024 || now - lastReportAt >= 120L) {
-                                _downloadState.value = UpdateDownloadState.Downloading(info.version, bytesRead, total)
-                                lastReportBytes = bytesRead
-                                lastReportAt = now
+                try {
+                    remote.stream.use { input ->
+                        FileOutputStream(partFile).use { output ->
+                            val buf = ByteArray(16 * 1024)
+                            while (true) {
+                                currentCoroutineContext().ensureActive()
+                                val n = input.read(buf)
+                                if (n < 0) {
+                                    eofReached = true
+                                    break
+                                }
+                                output.write(buf, 0, n)
+                                digest.update(buf, 0, n)
+                                bytesRead += n
+                                val now = System.currentTimeMillis()
+                                if (bytesRead - lastReportBytes >= 64 * 1024 || now - lastReportAt >= 120L) {
+                                    _downloadState.value = UpdateDownloadState.Downloading(info.version, bytesRead, total)
+                                    lastReportBytes = bytesRead
+                                    lastReportAt = now
+                                }
                             }
                         }
                     }
+                } finally {
+                    if (eofReached) {
+                        remote.close()
+                    } else {
+                        remote.abort()
+                    }
                 }
-                remote.close()
 
                 val expectedSha = info.apkSha256.trim().lowercase()
                 val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
@@ -453,27 +469,67 @@ class UpdateChecker(
             }
         }
 
-        private suspend fun defaultFetchReleasesJson(): String =
+        internal suspend fun defaultFetchReleasesJson(url: String = RELEASES_MANIFEST_URL): String =
             withContext(Dispatchers.IO) {
-                val conn = openRedirectedConnection(RELEASES_MANIFEST_URL, "application/json")
+                val conn = openRedirectedConnection(url, "application/json")
+                var completed = false
                 try {
-                    conn.inputStream.use { it.readBytes().decodeToString() }
+                    conn.inputStream.use { it.readBytes().decodeToString() }.also {
+                        completed = true
+                    }
                 } finally {
-                    conn.disconnect()
+                    if (!completed) {
+                        conn.disconnect()
+                    }
                 }
             }
 
-        private suspend fun defaultOpenDownloadStream(url: String): RemoteStream =
+        internal suspend fun defaultOpenDownloadStream(url: String): RemoteStream =
             withContext(Dispatchers.IO) {
                 val conn = openRedirectedConnection(url, "*/*")
+                val rawStream =
+                    try {
+                        conn.inputStream
+                    } catch (e: Throwable) {
+                        conn.disconnect()
+                        throw e
+                    }
+                var eofReached = false
+                val trackingStream =
+                    object : FilterInputStream(rawStream) {
+                        override fun read(): Int {
+                            val b = `in`.read()
+                            if (b < 0) eofReached = true
+                            return b
+                        }
+
+                        override fun read(
+                            b: ByteArray,
+                            off: Int,
+                            len: Int,
+                        ): Int {
+                            val n = `in`.read(b, off, len)
+                            if (n < 0) eofReached = true
+                            return n
+                        }
+                    }
                 RemoteStream(
-                    stream = conn.inputStream,
+                    stream = trackingStream,
                     contentLength = conn.contentLengthLong,
-                    onClose = { conn.disconnect() },
+                    onClose = {
+                        val closedCleanly = runCatching { trackingStream.close() }.isSuccess
+                        if (!eofReached || !closedCleanly) {
+                            conn.disconnect()
+                        }
+                    },
+                    onAbort = {
+                        runCatching { trackingStream.close() }
+                        conn.disconnect()
+                    },
                 )
             }
 
-        private fun openRedirectedConnection(
+        internal fun openRedirectedConnection(
             startUrl: String,
             accept: String,
         ): HttpURLConnection {
@@ -485,16 +541,22 @@ class UpdateChecker(
                 conn.instanceFollowRedirects = false
                 conn.setRequestProperty("Accept", accept)
                 conn.setRequestProperty("User-Agent", "goke-android/${BuildConfig.VERSION_NAME}")
-                val code = conn.responseCode
+                val code =
+                    try {
+                        conn.responseCode
+                    } catch (e: IOException) {
+                        conn.disconnect()
+                        throw e
+                    }
                 if (code in 300..399) {
                     val location = conn.getHeaderField("Location")
-                    conn.disconnect()
+                    HttpUrlConnectionHelpers.drainAndClose(conn, code)
                     if (location.isNullOrBlank()) throw IOException("Empty redirect location")
                     currentUrl = URL(URL(currentUrl), location).toString()
                     return@repeat
                 }
                 if (code !in 200..299) {
-                    conn.disconnect()
+                    HttpUrlConnectionHelpers.drainAndClose(conn, code)
                     throw IOException("HTTP $code")
                 }
                 return conn
@@ -508,8 +570,11 @@ class RemoteStream(
     val stream: InputStream,
     val contentLength: Long = -1L,
     private val onClose: () -> Unit = {},
+    private val onAbort: () -> Unit = onClose,
 ) {
     fun close() = onClose()
+
+    fun abort() = onAbort()
 }
 
 private fun isCachedApkValid(
