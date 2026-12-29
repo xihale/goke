@@ -62,11 +62,11 @@ import app.goke.R
 import app.goke.core.model.Freq
 import app.goke.core.model.Reminders
 import app.goke.ui.components.DatePickerDlg
+import app.goke.ui.components.DurationPickerDlg
 import app.goke.ui.components.MintBottomSheet
-import app.goke.ui.components.MinutesDialSheet
 import app.goke.ui.components.MonthPager
 import app.goke.ui.components.SwitchRow
-import app.goke.ui.components.TimeDialSheet
+import app.goke.ui.components.TimePickerDlg
 import app.goke.ui.components.mintClickable
 import app.goke.ui.hm
 import app.goke.ui.icons.Alarm
@@ -341,7 +341,7 @@ internal fun WhenPanel(
     }
 
     if (timeDlg) {
-        TimeDialSheet(
+        TimePickerDlg(
             initial = start ?: LocalTime.of(18, 0),
             onDismiss = {
                 timeDlg = false
@@ -352,11 +352,18 @@ internal fun WhenPanel(
         }
     }
     if (durDlg) {
-        // 从 00:00 起拨；确认 0 视为未填（仍是待办）
-        MinutesDialSheet(initialMinutes = minutes ?: 0, onDismiss = { durDlg = false }) { v ->
-            minutes = v.takeIf { it > 0 }
-            durDlg = false
-        }
+        // 确认 0 视为未填（仍是待办）
+        DurationPickerDlg(
+            title = stringResource(R.string.label_lasting),
+            initialMinutes = minutes ?: 0,
+            range = 0..(24 * 60),
+            presets = listOf(15, 30, 45, 60, 90),
+            onDismiss = { durDlg = false },
+            onConfirm = { v ->
+                minutes = v.takeIf { it > 0 }
+                durDlg = false
+            },
+        )
     }
     if (remindDlg) {
         RemindPickDialog(remindList, start != null, persistent, { remindDlg = false }) { list, nag ->

@@ -153,7 +153,7 @@ import app.goke.ui.components.MintCheck
 import app.goke.ui.components.MintSheetOverlay
 import app.goke.ui.components.ProvideMintModalScope
 import app.goke.ui.components.Tag
-import app.goke.ui.components.TimeDialSheet
+import app.goke.ui.components.TimePickerDlg
 import app.goke.ui.components.TonalField
 import app.goke.ui.components.expressiveItemShape
 import app.goke.ui.components.mintClickable
@@ -2470,7 +2470,7 @@ private fun QuickSnoozePanel(
     }
 
     if (timeDialOpen) {
-        TimeDialSheet(
+        TimePickerDlg(
             initial = (targetAt ?: openedAt.plusMinutes(30)).toLocalTime(),
             onDismiss = { timeDialOpen = false },
         ) { picked ->

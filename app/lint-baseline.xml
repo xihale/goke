@@ -464,28 +464,6 @@
     </issue>
 
     <issue
-        id="ComposableNaming"
-        message="Composable functions that return Unit should start with an uppercase letter"
-        errorLine1="private fun hourLabel("
-        errorLine2="            ~~~~~~~~~">
-        <location
-            file="src/main/java/app/goke/ui/components/DialPickers.kt"
-            line="375"
-            column="13"/>
-    </issue>
-
-    <issue
-        id="ComposableNaming"
-        message="Composable functions that return Unit should start with an uppercase letter"
-        errorLine1="private fun dialLabel("
-        errorLine2="            ~~~~~~~~~">
-        <location
-            file="src/main/java/app/goke/ui/components/DialPickers.kt"
-            line="397"
-            column="13"/>
-    </issue>
-
-    <issue
         id="ModifierParameter"
         message="Modifier parameter should be the first optional parameter"
         errorLine1="    modifier: Modifier = Modifier,"

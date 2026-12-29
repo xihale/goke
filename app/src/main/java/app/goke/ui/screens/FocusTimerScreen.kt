@@ -72,7 +72,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -98,6 +97,7 @@ import app.goke.ui.LocalNav
 import app.goke.ui.LocalRecompositionCounter
 import app.goke.ui.Route
 import app.goke.ui.components.ConfirmDialog
+import app.goke.ui.components.DurationPickerDlg
 import app.goke.ui.components.EmptyState
 import app.goke.ui.components.ExpressiveGroupItem
 import app.goke.ui.components.ExpressiveHeroCard
@@ -108,7 +108,6 @@ import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SegmentedPill
 import app.goke.ui.components.SwitchRow
 import app.goke.ui.components.Tag
-import app.goke.ui.components.TonalField
 import app.goke.ui.components.mintClickable
 import app.goke.ui.icons.Checklist
 import app.goke.ui.icons.History
@@ -553,10 +552,10 @@ fun FocusTimerScreen(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    DurationHeaderRow(
-                        label = stringResource(R.string.focus_work_minutes),
-                        customButtonTag = "focus_work_custom_btn",
-                        onCustomClick = { customDurationTarget = CustomDurationTarget.WORK },
+                    Text(
+                        text = stringResource(R.string.focus_work_minutes),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = scheme.onSurfaceVariant,
                     )
                     val workCustomLabel =
                         if (workMinutes !in WORK_PRESETS) {
@@ -576,11 +575,13 @@ fun FocusTimerScreen(
                                 app.settings.update { it.copy(focusWorkMinutes = picked) }
                             }
                         },
+                        allowReselect = true,
+                        optionTestTag = { if (it == CUSTOM_DURATION_SENTINEL) "focus_work_custom_btn" else null },
                     )
-                    DurationHeaderRow(
-                        label = stringResource(R.string.focus_break_minutes),
-                        customButtonTag = "focus_break_custom_btn",
-                        onCustomClick = { customDurationTarget = CustomDurationTarget.BREAK },
+                    Text(
+                        text = stringResource(R.string.focus_break_minutes),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = scheme.onSurfaceVariant,
                     )
                     val breakCustomLabel =
                         if (breakMinutes !in BREAK_PRESETS) {
@@ -600,6 +601,8 @@ fun FocusTimerScreen(
                                 app.settings.update { it.copy(focusBreakMinutes = picked) }
                             }
                         },
+                        allowReselect = true,
+                        optionTestTag = { if (it == CUSTOM_DURATION_SENTINEL) "focus_break_custom_btn" else null },
                     )
                     val autoModeSummary =
                         stringResource(
@@ -890,11 +893,10 @@ fun FocusTimerScreen(
                     )
                 }
             }
-        FocusCustomMinutesDialog(
+        DurationPickerDlg(
             title = stringResource(spec.titleRes),
             initialMinutes = spec.initialMinutes,
-            minMinutes = spec.minMinutes,
-            maxMinutes = spec.maxMinutes,
+            range = spec.minMinutes..spec.maxMinutes,
             onDismiss = { customDurationTarget = null },
             onConfirm = { minutes ->
                 app.settings.update { st ->
@@ -906,6 +908,8 @@ fun FocusTimerScreen(
                 }
                 customDurationTarget = null
             },
+            inputTestTag = "focus_custom_minutes_input",
+            confirmTestTag = "focus_custom_minutes_confirm",
         )
     }
 }
@@ -1585,32 +1589,6 @@ private data class DurationPickerSpec(
 )
 
 @Composable
-private fun DurationHeaderRow(
-    label: String,
-    customButtonTag: String,
-    onCustomClick: () -> Unit,
-) {
-    val scheme = MaterialTheme.colorScheme
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            color = scheme.onSurfaceVariant,
-        )
-        TextButton(
-            onClick = onCustomClick,
-            modifier = Modifier.testTag(customButtonTag),
-        ) {
-            Text(stringResource(R.string.focus_custom_duration))
-        }
-    }
-}
-
-@Composable
 internal fun FocusCycleSettingsSheet(
     longBreakMinutes: Int,
     longBreakInterval: Int,
@@ -1645,10 +1623,10 @@ internal fun FocusCycleSettingsSheet(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                DurationHeaderRow(
-                    label = stringResource(R.string.focus_long_break_minutes),
-                    customButtonTag = "focus_long_break_custom_btn",
-                    onCustomClick = onOpenCustomLongBreak,
+                Text(
+                    text = stringResource(R.string.focus_long_break_minutes),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = scheme.onSurfaceVariant,
                 )
                 val longBreakCustomLabel =
                     if (longBreakMinutes !in LONG_BREAK_PRESETS) {
@@ -1668,6 +1646,8 @@ internal fun FocusCycleSettingsSheet(
                             onSelectLongBreakMinutes(picked)
                         }
                     },
+                    allowReselect = true,
+                    optionTestTag = { if (it == CUSTOM_DURATION_SENTINEL) "focus_long_break_custom_btn" else null },
                 )
             }
 
@@ -1749,58 +1729,4 @@ internal fun FocusCycleSettingsSheet(
             )
         }
     }
-}
-
-@Composable
-private fun FocusCustomMinutesDialog(
-    title: String,
-    initialMinutes: Int,
-    minMinutes: Int,
-    maxMinutes: Int,
-    onDismiss: () -> Unit,
-    onConfirm: (Int) -> Unit,
-) {
-    var input by remember(initialMinutes, minMinutes, maxMinutes) { mutableStateOf(initialMinutes.toString()) }
-    val parsed = input.trim().toIntOrNull()
-    val isValid = parsed != null && parsed in minMinutes..maxMinutes
-
-    MintAlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = {
-            TonalField(
-                label = stringResource(R.string.focus_custom_minutes_label),
-                value = input,
-                onChange = { raw -> input = raw.filter { it.isDigit() }.take(3) },
-                number = true,
-                isError = input.isNotBlank() && !isValid,
-                supporting = stringResource(R.string.focus_custom_minutes_range, minMinutes, maxMinutes),
-                imeAction = ImeAction.Done,
-                onImeAction = {
-                    if (parsed != null && isValid) {
-                        onConfirm(parsed)
-                    }
-                },
-                modifier = Modifier.testTag("focus_custom_minutes_input"),
-            )
-        },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    if (parsed != null && isValid) {
-                        onConfirm(parsed)
-                    }
-                },
-                enabled = isValid,
-                modifier = Modifier.testTag("focus_custom_minutes_confirm"),
-            ) {
-                Text(stringResource(R.string.ok))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.cancel))
-            }
-        },
-    )
 }
