@@ -17,6 +17,8 @@ import android.widget.TextView
 import androidx.core.graphics.ColorUtils
 import androidx.test.core.app.ApplicationProvider
 import app.goke.calendar.CalendarSyncPrefs
+import app.goke.calendar.CalendarSyncResult
+import app.goke.calendar.CalendarSyncSkipReason
 import app.goke.calendar.CalendarSyncStore
 import app.goke.core.change.Change
 import app.goke.core.change.ChangeSet
@@ -661,8 +663,8 @@ class WidgetsAndCalendarSyncTest {
             assertEquals(1, store.loadCourseLinks().size)
             assertEquals(200L, store.loadCourseLinks()[0].eventId)
 
-            // 未授予日历权限时，syncNow 应安全返回 0 不崩溃
-            assertEquals(0, app.calendarSync.syncNow())
+            // 未授予日历权限时，syncNow 应安全返回 Skipped(MISSING_PERMISSIONS) 不崩溃
+            assertEquals(CalendarSyncResult.Skipped(CalendarSyncSkipReason.MISSING_PERMISSIONS), app.calendarSync.syncNow())
         }
 
     @Test

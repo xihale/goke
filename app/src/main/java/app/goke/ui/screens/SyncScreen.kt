@@ -1,9 +1,6 @@
 package app.goke.ui.screens
 
-import android.Manifest
 import android.text.format.Formatter
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
@@ -58,6 +55,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.R
+import app.goke.calendar.CalendarSyncResult
+import app.goke.calendar.LocalCalendarResult
 import app.goke.calendar.SystemCalendarSync
 import app.goke.core.sync.WebDavClient
 import app.goke.sync.RemoteBackupsState
@@ -75,6 +74,7 @@ import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SwitchRow
 import app.goke.ui.components.TonalField
 import app.goke.ui.components.mintClickable
+import app.goke.ui.components.rememberCalendarPermissionRequester
 import app.goke.ui.icons.ExpandMore
 import app.goke.ui.theme.MintTheme
 import kotlinx.coroutines.launch
@@ -127,18 +127,34 @@ fun CalendarSyncScreen(onBack: () -> Unit) {
                     }
                 }
                 if (calState.prefs.enabled && app.calendarSync.hasPermissions()) {
-                    runCatching { app.calendarSync.syncNow() }.onSuccess { n ->
-                        if (subHasFailures) {
-                            actions.toast(
-                                resources.getString(
-                                    R.string.cal_sub_refreshed_with_err_toast,
-                                    subRes.refreshedCount,
-                                    subRes.failedCount,
-                                ),
-                            )
-                        } else {
-                            actions.feedback(FeedbackEvent.SUCCESS)
-                            actions.toast(resources.getString(R.string.cal_sync_done_toast, n))
+                    when (val calRes = app.calendarSync.syncNow()) {
+                        is CalendarSyncResult.Synced -> {
+                            if (subHasFailures) {
+                                actions.toast(
+                                    resources.getString(
+                                        R.string.cal_sub_refreshed_with_err_toast,
+                                        subRes.refreshedCount,
+                                        subRes.failedCount,
+                                    ),
+                                )
+                            } else {
+                                actions.feedback(FeedbackEvent.SUCCESS)
+                                actions.toast(resources.getString(R.string.cal_sync_done_toast, calRes.changedCount))
+                            }
+                        }
+
+                        is CalendarSyncResult.Skipped,
+                        is CalendarSyncResult.Failed,
+                        -> {
+                            if (subHasFailures) {
+                                actions.toast(
+                                    resources.getString(
+                                        R.string.cal_sub_refreshed_with_err_toast,
+                                        subRes.refreshedCount,
+                                        subRes.failedCount,
+                                    ),
+                                )
+                            }
                         }
                     }
                 } else if (subRes != null) {
@@ -895,9 +911,8 @@ private fun SystemCalendarSection() {
         if (hasPerm) app.calendarSync.refreshCalendars()
     }
 
-    val permLauncher =
-        rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
-            val granted = res[Manifest.permission.READ_CALENDAR] == true && res[Manifest.permission.WRITE_CALENDAR] == true
+    val requestCalendarPermissions =
+        rememberCalendarPermissionRequester { granted ->
             hasPerm = granted
             if (granted) {
                 scope.launch {
@@ -923,11 +938,7 @@ private fun SystemCalendarSection() {
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        FilledTonalButton(
-                            onClick = {
-                                permLauncher.launch(arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR))
-                            },
-                        ) {
+                        FilledTonalButton(onClick = requestCalendarPermissions) {
                             Text(stringResource(R.string.cal_sync_grant))
                         }
                     }
@@ -1024,9 +1035,18 @@ private fun SystemCalendarSection() {
                                 enabled = !state.syncing && state.prefs.selectedCalendarIds.isNotEmpty(),
                                 onClick = {
                                     scope.launch {
-                                        val n = app.calendarSync.syncNow()
-                                        actions.feedback(FeedbackEvent.SUCCESS)
-                                        actions.toast(resources.getString(R.string.cal_sync_done_toast, n))
+                                        when (val res = app.calendarSync.syncNow()) {
+                                            is CalendarSyncResult.Synced -> {
+                                                actions.feedback(FeedbackEvent.SUCCESS)
+                                                actions.toast(resources.getString(R.string.cal_sync_done_toast, res.changedCount))
+                                            }
+
+                                            is CalendarSyncResult.Skipped,
+                                            is CalendarSyncResult.Failed,
+                                            -> {
+                                                // Error banner displays mapped failure; suppress success feedback.
+                                            }
+                                        }
                                     }
                                 },
                             ) {
@@ -1040,9 +1060,17 @@ private fun SystemCalendarSection() {
                                 TextButton(
                                     onClick = {
                                         scope.launch {
-                                            if (app.calendarSync.ensureLocalCalendar() != null) {
-                                                actions.feedback(FeedbackEvent.SUCCESS)
-                                                actions.toast(resources.getString(R.string.cal_sync_local_created))
+                                            when (app.calendarSync.ensureLocalCalendar()) {
+                                                is LocalCalendarResult.Created,
+                                                is LocalCalendarResult.AlreadyExists,
+                                                -> {
+                                                    actions.feedback(FeedbackEvent.SUCCESS)
+                                                    actions.toast(resources.getString(R.string.cal_sync_local_created))
+                                                }
+
+                                                is LocalCalendarResult.Failed -> {
+                                                    actions.toast(resources.getString(R.string.cal_sync_local_create_failed))
+                                                }
                                             }
                                         }
                                     },
@@ -1077,9 +1105,18 @@ private fun SystemCalendarSection() {
                                 primaryActionLabel = stringResource(R.string.error_banner_retry),
                                 onPrimaryAction = {
                                     scope.launch {
-                                        val n = app.calendarSync.syncNow()
-                                        actions.feedback(FeedbackEvent.SUCCESS)
-                                        actions.toast(resources.getString(R.string.cal_sync_done_toast, n))
+                                        when (val res = app.calendarSync.syncNow()) {
+                                            is CalendarSyncResult.Synced -> {
+                                                actions.feedback(FeedbackEvent.SUCCESS)
+                                                actions.toast(resources.getString(R.string.cal_sync_done_toast, res.changedCount))
+                                            }
+
+                                            is CalendarSyncResult.Skipped,
+                                            is CalendarSyncResult.Failed,
+                                            -> {
+                                                // Error banner displays mapped failure; suppress success feedback.
+                                            }
+                                        }
                                     }
                                 },
                                 primaryActionEnabled = !state.syncing,

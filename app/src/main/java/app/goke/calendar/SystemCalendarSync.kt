@@ -50,6 +50,47 @@ data class SystemCalendarAccount(
     val writable: Boolean,
 )
 
+enum class CalendarSyncSkipReason {
+    MISSING_PERMISSIONS,
+    DISABLED,
+}
+
+sealed interface CalendarSyncResult {
+    data class Synced(
+        val changedCount: Int,
+    ) : CalendarSyncResult
+
+    data class Skipped(
+        val reason: CalendarSyncSkipReason,
+    ) : CalendarSyncResult
+
+    data class Failed(
+        val message: String,
+        val cause: Throwable,
+    ) : CalendarSyncResult
+}
+
+enum class LocalCalendarFailureReason {
+    MISSING_PERMISSIONS,
+    INSERT_REJECTED,
+    PROVIDER_ERROR,
+}
+
+sealed interface LocalCalendarResult {
+    data class Created(
+        val calendarId: Long,
+    ) : LocalCalendarResult
+
+    data class AlreadyExists(
+        val calendarId: Long,
+    ) : LocalCalendarResult
+
+    data class Failed(
+        val reason: LocalCalendarFailureReason,
+        val cause: Throwable? = null,
+    ) : LocalCalendarResult
+}
+
 data class CalendarSyncState(
     val prefs: CalendarSyncPrefs = CalendarSyncPrefs(),
     val calendars: List<SystemCalendarAccount> = emptyList(),
@@ -221,13 +262,25 @@ class SystemCalendarSync(
     }
 
     /** 创建本地「Goke」系统日历账本，供无云端日历账号的设备及桌面自带日历插件读取。 */
-    suspend fun ensureLocalCalendar(): Long? =
+    suspend fun ensureLocalCalendar(): LocalCalendarResult =
         withContext(Dispatchers.IO) {
-            if (!hasPermissions()) return@withContext null
-            val existing = queryCalendars().firstOrNull { it.accountName == LOCAL_ACCOUNT_NAME && it.accountType == CalendarContract.ACCOUNT_TYPE_LOCAL }
+            if (!hasPermissions()) return@withContext LocalCalendarResult.Failed(LocalCalendarFailureReason.MISSING_PERMISSIONS)
+            val existing =
+                try {
+                    queryCalendarsOrThrow().firstOrNull {
+                        it.accountName == LOCAL_ACCOUNT_NAME && it.accountType == CalendarContract.ACCOUNT_TYPE_LOCAL
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    if (e !is SecurityException) {
+                        Telemetry.captureException("CalendarSyncLocalCreate", e)
+                    }
+                    return@withContext LocalCalendarResult.Failed(LocalCalendarFailureReason.PROVIDER_ERROR, e)
+                }
             if (existing != null) {
                 refreshCalendars()
-                return@withContext existing.id
+                return@withContext LocalCalendarResult.AlreadyExists(existing.id)
             }
             val label = context.getString(R.string.cal_sync_local_account_name)
             val values =
@@ -250,8 +303,20 @@ class SystemCalendarSync(
                     .appendQueryParameter(CalendarContract.Calendars.ACCOUNT_NAME, LOCAL_ACCOUNT_NAME)
                     .appendQueryParameter(CalendarContract.Calendars.ACCOUNT_TYPE, CalendarContract.ACCOUNT_TYPE_LOCAL)
                     .build()
-            val inserted = runCatching { context.contentResolver.insert(uri, values) }.getOrNull()
-            val id = inserted?.let { ContentUris.parseId(it) }?.takeIf { it >= 0L }
+            val inserted =
+                try {
+                    context.contentResolver.insert(uri, values)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    if (e !is SecurityException) {
+                        Telemetry.captureException("CalendarSyncLocalCreate", e)
+                    }
+                    val cals = queryCalendars()
+                    _state.value = _state.value.copy(calendars = cals)
+                    return@withContext LocalCalendarResult.Failed(LocalCalendarFailureReason.PROVIDER_ERROR, e)
+                }
+            val id = inserted?.let { runCatching { ContentUris.parseId(it) }.getOrNull() }?.takeIf { it >= 0L }
             val cals = queryCalendars()
             if (id != null) {
                 val cur = _state.value.prefs
@@ -260,10 +325,11 @@ class SystemCalendarSync(
                 store.writePrefs(nextPrefs)
                 _state.value = _state.value.copy(calendars = cals, prefs = nextPrefs)
                 if (nextPrefs.enabled) requestSync(300L)
+                LocalCalendarResult.Created(id)
             } else {
                 _state.value = _state.value.copy(calendars = cals)
+                LocalCalendarResult.Failed(LocalCalendarFailureReason.INSERT_REJECTED)
             }
-            id
         }
 
     fun onLocalSnapshotChanged(snap: Snapshot) {
@@ -285,7 +351,12 @@ class SystemCalendarSync(
         debounceJob =
             scope.launch {
                 delay(delayMs)
-                runCatching { syncNow() }
+                when (syncNow()) {
+                    is CalendarSyncResult.Synced,
+                    is CalendarSyncResult.Skipped,
+                    is CalendarSyncResult.Failed,
+                    -> Unit
+                }
             }
     }
 
@@ -308,11 +379,11 @@ class SystemCalendarSync(
         return false
     }
 
-    suspend fun syncNow(): Int =
+    suspend fun syncNow(): CalendarSyncResult =
         lock.withLock {
-            if (!hasPermissions()) return@withLock 0
+            if (!hasPermissions()) return@withLock CalendarSyncResult.Skipped(CalendarSyncSkipReason.MISSING_PERMISSIONS)
             val prefs = store.readPrefs()
-            if (!prefs.enabled && !store.hasCourseLinks()) return@withLock 0
+            if (!prefs.enabled && !store.hasCourseLinks()) return@withLock CalendarSyncResult.Skipped(CalendarSyncSkipReason.DISABLED)
             lastAttemptAt = clock()
             _state.value = _state.value.copy(syncing = true, lastError = null)
             try {
@@ -320,10 +391,10 @@ class SystemCalendarSync(
                     val prevCourseLinks = store.loadCourseLinks()
                     if (!prefs.enabled && prevCourseLinks.isEmpty()) {
                         _state.value = _state.value.copy(syncing = false, lastError = null)
-                        return@withContext 0
+                        return@withContext CalendarSyncResult.Skipped(CalendarSyncSkipReason.DISABLED)
                     }
 
-                    val cals = queryCalendars()
+                    val cals = queryCalendarsOrThrow()
                     val validIds = cals.map { it.id }.toSet()
                     val writableIds = cals.filter { it.writable }.map { it.id }.toSet()
                     val selectedIds = prefs.selectedCalendarIds.intersect(validIds)
@@ -504,22 +575,25 @@ class SystemCalendarSync(
                         store.writePrefs(nextPrefs)
                     }
                     _state.value = _state.value.copy(calendars = cals, prefs = nextPrefs, syncing = false, lastError = null)
-                    changedCount
+                    CalendarSyncResult.Synced(changedCount)
                 }
             } catch (e: CancellationException) {
                 _state.value = _state.value.copy(syncing = false)
                 throw e
             } catch (e: Throwable) {
                 lastAttemptAt = clock()
-                _state.value = _state.value.copy(syncing = false, lastError = e.message ?: e::class.simpleName)
+                val message = e.message?.takeIf { it.isNotBlank() } ?: e::class.simpleName ?: "CalendarSyncError"
+                _state.value = _state.value.copy(syncing = false, lastError = message)
                 if (e !is SecurityException) {
                     Telemetry.captureException("CalendarSync", e)
                 }
-                0
+                CalendarSyncResult.Failed(message = message, cause = e)
             }
         }
 
-    private fun queryCalendars(): List<SystemCalendarAccount> {
+    private fun queryCalendars(): List<SystemCalendarAccount> = runCatching { queryCalendarsOrThrow() }.getOrDefault(emptyList())
+
+    private fun queryCalendarsOrThrow(): List<SystemCalendarAccount> {
         val out = mutableListOf<SystemCalendarAccount>()
         val projection =
             arrayOf(
@@ -530,34 +604,32 @@ class SystemCalendarSync(
                 CalendarContract.Calendars.CALENDAR_COLOR,
                 CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL,
             )
-        runCatching {
-            context.contentResolver
-                .query(
-                    CalendarContract.Calendars.CONTENT_URI,
-                    projection,
-                    "${CalendarContract.Calendars.DELETED} = 0",
-                    null,
-                    "${CalendarContract.Calendars.ACCOUNT_NAME} ASC, ${CalendarContract.Calendars.CALENDAR_DISPLAY_NAME} ASC",
-                )?.use { c ->
-                    while (c.moveToNext()) {
-                        val id = c.getLong(0)
-                        val display = c.getString(1).orEmpty().ifBlank { c.getString(2).orEmpty() }
-                        val accName = c.getString(2).orEmpty()
-                        val accType = c.getString(3).orEmpty()
-                        val color = if (c.isNull(4)) DEFAULT_CALENDAR_COLOR else c.getInt(4)
-                        val access = if (c.isNull(5)) 0 else c.getInt(5)
-                        out +=
-                            SystemCalendarAccount(
-                                id = id,
-                                displayName = display,
-                                accountName = accName,
-                                accountType = accType,
-                                color = color,
-                                writable = access >= CalendarContract.Calendars.CAL_ACCESS_CONTRIBUTOR,
-                            )
-                    }
+        context.contentResolver
+            .query(
+                CalendarContract.Calendars.CONTENT_URI,
+                projection,
+                "${CalendarContract.Calendars.DELETED} = 0",
+                null,
+                "${CalendarContract.Calendars.ACCOUNT_NAME} ASC, ${CalendarContract.Calendars.CALENDAR_DISPLAY_NAME} ASC",
+            )?.use { c ->
+                while (c.moveToNext()) {
+                    val id = c.getLong(0)
+                    val display = c.getString(1).orEmpty().ifBlank { c.getString(2).orEmpty() }
+                    val accName = c.getString(2).orEmpty()
+                    val accType = c.getString(3).orEmpty()
+                    val color = if (c.isNull(4)) DEFAULT_CALENDAR_COLOR else c.getInt(4)
+                    val access = if (c.isNull(5)) 0 else c.getInt(5)
+                    out +=
+                        SystemCalendarAccount(
+                            id = id,
+                            displayName = display,
+                            accountName = accName,
+                            accountType = accType,
+                            color = color,
+                            writable = access >= CalendarContract.Calendars.CAL_ACCESS_CONTRIBUTOR,
+                        )
                 }
-        }
+            }
         return out
     }
 
@@ -745,9 +817,14 @@ class SystemCalendarSync(
     private fun queryRawEvents(
         selection: String,
         args: Array<String>,
-    ): List<SystemEvent> = queryRawEventsOrNull(selection, args).orEmpty()
+    ): List<SystemEvent> = queryRawEventsOrThrow(selection, args).orEmpty()
 
     private fun queryRawEventsOrNull(
+        selection: String,
+        args: Array<String>,
+    ): List<SystemEvent>? = runCatching { queryRawEventsOrThrow(selection, args) }.getOrNull()
+
+    private fun queryRawEventsOrThrow(
         selection: String,
         args: Array<String>,
     ): List<SystemEvent>? {
@@ -767,46 +844,44 @@ class SystemCalendarSync(
                 CalendarContract.Events.CUSTOM_APP_URI,
             )
 
-        return runCatching {
-            val rawEvents = mutableListOf<SystemEvent>()
-            val cursor =
-                context.contentResolver
-                    .query(CalendarContract.Events.CONTENT_URI, projection, selection, args, null)
-                    ?: return@runCatching null
-            cursor.use { c ->
-                while (c.moveToNext()) {
-                    val evId = c.getLong(0)
-                    val calId = c.getLong(1)
-                    val title = c.getString(2).orEmpty()
-                    val desc = c.getString(3).orEmpty()
-                    val loc = c.getString(4).orEmpty()
-                    val dtStart = if (c.isNull(5)) continue else c.getLong(5)
-                    val dtEnd = if (c.isNull(6)) null else c.getLong(6).takeIf { it > 0L }
-                    val dur = c.getString(7)?.takeIf { it.isNotBlank() }
-                    val allDay = !c.isNull(8) && c.getInt(8) != 0
-                    val rrule = c.getString(9)?.takeIf { it.isNotBlank() }
-                    val deleted = !c.isNull(10) && c.getInt(10) != 0
-                    val appUri = c.getString(11)?.takeIf { it.isNotBlank() }
-                    rawEvents +=
-                        SystemEvent(
-                            eventId = evId,
-                            calendarId = calId,
-                            title = title,
-                            description = desc,
-                            location = loc,
-                            dtStartMillis = dtStart,
-                            dtEndMillis = dtEnd,
-                            durationRfc2445 = dur,
-                            allDay = allDay,
-                            rrule = rrule,
-                            remindMinutes = null,
-                            deleted = deleted,
-                            customAppUri = appUri,
-                        )
-                }
+        val rawEvents = mutableListOf<SystemEvent>()
+        val cursor =
+            context.contentResolver
+                .query(CalendarContract.Events.CONTENT_URI, projection, selection, args, null)
+                ?: return null
+        cursor.use { c ->
+            while (c.moveToNext()) {
+                val evId = c.getLong(0)
+                val calId = c.getLong(1)
+                val title = c.getString(2).orEmpty()
+                val desc = c.getString(3).orEmpty()
+                val loc = c.getString(4).orEmpty()
+                val dtStart = if (c.isNull(5)) continue else c.getLong(5)
+                val dtEnd = if (c.isNull(6)) null else c.getLong(6).takeIf { it > 0L }
+                val dur = c.getString(7)?.takeIf { it.isNotBlank() }
+                val allDay = !c.isNull(8) && c.getInt(8) != 0
+                val rrule = c.getString(9)?.takeIf { it.isNotBlank() }
+                val deleted = !c.isNull(10) && c.getInt(10) != 0
+                val appUri = c.getString(11)?.takeIf { it.isNotBlank() }
+                rawEvents +=
+                    SystemEvent(
+                        eventId = evId,
+                        calendarId = calId,
+                        title = title,
+                        description = desc,
+                        location = loc,
+                        dtStartMillis = dtStart,
+                        dtEndMillis = dtEnd,
+                        durationRfc2445 = dur,
+                        allDay = allDay,
+                        rrule = rrule,
+                        remindMinutes = null,
+                        deleted = deleted,
+                        customAppUri = appUri,
+                    )
             }
-            rawEvents
-        }.getOrNull()
+        }
+        return rawEvents
     }
 
     private fun queryReminders(eventIds: List<Long>): Map<Long, List<Int>> {
@@ -1027,33 +1102,30 @@ class SystemCalendarSync(
             }
         }
 
-    private fun insertRemoteEvent(draft: SystemEventDraft): Long? =
-        runCatching {
-            val uri = context.contentResolver.insert(CalendarContract.Events.CONTENT_URI, draftToContentValues(draft)) ?: return null
-            val eventId = ContentUris.parseId(uri).takeIf { it >= 0L } ?: return null
-            insertEventReminders(eventId, draft.effectiveRemindMinutes)
-            eventId
-        }.getOrNull()
+    private fun insertRemoteEvent(draft: SystemEventDraft): Long? {
+        val uri = context.contentResolver.insert(CalendarContract.Events.CONTENT_URI, draftToContentValues(draft)) ?: return null
+        val eventId = runCatching { ContentUris.parseId(uri) }.getOrNull()?.takeIf { it >= 0L } ?: return null
+        insertEventReminders(eventId, draft.effectiveRemindMinutes)
+        return eventId
+    }
 
     private fun updateRemoteEvent(
         eventId: Long,
         draft: SystemEventDraft,
         updateReminders: Boolean = true,
-    ): Boolean =
-        runCatching {
-            val uri = ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, eventId)
-            val updated = context.contentResolver.update(uri, draftToContentValues(draft), null, null)
-            if (updateReminders) {
-                syncEventReminders(eventId, draft.effectiveRemindMinutes)
-            }
-            updated >= 0
-        }.getOrDefault(false)
+    ): Boolean {
+        val uri = ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, eventId)
+        val updated = context.contentResolver.update(uri, draftToContentValues(draft), null, null)
+        if (updateReminders) {
+            syncEventReminders(eventId, draft.effectiveRemindMinutes)
+        }
+        return updated >= 0
+    }
 
-    private fun deleteRemoteEvent(eventId: Long): Boolean =
-        runCatching {
-            val uri = ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, eventId)
-            context.contentResolver.delete(uri, null, null) >= 0
-        }.getOrDefault(false)
+    private fun deleteRemoteEvent(eventId: Long): Boolean {
+        val uri = ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, eventId)
+        return context.contentResolver.delete(uri, null, null) >= 0
+    }
 
     private fun syncEventReminders(
         eventId: Long,

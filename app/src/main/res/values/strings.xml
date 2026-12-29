@@ -982,6 +982,8 @@
     <string name="cal_sync_no_calendars">未发现可用系统日历账本</string>
     <string name="cal_sync_create_local">创建「Goke」本地系统日历</string>
     <string name="cal_sync_local_created">已创建本地系统日历账本</string>
+    <string name="cal_sync_local_create_failed">无法创建本地系统日历，请检查系统日历权限或改选已有账本</string>
+    <string name="cal_sync_perm_open_settings_toast">系统日历权限已被禁止，请在应用权限设置中开启日历权限</string>
     <string name="cal_sync_courses">同步课程表到系统日历</string>
     <string name="cal_sync_courses_desc">供系统自带桌面日历、负一屏与手表读取</string>
     <string name="cal_sync_duplicate_reminder_hint">开启系统日历同步后，系统日历与 Goke 可能会同时发出提醒，建议保留一侧提醒即可</string>

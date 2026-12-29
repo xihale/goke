@@ -1,14 +1,11 @@
 package app.goke.ui.screens
 
-import android.Manifest
 import android.app.AlarmManager
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.PowerManager
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -85,6 +82,7 @@ import app.goke.ui.components.NavRow
 import app.goke.ui.components.QqGroupCardDialog
 import app.goke.ui.components.copyPlainText
 import app.goke.ui.components.mintClickable
+import app.goke.ui.components.rememberCalendarPermissionRequester
 import app.goke.ui.theme.MintTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -160,8 +158,8 @@ fun ReliabilityScreen(onBack: () -> Unit) {
         }
     }
 
-    val calPermLauncher =
-        rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+    val requestCalendarPermissions =
+        rememberCalendarPermissionRequester {
             refreshPermissions()
         }
 
@@ -450,7 +448,7 @@ fun ReliabilityScreen(onBack: () -> Unit) {
                         ready = state.calendarPermOn,
                         onAction = {
                             if (!state.calendarPermOn) {
-                                calPermLauncher.launch(arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR))
+                                requestCalendarPermissions()
                             } else {
                                 open(appDetails)
                             }

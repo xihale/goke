@@ -23,6 +23,7 @@ import app.goke.SmokeTestApp
 import app.goke.calendar.CalendarSubscriptionManager
 import app.goke.calendar.CalendarSubscriptionStore
 import app.goke.calendar.CalendarSyncPrefs
+import app.goke.calendar.CalendarSyncResult
 import app.goke.calendar.CalendarSyncStore
 import app.goke.calendar.FakeCalendarProvider
 import app.goke.calendar.IcsFeedClient
@@ -349,7 +350,7 @@ class PeriodicSyncTest {
                     ),
                 )
                 val sync1 = SystemCalendarSync(app, app.repo, app.settings, store1, testScope, clock = { nowMs.get() })
-                assertEquals(1, sync1.syncNow())
+                assertEquals(CalendarSyncResult.Synced(1), sync1.syncNow())
                 val deadline = store1.readSuppressWorkerUntil()
                 assertTrue(deadline > nowMs.get())
 
@@ -454,7 +455,7 @@ class PeriodicSyncTest {
                 app.setCalendarSyncForTest(sync)
 
                 // Initial sync pulls watched event and persists baseline watermark
-                assertEquals(1, sync.syncNow())
+                assertEquals(CalendarSyncResult.Synced(1), sync.syncNow())
                 assertTrue(
                     app.repo.snapshot.value.tasks
                         .any { it.title == "Watched Seminar" },
@@ -565,6 +566,62 @@ class PeriodicSyncTest {
                 assertTrue("Expected fallback worker to run full syncNow()", provider.calendarQueryCalls.get() > 0)
                 assertTrue("Expected fallback worker to query reminders", provider.reminderQueryCalls.get() > 0)
                 assertTrue(workManager.getWorkInfosForUniqueWork(PeriodicSync.CAL_CONTENT_WORK_NAME).get().isEmpty())
+            } finally {
+                app.setCalendarSyncForTest(null)
+                testScope.cancel()
+            }
+        }
+
+    @Test
+    fun calendarSyncWorkerRetriesRetryableFailureAndStopsAfterMaxAttemptsOrSecurityException(): Unit =
+        runBlocking {
+            app.repo.load()
+            Shadows.shadowOf(app).grantPermissions(
+                Manifest.permission.READ_CALENDAR,
+                Manifest.permission.WRITE_CALENDAR,
+            )
+            val provider =
+                Robolectric
+                    .buildContentProvider(FakeCalendarProvider::class.java)
+                    .create(CalendarContract.AUTHORITY)
+                    .get()
+            provider.addCalendar(id = 1L, displayName = "Goke", writable = true)
+
+            val store = CalendarSyncStore(app, "cal_worker_retry_${UUID.randomUUID()}")
+            store.writePrefs(
+                CalendarSyncPrefs(
+                    enabled = true,
+                    selectedCalendarIds = setOf(1L),
+                    primaryCalendarId = 1L,
+                    exportCourses = false,
+                ),
+            )
+            val testScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+            val sync = SystemCalendarSync(app, app.repo, app.settings, store, testScope)
+            app.setCalendarSyncForTest(sync)
+            try {
+                // 1) Transient provider exception on attempt 0 -> Result.retry()
+                provider.failEventQueryWith = { IllegalStateException("transient provider error") }
+                val firstAttempt =
+                    TestListenableWorkerBuilder<CalendarSyncWorker>(app)
+                        .setRunAttemptCount(0)
+                        .build()
+                assertEquals(ListenableWorker.Result.retry(), firstAttempt.doWork())
+
+                // 2) Same failure once MAX_RETRY_ATTEMPTS reached -> Result.success()
+                val exhaustedAttempt =
+                    TestListenableWorkerBuilder<CalendarSyncWorker>(app)
+                        .setRunAttemptCount(CalendarSyncWorker.MAX_RETRY_ATTEMPTS)
+                        .build()
+                assertEquals(ListenableWorker.Result.success(), exhaustedAttempt.doWork())
+
+                // 3) SecurityException is not retried -> Result.success()
+                provider.failEventQueryWith = { SecurityException("calendar permission revoked") }
+                val securityFailure =
+                    TestListenableWorkerBuilder<CalendarSyncWorker>(app)
+                        .setRunAttemptCount(0)
+                        .build()
+                assertEquals(ListenableWorker.Result.success(), securityFailure.doWork())
             } finally {
                 app.setCalendarSyncForTest(null)
                 testScope.cancel()
