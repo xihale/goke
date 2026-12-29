@@ -2,6 +2,8 @@ package app.goke.core
 
 import app.goke.core.model.Task
 import app.goke.core.todo.TaskLogic
+import app.goke.core.todo.TodoWidgetFilter
+import app.goke.core.todo.TodoWidgetListScope
 import app.goke.core.todo.TodoWidgetRange
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -20,6 +22,8 @@ class TodoWidgetRangeTest {
         parentId: String? = null,
         startDate: LocalDate? = null,
         blockStart: LocalDateTime? = null,
+        listId: String? = null,
+        tags: List<String> = emptyList(),
     ) = Task(
         id = id,
         title = id,
@@ -32,6 +36,8 @@ class TodoWidgetRangeTest {
         parentId = parentId,
         startDate = startDate,
         blockStart = blockStart,
+        listId = listId,
+        tags = tags,
     )
 
     @Test
@@ -114,6 +120,138 @@ class TodoWidgetRangeTest {
         assertEquals(
             listOf("overdueLow", "earlierToday", "highPrioFirstOrder", "highPrioLaterOrder", "lowPrio", "noDueStart"),
             TaskLogic.forWidgetRange(tasks, TodoWidgetRange.TODAY, now).map { it.id },
+        )
+    }
+
+    @Test
+    fun `forWidgetFilter filters by list ID, Inbox including undated, and ALL scope including undated`() {
+        val now = LocalDateTime.of(2026, 10, 21, 10, 0)
+        val today = now.toLocalDate()
+        val tasks =
+            listOf(
+                task("calcToday", due = today.atTime(18, 0), listId = "calc"),
+                task("calcNextMonth", due = LocalDate.of(2026, 11, 5).atTime(18, 0), listId = "calc"),
+                task("calcUndated", listId = "calc"),
+                task("osToday", due = today.atTime(16, 0), listId = "os"),
+                task("inboxToday", due = today.atTime(15, 0), listId = null),
+                task("inboxNextMonth", due = LocalDate.of(2026, 11, 10).atTime(12, 0), listId = null),
+                task("inboxUndatedHigh", listId = null, priority = 3),
+                task("inboxUndatedLow", listId = null, priority = 1),
+                task("doneInbox", listId = null, done = true),
+            )
+
+        // Specific list ID with TODAY scope excludes undated and other lists
+        assertEquals(
+            listOf("calcToday"),
+            TaskLogic
+                .forWidgetFilter(
+                    tasks,
+                    TodoWidgetFilter(
+                        range = TodoWidgetRange.TODAY,
+                        listScope = TodoWidgetListScope.Specific("calc"),
+                    ),
+                    now,
+                ).map { it.id },
+        )
+
+        // Specific list ID with ALL scope includes dated (any date) and undated tasks in that list
+        assertEquals(
+            listOf("calcToday", "calcNextMonth", "calcUndated"),
+            TaskLogic
+                .forWidgetFilter(
+                    tasks,
+                    TodoWidgetFilter(
+                        range = TodoWidgetRange.ALL,
+                        listScope = TodoWidgetListScope.Specific("calc"),
+                    ),
+                    now,
+                ).map { it.id },
+        )
+
+        // Inbox scope with TODAY includes dated today + undated Inbox items (sorted with undated last, priority desc)
+        assertEquals(
+            listOf("inboxToday", "inboxUndatedHigh", "inboxUndatedLow"),
+            TaskLogic
+                .forWidgetFilter(
+                    tasks,
+                    TodoWidgetFilter(
+                        range = TodoWidgetRange.TODAY,
+                        listScope = TodoWidgetListScope.Inbox,
+                    ),
+                    now,
+                ).map { it.id },
+        )
+
+        // ALL date scope across all lists includes undated tasks across all lists
+        assertEquals(
+            listOf(
+                "inboxToday",
+                "osToday",
+                "calcToday",
+                "calcNextMonth",
+                "inboxNextMonth",
+                "inboxUndatedHigh",
+                "inboxUndatedLow",
+                "calcUndated",
+            ),
+            TaskLogic
+                .forWidgetFilter(
+                    tasks,
+                    TodoWidgetFilter(range = TodoWidgetRange.ALL),
+                    now,
+                ).map { it.id },
+        )
+    }
+
+    @Test
+    fun `forWidgetFilter matches tags case-insensitively, filters priority, and combines all criteria`() {
+        val now = LocalDateTime.of(2026, 10, 21, 10, 0)
+        val today = now.toLocalDate()
+        val tasks =
+            listOf(
+                task("highExamCalc", due = today.atTime(18, 0), listId = "calc", tags = listOf(" Exam "), priority = 3),
+                task("midExamCalc", due = today.atTime(17, 0), listId = "calc", tags = listOf("exam"), priority = 2),
+                task("highExamOs", due = today.atTime(16, 0), listId = "os", tags = listOf("EXAM"), priority = 3),
+                task("highLabCalc", due = today.atTime(15, 0), listId = "calc", tags = listOf("lab"), priority = 3),
+                task("lowNoTag", due = today.atTime(14, 0), listId = "calc", priority = 1),
+            )
+
+        // Case-insensitive tag match across all lists
+        assertEquals(
+            listOf("highExamOs", "midExamCalc", "highExamCalc"),
+            TaskLogic
+                .forWidgetFilter(
+                    tasks,
+                    TodoWidgetFilter(range = TodoWidgetRange.TODAY, tag = "  eXaM "),
+                    now,
+                ).map { it.id },
+        )
+
+        // Minimum priority filtering
+        assertEquals(
+            listOf("highLabCalc", "highExamOs", "highExamCalc"),
+            TaskLogic
+                .forWidgetFilter(
+                    tasks,
+                    TodoWidgetFilter(range = TodoWidgetRange.TODAY, minPriority = 3),
+                    now,
+                ).map { it.id },
+        )
+
+        // Combined list + tag + minPriority filter
+        assertEquals(
+            listOf("highExamCalc"),
+            TaskLogic
+                .forWidgetFilter(
+                    tasks,
+                    TodoWidgetFilter(
+                        range = TodoWidgetRange.TODAY,
+                        listScope = TodoWidgetListScope.Specific("calc"),
+                        tag = "exam",
+                        minPriority = 3,
+                    ),
+                    now,
+                ).map { it.id },
         )
     }
 }

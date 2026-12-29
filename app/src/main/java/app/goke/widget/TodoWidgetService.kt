@@ -8,7 +8,7 @@ import android.widget.RemoteViews
 import android.widget.RemoteViewsService
 import app.goke.DeepLinks
 import app.goke.R
-import app.goke.core.todo.TodoWidgetRange
+import app.goke.core.todo.TodoWidgetFilter
 
 /** 待办小组件的列表数据源（RemoteViews 集合）。 */
 class TodoWidgetService : RemoteViewsService() {
@@ -17,17 +17,21 @@ class TodoWidgetService : RemoteViewsService() {
         val data = intent.data
         val widgetId = data?.lastPathSegment?.toIntOrNull()
         val compact = data?.getBooleanQueryParameter("compact", false) == true
-        val uriRange =
-            data
-                ?.getQueryParameter("range")
-                ?.let { runCatching { TodoWidgetRange.valueOf(it) }.getOrNull() }
+        val uriFilter = data?.let { TodoWidgetProvider.parseServiceUriFilter(it) }
         return WidgetListFactory(
             ctx = ctx,
             fallbackLayoutRes = R.layout.widget_todo_item,
             viewTypeCount = 2,
             loadRows = {
-                val range = widgetId?.let { TodoWidgetPrefs.getRange(ctx, it) } ?: uriRange ?: TodoWidgetRange.TODAY
-                TodoWidgetProvider.rows(ctx, range = range)
+                val filter =
+                    widgetId?.let { id ->
+                        if (TodoWidgetPrefs.hasFilter(ctx, id)) {
+                            TodoWidgetPrefs.getFilter(ctx, id)
+                        } else {
+                            uriFilter ?: TodoWidgetFilter()
+                        }
+                    } ?: uriFilter ?: TodoWidgetFilter()
+                TodoWidgetProvider.rows(ctx, filter = filter)
             },
             stableKey = { it.id },
             renderItem = { itemView(ctx, it, compact = compact) },
