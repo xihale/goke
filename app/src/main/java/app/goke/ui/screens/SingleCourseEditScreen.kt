@@ -1,6 +1,5 @@
 package app.goke.ui.screens
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -22,11 +21,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DateRange
-import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -61,9 +58,8 @@ import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalNav
 import app.goke.ui.Route
-import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.ExpressiveGroup
-import app.goke.ui.components.MintScreen
+import app.goke.ui.components.MintEditorScreen
 import app.goke.ui.components.SegmentedPill
 import app.goke.ui.components.SwitchRow
 import app.goke.ui.components.TonalField
@@ -154,7 +150,6 @@ fun SingleCourseEditScreen(
     var syncOtherSlots by remember(courseId, focusWeek) { mutableStateOf(false) }
 
     var remindDlg by remember { mutableStateOf(false) }
-    var confirmDelete by remember { mutableStateOf(false) }
     var confirmDiscard by remember { mutableStateOf(false) }
     var committed by remember { mutableStateOf(false) }
 
@@ -281,17 +276,6 @@ fun SingleCourseEditScreen(
         }
     }
 
-    fun requestBack() {
-        if (committed) return
-        if (dirty) {
-            confirmDiscard = true
-        } else {
-            onBack()
-        }
-    }
-
-    BackHandler(enabled = !committed && dirty) { requestBack() }
-
     val defaultRemindSummary = defaultRemindSummary(kind, settings)
     val remindValue = formatRemindValue(remindList, remindPersistent, defaultRemindSummary)
 
@@ -313,16 +297,47 @@ fun SingleCourseEditScreen(
         }
     }
     val scheme = MaterialTheme.colorScheme
+    val deleteTitle =
+        when (scope) {
+            CourseEditScope.THIS_WEEK -> stringResource(R.string.course_edit_delete_this_week_title, focusWeek, target.name)
+            CourseEditScope.THIS_AND_FOLLOWING -> stringResource(R.string.course_edit_delete_following_title, focusWeek, target.name)
+            CourseEditScope.ALL_SIMILAR -> stringResource(R.string.course_edit_delete_all_similar_title, target.name)
+        }
+    val deleteDesc =
+        if (scopes.size > 1 && scope != CourseEditScope.ALL_SIMILAR) {
+            stringResource(R.string.course_edit_delete_scope_desc)
+        } else {
+            stringResource(R.string.delete_to_trash_hint)
+        }
 
-    MintScreen(
+    MintEditorScreen(
         title = "",
-        onBack = { requestBack() },
-        actions = {
-            TextButton(
-                enabled = !committed && valid,
-                onClick = { persist(onBack) },
-            ) {
-                Text(stringResource(R.string.save))
+        dirty = dirty,
+        confirmEnabled = !committed && valid,
+        confirmLabel = stringResource(R.string.save),
+        committed = committed,
+        onConfirm = { persist(onBack) },
+        onBack = onBack,
+        onDiscard = {
+            if (!committed) {
+                committed = true
+                onBack()
+            }
+        },
+        externalDiscardPrompt = confirmDiscard,
+        onDismissExternalDiscardPrompt = { confirmDiscard = false },
+        deleteTitle = deleteTitle,
+        deleteText = deleteDesc,
+        deleteConfirmLabel = stringResource(R.string.course_edit_delete_course),
+        onDelete = {
+            if (!committed) {
+                committed = true
+                val desc = resources.getString(R.string.delete_desc, target.name)
+                val changes = CourseEditPlanner.planDelete(snap, target.id, focusWeek, scope, totalWeeks)
+                if (changes.isNotEmpty()) {
+                    actions.commit(ChangeSet(Ids.next(), desc, Source.MANUAL, System.currentTimeMillis(), changes), desc)
+                }
+                onBack()
             }
         },
     ) {
@@ -561,7 +576,7 @@ fun SingleCourseEditScreen(
                 course = target,
             )
 
-            // ── 底部操作：多时段管理与删除课程 ──
+            // ── 底部操作：多时段管理 ──
             ExpressiveGroup {
                 item {
                     Row(
@@ -586,26 +601,6 @@ fun SingleCourseEditScreen(
                         )
                     }
                 }
-                item {
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .mintClickable(pressedScale = 0.98f) {
-                                confirmDelete = true
-                            }.padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(Icons.Rounded.Delete, null, tint = scheme.error, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            stringResource(R.string.course_edit_delete_course),
-                            style = MaterialTheme.typography.bodyLarge,
-                            fontWeight = FontWeight.Medium,
-                            color = scheme.error,
-                        )
-                    }
-                }
             }
 
             Spacer(Modifier.navigationBarsPadding().height(24.dp))
@@ -625,56 +620,5 @@ fun SingleCourseEditScreen(
             remindPersistent = persistent
             remindDlg = false
         }
-    }
-
-    if (confirmDiscard) {
-        ConfirmDialog(
-            stringResource(R.string.detail_editor_discard_title),
-            stringResource(R.string.detail_editor_discard_desc),
-            stringResource(R.string.detail_editor_discard),
-            onConfirm = {
-                if (!committed) {
-                    committed = true
-                    confirmDiscard = false
-                    onBack()
-                }
-            },
-            onDismiss = { confirmDiscard = false },
-            danger = true,
-        )
-    }
-
-    if (confirmDelete) {
-        val deleteTitle =
-            when (scope) {
-                CourseEditScope.THIS_WEEK -> stringResource(R.string.course_edit_delete_this_week_title, focusWeek, target.name)
-                CourseEditScope.THIS_AND_FOLLOWING -> stringResource(R.string.course_edit_delete_following_title, focusWeek, target.name)
-                CourseEditScope.ALL_SIMILAR -> stringResource(R.string.course_edit_delete_all_similar_title, target.name)
-            }
-        val deleteDesc =
-            if (scopes.size > 1 && scope != CourseEditScope.ALL_SIMILAR) {
-                stringResource(R.string.course_edit_delete_scope_desc)
-            } else {
-                stringResource(R.string.delete_to_trash_hint)
-            }
-        ConfirmDialog(
-            deleteTitle,
-            deleteDesc,
-            stringResource(R.string.delete),
-            onConfirm = {
-                if (!committed) {
-                    committed = true
-                    confirmDelete = false
-                    val desc = resources.getString(R.string.delete_desc, target.name)
-                    val changes = CourseEditPlanner.planDelete(snap, target.id, focusWeek, scope, totalWeeks)
-                    if (changes.isNotEmpty()) {
-                        actions.commit(ChangeSet(Ids.next(), desc, Source.MANUAL, System.currentTimeMillis(), changes), desc)
-                    }
-                    onBack()
-                }
-            },
-            onDismiss = { confirmDelete = false },
-            danger = true,
-        )
     }
 }

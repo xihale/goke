@@ -28,10 +28,8 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -80,6 +78,8 @@ import app.goke.ui.components.FlatOptionGroup
 import app.goke.ui.components.JxfwCaptchaRecoveryHost
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintContentSwap
+import app.goke.ui.components.MintLinearProgressIndicator
+import app.goke.ui.components.MintProgressIndicator
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.NavRow
 import app.goke.ui.components.SwitchRow
@@ -349,8 +349,9 @@ internal fun resolveJxfwSyncOutcome(
     full: Boolean,
     forceReset: Boolean,
     resources: android.content.res.Resources,
+    fallbackSkipMessage: String? = null,
 ): JxfwSyncOutcome {
-    val skippedReason = plan?.skippedReason
+    val skippedReason = plan?.skippedReason?.takeIf { it.isNotBlank() }
     if (skippedReason != null) {
         return JxfwSyncOutcome(
             kind = JxfwSyncFeedbackKind.SKIPPED,
@@ -400,7 +401,7 @@ internal fun resolveJxfwSyncOutcome(
     } else {
         JxfwSyncOutcome(
             kind = JxfwSyncFeedbackKind.SKIPPED,
-            toastMessage = null,
+            toastMessage = fallbackSkipMessage?.takeIf { it.isNotBlank() },
             playSuccessFeedback = false,
         )
     }
@@ -569,7 +570,7 @@ private fun LoginPanel(
         ) {
             if (busy) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    CircularProgressIndicator(Modifier.size(18.dp), color = LocalContentColor.current, strokeWidth = 2.dp)
+                    MintProgressIndicator(Modifier.size(18.dp), color = LocalContentColor.current, strokeWidth = 2.dp)
                     Text(state.progress ?: stringResource(R.string.jxfw_progress_login))
                 }
             } else {
@@ -652,6 +653,7 @@ private fun AccountPanel(
                     full = full,
                     forceReset = forceReset,
                     resources = resources,
+                    fallbackSkipMessage = app.jxfw.state.value.lastResult,
                 )
             if (outcome.playSuccessFeedback) {
                 actions.feedback(FeedbackEvent.SUCCESS)
@@ -725,10 +727,10 @@ private fun AccountPanel(
                     JxfwHeroStatus.BUSY -> {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = heroFg)
+                                MintProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = heroFg)
                                 Text(state.progress.orEmpty(), style = MaterialTheme.typography.bodySmall, color = heroFg)
                             }
-                            LinearProgressIndicator(Modifier.fillMaxWidth(), color = heroFg, trackColor = heroFg.copy(alpha = 0.2f))
+                            MintLinearProgressIndicator(Modifier.fillMaxWidth(), color = heroFg, trackColor = heroFg.copy(alpha = 0.2f))
                         }
                     }
 

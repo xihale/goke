@@ -199,7 +199,11 @@ fun FocusTimerScreen(
 
     fun handleStopAndSave() {
         scope.launch {
+            val stoppingPhase =
+                app.focusTimer.state.value.active
+                    ?.phase
             val saved = app.focusTimer.stopAndSave()
+            if (stoppingPhase != FocusPhase.WORK) return@launch
             val msg =
                 if (saved != null) {
                     res.getString(R.string.focus_saved_toast, saved.focusedMinutes)
@@ -216,6 +220,12 @@ fun FocusTimerScreen(
     LaunchedEffect(active?.mode) {
         if (isSameTaskActive) {
             selectedMode = active.mode
+        }
+    }
+
+    LaunchedEffect(active?.phase) {
+        if (active == null || active.phase.isBreak) {
+            confirmCancelOpen = false
         }
     }
 
@@ -656,6 +666,8 @@ fun FocusTimerScreen(
             // Action controls
             var lastRunning by remember(targetTaskId) { mutableStateOf(active?.isRunning ?: true) }
             if (isSameTaskActive) lastRunning = active.isRunning
+            var lastIsBreak by remember(targetTaskId) { mutableStateOf(active?.phase?.isBreak ?: false) }
+            if (isSameTaskActive) lastIsBreak = active.phase.isBreak
             val controlsFadeSpec = MintTheme.fastEffects<Float>()
             val controlsSizeSpec = MintTheme.spec<IntSize>()
             AnimatedContent(
@@ -697,6 +709,7 @@ fun FocusTimerScreen(
                     }
                 } else {
                     val running = active?.isRunning ?: lastRunning
+                    val isBreak = active?.phase?.isBreak ?: lastIsBreak
                     Column(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -711,22 +724,44 @@ fun FocusTimerScreen(
                             ) {
                                 Text(stringResource(if (running) R.string.focus_pause else R.string.focus_resume))
                             }
-                            Button(
-                                onClick = { handleStopAndSave() },
-                                modifier = Modifier.weight(1f).height(50.dp),
-                            ) {
-                                Icon(Icons.Rounded.Check, null, Modifier.size(18.dp))
-                                Spacer(Modifier.size(6.dp))
-                                Text(stringResource(R.string.focus_stop_save))
+                            if (isBreak) {
+                                Button(
+                                    onClick = { app.focusTimer.skipBreak() },
+                                    modifier = Modifier.weight(1f).height(50.dp).testTag("focus_skip_break_btn"),
+                                ) {
+                                    Icon(Icons.Rounded.PlayArrow, null, Modifier.size(18.dp))
+                                    Spacer(Modifier.size(6.dp))
+                                    Text(stringResource(R.string.focus_skip_break))
+                                }
+                            } else {
+                                Button(
+                                    onClick = { handleStopAndSave() },
+                                    modifier = Modifier.weight(1f).height(50.dp),
+                                ) {
+                                    Icon(Icons.Rounded.Check, null, Modifier.size(18.dp))
+                                    Spacer(Modifier.size(6.dp))
+                                    Text(stringResource(R.string.focus_stop_save))
+                                }
                             }
                         }
-                        TextButton(
-                            onClick = { confirmCancelOpen = true },
-                            modifier = Modifier.fillMaxWidth().testTag("focus_cancel_btn"),
-                        ) {
-                            Icon(Icons.Rounded.Close, null, Modifier.size(18.dp))
-                            Spacer(Modifier.size(6.dp))
-                            Text(stringResource(R.string.focus_cancel))
+                        if (isBreak) {
+                            TextButton(
+                                onClick = { app.focusTimer.cancelActive() },
+                                modifier = Modifier.fillMaxWidth().testTag("focus_end_break_btn"),
+                            ) {
+                                Icon(Icons.Rounded.Close, null, Modifier.size(18.dp))
+                                Spacer(Modifier.size(6.dp))
+                                Text(stringResource(R.string.focus_end_break))
+                            }
+                        } else {
+                            TextButton(
+                                onClick = { confirmCancelOpen = true },
+                                modifier = Modifier.fillMaxWidth().testTag("focus_cancel_btn"),
+                            ) {
+                                Icon(Icons.Rounded.Close, null, Modifier.size(18.dp))
+                                Spacer(Modifier.size(6.dp))
+                                Text(stringResource(R.string.focus_cancel))
+                            }
                         }
                     }
                 }
@@ -767,8 +802,8 @@ fun FocusTimerScreen(
         )
     }
 
-    // Cancel confirmation dialog to protect elapsed focus time from accidental single taps
-    if (confirmCancelOpen && active != null) {
+    // Cancel confirmation dialog to protect elapsed work focus time from accidental single taps
+    if (confirmCancelOpen && active != null && !active.phase.isBreak) {
         FocusCancelConfirmDialog(
             active = active,
             nowMsFlow = app.focusTimer.nowMs,

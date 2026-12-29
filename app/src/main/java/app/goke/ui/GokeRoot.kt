@@ -1437,6 +1437,7 @@ private fun focusReturnDisplayMs(
         active.elapsedMs(nowMs)
     }
 
+// ui-lint-ok: floating focus timer return overlay pill
 @Composable
 private fun FocusReturnPill(
     active: FocusTimerState,
