@@ -95,6 +95,20 @@ private enum class HotWaterBindMode {
     USER_ID,
 }
 
+private enum class HotWaterBindAction {
+    SEND_SMS,
+    LOGIN_SMS,
+    LOGIN_PASSWORD,
+    BIND_USER_ID,
+}
+
+private fun HotWaterBindMode.submitAction(): HotWaterBindAction =
+    when (this) {
+        HotWaterBindMode.PASSWORD -> HotWaterBindAction.LOGIN_PASSWORD
+        HotWaterBindMode.SMS -> HotWaterBindAction.LOGIN_SMS
+        HotWaterBindMode.USER_ID -> HotWaterBindAction.BIND_USER_ID
+    }
+
 private enum class HotWaterValveButtonState {
     WORKING,
     OPEN,
@@ -119,6 +133,8 @@ fun HotWaterScreen(onBack: () -> Unit) {
     var password by remember { mutableStateOf("") }
     var smsCode by remember { mutableStateOf("") }
     var smsSent by remember { mutableStateOf(false) }
+    var lastBindAction by remember { mutableStateOf<HotWaterBindAction?>(null) }
+    var suppressBindError by remember { mutableStateOf(false) }
     var userIdInput by remember { mutableStateOf("") }
     var uuidInput by remember { mutableStateOf("") }
     var confirmUnbind by remember { mutableStateOf(false) }
@@ -192,6 +208,33 @@ fun HotWaterScreen(onBack: () -> Unit) {
                             HotWaterBindMode.SMS -> phone.isNotBlank() && smsCode.isNotBlank()
                             HotWaterBindMode.USER_ID -> userIdInput.isNotBlank()
                         }
+                    val runBindAction: (HotWaterBindAction) -> Unit = { action ->
+                        lastBindAction = action
+                        suppressBindError = false
+                        scope.launch {
+                            when (action) {
+                                HotWaterBindAction.SEND_SMS -> {
+                                    val res = app.hotWater.sendSmsCode(phone.trim())
+                                    if (res.ok) smsSent = true
+                                }
+
+                                HotWaterBindAction.LOGIN_PASSWORD -> {
+                                    val res = app.hotWater.loginWithPassword(phone.trim(), password)
+                                    if (res.ok) actions.feedback(FeedbackEvent.SUCCESS)
+                                }
+
+                                HotWaterBindAction.LOGIN_SMS -> {
+                                    val res = app.hotWater.loginWithSms(phone.trim(), smsCode.trim())
+                                    if (res.ok) actions.feedback(FeedbackEvent.SUCCESS)
+                                }
+
+                                HotWaterBindAction.BIND_USER_ID -> {
+                                    val res = app.hotWater.bindWithUserId(userIdInput.trim(), uuidInput.trim())
+                                    if (res.ok) actions.feedback(FeedbackEvent.SUCCESS)
+                                }
+                            }
+                        }
+                    }
                     MintCard(
                         modifier =
                             Modifier.animateItem(
@@ -204,7 +247,13 @@ fun HotWaterScreen(onBack: () -> Unit) {
                             SegmentedPill(
                                 options = modeOptions,
                                 selected = bindMode,
-                                onSelect = { bindMode = it },
+                                onSelect = { selected ->
+                                    if (selected != bindMode) {
+                                        bindMode = selected
+                                        lastBindAction = null
+                                        suppressBindError = true
+                                    }
+                                },
                             )
                             MintContentSwap(
                                 targetState = bindMode,
@@ -217,7 +266,12 @@ fun HotWaterScreen(onBack: () -> Unit) {
                                             TonalField(
                                                 label = stringResource(R.string.hotwater_phone_label),
                                                 value = phone,
-                                                onChange = { phone = it },
+                                                onChange = {
+                                                    if (it != phone) {
+                                                        phone = it
+                                                        smsSent = false
+                                                    }
+                                                },
                                                 number = true,
                                                 placeholder = stringResource(R.string.hotwater_phone_placeholder),
                                             )
@@ -234,7 +288,12 @@ fun HotWaterScreen(onBack: () -> Unit) {
                                             TonalField(
                                                 label = stringResource(R.string.hotwater_phone_label),
                                                 value = phone,
-                                                onChange = { phone = it },
+                                                onChange = {
+                                                    if (it != phone) {
+                                                        phone = it
+                                                        smsSent = false
+                                                    }
+                                                },
                                                 number = true,
                                                 placeholder = stringResource(R.string.hotwater_phone_placeholder),
                                             )
@@ -253,12 +312,7 @@ fun HotWaterScreen(onBack: () -> Unit) {
                                                     )
                                                 }
                                                 FilledTonalButton(
-                                                    onClick = {
-                                                        scope.launch {
-                                                            val res = app.hotWater.sendSmsCode(phone.trim())
-                                                            if (res.ok) smsSent = true
-                                                        }
-                                                    },
+                                                    onClick = { runBindAction(HotWaterBindAction.SEND_SMS) },
                                                     enabled = !state.busy && phone.isNotBlank(),
                                                     modifier = Modifier.padding(bottom = 4.dp),
                                                 ) {
@@ -291,7 +345,7 @@ fun HotWaterScreen(onBack: () -> Unit) {
                                 }
                             }
 
-                            if (state.errorCode != HotWaterErrorCode.NONE) {
+                            if (state.errorCode != HotWaterErrorCode.NONE && !suppressBindError) {
                                 val errMsg = hotWaterErrorMessage(state.errorCode, state.errorDetail)
                                 val showDiagnostics =
                                     state.errorCode == HotWaterErrorCode.NETWORK_ERROR ||
@@ -307,29 +361,21 @@ fun HotWaterScreen(onBack: () -> Unit) {
                                             if (state.errorDetail.isNotBlank()) put("raw", state.errorDetail)
                                         }
                                     }
+                                val retryAction = lastBindAction ?: bindMode.submitAction()
+                                val canRetry =
+                                    when (retryAction) {
+                                        HotWaterBindAction.SEND_SMS -> phone.isNotBlank()
+
+                                        HotWaterBindAction.LOGIN_PASSWORD,
+                                        HotWaterBindAction.LOGIN_SMS,
+                                        HotWaterBindAction.BIND_USER_ID,
+                                        -> canSubmit
+                                    }
                                 MintErrorBanner(
                                     message = errMsg,
                                     primaryActionLabel = stringResource(R.string.error_banner_retry),
-                                    onPrimaryAction = {
-                                        scope.launch {
-                                            val res =
-                                                when (bindMode) {
-                                                    HotWaterBindMode.PASSWORD -> {
-                                                        app.hotWater.loginWithPassword(phone.trim(), password)
-                                                    }
-
-                                                    HotWaterBindMode.SMS -> {
-                                                        app.hotWater.loginWithSms(phone.trim(), smsCode.trim())
-                                                    }
-
-                                                    HotWaterBindMode.USER_ID -> {
-                                                        app.hotWater.bindWithUserId(userIdInput.trim(), uuidInput.trim())
-                                                    }
-                                                }
-                                            if (res.ok) actions.feedback(FeedbackEvent.SUCCESS)
-                                        }
-                                    },
-                                    primaryActionEnabled = !state.busy && canSubmit,
+                                    onPrimaryAction = { runBindAction(retryAction) },
+                                    primaryActionEnabled = !state.busy && canRetry,
                                     trailingAction =
                                         if (showDiagnostics) {
                                             {
@@ -346,25 +392,7 @@ fun HotWaterScreen(onBack: () -> Unit) {
                             }
 
                             Button(
-                                onClick = {
-                                    scope.launch {
-                                        val res =
-                                            when (bindMode) {
-                                                HotWaterBindMode.PASSWORD -> {
-                                                    app.hotWater.loginWithPassword(phone.trim(), password)
-                                                }
-
-                                                HotWaterBindMode.SMS -> {
-                                                    app.hotWater.loginWithSms(phone.trim(), smsCode.trim())
-                                                }
-
-                                                HotWaterBindMode.USER_ID -> {
-                                                    app.hotWater.bindWithUserId(userIdInput.trim(), uuidInput.trim())
-                                                }
-                                            }
-                                        if (res.ok) actions.feedback(FeedbackEvent.SUCCESS)
-                                    }
-                                },
+                                onClick = { runBindAction(bindMode.submitAction()) },
                                 enabled = !state.busy && canSubmit,
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
