@@ -76,6 +76,7 @@ object Sharing {
                         bundle = bundle,
                         output = out,
                         openAttachment = { fileName -> Attachments.openInputStream(ctx, fileName) },
+                        reopenableAttachments = true,
                     )
                 }
                 if (!tmp.renameTo(dest)) {

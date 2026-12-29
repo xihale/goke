@@ -29,6 +29,7 @@ import java.util.Random
 import java.util.zip.CRC32
 import java.util.zip.Deflater
 import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -634,6 +635,237 @@ class CourseAttachmentTest {
         } finally {
             dir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun `BackupArchive writeZip stores precompressed media as STORED and deflates json and text attachments`() {
+        val dir = Files.createTempDirectory("goke-stored-media-test").toFile()
+        try {
+            val precompressedNames = listOf("photo.jpg", "UPPER.JPG", "diagram.png", "slides.pdf", "clip.mp4", "report.docx")
+            val compressibleNames = listOf("notes.txt", "data.json", "sheet.csv", "icon.svg", "raw.bin")
+            val allNames = precompressedNames + compressibleNames
+            val attachments = allNames.map { name -> Attachment(name = name, mime = "application/octet-stream", file = name) }
+            val bundle = ExportBundle(exportedAt = 1234L, snapshot = Snapshot(courses = listOf(sampleCourse(attachments = attachments))))
+            val payloads = allNames.associateWith { name -> "payload-content-repeated-".repeat(20).plus(name).encodeToByteArray() }
+
+            val zipFile = File(dir, "mixed.zip")
+            BufferedOutputStream(zipFile.outputStream()).use { out ->
+                BackupArchive.writeZip(
+                    bundle = bundle,
+                    output = out,
+                    openAttachment = { name -> payloads[name]?.let { ByteArrayInputStream(it) } },
+                    reopenableAttachments = true,
+                )
+            }
+
+            ZipFile(zipFile).use { zip ->
+                val jsonEntry = assertNotNull(zip.getEntry(BackupArchive.BACKUP_JSON_ENTRY))
+                assertEquals(ZipEntry.DEFLATED, jsonEntry.method)
+
+                for (name in precompressedNames) {
+                    val entry = assertNotNull(zip.getEntry("${BackupArchive.ATTACHMENTS_PREFIX}$name"), "Missing $name")
+                    val expectedBytes = payloads.getValue(name)
+                    val crc = CRC32().apply { update(expectedBytes) }.value
+                    assertEquals(ZipEntry.STORED, entry.method, "Expected STORED for $name")
+                    assertEquals(expectedBytes.size.toLong(), entry.size, "Size mismatch for $name")
+                    assertEquals(expectedBytes.size.toLong(), entry.compressedSize, "Compressed size mismatch for $name")
+                    assertEquals(crc, entry.crc, "CRC-32 mismatch for $name")
+                    assertContentEquals(expectedBytes, zip.getInputStream(entry).use { it.readBytes() })
+                }
+
+                for (name in compressibleNames) {
+                    val entry = assertNotNull(zip.getEntry("${BackupArchive.ATTACHMENTS_PREFIX}$name"), "Missing $name")
+                    assertEquals(ZipEntry.DEFLATED, entry.method, "Expected DEFLATED for $name")
+                    assertContentEquals(payloads.getValue(name), zip.getInputStream(entry).use { it.readBytes() })
+                }
+            }
+
+            // One-shot stream fallback (reopenableAttachments = false) opens each stream once and still round-trips
+            val openCounts = linkedMapOf<String, Int>()
+            val oneShotZip = File(dir, "oneshot.zip")
+            BufferedOutputStream(oneShotZip.outputStream()).use { out ->
+                BackupArchive.writeZip(
+                    bundle = bundle,
+                    output = out,
+                    openAttachment = { name ->
+                        val count = (openCounts[name] ?: 0) + 1
+                        openCounts[name] = count
+                        if (count == 1) payloads[name]?.let { ByteArrayInputStream(it) } else null
+                    },
+                    reopenableAttachments = false,
+                )
+            }
+            for (name in allNames) {
+                assertEquals(1, openCounts[name], "One-shot mode must open $name exactly once")
+            }
+            ZipFile(oneShotZip).use { zip ->
+                val jpgEntry = assertNotNull(zip.getEntry("${BackupArchive.ATTACHMENTS_PREFIX}photo.jpg"))
+                assertEquals(ZipEntry.DEFLATED, jpgEntry.method)
+                assertContentEquals(payloads.getValue("photo.jpg"), zip.getInputStream(jpgEntry).use { it.readBytes() })
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `BackupArchive inspectZip and inspectZipOrNull use ZipFile central directory without decompressing attachments`() {
+        val dir = Files.createTempDirectory("goke-zipfile-inspect-test").toFile()
+        try {
+            val att = Attachment(name = "notes.txt", mime = "text/plain", file = "notes.txt")
+            val bundle = ExportBundle(exportedAt = 456L, snapshot = Snapshot(courses = listOf(sampleCourse(attachments = listOf(att)))))
+            val payload = "compressible-text-body-".repeat(64).encodeToByteArray()
+            val zipBytes = BackupArchive.writeZip(bundle, readAttachment = { name -> if (name == "notes.txt") payload else null })
+
+            // Corrupt the compressed data of attachments/notes.txt while leaving the ZIP central directory intact.
+            // If inspectZip decompressed attachment payloads, this would fail with ZipException.
+            val corrupted = zipBytes.copyOf()
+            val marker = "${BackupArchive.ATTACHMENTS_PREFIX}notes.txt".encodeToByteArray()
+            val localNameIdx = indexOfBytes(corrupted, marker)
+            assertTrue(localNameIdx > 0)
+            val dataStart = localNameIdx + marker.size
+            for (i in dataStart until minOf(dataStart + 16, corrupted.size)) {
+                corrupted[i] = (corrupted[i].toInt() xor 0xFF).toByte()
+            }
+
+            val zipFile = File(dir, "corrupt-att-payload.zip").apply { writeBytes(corrupted) }
+            assertTrue(BackupArchive.containsBackupJson(zipFile))
+            val summary = BackupArchive.inspectZip(zipFile)
+            assertEquals(setOf("notes.txt"), summary.attachmentNames)
+            assertEquals(
+                "c1",
+                summary.bundle.snapshot.courses
+                    .single()
+                    .id,
+            )
+
+            val summaryOrNull = BackupArchive.inspectZipOrNull(zipFile)
+            assertNotNull(summaryOrNull)
+            assertEquals(setOf("notes.txt"), summaryOrNull.attachmentNames)
+
+            // Non-backup ZIP returns null from inspectZipOrNull
+            val xlsxFile = File(dir, "sheet.xlsx")
+            ZipOutputStream(xlsxFile.outputStream()).use { zos ->
+                zos.putNextEntry(ZipEntry("xl/workbook.xml"))
+                zos.write("<workbook/>".encodeToByteArray())
+                zos.closeEntry()
+            }
+            assertNull(BackupArchive.inspectZipOrNull(xlsxFile))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `BackupArchive rejects spoofed central-directory sizes on backup json and attachments`() {
+        val dir = Files.createTempDirectory("goke-spoofed-size-test").toFile()
+        try {
+            val att = Attachment(name = "bomb.txt", mime = "text/plain", file = "bomb.txt")
+            val bundle = ExportBundle(exportedAt = 789L, snapshot = Snapshot(courses = listOf(sampleCourse(attachments = listOf(att)))))
+            val payload = ByteArray(256) { 'A'.code.toByte() }
+            val validZip = BackupArchive.writeZip(bundle, readAttachment = { name -> if (name == "bomb.txt") payload else null })
+
+            // 1. Spoof backup.json central-directory uncompressed size to 4 bytes while actual JSON > 32 bytes
+            val spoofedJsonZip = patchCentralDirectoryUncompressedSize(validZip, BackupArchive.BACKUP_JSON_ENTRY, 4)
+            val spoofedJsonFile = File(dir, "spoofed-json.zip").apply { writeBytes(spoofedJsonZip) }
+            ZipFile(spoofedJsonFile).use { zip ->
+                assertEquals(4L, zip.getEntry(BackupArchive.BACKUP_JSON_ENTRY).size)
+            }
+            val jsonErr =
+                assertFailsWith<BackupArchiveLimitException> {
+                    BackupArchive.inspectZip(spoofedJsonFile, maxJsonBytes = 32)
+                }
+            assertEquals(BackupArchiveLimitException.LimitKind.JSON_BYTES, jsonErr.limitKind)
+
+            // 2. Spoof attachment central-directory uncompressed size to 4 bytes while actual payload is 256 bytes
+            val spoofedAttZip = patchCentralDirectoryUncompressedSize(validZip, "${BackupArchive.ATTACHMENTS_PREFIX}bomb.txt", 4)
+            val spoofedAttFile = File(dir, "spoofed-att.zip").apply { writeBytes(spoofedAttZip) }
+            ZipFile(spoofedAttFile).use { zip ->
+                assertEquals(4L, zip.getEntry("${BackupArchive.ATTACHMENTS_PREFIX}bomb.txt").size)
+            }
+            // Attachment exceeds maxAttachmentBytes during actual stream extraction -> fails extraction
+            val failedCount =
+                BackupArchive.extractAttachments(
+                    file = spoofedAttFile,
+                    targetNames = setOf("bomb.txt"),
+                    maxAttachmentBytes = 32L,
+                    maxTotalBytes = 1024L,
+                ) { _, input ->
+                    input.readBytes()
+                    true
+                }
+            assertEquals(1, failedCount)
+
+            // Attachment exceeds maxTotalBytes during actual stream extraction -> throws TOTAL_BYTES even if callback swallows it
+            val totalErr =
+                assertFailsWith<BackupArchiveLimitException> {
+                    BackupArchive.extractAttachments(
+                        file = spoofedAttFile,
+                        targetNames = setOf("bomb.txt"),
+                        maxAttachmentBytes = 1024L,
+                        maxTotalBytes = 32L,
+                    ) { _, input ->
+                        runCatching { input.readBytes() }.isSuccess
+                    }
+                }
+            assertEquals(BackupArchiveLimitException.LimitKind.TOTAL_BYTES, totalErr.limitKind)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    private fun indexOfBytes(
+        haystack: ByteArray,
+        needle: ByteArray,
+    ): Int {
+        outer@ for (i in 0..(haystack.size - needle.size)) {
+            for (j in needle.indices) {
+                if (haystack[i + j] != needle[j]) continue@outer
+            }
+            return i
+        }
+        return -1
+    }
+
+    private fun patchCentralDirectoryUncompressedSize(
+        zipBytes: ByteArray,
+        entryName: String,
+        spoofedSize: Int,
+    ): ByteArray {
+        val patched = zipBytes.copyOf()
+        val nameBytes = entryName.encodeToByteArray()
+        var i = 0
+        while (i <= patched.size - 46) {
+            if (patched[i] == 0x50.toByte() &&
+                patched[i + 1] == 0x4B.toByte() &&
+                patched[i + 2] == 0x01.toByte() &&
+                patched[i + 3] == 0x02.toByte()
+            ) {
+                val fnLen = (patched[i + 28].toInt() and 0xFF) or ((patched[i + 29].toInt() and 0xFF) shl 8)
+                val extraLen = (patched[i + 30].toInt() and 0xFF) or ((patched[i + 31].toInt() and 0xFF) shl 8)
+                val commentLen = (patched[i + 32].toInt() and 0xFF) or ((patched[i + 33].toInt() and 0xFF) shl 8)
+                if (fnLen == nameBytes.size && i + 46 + fnLen <= patched.size) {
+                    var matches = true
+                    for (k in nameBytes.indices) {
+                        if (patched[i + 46 + k] != nameBytes[k]) {
+                            matches = false
+                            break
+                        }
+                    }
+                    if (matches) {
+                        patched[i + 24] = (spoofedSize and 0xFF).toByte()
+                        patched[i + 25] = ((spoofedSize ushr 8) and 0xFF).toByte()
+                        patched[i + 26] = ((spoofedSize ushr 16) and 0xFF).toByte()
+                        patched[i + 27] = ((spoofedSize ushr 24) and 0xFF).toByte()
+                        return patched
+                    }
+                }
+                i += 46 + fnLen + extraLen + commentLen
+            } else {
+                i++
+            }
+        }
+        error("Central directory header not found for $entryName")
     }
 }
 
