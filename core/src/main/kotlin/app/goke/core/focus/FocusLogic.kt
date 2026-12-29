@@ -256,6 +256,12 @@ data class FocusTrendBucket(
     val sessionCount: Int,
 )
 
+enum class FocusTaskLinkState {
+    LINKED,
+    QUICK_FOCUS,
+    DELETED_TASK,
+}
+
 data class TaskFocusSummary(
     val taskId: String,
     val taskTitle: String,
@@ -265,6 +271,12 @@ data class TaskFocusSummary(
     val focusedMinutes: Int,
     val sessionCount: Int,
     val done: Boolean,
+    val taskLinkState: FocusTaskLinkState =
+        when {
+            taskId.isBlank() -> FocusTaskLinkState.QUICK_FOCUS
+            taskTitle.isNotBlank() -> FocusTaskLinkState.LINKED
+            else -> FocusTaskLinkState.DELETED_TASK
+        },
 )
 
 data class CourseFocusSummary(
@@ -279,6 +291,12 @@ data class FocusTimelineEntry(
     val session: FocusSession,
     val taskTitle: String?,
     val courseName: String?,
+    val taskLinkState: FocusTaskLinkState =
+        when {
+            session.taskId.isBlank() -> FocusTaskLinkState.QUICK_FOCUS
+            !taskTitle.isNullOrBlank() -> FocusTaskLinkState.LINKED
+            else -> FocusTaskLinkState.DELETED_TASK
+        },
 )
 
 data class TodayFocusTotals(
@@ -335,9 +353,6 @@ object FocusAnalytics {
         ids: IdGenerator = Ids,
     ): FocusSessionBuildResult {
         val cleanTaskId = taskId?.trim().orEmpty()
-        if (cleanTaskId.isEmpty()) {
-            return FocusSessionBuildResult.Invalid(FocusSessionValidationError.MISSING_TASK)
-        }
         if (focusedMinutes !in MIN_MANUAL_MINUTES..MAX_MANUAL_MINUTES) {
             return FocusSessionBuildResult.Invalid(FocusSessionValidationError.INVALID_DURATION)
         }
@@ -472,10 +487,11 @@ object FocusAnalytics {
                 inRangeSessions += s to sessionDate
                 periodMinutes += s.focusedMinutes
 
-                val prevTask = taskAgg[s.taskId]
-                taskAgg[s.taskId] = ((prevTask?.first ?: 0) + s.focusedMinutes) to ((prevTask?.second ?: 0) + 1)
+                val normalizedTaskId = s.taskId.trim()
+                val prevTask = taskAgg[normalizedTaskId]
+                taskAgg[normalizedTaskId] = ((prevTask?.first ?: 0) + s.focusedMinutes) to ((prevTask?.second ?: 0) + 1)
 
-                val resolvedCourseId = s.courseId ?: tasksById[s.taskId]?.courseId
+                val resolvedCourseId = s.courseId ?: tasksById[normalizedTaskId]?.courseId
                 val prevCourse = courseAgg[resolvedCourseId]
                 courseAgg[resolvedCourseId] = ((prevCourse?.first ?: 0) + s.focusedMinutes) to ((prevCourse?.second ?: 0) + 1)
             }
@@ -503,8 +519,14 @@ object FocusAnalytics {
         val taskSummaries =
             taskAgg.entries
                 .map { (taskId, pair) ->
-                    val task = tasksById[taskId]
-                    val cid = task?.courseId ?: inRangeSessions.firstOrNull { it.first.taskId == taskId }?.first?.courseId
+                    val task = taskId.takeIf { it.isNotBlank() }?.let { tasksById[it] }
+                    val cid = task?.courseId ?: inRangeSessions.firstOrNull { it.first.taskId.trim() == taskId }?.first?.courseId
+                    val linkState =
+                        when {
+                            taskId.isBlank() -> FocusTaskLinkState.QUICK_FOCUS
+                            task != null -> FocusTaskLinkState.LINKED
+                            else -> FocusTaskLinkState.DELETED_TASK
+                        }
                     TaskFocusSummary(
                         taskId = taskId,
                         taskTitle = task?.title.orEmpty(),
@@ -514,6 +536,7 @@ object FocusAnalytics {
                         focusedMinutes = pair.first,
                         sessionCount = pair.second,
                         done = task?.done ?: false,
+                        taskLinkState = linkState,
                     )
                 }.sortedByDescending { it.focusedMinutes }
 
@@ -532,12 +555,20 @@ object FocusAnalytics {
 
         val timeline =
             inRangeSessions.map { (s, _) ->
-                val task = tasksById[s.taskId]
+                val normalizedTaskId = s.taskId.trim()
+                val task = normalizedTaskId.takeIf { it.isNotBlank() }?.let { tasksById[it] }
                 val cid = s.courseId ?: task?.courseId
+                val linkState =
+                    when {
+                        normalizedTaskId.isBlank() -> FocusTaskLinkState.QUICK_FOCUS
+                        task != null -> FocusTaskLinkState.LINKED
+                        else -> FocusTaskLinkState.DELETED_TASK
+                    }
                 FocusTimelineEntry(
                     session = s,
                     taskTitle = task?.title,
                     courseName = cid?.let { coursesById[it]?.name },
+                    taskLinkState = linkState,
                 )
             }
 
