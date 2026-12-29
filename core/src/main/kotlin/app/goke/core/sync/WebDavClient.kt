@@ -6,6 +6,7 @@ import app.goke.core.model.MAX_ATTACHMENT_BYTES
 import app.goke.core.model.Record
 import app.goke.core.model.Snapshot
 import app.goke.core.model.isSafeAttachmentFileName
+import app.goke.core.net.HttpUrlConnectionHelpers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -30,6 +31,7 @@ import java.net.URL
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.time.Instant
+import java.time.LocalDateTime
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Base64
@@ -119,6 +121,8 @@ interface WebDavTransport {
 data class RemoteBackupInfo(
     val fileName: String,
     val url: String,
+    val timestampMillis: Long? = null,
+    val sizeBytes: Long? = null,
 )
 
 data class WebDavSyncOutcome(
@@ -210,6 +214,8 @@ class HttpUrlConnectionWebDavTransport
                 } catch (e: Exception) {
                     throw WebDavException(WebDavErrorCode.INVALID_URL, "Invalid WebDAV URL", cause = e)
                 }
+            var shouldDisconnect = true
+            var openedRawStream: InputStream? = null
             try {
                 conn.connectTimeout = connectTimeoutMs
                 conn.readTimeout = readTimeoutMs
@@ -236,21 +242,48 @@ class HttpUrlConnectionWebDavTransport
                     }
                 }
                 val rawStream = if (code in 200..299) conn.inputStream else conn.errorStream
-                val bounded: InputStream =
+                openedRawStream = rawStream
+                val result =
                     if (rawStream != null) {
-                        BoundedInputStream(rawStream, effectiveMaxBytes, code)
+                        val bounded = BoundedInputStream(rawStream, effectiveMaxBytes, code)
+                        val value = onResponse(code, respHeaders, bounded)
+                        when {
+                            bounded.eofReached -> {
+                                if (!bounded.isClosed) {
+                                    try {
+                                        rawStream.close()
+                                    } catch (_: IOException) {
+                                        conn.disconnect()
+                                    }
+                                }
+                            }
+
+                            bounded.isClosed -> {
+                                conn.disconnect()
+                            }
+
+                            else -> {
+                                HttpUrlConnectionHelpers.drainAndClose(conn, rawStream)
+                            }
+                        }
+                        openedRawStream = null
+                        value
                     } else {
-                        ByteArray(0).inputStream()
+                        val value = onResponse(code, respHeaders, ByteArray(0).inputStream())
+                        HttpUrlConnectionHelpers.drainAndClose(conn, code)
+                        value
                     }
-                return bounded.use { stream ->
-                    onResponse(code, respHeaders, stream)
-                }
+                shouldDisconnect = false
+                return result
             } catch (e: WebDavException) {
                 throw e
             } catch (e: IOException) {
                 throw WebDavException(WebDavErrorCode.NETWORK_ERROR, e.message ?: "Network error", cause = e)
             } finally {
-                conn.disconnect()
+                if (shouldDisconnect) {
+                    runCatching { openedRawStream?.close() }
+                    conn.disconnect()
+                }
             }
         }
 
@@ -260,10 +293,16 @@ class HttpUrlConnectionWebDavTransport
             private val statusCode: Int,
         ) : FilterInputStream(input) {
             private var totalRead = 0L
+            var eofReached: Boolean = false
+                private set
+            var isClosed: Boolean = false
+                private set
 
             override fun read(): Int {
                 val b = `in`.read()
-                if (b >= 0) {
+                if (b < 0) {
+                    eofReached = true
+                } else {
                     totalRead++
                     checkLimit()
                 }
@@ -276,11 +315,18 @@ class HttpUrlConnectionWebDavTransport
                 len: Int,
             ): Int {
                 val n = `in`.read(b, off, len)
-                if (n > 0) {
+                if (n < 0) {
+                    eofReached = true
+                } else if (n > 0) {
                     totalRead += n
                     checkLimit()
                 }
                 return n
+            }
+
+            override fun close() {
+                isClosed = true
+                super.close()
             }
 
             private fun checkLimit() {
@@ -565,6 +611,28 @@ class WebDavClient(
         if (resp.statusCode == 404) return emptyList()
         if (resp.statusCode !in 200..299) throw mapErrorStatus(resp.statusCode)
         val xml = resp.body.toString(Charsets.UTF_8)
+        val sizeByName = mutableMapOf<String, Long>()
+        RESPONSE_BLOCK_REGEX.findAll(xml).forEach { blockMatch ->
+            val block = blockMatch.value
+            val name =
+                HREF_REGEX
+                    .find(block)
+                    ?.groupValues
+                    ?.getOrNull(1)
+                    ?.let { href -> BACKUP_NAME_REGEX.find(href)?.value }
+                    ?: BACKUP_NAME_REGEX.find(block)?.value
+                    ?: return@forEach
+            val size =
+                CONTENT_LENGTH_REGEX
+                    .find(block)
+                    ?.groupValues
+                    ?.getOrNull(1)
+                    ?.toLongOrNull()
+                    ?.takeIf { it >= 0L }
+            if (size != null && name !in sizeByName) {
+                sizeByName[name] = size
+            }
+        }
         val matches =
             BACKUP_NAME_REGEX
                 .findAll(xml)
@@ -572,7 +640,14 @@ class WebDavClient(
                 .distinct()
                 .sortedDescending()
                 .toList()
-        return matches.map { name -> RemoteBackupInfo(fileName = name, url = "$backupsUrl$name") }
+        return matches.map { name ->
+            RemoteBackupInfo(
+                fileName = name,
+                url = "$backupsUrl$name",
+                timestampMillis = parseBackupTimestampMillis(name),
+                sizeBytes = sizeByName[name],
+            )
+        }
     }
 
     fun fetchRemoteBackup(
@@ -1172,6 +1247,24 @@ class WebDavClient(
         const val MAX_CONFLICT_RETRIES = 3
         private val BACKUP_STAMP_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")
         private val BACKUP_NAME_REGEX = Regex("backup-[0-9]{8}-[0-9]{6}\\.json")
+        private val BACKUP_NAME_CAPTURE_REGEX = Regex("^backup-([0-9]{8}-[0-9]{6})\\.json$")
         private val HREF_REGEX = Regex("<(?:[A-Za-z0-9_-]+:)?href>([^<]+)</(?:[A-Za-z0-9_-]+:)?href>", RegexOption.IGNORE_CASE)
+        private val RESPONSE_BLOCK_REGEX =
+            Regex(
+                "<(?:[A-Za-z0-9_-]+:)?response\\b[^>]*>.*?</(?:[A-Za-z0-9_-]+:)?response>",
+                setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
+            )
+        private val CONTENT_LENGTH_REGEX =
+            Regex(
+                "<(?:[A-Za-z0-9_-]+:)?getcontentlength\\b[^>]*>\\s*([0-9]+)\\s*</(?:[A-Za-z0-9_-]+:)?getcontentlength>",
+                RegexOption.IGNORE_CASE,
+            )
+
+        fun parseBackupTimestampMillis(fileName: String): Long? {
+            val stamp = BACKUP_NAME_CAPTURE_REGEX.matchEntire(fileName)?.groupValues?.getOrNull(1) ?: return null
+            return runCatching {
+                LocalDateTime.parse(stamp, BACKUP_STAMP_FMT).toInstant(ZoneOffset.UTC).toEpochMilli()
+            }.getOrNull()
+        }
     }
 }

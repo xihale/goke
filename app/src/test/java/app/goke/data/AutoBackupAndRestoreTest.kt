@@ -57,7 +57,9 @@ import java.nio.file.Files
 import java.time.Instant
 import java.time.LocalDate
 import java.util.TimeZone
+import java.util.zip.CRC32
 import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 
 @RunWith(RobolectricTestRunner::class)
@@ -969,6 +971,65 @@ class AutoBackupAndRestoreTest {
             deleteStagedZipFile(parsed.stagedZipFile)
         } finally {
             Attachments.delete(app, att)
+        }
+    }
+
+    @Test
+    fun `Sharing exportBackupBundle stores precompressed media as STORED and loadImportStream rejects entry overflow`() {
+        val app = ApplicationProvider.getApplicationContext<SmokeTestApp>()
+        val photo = Attachment(name = "board.jpg", mime = "image/jpeg", file = "share-board.jpg")
+        val note = Attachment(name = "note.txt", mime = "text/plain", file = "share-note.txt")
+        val photoBytes = "fake-jpeg-bytes-".repeat(16).encodeToByteArray()
+        val noteBytes = "plain-text-note-".repeat(16).encodeToByteArray()
+        assertTrue(Attachments.writeBytes(app, photo.file, photoBytes))
+        assertTrue(Attachments.writeBytes(app, note.file, noteBytes))
+        val snap = Snapshot(tasks = listOf(Task("t-stored", "Stored test", attachments = listOf(photo, note))))
+        try {
+            val (zipFile, mime) = Sharing.exportBackupBundle(app, snap)
+            assertEquals(Sharing.MIME_ZIP, mime)
+            ZipFile(zipFile).use { zip ->
+                assertEquals(ZipEntry.DEFLATED, zip.getEntry(BackupArchive.BACKUP_JSON_ENTRY).method)
+                val photoEntry = zip.getEntry("${BackupArchive.ATTACHMENTS_PREFIX}${photo.file}")
+                assertNotNull(photoEntry)
+                assertEquals(ZipEntry.STORED, photoEntry.method)
+                assertEquals(photoBytes.size.toLong(), photoEntry.size)
+                assertEquals(photoBytes.size.toLong(), photoEntry.compressedSize)
+                assertEquals(CRC32().apply { update(photoBytes) }.value, photoEntry.crc)
+
+                val noteEntry = zip.getEntry("${BackupArchive.ATTACHMENTS_PREFIX}${note.file}")
+                assertNotNull(noteEntry)
+                assertEquals(ZipEntry.DEFLATED, noteEntry.method)
+            }
+
+            // loadImportStream rejects backup ZIP exceeding MAX_ENTRIES with localized message in one pass
+            val bundle = ExportBundle(exportedAt = 1L, snapshot = Snapshot(tasks = listOf(Task("t-over", "Over"))))
+            val tooManyEntries = ByteArrayOutputStream()
+            ZipOutputStream(tooManyEntries).use { zos ->
+                zos.putNextEntry(ZipEntry(BackupArchive.BACKUP_JSON_ENTRY))
+                zos.write(bundle.toJson(pretty = false).encodeToByteArray())
+                zos.closeEntry()
+                repeat(BackupArchive.MAX_ENTRIES) { idx ->
+                    zos.putNextEntry(ZipEntry("extra-$idx.txt"))
+                    zos.write("x".encodeToByteArray())
+                    zos.closeEntry()
+                }
+            }
+            val failed =
+                loadImportStream(
+                    ctx = app,
+                    raw = ByteArrayInputStream(tooManyEntries.toByteArray()),
+                    name = "too-many.zip",
+                )
+            assertTrue(failed is ImportState.Failed)
+            val expectedEntriesLimit = app.getString(R.string.restore_limit_entries, BackupArchive.MAX_ENTRIES)
+            assertEquals(
+                app.getString(R.string.restore_failed_too_large, expectedEntriesLimit),
+                (failed as ImportState.Failed).message,
+            )
+            assertTrue(backupStagingDir(app).listFiles().isNullOrEmpty())
+        } finally {
+            Attachments.delete(app, photo)
+            Attachments.delete(app, note)
         }
     }
 }

@@ -17,6 +17,7 @@ import app.goke.core.sync.WebDavException
 import app.goke.core.sync.WebDavSyncOutcome
 import app.goke.core.util.MintJson
 import app.goke.data.Attachments
+import app.goke.data.AutoBackup
 import app.goke.data.Repository
 import app.goke.data.Telemetry
 import app.goke.data.WebDavCredentialVault
@@ -40,6 +41,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.encodeToStream
+import java.io.File
+import java.io.IOException
 import java.io.OutputStream
 import java.security.DigestOutputStream
 import java.security.MessageDigest
@@ -110,6 +113,9 @@ class WebDavSyncManager(
     private val client: WebDavClient = WebDavClient(),
     private val clock: () -> Long = System::currentTimeMillis,
     private val debounceMs: Long = DEBOUNCE_MS,
+    private val savePreRestoreSnapshot: (Snapshot) -> Result<File> = { snap ->
+        AutoBackup.savePreRestoreSnapshot(context, snap, now = clock())
+    },
 ) {
     private val _state = MutableStateFlow(WebDavSyncState(prefs = store.load()))
     val state: StateFlow<WebDavSyncState> = _state.asStateFlow()
@@ -127,6 +133,10 @@ class WebDavSyncManager(
     private var inFlightBackupsRefresh: Deferred<Result<List<RemoteBackupInfo>>>? = null
     private var debounceJob: Job? = null
     private var remoteBackupJob: Job? = null
+
+    private class PreRestoreSnapshotException(
+        cause: Throwable,
+    ) : IOException("Failed to save pre-restore snapshot", cause)
 
     private class CachedSnapshotHash(
         val snapshot: Snapshot,
@@ -824,13 +834,16 @@ class WebDavSyncManager(
                 try {
                     val cfg = currentConfig(prefs)
                     val bundle = client.fetchRemoteBackup(cfg, fileName)
+                    savePreRestoreSnapshot(repo.snapshot.value).getOrElse { cause ->
+                        throw PreRestoreSnapshotException(cause)
+                    }
+                    val etag = client.pushSnapshotDirect(cfg, bundle.snapshot)
                     applyingRemote = true
                     try {
                         repo.replaceAll(bundle.snapshot)
                     } finally {
                         applyingRemote = false
                     }
-                    val etag = client.pushSnapshotDirect(cfg, bundle.snapshot)
                     val now = clock()
                     val nextPrefs =
                         prefs.copy(
@@ -919,6 +932,9 @@ class WebDavSyncManager(
         )
 
     private fun localizedError(e: Throwable): String {
+        if (e is PreRestoreSnapshotException) {
+            return context.getString(R.string.webdav_error_pre_restore_snapshot_failed)
+        }
         val crypto = e as? SyncCryptoException ?: e.cause as? SyncCryptoException
         if (crypto != null) {
             return when (crypto.code) {

@@ -589,11 +589,18 @@ internal class PostHogHttpTelemetrySink(
         postTransport?.let { transport ->
             return runCatching { transport(endpoint, body) }.getOrDefault(-1)
         }
+        return postTelemetryBatch(endpoint, body)
+    }
+
+    internal fun postTelemetryBatch(
+        targetEndpoint: String,
+        body: String,
+    ): Int {
         var connection: HttpURLConnection? = null
         var streamDrained = false
         return try {
             val conn =
-                (connectionFactory?.invoke(endpoint) ?: (URL(endpoint).openConnection() as HttpURLConnection)).apply {
+                (connectionFactory?.invoke(targetEndpoint) ?: (URL(targetEndpoint).openConnection() as HttpURLConnection)).apply {
                     requestMethod = "POST"
                     connectTimeout = CONNECT_TIMEOUT_MS
                     readTimeout = READ_TIMEOUT_MS

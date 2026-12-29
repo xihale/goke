@@ -150,12 +150,12 @@ class ReminderScheduler(
                 all
             } else {
                 val importantOnes = all.filter { it.important }
-                val nonDigestOnes = all.filter { !it.important && !it.digest }
-                val digestOnes = all.filter { !it.important && it.digest }
+                val nonDigestOnes = all.filter { !it.important && !it.digest && it.habitId == null }
+                val windowedOnes = all.filter { !it.important && (it.digest || it.habitId != null) }
                 val afterImportant = (MAX - importantOnes.size).coerceAtLeast(0)
                 val takenNonDigest = nonDigestOnes.take(afterImportant)
                 val afterNonDigest = (afterImportant - takenNonDigest.size).coerceAtLeast(0)
-                (importantOnes.take(MAX) + takenNonDigest + digestOnes.take(afterNonDigest)).sortedBy { it.triggerAt }
+                (importantOnes.take(MAX) + takenNonDigest + windowedOnes.take(afterNonDigest)).sortedBy { it.triggerAt }
             }
         val mutes = computeMuteSlots(days, st, now)
         stopLingering(snap, st, now)
@@ -206,6 +206,7 @@ class ReminderScheduler(
             runCatching {
                 when {
                     r.digest -> am.setWindow(AlarmManager.RTC_WAKEUP, at, DIGEST_ALARM_WINDOW_MILLIS, pi)
+                    r.habitId != null -> am.setWindow(AlarmManager.RTC_WAKEUP, at, HABIT_ALARM_WINDOW_MILLIS, pi)
                     canExact -> am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
                     else -> am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
                 }
@@ -408,6 +409,9 @@ class ReminderScheduler(
 
         /** 每日摘要闹钟窗口：允许系统在 15 分钟内合批触发并遵守 Doze 模式。 */
         internal const val DIGEST_ALARM_WINDOW_MILLIS = 15L * 60L * 1000L
+
+        /** 习惯提醒闹钟窗口：允许系统在 15 分钟内合批触发并遵守 Doze 模式。 */
+        internal const val HABIT_ALARM_WINDOW_MILLIS = 15L * 60L * 1000L
         private const val EXAM_PERSISTENT_MAX_MINUTES = 120
         private val ALL_DAY_REMIND_AT = LocalTime.of(9, 0)
         internal const val SIG_PREFS_NAME = "goke_reminder_schedule_sig"
@@ -434,7 +438,7 @@ class ReminderScheduler(
                 md.update(0x1F)
             }
 
-            feed("v2")
+            feed("v3")
             feed(schedule.bootCount.toString())
             feed(schedule.zoneId)
             feed(if (schedule.canExact) "1" else "0")
@@ -454,6 +458,8 @@ class ReminderScheduler(
                 feed(if (r.digest) "1" else "0")
                 feed(r.digestDate?.toString())
                 feed(r.targetAt?.toString())
+                feed(r.habitId)
+                feed(r.habitDate?.toString())
                 md.update(0x1E)
             }
             feed(schedule.mutes.size.toString())

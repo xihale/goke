@@ -1,7 +1,11 @@
 package app.goke.ui.theme
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.os.Build
+import android.os.PowerManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
@@ -26,6 +30,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.ReadOnlyComposable
@@ -49,6 +54,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.core.graphics.ColorUtils
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -279,6 +285,7 @@ fun MintColors.priorityColor(priority: Int): Color? =
 
 val LocalMintColors = compositionLocalOf { mintColors(false) }
 val LocalReduceMotion = compositionLocalOf { false }
+val LocalPowerSaveMode = compositionLocalOf { false }
 val LocalLiquidGlassEnabled = compositionLocalOf { true }
 
 /** 是否在其他页面同步启用自定义背景（磨砂）与组件半透明。 */
@@ -760,6 +767,11 @@ fun resolveColorScheme(
     }
 }
 
+internal fun isPowerSaveModeActive(context: Context): Boolean =
+    runCatching {
+        context.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true
+    }.getOrDefault(false)
+
 @Composable
 fun GokeTheme(
     settings: Settings,
@@ -773,10 +785,41 @@ fun GokeTheme(
             DarkMode.LIGHT -> false
             DarkMode.DARK -> true
         }
-    // 首帧就按系统「移除动画」开关定调，回前台再重读一次（ValueAnimator.areAnimatorsEnabled 覆盖缩放为 0 之外的情况）
+    val ctx = LocalContext.current
+    // 首帧就按系统「移除动画」与省电模式开关定调，回前台或系统省电模式变更时同步更新
     var reduce by remember { mutableStateOf(runCatching { !android.animation.ValueAnimator.areAnimatorsEnabled() }.getOrDefault(false)) }
+    var powerSaveMode by remember(ctx) { mutableStateOf(isPowerSaveModeActive(ctx)) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         reduce = runCatching { !android.animation.ValueAnimator.areAnimatorsEnabled() }.getOrDefault(false)
+        powerSaveMode = isPowerSaveModeActive(ctx)
+    }
+    DisposableEffect(ctx) {
+        val receiver =
+            object : BroadcastReceiver() {
+                override fun onReceive(
+                    context: Context?,
+                    intent: Intent?,
+                ) {
+                    if (intent?.action == PowerManager.ACTION_POWER_SAVE_MODE_CHANGED) {
+                        powerSaveMode = isPowerSaveModeActive(ctx)
+                    }
+                }
+            }
+        val registered =
+            runCatching {
+                ContextCompat.registerReceiver(
+                    ctx,
+                    receiver,
+                    IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED),
+                    ContextCompat.RECEIVER_NOT_EXPORTED,
+                )
+                true
+            }.getOrDefault(false)
+        onDispose {
+            if (registered) {
+                runCatching { ctx.unregisterReceiver(receiver) }
+            }
+        }
     }
     val baseScheme = resolveColorScheme(settings, dark)
     val globalWallpaper = allowGlobalWallpaper && !transparentBackground && settings.wallpaperAllScreens && settings.timetableCardStyle.hasWallpaper
@@ -832,7 +875,8 @@ fun GokeTheme(
     CompositionLocalProvider(
         LocalMintColors provides colors,
         LocalReduceMotion provides reduce,
-        LocalLiquidGlassEnabled provides (settings.liquidGlass && !reduce),
+        LocalPowerSaveMode provides powerSaveMode,
+        LocalLiquidGlassEnabled provides (settings.liquidGlass && !reduce && !powerSaveMode),
         LocalGlobalWallpaperActive provides globalWallpaper,
         LocalGlobalWallpaperCardOpacity provides cardOpacity,
         LocalForegroundBlurDp provides settings.foregroundBlurDp.coerceIn(0f, 36f),

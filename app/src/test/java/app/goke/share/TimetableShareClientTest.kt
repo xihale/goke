@@ -1,5 +1,6 @@
 package app.goke.share
 
+import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -8,7 +9,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.BufferedReader
 import java.io.InputStreamReader
+import java.net.InetSocketAddress
 import java.net.ServerSocket
+import java.util.Collections
+import java.util.concurrent.Executors
 import kotlin.concurrent.thread
 
 class TimetableShareClientTest {
@@ -124,6 +128,41 @@ class TimetableShareClientTest {
             } finally {
                 t.join(3000)
             }
+        }
+    }
+
+    @Test
+    fun sequentialCallsReuseSingleTcpConnection() {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val executor = Executors.newCachedThreadPool()
+        server.executor = executor
+        val clientPorts = Collections.synchronizedSet(LinkedHashSet<Int>())
+        server.createContext("/api/v1/share/") { ex ->
+            clientPorts.add(ex.remoteAddress.port)
+            if (ex.requestURI.path.endsWith("/missing1")) {
+                val body = """{"message":"expired"}""".toByteArray(Charsets.UTF_8)
+                ex.responseHeaders.add("Content-Type", "application/json")
+                ex.sendResponseHeaders(404, body.size.toLong())
+                ex.responseBody.use { it.write(body) }
+            } else {
+                val body = """{"code":"12345678","url":"https://goke.xeed.ink/s/12345678"}""".toByteArray(Charsets.UTF_8)
+                ex.responseHeaders.add("Content-Type", "application/json")
+                ex.sendResponseHeaders(200, body.size.toLong())
+                ex.responseBody.use { it.write(body) }
+            }
+        }
+        server.start()
+        try {
+            val client = TimetableShareClient("http://127.0.0.1:${server.address.port}")
+            runBlocking {
+                runCatching { client.getShare("missing1") }
+                runCatching { client.getShare("missing1") }
+                runCatching { client.getShare("missing1") }
+            }
+            assertEquals("Expected single reused TCP connection, saw ports=$clientPorts", 1, clientPorts.size)
+        } finally {
+            server.stop(0)
+            executor.shutdownNow()
         }
     }
 }

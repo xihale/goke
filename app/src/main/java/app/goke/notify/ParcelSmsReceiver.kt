@@ -1,8 +1,10 @@
 package app.goke.notify
 
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.provider.Telephony
 import app.goke.gokeApp
 import kotlinx.coroutines.launch
@@ -35,6 +37,24 @@ class ParcelSmsReceiver : BroadcastReceiver() {
             } finally {
                 pending.finish()
             }
+        }
+    }
+
+    companion object {
+        fun syncEnabled(
+            context: Context,
+            enabled: Boolean,
+        ) {
+            val pm = context.packageManager
+            val component = ComponentName(context, ParcelSmsReceiver::class.java)
+            val desiredState =
+                if (enabled) {
+                    PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                } else {
+                    PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+                }
+            if (pm.getComponentEnabledSetting(component) == desiredState) return
+            pm.setComponentEnabledSetting(component, desiredState, PackageManager.DONT_KILL_APP)
         }
     }
 }

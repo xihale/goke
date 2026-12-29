@@ -11,15 +11,13 @@ import app.goke.gokeApp
 import app.goke.notify.SnoozePlanner
 import app.goke.ui.FeedbackEvent
 import app.goke.ui.isClearingTodayTasks
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.time.LocalDateTime
 
 /**
  * 小组件列表点击的无界面跳板：
- * - 「完成」在后台直接提交变更，并立即刷新所有相关小组件（跳过 800ms 防抖，实现毫秒级消隐）；
+ * - 「完成」在后台直接提交变更，并立即定向刷新受影响的小组件（跳过 800ms 防抖，实现毫秒级消隐）；
  * - 「打开」优先拉起桌面悬浮层 [WidgetOverlayActivity]，能在桌面直接查看与完成就不进主应用。
  */
 class WidgetActionActivity : Activity() {
@@ -54,14 +52,11 @@ class WidgetActionActivity : Activity() {
                                 now = System.currentTimeMillis(),
                             ),
                         )
-                        app.reminders.reschedule(
-                            app.repo.snapshot.value,
-                            app.settings.value,
-                            subscribedEvents = app.calendarSubscriptions.enabledOverlayEvents(),
+                        app.syncAfterQuickAction(
+                            prevSnap = snap,
+                            currSnap = app.repo.snapshot.value,
+                            rescheduleReminders = true,
                         )
-                        withContext(Dispatchers.Default) {
-                            WidgetKit.refreshAllWidgets(app)
-                        }
                     }
                 }
             }
@@ -77,14 +72,11 @@ class WidgetActionActivity : Activity() {
                         app.feedback.play(if (clearedToday) FeedbackEvent.CELEBRATE else FeedbackEvent.TASK_COMPLETE)
                         app.repo.commit(Edits.toggleTask(snap, task, true, System.currentTimeMillis(), nowDt, task.title))
                         SnoozePlanner.cancelSnooze(app, task.id)
-                        app.reminders.reschedule(
-                            app.repo.snapshot.value,
-                            app.settings.value,
-                            subscribedEvents = app.calendarSubscriptions.enabledOverlayEvents(),
+                        app.syncAfterQuickAction(
+                            prevSnap = snap,
+                            currSnap = app.repo.snapshot.value,
+                            rescheduleReminders = true,
                         )
-                        withContext(Dispatchers.Default) {
-                            WidgetKit.refreshAllWidgets(app)
-                        }
                     }
                 }
             }

@@ -5,6 +5,7 @@ import app.goke.core.export.SharedCourseException
 import app.goke.core.export.SharedSemester
 import app.goke.core.export.SharedTimetable
 import app.goke.core.export.SharedTimetablePayload
+import app.goke.core.net.HttpUrlConnectionHelpers
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -139,6 +140,9 @@ class TimetableShareClient(
     ): String? =
         withContext(Dispatchers.IO) {
             val conn = URL("$base/api/v1$path").openConnection() as HttpURLConnection
+            var responseCode = -1
+            var streamConsumed = false
+            var shouldDisconnect = false
             try {
                 conn.requestMethod = method
                 conn.connectTimeout = 15_000
@@ -150,8 +154,16 @@ class TimetableShareClient(
                     conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
                 }
                 val code = conn.responseCode
+                responseCode = code
                 val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-                val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                val text =
+                    if (stream != null) {
+                        stream.bufferedReader(Charsets.UTF_8).use { it.readText() }.also {
+                            streamConsumed = true
+                        }
+                    } else {
+                        ""
+                    }
                 if (code !in 200..299) {
                     val msg = runCatching { json.decodeFromString(ShareErrorBody.serializer(), text).message }.getOrNull().orEmpty()
                     val fallback =
@@ -166,9 +178,14 @@ class TimetableShareClient(
             } catch (e: ShareException) {
                 throw e
             } catch (e: IOException) {
+                shouldDisconnect = true
                 throw ShareException("无法连接到服务器：${e.message ?: e.javaClass.simpleName}")
             } finally {
-                conn.disconnect()
+                if (shouldDisconnect || (!streamConsumed && responseCode <= 0)) {
+                    conn.disconnect()
+                } else if (!streamConsumed) {
+                    HttpUrlConnectionHelpers.drainAndClose(conn, responseCode)
+                }
             }
         }
 
