@@ -66,7 +66,6 @@ import app.goke.core.jxfw.JxfwSync
 import app.goke.core.model.Snapshot
 import app.goke.core.model.Source
 import app.goke.core.model.Task
-import app.goke.core.todo.Bucket
 import app.goke.core.todo.TaskLogic
 import app.goke.core.util.Ids
 import app.goke.ui.FeedbackEvent
@@ -793,12 +792,14 @@ internal fun InlineSubAdd(
 /** 分区标题：点击折叠；右侧「＋」把新增默认落到该分区；[action] 是分区级动作（如逾期整理）。 */
 @Composable
 internal fun SectionHeader(
-    bucket: Bucket,
+    title: String,
     count: Int,
     collapsed: Boolean,
     onToggle: () -> Unit,
     onAdd: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    isOverdue: Boolean = false,
+    isMuted: Boolean = false,
     action: (@Composable () -> Unit)? = null,
 ) {
     val colors = MintTheme.colors
@@ -808,7 +809,6 @@ internal fun SectionHeader(
     val globalWallpaper = LocalGlobalWallpaperActive.current
     val dark = colors.dark
     val onSurfaceVariant = scheme.onSurfaceVariant
-    val isOverdue = bucket == Bucket.OVERDUE
     val textShadow =
         if (globalWallpaper) {
             Shadow(
@@ -821,9 +821,9 @@ internal fun SectionHeader(
         }
     // 逾期桶整组用警示色；已完成弱化；其余正常标题色
     val titleColor =
-        when (bucket) {
-            Bucket.OVERDUE -> colors.removed
-            Bucket.DONE -> if (globalWallpaper && dark) scheme.onSurface.copy(alpha = 0.88f) else onSurfaceVariant
+        when {
+            isOverdue -> colors.removed
+            isMuted -> if (globalWallpaper && dark) scheme.onSurface.copy(alpha = 0.88f) else onSurfaceVariant
             else -> scheme.onSurface
         }
     val pillFg =
@@ -865,7 +865,7 @@ internal fun SectionHeader(
             tint = titleColor,
         )
         Text(
-            stringResource(bucketRes(bucket)),
+            title,
             Modifier.padding(start = 6.dp),
             style = typography.titleSmall.copy(shadow = textShadow),
             fontWeight = FontWeight.SemiBold,

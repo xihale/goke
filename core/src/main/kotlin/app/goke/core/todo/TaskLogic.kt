@@ -5,14 +5,18 @@ import app.goke.core.model.CourseException
 import app.goke.core.model.Recurrence
 import app.goke.core.model.Semester
 import app.goke.core.model.Task
+import app.goke.core.model.TaskList
 import app.goke.core.recurrence.CourseExpander
 import app.goke.core.recurrence.CourseOccurrence
 import app.goke.core.recurrence.CourseOccurrenceIndex
 import app.goke.core.recurrence.RecurrenceEngine
 import app.goke.core.util.IdGenerator
 import app.goke.core.util.Ids
+import java.text.CollationKey
+import java.text.Collator
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.util.Locale
 
 enum class SmartList { TODAY, PLANNED, ALL, DONE, OVERDUE }
 
@@ -64,6 +68,55 @@ data class TodoWidgetFilter(
 
 /** 待办时间线的分区，顺序即显示顺序。 */
 enum class Bucket { OVERDUE, TODAY, TOMORROW, THIS_WEEK, LATER, INBOX, DONE }
+
+/** 待办页分组方式。 */
+enum class TodoGroupBy { DATE, PRIORITY, LIST, COURSE, NONE }
+
+/** 待办页排序方向。 */
+enum class TodoSortDirection { ASC, DESC }
+
+/** 待办页排序方式。 */
+enum class TodoSortBy {
+    DUE_DATE,
+    PRIORITY,
+    TITLE,
+    CREATED_ORDER,
+    ;
+
+    val defaultDirection: TodoSortDirection
+        get() =
+            when (this) {
+                DUE_DATE -> TodoSortDirection.ASC
+                PRIORITY -> TodoSortDirection.DESC
+                TITLE -> TodoSortDirection.ASC
+                CREATED_ORDER -> TodoSortDirection.ASC
+            }
+}
+
+/** 广义待办分区类型。 */
+enum class TodoSectionKind {
+    DATE_BUCKET,
+    PRIORITY,
+    LIST,
+    UNLISTED,
+    COURSE,
+    NO_COURSE,
+    ALL_ACTIVE,
+    DONE,
+}
+
+/** 广义待办分区（支持日期、优先级、清单、课程、无分组及已完成）。 */
+data class TodoSection(
+    val key: String,
+    val kind: TodoSectionKind,
+    val tasks: List<Task>,
+    val bucket: Bucket? = null,
+    val priority: Int? = null,
+    val label: String? = null,
+    val listId: String? = null,
+    val courseId: String? = null,
+    val colorIndex: Int? = null,
+)
 
 data class TimelineSection(
     val bucket: Bucket,
@@ -230,6 +283,307 @@ object TaskLogic {
     private fun endOfWeek(today: LocalDate): LocalDate = today.with(java.time.DayOfWeek.SUNDAY)
 
     /**
+     * 广义待办分组与排序入口：
+     * - 未完成顶层任务按 [groupBy] 分区，并在分区内按 [sortBy] / [sortDirection] 排序；
+     * - 已完成顶层任务始终归入末尾可折叠的 `DONE` 分区，按 `doneAt` 降序排列；
+     * - 仅返回非空分区。
+     */
+    fun sections(
+        tasks: List<Task>,
+        now: LocalDateTime,
+        groupBy: TodoGroupBy = TodoGroupBy.DATE,
+        sortBy: TodoSortBy = TodoSortBy.DUE_DATE,
+        sortDirection: TodoSortDirection = sortBy.defaultDirection,
+        lists: List<TaskList> = emptyList(),
+        courses: List<Course> = emptyList(),
+        locale: Locale = Locale.getDefault(),
+        dueOf: (Task) -> LocalDateTime? = { it.due },
+    ): List<TodoSection> {
+        val top = topLevel(tasks)
+        if (top.isEmpty()) return emptyList()
+
+        val activeItems = ArrayList<Pair<Task, LocalDateTime?>>(top.size)
+        val doneTasks = ArrayList<Task>()
+        for (task in top) {
+            if (task.done) {
+                doneTasks.add(task)
+            } else {
+                activeItems.add(task to dueOf(task))
+            }
+        }
+
+        val collator =
+            Collator.getInstance(locale).apply {
+                strength = Collator.SECONDARY
+            }
+        val activeComparator = activeTaskComparator(sortBy, sortDirection, collator, locale)
+
+        fun sortActive(items: List<Pair<Task, LocalDateTime?>>): List<Task> = items.sortedWith(activeComparator).map { it.first }
+
+        val result = ArrayList<TodoSection>()
+
+        if (activeItems.isNotEmpty()) {
+            when (groupBy) {
+                TodoGroupBy.DATE -> {
+                    val groups = HashMap<Bucket, MutableList<Pair<Task, LocalDateTime?>>>()
+                    for (pair in activeItems) {
+                        val b = bucketOf(pair.first, pair.second, now)
+                        groups.getOrPut(b) { mutableListOf() }.add(pair)
+                    }
+                    for (b in Bucket.entries) {
+                        if (b == Bucket.DONE) continue
+                        val list = groups[b]
+                        if (!list.isNullOrEmpty()) {
+                            result.add(
+                                TodoSection(
+                                    key = b.name,
+                                    kind = TodoSectionKind.DATE_BUCKET,
+                                    tasks = sortActive(list),
+                                    bucket = b,
+                                ),
+                            )
+                        }
+                    }
+                }
+
+                TodoGroupBy.PRIORITY -> {
+                    val groups = HashMap<Int, MutableList<Pair<Task, LocalDateTime?>>>()
+                    for (pair in activeItems) {
+                        val p = pair.first.priority.coerceIn(0, 3)
+                        groups.getOrPut(p) { mutableListOf() }.add(pair)
+                    }
+                    for (p in intArrayOf(3, 2, 1, 0)) {
+                        val list = groups[p]
+                        if (!list.isNullOrEmpty()) {
+                            result.add(
+                                TodoSection(
+                                    key = "priority:$p",
+                                    kind = TodoSectionKind.PRIORITY,
+                                    tasks = sortActive(list),
+                                    priority = p,
+                                ),
+                            )
+                        }
+                    }
+                }
+
+                TodoGroupBy.LIST -> {
+                    val liveLists = lists.filter { it.deletedAt == null }
+                    val listById = liveLists.associateBy { it.id }
+                    val groups = HashMap<String, MutableList<Pair<Task, LocalDateTime?>>>()
+                    val unlisted = mutableListOf<Pair<Task, LocalDateTime?>>()
+                    for (pair in activeItems) {
+                        val lid = pair.first.listId
+                        if (lid != null && lid in listById) {
+                            groups.getOrPut(lid) { mutableListOf() }.add(pair)
+                        } else {
+                            unlisted.add(pair)
+                        }
+                    }
+                    val orderedLists =
+                        liveLists
+                            .filter { it.id in groups }
+                            .sortedWith(
+                                compareBy<TaskList>(
+                                    { it.sort },
+                                    { collator.getCollationKey(it.name.trim()) },
+                                    { it.id },
+                                ),
+                            )
+                    for (l in orderedLists) {
+                        val items = groups[l.id] ?: continue
+                        result.add(
+                            TodoSection(
+                                key = "list:${l.id}",
+                                kind = TodoSectionKind.LIST,
+                                tasks = sortActive(items),
+                                label = l.name,
+                                listId = l.id,
+                                colorIndex = l.colorIndex,
+                            ),
+                        )
+                    }
+                    if (unlisted.isNotEmpty()) {
+                        result.add(
+                            TodoSection(
+                                key = "list:unlisted",
+                                kind = TodoSectionKind.UNLISTED,
+                                tasks = sortActive(unlisted),
+                            ),
+                        )
+                    }
+                }
+
+                TodoGroupBy.COURSE -> {
+                    val liveCourses = courses.filter { it.deletedAt == null }
+                    val courseById = liveCourses.associateBy { it.id }
+                    // 与 TaskLogic.matchesCourse 一致：按 (semesterId, name.trim()) 归并多时段课程
+                    val canonicalByMergeKey = HashMap<Pair<String, String>, Course>()
+                    for (c in liveCourses.sortedBy { it.id }) {
+                        val mergeKey = c.semesterId to c.name.trim()
+                        canonicalByMergeKey.putIfAbsent(mergeKey, c)
+                    }
+                    val groups = HashMap<Pair<String, String>, MutableList<Pair<Task, LocalDateTime?>>>()
+                    val noCourse = mutableListOf<Pair<Task, LocalDateTime?>>()
+                    for (pair in activeItems) {
+                        val cid = pair.first.courseId
+                        val course = if (cid != null) courseById[cid] else null
+                        if (course != null) {
+                            val mergeKey = course.semesterId to course.name.trim()
+                            groups.getOrPut(mergeKey) { mutableListOf() }.add(pair)
+                        } else {
+                            noCourse.add(pair)
+                        }
+                    }
+                    val orderedCourses =
+                        groups.keys
+                            .mapNotNull { mergeKey -> canonicalByMergeKey[mergeKey]?.let { mergeKey to it } }
+                            .sortedWith(
+                                compareBy<Pair<Pair<String, String>, Course>>(
+                                    { collator.getCollationKey(it.second.name.trim()) },
+                                    { it.second.semesterId },
+                                    { it.second.id },
+                                ),
+                            )
+                    for ((mergeKey, canonical) in orderedCourses) {
+                        val items = groups[mergeKey] ?: continue
+                        result.add(
+                            TodoSection(
+                                key = "course:${canonical.id}",
+                                kind = TodoSectionKind.COURSE,
+                                tasks = sortActive(items),
+                                label = canonical.name.trim().ifEmpty { canonical.name },
+                                courseId = canonical.id,
+                                colorIndex = canonical.colorIndex,
+                            ),
+                        )
+                    }
+                    if (noCourse.isNotEmpty()) {
+                        result.add(
+                            TodoSection(
+                                key = "course:none",
+                                kind = TodoSectionKind.NO_COURSE,
+                                tasks = sortActive(noCourse),
+                            ),
+                        )
+                    }
+                }
+
+                TodoGroupBy.NONE -> {
+                    result.add(
+                        TodoSection(
+                            key = "all:active",
+                            kind = TodoSectionKind.ALL_ACTIVE,
+                            tasks = sortActive(activeItems),
+                        ),
+                    )
+                }
+            }
+        }
+
+        if (doneTasks.isNotEmpty()) {
+            val sortedDone =
+                doneTasks.sortedWith(
+                    compareByDescending<Task> { it.doneAt ?: 0L }.thenBy { it.id },
+                )
+            result.add(
+                TodoSection(
+                    key = Bucket.DONE.name,
+                    kind = TodoSectionKind.DONE,
+                    tasks = sortedDone,
+                    bucket = Bucket.DONE,
+                ),
+            )
+        }
+
+        return result
+    }
+
+    private fun activeTaskComparator(
+        sortBy: TodoSortBy,
+        direction: TodoSortDirection,
+        collator: Collator,
+        locale: Locale,
+    ): Comparator<Pair<Task, LocalDateTime?>> {
+        val keyCache =
+            if (sortBy == TodoSortBy.TITLE) {
+                HashMap<String, CollationKey>()
+            } else {
+                null
+            }
+
+        fun collationKey(task: Task): CollationKey {
+            val cache = keyCache ?: return collator.getCollationKey(task.title.trim())
+            return cache.getOrPut(task.id) { collator.getCollationKey(task.title.trim()) }
+        }
+
+        return when (sortBy) {
+            TodoSortBy.DUE_DATE -> {
+                val base =
+                    compareBy<Pair<Task, LocalDateTime?>> { it.second == null }
+                        .thenComparator { a, b ->
+                            val da = a.second
+                            val db = b.second
+                            if (da == null || db == null) {
+                                0
+                            } else if (direction == TodoSortDirection.ASC) {
+                                da.compareTo(db)
+                            } else {
+                                db.compareTo(da)
+                            }
+                        }
+                base.thenBy { -it.first.priority }.thenBy { it.first.sortOrder }.thenBy { it.first.id }
+            }
+
+            TodoSortBy.PRIORITY -> {
+                val base =
+                    if (direction == TodoSortDirection.DESC) {
+                        compareBy<Pair<Task, LocalDateTime?>> { -it.first.priority }
+                    } else {
+                        compareBy<Pair<Task, LocalDateTime?>> { it.first.priority }
+                    }
+                base
+                    .thenBy { it.second == null }
+                    .thenBy { it.second }
+                    .thenBy { it.first.sortOrder }
+                    .thenBy { it.first.id }
+            }
+
+            TodoSortBy.TITLE -> {
+                Comparator { a, b ->
+                    val ka = collationKey(a.first)
+                    val kb = collationKey(b.first)
+                    val cmp = if (direction == TodoSortDirection.ASC) ka.compareTo(kb) else kb.compareTo(ka)
+                    if (cmp != 0) return@Comparator cmp
+                    val la =
+                        a.first.title
+                            .trim()
+                            .lowercase(locale)
+                    val lb =
+                        b.first.title
+                            .trim()
+                            .lowercase(locale)
+                    val lcmp = if (direction == TodoSortDirection.ASC) la.compareTo(lb) else lb.compareTo(la)
+                    if (lcmp != 0) return@Comparator lcmp
+                    val scmp = a.first.sortOrder.compareTo(b.first.sortOrder)
+                    if (scmp != 0) return@Comparator scmp
+                    a.first.id.compareTo(b.first.id)
+                }
+            }
+
+            TodoSortBy.CREATED_ORDER -> {
+                val base =
+                    if (direction == TodoSortDirection.ASC) {
+                        compareBy<Pair<Task, LocalDateTime?>> { it.first.sortOrder }
+                    } else {
+                        compareByDescending<Pair<Task, LocalDateTime?>> { it.first.sortOrder }
+                    }
+                base.thenBy { it.first.id }
+            }
+        }
+    }
+
+    /**
      * 单一时间线：逾期 / 今天 / 明天 / 本周 / 之后 / 收集箱（无日期）/ 已完成，只返回非空分区。
      * 只含顶层任务；[dueOf] 用于「下节课前」这类生效截止。
      */
@@ -237,36 +591,17 @@ object TaskLogic {
         tasks: List<Task>,
         now: LocalDateTime,
         dueOf: (Task) -> LocalDateTime? = { it.due },
-    ): List<TimelineSection> {
-        val groups = HashMap<Bucket, MutableList<Pair<Task, LocalDateTime?>>>()
-        for (task in topLevel(tasks)) {
-            val resolvedDue = dueOf(task)
-            val bucket = bucketOf(task, resolvedDue, now)
-            groups.getOrPut(bucket) { mutableListOf() }.add(task to resolvedDue)
+    ): List<TimelineSection> =
+        sections(
+            tasks = tasks,
+            now = now,
+            groupBy = TodoGroupBy.DATE,
+            sortBy = TodoSortBy.DUE_DATE,
+            sortDirection = TodoSortDirection.ASC,
+            dueOf = dueOf,
+        ).mapNotNull { sec ->
+            sec.bucket?.let { TimelineSection(it, sec.tasks) }
         }
-        return Bucket.entries.mapNotNull { b ->
-            val list = groups[b]
-            if (list.isNullOrEmpty()) {
-                null
-            } else {
-                val sorted =
-                    if (b == Bucket.DONE) {
-                        list.sortedByDescending { it.first.doneAt ?: 0L }.map { it.first }
-                    } else {
-                        list
-                            .sortedWith(
-                                compareBy<Pair<Task, LocalDateTime?>>(
-                                    { it.second == null },
-                                    { it.second },
-                                    { -it.first.priority },
-                                    { it.first.sortOrder },
-                                ),
-                            ).map { it.first }
-                    }
-                TimelineSection(b, sorted)
-            }
-        }
-    }
 
     /** 把任务拖进某分区时应设置的日期；null = 清除日期（收集箱）；该分区无法落点（逾期 / 已完成 / 本周已无可选日）返回 [NO_DROP]。 */
     fun dropDate(
