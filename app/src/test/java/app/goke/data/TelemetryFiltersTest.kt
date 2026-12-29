@@ -31,13 +31,16 @@ class TelemetryFiltersTest {
         assertTrue(TelemetryFilters.isUserCredentialOrInputError(JxfwException("bad pwd", JxfwException.Kind.CREDENTIALS)))
         assertTrue(TelemetryFilters.isUserCredentialOrInputError(JxfwException("need captcha", JxfwException.Kind.CAPTCHA)))
         assertTrue(TelemetryFilters.isUserCredentialOrInputError(JxfwException("expired", JxfwException.Kind.SESSION)))
+        assertTrue(TelemetryFilters.isUserCredentialOrInputError(JxfwException("还未到结课时间!", JxfwException.Kind.REJECTED)))
         assertTrue(TelemetryFilters.isUserCredentialOrInputError(TzcsException("bad pwd", TzcsException.Kind.CREDENTIALS)))
         assertTrue(TelemetryFilters.isUserCredentialOrInputError(IllegalStateException("账号或密码错误")))
         assertTrue(TelemetryFilters.isUserCredentialOrInputError(IllegalStateException("captcha verification failed")))
         assertTrue(TelemetryFilters.shouldDropException(JxfwException("expired", JxfwException.Kind.SESSION)))
+        assertTrue(TelemetryFilters.shouldDropException(JxfwException("还未到结课时间!", JxfwException.Kind.REJECTED)))
 
         assertFalse(TelemetryFilters.isUserCredentialOrInputError(IllegalStateException("unexpected HTML table layout")))
         assertFalse(TelemetryFilters.shouldDropException(JxfwException("bad html", JxfwException.Kind.PROTOCOL)))
+        assertFalse(TelemetryFilters.shouldDropException(JxfwException("unexpected state", JxfwException.Kind.OTHER)))
     }
 
     @Test

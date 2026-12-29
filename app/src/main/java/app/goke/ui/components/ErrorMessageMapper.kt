@@ -222,6 +222,7 @@ object ErrorMessageMapper {
         raw: String?,
         jxfwKind: JxfwException.Kind? = null,
     ): Boolean {
+        if (jxfwKind == JxfwException.Kind.REJECTED) return false
         if (jxfwKind == JxfwException.Kind.CREDENTIALS || jxfwKind == JxfwException.Kind.SESSION) {
             return true
         }
@@ -234,6 +235,7 @@ object ErrorMessageMapper {
         raw: String?,
         jxfwKind: JxfwException.Kind? = null,
     ): Boolean {
+        if (jxfwKind == JxfwException.Kind.REJECTED) return false
         if (jxfwKind == JxfwException.Kind.NETWORK) {
             return true
         }
@@ -342,6 +344,10 @@ object ErrorMessageMapper {
                 ctx.getString(R.string.jxfw_err_unsupported)
             }
 
+            JxfwException.Kind.REJECTED -> {
+                mapMessage(ctx, raw, fallbackRes)
+            }
+
             JxfwException.Kind.PROTOCOL, JxfwException.Kind.OTHER, null -> {
                 mapMessage(ctx, raw, fallbackRes)
             }
@@ -399,6 +405,10 @@ object ErrorMessageMapper {
 
             JxfwException.Kind.UNSUPPORTED -> {
                 stringResource(R.string.jxfw_err_unsupported)
+            }
+
+            JxfwException.Kind.REJECTED -> {
+                mapMessage(raw)
             }
 
             JxfwException.Kind.PROTOCOL, JxfwException.Kind.OTHER, null -> {

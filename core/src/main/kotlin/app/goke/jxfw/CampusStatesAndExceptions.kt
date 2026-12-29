@@ -38,6 +38,9 @@ class JxfwException(
         /** 当前网络/IP 触发学校安全防护或风控拦截（非客户端故障） */
         BLOCKED,
 
+        /** 教务业务规则拒绝（如未到评教/选课时间，非客户端故障） */
+        REJECTED,
+
         /** 返回结构不符合预期 */
         PROTOCOL,
 
@@ -147,6 +150,7 @@ data class JxfwEvalBatchFailure(
     val pdm: String,
     val courseName: String,
     val message: String,
+    val retryable: Boolean = true,
 )
 
 /** 教评状态（进程内只读/提交状态，不入 Repository/Sync）。 */
@@ -162,9 +166,12 @@ data class JxfwEvaluationState(
     val lastErrorKind: JxfwException.Kind? = null,
     val batchPhase: JxfwEvalBatchPhase = JxfwEvalBatchPhase.IDLE,
     val batchFailures: List<JxfwEvalBatchFailure> = emptyList(),
+    /** 当前会话中已被教务业务规则拒绝（如未到评教时间）的课程原因缓存，按 `pdm` 索引。 */
+    val blockedReasons: Map<String, String> = emptyMap(),
 ) {
     val batchRunning: Boolean get() = batchPhase != JxfwEvalBatchPhase.IDLE || batchTotal > 0
-    val pendingCount: Int get() = items.count { !it.evaluated }
+    val pendingCount: Int get() = items.count { !it.evaluated && it.pdm !in blockedReasons }
+    val blockedCount: Int get() = items.count { !it.evaluated && it.pdm in blockedReasons }
     val doneCount: Int get() = items.count { it.evaluated }
 }
 

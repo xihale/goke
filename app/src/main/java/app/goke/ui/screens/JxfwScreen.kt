@@ -189,6 +189,7 @@ internal fun jxfwErrorText(
         JxfwException.Kind.BLOCKED -> stringResource(R.string.jxfw_err_blocked)
         JxfwException.Kind.NETWORK -> stringResource(R.string.jxfw_err_network)
         JxfwException.Kind.UNSUPPORTED -> stringResource(R.string.jxfw_err_unsupported)
+        JxfwException.Kind.REJECTED -> raw
         else -> raw
     }
 
