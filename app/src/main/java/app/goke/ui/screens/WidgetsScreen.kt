@@ -325,7 +325,7 @@ fun WidgetsScreen(onBack: () -> Unit) {
     val nowState = rememberNowGatedState()
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(Unit) { app.jxfw.hydrateGrades() }
+    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { app.jxfw.hydrateGrades() } }
 
     var counts by remember { mutableStateOf<Map<WidgetSpec, Int>>(emptyMap()) }
     var shortcutPermGranted by remember { mutableStateOf<Boolean?>(null) }

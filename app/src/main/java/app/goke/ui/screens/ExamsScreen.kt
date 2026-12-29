@@ -107,7 +107,9 @@ import app.goke.ui.monthDay
 import app.goke.ui.theme.LocalThemeScope
 import app.goke.ui.theme.MintTheme
 import app.goke.ui.weekdayShort
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
@@ -126,7 +128,7 @@ fun ExamsScreen(onBack: () -> Unit) {
     val jxfwState by app.jxfw.state.collectAsStateWithLifecycle()
     val gradesState by app.jxfw.gradesState.collectAsStateWithLifecycle()
 
-    LaunchedEffect(Unit) { app.jxfw.hydrateGrades() }
+    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { app.jxfw.hydrateGrades() } }
 
     var showEventSheet by remember { mutableStateOf(false) }
     var editingEvent by remember { mutableStateOf<Event?>(null) }
