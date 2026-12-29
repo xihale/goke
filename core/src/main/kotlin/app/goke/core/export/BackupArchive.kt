@@ -214,76 +214,31 @@ object BackupArchive {
         maxAttachmentBytes: Long = MAX_ATTACHMENT_BYTES,
         maxTotalBytes: Long = DEFAULT_MAX_TOTAL_BYTES,
     ): BackupArchiveSummary {
-        var jsonText: String? = null
         val presentAttachments = LinkedHashSet<String>()
-        val discardBuf = ByteArray(IO_BUFFER_SIZE)
-        var totalBytes = 0L
-        var entryCount = 0
-
-        ZipInputStream(input).use { zip ->
-            while (true) {
-                val entry = zip.nextEntry ?: break
-                entryCount++
-                if (entryCount > MAX_ENTRIES) {
-                    throw BackupArchiveLimitException(
-                        "Backup archive exceeds maximum entry count ($MAX_ENTRIES)",
-                        BackupArchiveLimitException.LimitKind.ENTRIES,
+        val parsed =
+            parseZip(
+                input = input,
+                maxJsonBytes = maxJsonBytes,
+                maxTotalBytes = maxTotalBytes,
+            ) { zip, fileName, discardBuf, remainingTotalBytes ->
+                val entryBytes =
+                    countBounded(
+                        stream = zip,
+                        buf = discardBuf,
+                        maxEntryBytes = maxAttachmentBytes,
+                        remainingTotalBytes = remainingTotalBytes,
+                        entryLimitKind = BackupArchiveLimitException.LimitKind.ATTACHMENT_BYTES,
                     )
+                if (entryBytes > 0L) {
+                    presentAttachments.add(fileName)
                 }
-                val name = entry.name
-                when {
-                    entry.isDirectory -> {
-                        totalBytes += drainBounded(zip, maxTotalBytes - totalBytes, discardBuf)
-                    }
-
-                    name == BACKUP_JSON_ENTRY -> {
-                        val bytes =
-                            readBounded(
-                                stream = zip,
-                                maxEntryBytes = maxJsonBytes.toLong(),
-                                remainingTotalBytes = maxTotalBytes - totalBytes,
-                                entryLimitKind = BackupArchiveLimitException.LimitKind.JSON_BYTES,
-                            )
-                        totalBytes += bytes.size
-                        jsonText = bytes.toString(Charsets.UTF_8)
-                    }
-
-                    name.startsWith(ATTACHMENTS_PREFIX) -> {
-                        val fileName = name.removePrefix(ATTACHMENTS_PREFIX)
-                        if (isSafeAttachmentFileName(fileName)) {
-                            val entryBytes =
-                                countBounded(
-                                    stream = zip,
-                                    buf = discardBuf,
-                                    maxEntryBytes = maxAttachmentBytes,
-                                    remainingTotalBytes = maxTotalBytes - totalBytes,
-                                    entryLimitKind = BackupArchiveLimitException.LimitKind.ATTACHMENT_BYTES,
-                                )
-                            totalBytes += entryBytes
-                            if (entryBytes > 0L) {
-                                presentAttachments.add(fileName)
-                            }
-                        } else {
-                            totalBytes += drainBounded(zip, maxTotalBytes - totalBytes, discardBuf)
-                        }
-                    }
-
-                    else -> {
-                        totalBytes += drainBounded(zip, maxTotalBytes - totalBytes, discardBuf)
-                    }
-                }
-                zip.closeEntry()
+                entryBytes
             }
-        }
-
-        val resolvedJson = jsonText ?: throw IllegalArgumentException("Backup archive missing $BACKUP_JSON_ENTRY")
-        val bundle = ExportBundle.fromJson(resolvedJson)
-        val referenced = AttachmentRefs.referencedFileNames(bundle.snapshot, includeDeleted = true)
         val filteredNames =
             presentAttachments.filterTo(LinkedHashSet()) { fileName ->
-                isSafeAttachmentFileName(fileName) && fileName in referenced
+                isSafeAttachmentFileName(fileName) && fileName in parsed.referenced
             }
-        return BackupArchiveSummary(bundle = bundle, attachmentNames = filteredNames)
+        return BackupArchiveSummary(bundle = parsed.bundle, attachmentNames = filteredNames)
     }
 
     /**
@@ -371,8 +326,50 @@ object BackupArchive {
         maxAttachmentBytes: Long = MAX_ATTACHMENT_BYTES,
         maxTotalBytes: Long = DEFAULT_MAX_TOTAL_BYTES,
     ): BackupArchiveContent {
-        var jsonText: String? = null
         val rawAttachments = LinkedHashMap<String, ByteArray>()
+        val parsed =
+            parseZip(
+                input = input,
+                maxJsonBytes = maxJsonBytes,
+                maxTotalBytes = maxTotalBytes,
+            ) { zip, fileName, _, remainingTotalBytes ->
+                val bytes =
+                    readBounded(
+                        stream = zip,
+                        maxEntryBytes = maxAttachmentBytes,
+                        remainingTotalBytes = remainingTotalBytes,
+                        entryLimitKind = BackupArchiveLimitException.LimitKind.ATTACHMENT_BYTES,
+                    )
+                if (bytes.isNotEmpty()) {
+                    rawAttachments[fileName] = bytes
+                }
+                bytes.size.toLong()
+            }
+        val filteredAttachments =
+            rawAttachments.filterKeys { fileName ->
+                isSafeAttachmentFileName(fileName) && fileName in parsed.referenced
+            }
+        return BackupArchiveContent(bundle = parsed.bundle, attachments = filteredAttachments)
+    }
+
+    private data class ParsedZip(
+        val bundle: ExportBundle,
+        val referenced: Set<String>,
+    )
+
+    private fun parseZip(
+        input: InputStream,
+        maxJsonBytes: Int,
+        maxTotalBytes: Long,
+        onSafeAttachment: (
+            zip: ZipInputStream,
+            fileName: String,
+            discardBuf: ByteArray,
+            remainingTotalBytes: Long,
+        ) -> Long,
+    ): ParsedZip {
+        var jsonText: String? = null
+        val discardBuf = ByteArray(IO_BUFFER_SIZE)
         var totalBytes = 0L
         var entryCount = 0
 
@@ -389,7 +386,7 @@ object BackupArchive {
                 val name = entry.name
                 when {
                     entry.isDirectory -> {
-                        totalBytes += drainBounded(zip, maxTotalBytes - totalBytes)
+                        totalBytes += drainBounded(zip, maxTotalBytes - totalBytes, discardBuf)
                     }
 
                     name == BACKUP_JSON_ENTRY -> {
@@ -407,24 +404,14 @@ object BackupArchive {
                     name.startsWith(ATTACHMENTS_PREFIX) -> {
                         val fileName = name.removePrefix(ATTACHMENTS_PREFIX)
                         if (isSafeAttachmentFileName(fileName)) {
-                            val bytes =
-                                readBounded(
-                                    stream = zip,
-                                    maxEntryBytes = maxAttachmentBytes,
-                                    remainingTotalBytes = maxTotalBytes - totalBytes,
-                                    entryLimitKind = BackupArchiveLimitException.LimitKind.ATTACHMENT_BYTES,
-                                )
-                            totalBytes += bytes.size
-                            if (bytes.isNotEmpty()) {
-                                rawAttachments[fileName] = bytes
-                            }
+                            totalBytes += onSafeAttachment(zip, fileName, discardBuf, maxTotalBytes - totalBytes)
                         } else {
-                            totalBytes += drainBounded(zip, maxTotalBytes - totalBytes)
+                            totalBytes += drainBounded(zip, maxTotalBytes - totalBytes, discardBuf)
                         }
                     }
 
                     else -> {
-                        totalBytes += drainBounded(zip, maxTotalBytes - totalBytes)
+                        totalBytes += drainBounded(zip, maxTotalBytes - totalBytes, discardBuf)
                     }
                 }
                 zip.closeEntry()
@@ -434,11 +421,7 @@ object BackupArchive {
         val resolvedJson = jsonText ?: throw IllegalArgumentException("Backup archive missing $BACKUP_JSON_ENTRY")
         val bundle = ExportBundle.fromJson(resolvedJson)
         val referenced = AttachmentRefs.referencedFileNames(bundle.snapshot, includeDeleted = true)
-        val filteredAttachments =
-            rawAttachments.filterKeys { fileName ->
-                isSafeAttachmentFileName(fileName) && fileName in referenced
-            }
-        return BackupArchiveContent(bundle = bundle, attachments = filteredAttachments)
+        return ParsedZip(bundle = bundle, referenced = referenced)
     }
 
     private fun countBounded(
