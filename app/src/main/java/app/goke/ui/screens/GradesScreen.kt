@@ -1,5 +1,11 @@
 package app.goke.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -77,6 +83,7 @@ import app.goke.ui.components.JxfwCaptchaRecoveryHost
 import app.goke.ui.components.JxfwErrorBanner
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
+import app.goke.ui.components.MintContentSwap
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SectionLabel
 import app.goke.ui.components.Tag
@@ -530,7 +537,14 @@ internal fun GradesContent(
 
             if (transcriptBusy) {
                 item(key = "transcript-loading") {
-                    MintCard {
+                    MintCard(
+                        modifier =
+                            Modifier.animateItem(
+                                fadeInSpec = MintTheme.effects(),
+                                placementSpec = MintTheme.spec(),
+                                fadeOutSpec = MintTheme.fastEffects(),
+                            ),
+                    ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -554,6 +568,12 @@ internal fun GradesContent(
                     GradesErrorBanner(
                         gradesState = gradesState,
                         busy = isBusy,
+                        modifier =
+                            Modifier.animateItem(
+                                fadeInSpec = MintTheme.effects(),
+                                placementSpec = MintTheme.spec(),
+                                fadeOutSpec = MintTheme.fastEffects(),
+                            ),
                         onRetry = onRetryError,
                         onOpenJxfw = onOpenJxfw,
                         onStartCaptcha = onStartCaptcha,
@@ -986,19 +1006,44 @@ private fun GradesSummaryCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text(
-                        gpaDisplay,
-                        style = MaterialTheme.typography.headlineMedium.copy(fontFeatureSettings = "tnum"),
-                        fontWeight = FontWeight.SemiBold,
-                        color = heroFg,
-                        maxLines = 1,
+                    MintContentSwap(
+                        targetState = gpaDisplay,
+                        label = "grades-hero-gpa",
+                    ) { display ->
+                        Text(
+                            display,
+                            style = MaterialTheme.typography.headlineMedium.copy(fontFeatureSettings = "tnum"),
+                            fontWeight = FontWeight.SemiBold,
+                            color = heroFg,
+                            maxLines = 1,
+                        )
+                    }
+                    val showDelta = gpaDelta != null && (hasSimulationEdits || abs(gpaDelta) >= 0.005)
+                    var lastDelta by remember { mutableStateOf<Double?>(null) }
+                    if (showDelta) {
+                        lastDelta = gpaDelta
+                    }
+                    val activeDelta = lastDelta ?: 0.0
+                    val positive = activeDelta >= -1e-9
+                    val deltaBg by animateColorAsState(
+                        targetValue = if (positive) scheme.primary else MintTheme.colors.removed,
+                        animationSpec = MintTheme.effects(),
+                        label = "grades-delta-bg",
                     )
-                    if (gpaDelta != null && (hasSimulationEdits || abs(gpaDelta) >= 0.005)) {
-                        val positive = gpaDelta >= -1e-9
+                    val deltaFg by animateColorAsState(
+                        targetValue = if (positive) scheme.onPrimary else scheme.onError,
+                        animationSpec = MintTheme.effects(),
+                        label = "grades-delta-fg",
+                    )
+                    AnimatedVisibility(
+                        visible = showDelta,
+                        enter = fadeIn(MintTheme.effects()) + expandHorizontally(MintTheme.spec()),
+                        exit = fadeOut(MintTheme.fastEffects()) + shrinkHorizontally(MintTheme.spec()),
+                    ) {
                         Tag(
-                            text = stringResource(R.string.grades_simulated_delta_badge, formatSignedDelta(gpaDelta, scale)),
-                            bg = if (positive) scheme.primary else MintTheme.colors.removed,
-                            fg = if (positive) scheme.onPrimary else scheme.onError,
+                            text = stringResource(R.string.grades_simulated_delta_badge, formatSignedDelta(activeDelta, scale)),
+                            bg = deltaBg,
+                            fg = deltaFg,
                             tabularNums = true,
                         )
                     }
@@ -1031,6 +1076,7 @@ private fun GradesSummaryCard(
 internal fun GradesErrorBanner(
     gradesState: JxfwGradesState,
     busy: Boolean = gradesState.busy,
+    modifier: Modifier = Modifier,
     onOpenJxfw: () -> Unit,
     onRetry: () -> Unit,
     onStartCaptcha: (() -> Unit)? = null,
@@ -1040,7 +1086,7 @@ internal fun GradesErrorBanner(
         kind = gradesState.lastErrorKind,
         raw = gradesState.lastError,
         source = "JxfwGrades",
-        modifier = Modifier.padding(top = 6.dp),
+        modifier = modifier.padding(top = 6.dp),
         onRetry = onRetry,
         retryEnabled = !busy,
         onOpenJxfw = onOpenJxfw,

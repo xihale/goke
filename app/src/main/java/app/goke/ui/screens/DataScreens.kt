@@ -8,6 +8,7 @@ import android.text.format.Formatter
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -2664,7 +2665,13 @@ fun ImportShareScreen(
                         enabled = !loading && input.isNotBlank(),
                         modifier = Modifier.weight(1f),
                     ) {
-                        Text(stringResource(if (loading) R.string.share_import_fetching else R.string.share_import_fetch))
+                        MintContentSwap(
+                            targetState = loading,
+                            contentAlignment = Alignment.Center,
+                            label = "share-import-fetch-label",
+                        ) { isLoading ->
+                            Text(stringResource(if (isLoading) R.string.share_import_fetching else R.string.share_import_fetch))
+                        }
                     }
                 }
                 Spacer(Modifier.height(4.dp))
@@ -2675,14 +2682,29 @@ fun ImportShareScreen(
                 )
             }
 
-            if (loading) {
+            AnimatedVisibility(
+                visible = loading,
+                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
+            ) {
                 LinearProgressIndicator(Modifier.fillMaxWidth())
             }
 
-            errorMsg?.let { msg ->
-                MintErrorBanner(message = msg)
-                if (parsedImport == null && warnings.isNotEmpty()) {
-                    ImportWarningsList(skipped = emptyList(), warnings = warnings)
+            var lastErrorMsg by remember { mutableStateOf<String?>(null) }
+            if (errorMsg != null) {
+                lastErrorMsg = errorMsg
+            }
+            AnimatedVisibility(
+                visible = errorMsg != null,
+                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
+            ) {
+                val msg = lastErrorMsg ?: return@AnimatedVisibility
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MintErrorBanner(message = msg)
+                    if (parsedImport == null && warnings.isNotEmpty()) {
+                        ImportWarningsList(skipped = emptyList(), warnings = warnings)
+                    }
                 }
             }
 
@@ -2906,7 +2928,7 @@ internal fun ImportWarningsList(
     if (skipped.isEmpty() && warnings.isEmpty()) return
     var expanded by remember(warnings) { mutableStateOf(false) }
     Column(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().animateContentSize(MintTheme.spec()),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         if (skipped.isNotEmpty()) {
