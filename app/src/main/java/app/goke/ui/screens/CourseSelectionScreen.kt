@@ -64,6 +64,7 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -118,6 +119,7 @@ import app.goke.core.jxfw.XkWishlistItem
 import app.goke.core.jxfw.XkWishlistOps
 import app.goke.debug.DebugHooks
 import app.goke.jxfw.JxfwCourseSelectionState
+import app.goke.jxfw.JxfwException
 import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
@@ -664,6 +666,18 @@ internal fun CourseSelectionContent(
             nextNewTier = nextNewTier,
             onDismiss = { selectedItem = null },
             onLoadDetail = onLoadDetail,
+            onOpenJxfw = {
+                selectedItem = null
+                onOpenJxfw()
+            },
+            onStartCaptcha = onStartCaptcha,
+            onPortalSelfCheck =
+                onPortalSelfCheck?.let { cb ->
+                    {
+                        selectedItem = null
+                        cb()
+                    }
+                },
             onAddToWishlist = { priority -> onAddToWishlist(item, priority) },
             onRemoveFromWishlist = { onRemoveFromWishlist(item.kcrwdm, item.parsedTitle.shortTitle) },
             onEnrollClick = {
@@ -1394,6 +1408,9 @@ private fun XkCourseDetailSheet(
     nextNewTier: Int = 1,
     onDismiss: () -> Unit,
     onLoadDetail: suspend (XkCourseItem) -> Result<XkCourseDetail>,
+    onOpenJxfw: (() -> Unit)? = null,
+    onStartCaptcha: (() -> Unit)? = null,
+    onPortalSelfCheck: (() -> Unit)? = null,
     onAddToWishlist: (Int) -> Unit = {},
     onRemoveFromWishlist: () -> Unit = {},
     onEnrollClick: () -> Unit,
@@ -1403,10 +1420,19 @@ private fun XkCourseDetailSheet(
     val scheme = MaterialTheme.colorScheme
     var loading by remember(item.kcrwdm) { mutableStateOf(true) }
     var detail by remember(item.kcrwdm) { mutableStateOf<XkCourseDetail?>(null) }
+    var detailError by remember(item.kcrwdm) { mutableStateOf<Throwable?>(null) }
+    var retryTick by remember(item.kcrwdm) { mutableIntStateOf(0) }
 
-    LaunchedEffect(item.kcrwdm) {
+    LaunchedEffect(item.kcrwdm, retryTick) {
         loading = true
-        detail = onLoadDetail(item).getOrNull()
+        detailError = null
+        onLoadDetail(item)
+            .onSuccess { loaded ->
+                detail = loaded
+                detailError = null
+            }.onFailure { err ->
+                detailError = err
+            }
         loading = false
     }
 
@@ -1567,20 +1593,22 @@ private fun XkCourseDetailSheet(
                     val cal = detail?.calendar.orEmpty()
                     if (cal.isNotEmpty()) JxfwXkParse.summarizeSchedule(cal) else item.scheduleSummary
                 }
-            SectionLabel(stringResource(R.string.xk_detail_schedule_section))
-            if (summaries.isEmpty()) {
-                Text(
-                    stringResource(R.string.xk_schedule_tba),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = scheme.onSurfaceVariant,
-                )
-            } else {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    summaries.forEach { summary ->
-                        Text(
-                            formatScheduleSummary(ctx, summary),
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
+            if (summaries.isNotEmpty() || detailError == null) {
+                SectionLabel(stringResource(R.string.xk_detail_schedule_section))
+                if (summaries.isEmpty()) {
+                    Text(
+                        stringResource(R.string.xk_schedule_tba),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = scheme.onSurfaceVariant,
+                    )
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        summaries.forEach { summary ->
+                            Text(
+                                formatScheduleSummary(ctx, summary),
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
                     }
                 }
             }
@@ -1597,6 +1625,19 @@ private fun XkCourseDetailSheet(
                         color = scheme.onSurfaceVariant,
                     )
                 }
+            } else if (detailError != null) {
+                val err = detailError
+                JxfwErrorBanner(
+                    kind = (err as? JxfwException)?.kind,
+                    raw = err?.message, // ui-lint-ok: 交由 JxfwErrorBanner 经 ErrorMessageMapper 映射并用于诊断复制
+                    source = "CourseSelectionDetail",
+                    onRetry = { retryTick += 1 },
+                    retryEnabled = !loading,
+                    onOpenJxfw = onOpenJxfw,
+                    reloginLabel = stringResource(R.string.xk_relogin_jxfw),
+                    onStartCaptcha = onStartCaptcha,
+                    onPortalSelfCheck = onPortalSelfCheck,
+                )
             } else {
                 val zh = remember(detail?.zhSyllabus) { cleanSyllabusText(detail?.zhSyllabus) }
                 val en = remember(detail?.enSyllabus) { cleanSyllabusText(detail?.enSyllabus) }
