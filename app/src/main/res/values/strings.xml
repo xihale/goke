@@ -1944,11 +1944,13 @@
     <string name="eval_refresh_cd">刷新</string>
     <string name="eval_loading">加载中…</string>
     <string name="eval_pending_count">待评 %1$d 门</string>
+    <string name="eval_blocked_count">暂未开放 %1$d 门</string>
     <string name="eval_all_done">已全部完成</string>
     <string name="eval_progress_meta">已评 %1$d / %2$d</string>
     <string name="eval_section_pending">待评</string>
     <string name="eval_section_done">已评</string>
     <string name="eval_status_pending">待评</string>
+    <string name="eval_status_not_open">暂未开放</string>
     <string name="eval_status_done">已评</string>
     <string name="eval_preset_excellent">满分</string>
     <string name="eval_preset_good">良好</string>

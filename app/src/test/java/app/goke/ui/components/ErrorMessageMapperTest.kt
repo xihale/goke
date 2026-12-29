@@ -91,4 +91,13 @@ class ErrorMessageMapperTest {
         assertTrue(ErrorMessageMapper.looksTechnical("SocketTimeoutException"))
         assertTrue(ErrorMessageMapper.looksTechnical("   "))
     }
+
+    @Test
+    fun treatsRejectedAsExpectedPortalFeedbackAndPreservesCleanChineseCopy() {
+        assertFalse(ErrorMessageMapper.looksTechnical("还未到结课时间!"))
+        assertFalse(ErrorMessageMapper.suggestsRelogin("还未到结课时间!", JxfwException.Kind.REJECTED))
+        assertFalse(ErrorMessageMapper.suggestsPortalSelfCheck("还未到结课时间!", JxfwException.Kind.REJECTED))
+        assertFalse(ErrorMessageMapper.suggestsRelogin("登录已过期", JxfwException.Kind.REJECTED))
+        assertFalse(ErrorMessageMapper.suggestsPortalSelfCheck("timeout", JxfwException.Kind.REJECTED))
+    }
 }
