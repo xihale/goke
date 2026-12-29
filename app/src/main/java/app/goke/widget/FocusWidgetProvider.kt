@@ -11,7 +11,6 @@ import android.os.SystemClock
 import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
-import androidx.core.content.ContextCompat
 import app.goke.DeepLinks
 import app.goke.R
 import app.goke.core.focus.FocusAnalytics
@@ -216,8 +215,8 @@ class FocusWidgetProvider : AppWidgetProvider() {
             val rv = RemoteViews(ctx.packageName, layoutRes)
 
             val (accentColor, _) = WidgetKit.widgetAccentColors(ctx, st)
-            val pillFg = ContextCompat.getColor(ctx, R.color.widget_pill_fg)
-            val mutedColor = ContextCompat.getColor(ctx, R.color.widget_muted)
+            val pillFg = ctx.getColor(R.color.widget_pill_fg)
+            val mutedColor = ctx.getColor(R.color.widget_muted)
 
             rv.setTextColor(R.id.focus_status, accentColor)
             if (!isCompact) {

@@ -12,7 +12,6 @@ import android.os.Bundle
 import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
-import androidx.core.content.ContextCompat
 import app.goke.DeepLinks
 import app.goke.R
 import app.goke.gokeApp
@@ -188,8 +187,7 @@ class HotWaterWidgetProvider : AppWidgetProvider() {
                     else -> if (isCircle) R.drawable.widget_hw_circle_idle else R.drawable.widget_hw_rect_idle
                 }
             val fgColor =
-                ContextCompat.getColor(
-                    ctx,
+                ctx.getColor(
                     when {
                         isWorking -> R.color.widget_text
                         isOpen -> R.color.widget_hw_open_fg
@@ -198,8 +196,7 @@ class HotWaterWidgetProvider : AppWidgetProvider() {
                     },
                 )
             val subColor =
-                ContextCompat.getColor(
-                    ctx,
+                ctx.getColor(
                     when {
                         isWorking -> R.color.widget_muted
                         isOpen -> R.color.widget_hw_open_sub

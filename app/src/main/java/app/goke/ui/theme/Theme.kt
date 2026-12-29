@@ -49,7 +49,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.ContextCompat
 import androidx.core.graphics.ColorUtils
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -707,7 +706,7 @@ fun resolveColorScheme(
             settings.themeSource == ThemeSource.DYNAMIC && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
                 val seedInt =
                     runCatching {
-                        ContextCompat.getColor(ctx, android.R.color.system_accent1_500)
+                        ctx.getColor(android.R.color.system_accent1_500)
                     }.getOrDefault(DefaultBlueSeed.toArgb())
                 dynamicColorScheme(
                     seedColor = Color(seedInt),
