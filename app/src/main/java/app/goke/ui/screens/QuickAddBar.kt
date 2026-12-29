@@ -1186,7 +1186,6 @@ internal fun QuickAddComposer(
                 .horizontalScroll(rememberScrollState())
                 .padding(end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             val pickDateDesc = stringResource(R.string.detail_editor_pick_date)
             val quickDueClearLabel = stringResource(R.string.quick_add_due_clear)
@@ -1416,7 +1415,7 @@ internal fun QuickAddComposer(
                 )
                 Box(
                     Modifier
-                        .size(44.dp)
+                        .size(48.dp)
                         .semantics { contentDescription = remindDesc },
                     contentAlignment = Alignment.Center,
                 ) {
@@ -1475,7 +1474,7 @@ internal fun QuickAddComposer(
                 )
                 Box(
                     Modifier
-                        .size(44.dp)
+                        .size(48.dp)
                         .semantics { contentDescription = priorityDesc },
                     contentAlignment = Alignment.Center,
                 ) {
@@ -1539,7 +1538,7 @@ internal fun QuickAddComposer(
                 )
                 Box(
                     Modifier
-                        .size(44.dp)
+                        .size(48.dp)
                         .semantics { contentDescription = tagDesc },
                     contentAlignment = Alignment.Center,
                 ) {
@@ -1684,7 +1683,7 @@ internal fun QuickAddComposer(
                     )
                     Box(
                         Modifier
-                            .size(44.dp)
+                            .size(48.dp)
                             .semantics { contentDescription = courseDesc },
                         contentAlignment = Alignment.Center,
                     ) {
@@ -1730,7 +1729,7 @@ internal fun QuickAddComposer(
                     )
                     Box(
                         Modifier
-                            .size(44.dp)
+                            .size(48.dp)
                             .semantics { contentDescription = templateDesc },
                         contentAlignment = Alignment.Center,
                     ) {

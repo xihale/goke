@@ -67,6 +67,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -491,7 +492,18 @@ fun <T> HoldDragMenu(
 
     Box(
         modifier
-            .onGloballyPositioned { coords ->
+            .semantics(mergeDescendants = true) {
+                role = Role.Button
+                onClick {
+                    val tapHandler = latestOnTap
+                    if (tapHandler != null && !expanded) {
+                        tapHandler()
+                    } else {
+                        setOpen(!expanded)
+                    }
+                    true
+                }
+            }.onGloballyPositioned { coords ->
                 anchorTopInWindowPx = coords.positionInWindow().y
                 anchorSize = coords.size
             }.pointerInput(Unit) {

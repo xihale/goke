@@ -654,6 +654,60 @@ class CheckUiRulesTouchTargetTest(unittest.TestCase):
         )
         self.assertEqual(violations, [])
 
+    def test_flags_undersized_hold_drag_menu_root_triggers(self) -> None:
+        violations = self._check_snippet(
+            """
+            @Composable
+            fun Demo(options: List<HoldDragOption<Int>>) {
+                HoldDragMenu(options = options, onSelect = {}) { expanded ->
+                    val tint = if (expanded) Color.Red else Color.Gray
+                    Box(Modifier.size(44.dp)) {
+                        Icon(Icons.Rounded.Flag, null, tint = tint, modifier = Modifier.size(20.dp))
+                    }
+                }
+                HoldDragMenu(options = options, onSelect = {}) {
+                    Row(Modifier.heightIn(min = 40.dp)) {
+                        Text("Pick")
+                    }
+                }
+            }
+            """
+        )
+        rules = [v[0] for v in violations]
+        self.assertEqual(rules.count("no-undersized-touch-target"), 2)
+
+    def test_allows_48dp_hold_drag_menu_outer_wrapper_with_nested_visual_badge(self) -> None:
+        violations = self._check_snippet(
+            """
+            @Composable
+            fun Demo(options: List<HoldDragOption<Int>>) {
+                HoldDragMenu(options = options, onSelect = {}) { expanded ->
+                    val bg =
+                        when {
+                            expanded -> Color.Red
+                            else -> Color.Gray
+                        }
+                    Box(
+                        modifier = Modifier.size(48.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            modifier = Modifier.size(30.dp).background(bg),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Rounded.Add, null, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
+                // ui-lint-ok: test hold drag menu exemption
+                HoldDragMenu(options = options, onSelect = {}) {
+                    Box(Modifier.size(40.dp)) {}
+                }
+            }
+            """
+        )
+        self.assertEqual(violations, [])
+
 
 class CheckUiRulesNewGuardrailsTest(unittest.TestCase):
     def _check_ui(self, content: str, rel_subpath: str = "screens/SampleScreen.kt"):

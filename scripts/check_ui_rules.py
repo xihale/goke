@@ -221,6 +221,108 @@ def iter_calls(text: str, names: tuple[str, ...]):
         yield m.group(1), m.start(), text[m.start() : end_idx]
 
 
+def _iter_top_level_calls(
+    text: str,
+    start_offset: int,
+    end_offset: int,
+    names: tuple[str, ...],
+):
+    """在 [start_offset, end_offset) 内仅扫描顶层（花括号/圆括号深度均为 0）的指定调用。"""
+    pattern = re.compile(r"(" + "|".join(names) + r")\s*\(")
+    brace_depth = 0
+    paren_depth = 0
+    in_str = False
+    i = start_offset
+    while i < end_offset:
+        ch = text[i]
+        if in_str:
+            if ch == "\\" and i + 1 < end_offset:
+                i += 2
+                continue
+            if ch == '"':
+                in_str = False
+            i += 1
+            continue
+        if ch == '"':
+            in_str = True
+            i += 1
+            continue
+        if ch == "/" and i + 1 < end_offset and text[i + 1] == "/":
+            nl = text.find("\n", i, end_offset)
+            if nl == -1:
+                break
+            i = nl + 1
+            continue
+        if ch == "/" and i + 1 < end_offset and text[i + 1] == "*":
+            end_comment = text.find("*/", i + 2, end_offset)
+            if end_comment == -1:
+                break
+            i = end_comment + 2
+            continue
+        if brace_depth == 0 and paren_depth == 0:
+            prev_ch = text[i - 1] if i > 0 else ""
+            if not (prev_ch.isalnum() or prev_ch in "._"):
+                m = pattern.match(text, i, end_offset)
+                if m:
+                    open_idx = m.end() - 1
+                    call_end = find_balanced_parens(text, open_idx)
+                    if call_end is not None and call_end <= end_offset:
+                        yield m.group(1), i, text[i:call_end]
+                        i = call_end
+                        continue
+        if ch == "{":
+            brace_depth += 1
+        elif ch == "}":
+            brace_depth = max(0, brace_depth - 1)
+        elif ch == "(":
+            paren_depth += 1
+        elif ch == ")":
+            paren_depth = max(0, paren_depth - 1)
+        i += 1
+
+
+def _check_touch_target_dims(
+    name: str,
+    start: int,
+    code_call: str,
+    text: str,
+    lines: list[str],
+    rel: str,
+    violations: list[tuple[str, str, int, str]],
+    extra_opt_out_lines: tuple[int, ...] = (),
+) -> None:
+    call_start_line = text[:start].count("\n") + 1
+    for m_dim in TOUCH_TARGET_DIM_RE.finditer(code_call):
+        if m_dim.group(1):
+            dim_fn = m_dim.group(1)
+            candidates = [m_dim.group(2)]
+        elif m_dim.group(3):
+            dim_fn = m_dim.group(3)
+            candidates = [m_dim.group(4), m_dim.group(5)]
+        else:
+            dim_fn = m_dim.group(6)
+            candidates = [m.group(1) for m in TOUCH_TARGET_MIN_ARG_RE.finditer(m_dim.group(7))]
+        undersized = [val for val in candidates if float(val) < MIN_TOUCH_TARGET_DP]
+        if not undersized:
+            continue
+        dp_raw = min(undersized, key=float)
+        match_line = text[: start + m_dim.start()].count("\n") + 1
+        if (
+            has_opt_out(lines, call_start_line, KT_OPT_OUT)
+            or has_opt_out(lines, match_line, KT_OPT_OUT)
+            or any(has_opt_out(lines, line_no, KT_OPT_OUT) for line_no in extra_opt_out_lines)
+        ):
+            continue
+        violations.append(
+            (
+                "no-undersized-touch-target",
+                rel,
+                match_line,
+                f"{name} 交互热区使用 .{dim_fn}({dp_raw}.dp)（小于 48dp 无障碍最小触控热区），请扩大至 >= 48.dp、移除缩窄覆盖或使用外层 48dp 容器 / minimumInteractiveComponentSize()（确需豁免请加 // ui-lint-ok:）",
+            )
+        )
+
+
 def _split_top_level_args(inner: str) -> list[str]:
     """按顶层逗号拆分 Kotlin 函数调用参数，跳过字符串、注释与嵌套括号。"""
     args: list[str] = []
@@ -828,33 +930,50 @@ def check_kotlin_file(path: pathlib.Path, violations: list[tuple[str, str, int, 
         )
         if not is_interactive:
             continue
-        for m_dim in TOUCH_TARGET_DIM_RE.finditer(code_call):
-            if m_dim.group(1):
-                dim_fn = m_dim.group(1)
-                candidates = [m_dim.group(2)]
-            elif m_dim.group(3):
-                dim_fn = m_dim.group(3)
-                candidates = [m_dim.group(4), m_dim.group(5)]
-            else:
-                dim_fn = m_dim.group(6)
-                candidates = [m.group(1) for m in TOUCH_TARGET_MIN_ARG_RE.finditer(m_dim.group(7))]
-            undersized = [val for val in candidates if float(val) < MIN_TOUCH_TARGET_DP]
-            if not undersized:
-                continue
-            dp_raw = min(undersized, key=float)
-            match_line = text[: start + m_dim.start()].count("\n") + 1
-            if has_opt_out(lines, call_start_line, KT_OPT_OUT) or has_opt_out(
-                lines, match_line, KT_OPT_OUT
+        _check_touch_target_dims(name, start, code_call, text, lines, rel, violations)
+
+    for _name, start, call in iter_calls(text, ("HoldDragMenu",)):
+        hold_drag_line = text[:start].count("\n") + 1
+        stripped = lines[hold_drag_line - 1].lstrip()
+        if stripped.startswith("//") or stripped.startswith("*") or stripped.startswith("import "):
+            continue
+        line_start_offset = text.rfind("\n", 0, start) + 1
+        prefix_on_line = text[line_start_offset:start]
+        if "//" in prefix_on_line or re.search(r"\bfun\s+(?:<[^>]+>\s*)?$", prefix_on_line):
+            continue
+        call_end = start + len(call)
+        trigger_slices: list[tuple[int, int]] = []
+        m_trigger = re.search(r"\btrigger\s*=\s*\{", call)
+        if m_trigger:
+            t_open = start + m_trigger.end() - 1
+            t_end = find_balanced_braces(text, t_open)
+            if t_end is not None:
+                trigger_slices.append((t_open + 1, t_end - 1))
+        m_ws = re.match(r"\s*\{", text[call_end:])
+        if m_ws:
+            b_open = call_end + m_ws.end() - 1
+            b_end = find_balanced_braces(text, b_open)
+            if b_end is not None:
+                trigger_slices.append((b_open + 1, b_end - 1))
+        for body_start, body_end in trigger_slices:
+            for t_name, t_start, t_call in _iter_top_level_calls(
+                text, body_start, body_end, TOUCH_TARGET_COMPOSABLES
             ):
-                continue
-            violations.append(
-                (
-                    "no-undersized-touch-target",
+                t_code_call = re.sub(r"//[^\n]*", lambda m: " " * len(m.group(0)), t_call)
+                if t_name in TOUCH_TARGET_ALWAYS_INTERACTIVE or CLICKABLE_MODIFIER_RE.search(
+                    t_code_call
+                ):
+                    continue
+                _check_touch_target_dims(
+                    f"HoldDragMenu {t_name}",
+                    t_start,
+                    t_code_call,
+                    text,
+                    lines,
                     rel,
-                    match_line,
-                    f"{name} 交互热区使用 .{dim_fn}({dp_raw}.dp)（小于 48dp 无障碍最小触控热区），请扩大至 >= 48.dp、移除缩窄覆盖或使用外层 48dp 容器 / minimumInteractiveComponentSize()（确需豁免请加 // ui-lint-ok:）",
+                    violations,
+                    extra_opt_out_lines=(hold_drag_line,),
                 )
-            )
 
 
 class _WidgetXmlHandler(xml.sax.handler.ContentHandler):
@@ -1257,7 +1376,6 @@ def check_motion_rules(path: pathlib.Path, violations: list[tuple[str, str, int,
                         f"components/ 禁止直接使用不确定 {name}()，请改用支持 LocalReduceMotion 的 MintProgressIndicator（确定进度请传 progress 参数，特殊情况请加 // ui-lint-ok:）",
                     )
                 )
-
 
     # 15. no-unguarded-predictive-back
     for _name, start, call in iter_calls(text, ("PredictiveBackHandler",)):
