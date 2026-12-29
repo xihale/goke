@@ -2033,6 +2033,10 @@
     <string name="jxfw_captcha_title">安全验证</string>
     <string name="jxfw_captcha_hint">向右拖动滑块，把拼图移到缺口位置</string>
     <string name="jxfw_captcha_loading">正在加载验证码…</string>
+    <string name="jxfw_captcha_load_failed">验证码加载失败，请重试</string>
+    <string name="jxfw_captcha_decode_failed">验证码图片解析失败，请重新加载</string>
+    <string name="jxfw_captcha_decoding_hint">拼图加载完成后即可拖动</string>
+    <string name="jxfw_captcha_decode_failed_hint">请重新加载验证码后再拖动</string>
     <string name="jxfw_captcha_verifying">验证中…</string>
     <string name="jxfw_captcha_refresh">换一张</string>
     <string name="jxfw_captcha_action">安全验证</string>
