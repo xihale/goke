@@ -121,7 +121,7 @@ class SystemCalendarSyncTest {
 
             val changed = sync.syncNow()
 
-            assertEquals(160, changed)
+            assertEquals(CalendarSyncResult.Synced(160), changed)
             assertEquals(160, store.loadCourseLinks().size)
             assertEquals(160, provider.events.size)
             assertEquals(160, provider.reminders.size)
@@ -174,13 +174,13 @@ class SystemCalendarSyncTest {
                 ),
             )
             val sync = SystemCalendarSync(app, app.repo, app.settings, store, testScope)
-            assertEquals(1, sync.syncNow())
+            assertEquals(CalendarSyncResult.Synced(1), sync.syncNow())
             provider.resetCounters()
 
             // Update course room only (reminders unchanged: [10]) -> no reminder ops in batch
             val sameRemCourse = course.copy(room = "B202")
             app.repo.commit(ChangeSet("upd1", "upd1", Source.MANUAL, ts + 1, listOf(Change.Modify(course, sameRemCourse))))
-            assertEquals(1, sync.syncNow())
+            assertEquals(CalendarSyncResult.Synced(1), sync.syncNow())
             assertEquals(1, provider.applyBatchCalls.get())
             assertEquals(0, provider.batchReminderDeleteOps.get())
             assertEquals(0, provider.batchReminderInsertOps.get())
@@ -191,7 +191,7 @@ class SystemCalendarSyncTest {
             // Update reminders [10] -> [5, 20] -> batch includes 1 reminder delete + 2 reminder inserts
             val changedRemCourse = sameRemCourse.copy(remindMinutes = 5, remindMinutesList = listOf(5, 20))
             app.repo.commit(ChangeSet("upd2", "upd2", Source.MANUAL, ts + 2, listOf(Change.Modify(sameRemCourse, changedRemCourse))))
-            assertEquals(1, sync.syncNow())
+            assertEquals(CalendarSyncResult.Synced(1), sync.syncNow())
             assertEquals(1, provider.applyBatchCalls.get())
             assertEquals(1, provider.batchReminderDeleteOps.get())
             assertEquals(2, provider.batchReminderInsertOps.get())
@@ -235,14 +235,14 @@ class SystemCalendarSyncTest {
 
             // Initial insert of 2 tasks in one batch
             val changed1 = sync.syncNow()
-            assertEquals(2, changed1)
+            assertEquals(CalendarSyncResult.Synced(2), changed1)
             assertEquals(1, provider.applyBatchCalls.get())
             assertEquals(0, provider.directInsertCalls.get())
             assertEquals(2, store.loadTaskLinks().size)
 
             // Second run with no changes -> 0 writes (eventHash read-back matched!)
             provider.resetCounters()
-            assertEquals(0, sync.syncNow())
+            assertEquals(CalendarSyncResult.Synced(0), sync.syncNow())
             assertEquals(0, provider.applyBatchCalls.get())
 
             // Modify task1 and delete task2 -> 1 batch with 1 delete + 1 update
@@ -262,7 +262,7 @@ class SystemCalendarSyncTest {
                 ),
             )
             val changed2 = sync.syncNow()
-            assertEquals(2, changed2)
+            assertEquals(CalendarSyncResult.Synced(2), changed2)
             assertEquals(1, provider.applyBatchCalls.get())
             assertEquals(0, provider.directUpdateCalls.get())
             assertEquals(0, provider.directDeleteCalls.get())
@@ -325,7 +325,7 @@ class SystemCalendarSyncTest {
 
             val changed = sync.syncNow()
 
-            assertEquals(129, changed)
+            assertEquals(CalendarSyncResult.Synced(129), changed)
             assertEquals(1, store.loadTaskLinks().size)
             assertEquals(128, store.loadCourseLinks().size)
             assertEquals(129, provider.events.size)
@@ -430,7 +430,7 @@ class SystemCalendarSyncTest {
 
             // Initial sync writes 1 remote event, persists links, suppression deadline, and lastSyncAt
             val t0 = nowMs.get()
-            assertEquals(1, sync.syncNow())
+            assertEquals(CalendarSyncResult.Synced(1), sync.syncNow())
             assertEquals(t0 + SystemCalendarSync.SELF_WRITE_SUPPRESSION_WINDOW_MS, store.readSuppressWorkerUntil())
             assertEquals(t0, store.readPrefs().lastSyncAt)
             assertEquals(t0, sync.state.value.prefs.lastSyncAt)
@@ -442,7 +442,7 @@ class SystemCalendarSyncTest {
             val t1 = t0 + 5_000L
             nowMs.set(t1)
 
-            assertEquals(0, sync.syncNow())
+            assertEquals(CalendarSyncResult.Synced(0), sync.syncNow())
             assertEquals(0, countingSp.applyCalls.get())
             assertEquals(0, countingSp.commitCalls.get())
             assertEquals(0, taskEncodes.get())
@@ -454,7 +454,7 @@ class SystemCalendarSyncTest {
             // Advance past LAST_SYNC_PERSIST_INTERVAL_MS: no-op sync persists updated lastSyncAt without re-encoding links
             val t2 = t0 + SystemCalendarSync.LAST_SYNC_PERSIST_INTERVAL_MS
             nowMs.set(t2)
-            assertEquals(0, sync.syncNow())
+            assertEquals(CalendarSyncResult.Synced(0), sync.syncNow())
             assertEquals(1, countingSp.applyCalls.get())
             assertEquals(0, taskEncodes.get())
             assertEquals(0, courseEncodes.get())
@@ -494,7 +494,7 @@ class SystemCalendarSyncTest {
             val sync = SystemCalendarSync(app, app.repo, app.settings, store, testScope, clock = { nowMs.get() })
 
             // Pull-only sync: changedCount == 1 (local commit), 0 remote writes -> must NOT set suppression deadline
-            assertEquals(1, sync.syncNow())
+            assertEquals(CalendarSyncResult.Synced(1), sync.syncNow())
             assertEquals(0, provider.applyBatchCalls.get())
             assertEquals(0L, store.readSuppressWorkerUntil())
             assertFalse(sync.isWithinSelfWriteSuppressionWindow())
@@ -511,7 +511,7 @@ class SystemCalendarSyncTest {
 
             val writeTime = nowMs.get() + 1_000L
             nowMs.set(writeTime)
-            assertEquals(1, sync.syncNow())
+            assertEquals(CalendarSyncResult.Synced(1), sync.syncNow())
             assertEquals(1, provider.applyBatchCalls.get())
             val expectedDeadline = writeTime + SystemCalendarSync.SELF_WRITE_SUPPRESSION_WINDOW_MS
             assertEquals(expectedDeadline, store.readSuppressWorkerUntil())
@@ -658,7 +658,9 @@ class SystemCalendarSyncTest {
             )
             val failSync = SystemCalendarSync(app, app.repo, app.settings, failStore, testScope, clock = { nowMs.get() })
             provider.resetCounters()
-            failSync.syncNow()
+            val failResult = failSync.syncNow()
+            assertTrue(failResult is CalendarSyncResult.Failed)
+            assertEquals("simulated encode failure", (failResult as CalendarSyncResult.Failed).message)
             val queriesAfterFailure = provider.queryCalls.get()
             assertTrue(queriesAfterFailure > 0)
             assertEquals(null, failSync.state.value.prefs.lastSyncAt)
@@ -706,7 +708,7 @@ class SystemCalendarSyncTest {
             assertTrue(sync.hasWatchedCalendarChanges())
 
             // Run syncNow() -> saves watermark
-            assertEquals(1, sync.syncNow())
+            assertEquals(CalendarSyncResult.Synced(1), sync.syncNow())
             assertTrue(store.readSyncWatermark() != null)
 
             // 2) No changes -> watermark matches, 0 calendar/reminder queries
@@ -768,7 +770,7 @@ class SystemCalendarSyncTest {
             assertEquals(0, provider.reminderQueryCalls.get())
 
             // Full syncNow() updates stored watermark
-            assertEquals(1, sync.syncNow())
+            assertEquals(CalendarSyncResult.Synced(1), sync.syncNow())
             assertFalse(sync.hasWatchedCalendarChanges())
 
             // 6) Changing selectedCalendarIds or exportCourses forces fallthrough to full syncNow()
@@ -782,6 +784,119 @@ class SystemCalendarSyncTest {
             sync.syncNow()
             assertFalse(sync.hasWatchedCalendarChanges())
         }
+
+    @Test
+    fun syncNowReturnsTypedSkippedAndFailedResultsOnDisabledPermissionsAndProviderErrors() =
+        runBlocking {
+            app.repo.load()
+            val store = CalendarSyncStore(app, "cal_typed_res_${UUID.randomUUID()}")
+            store.writePrefs(
+                CalendarSyncPrefs(
+                    enabled = false,
+                    selectedCalendarIds = setOf(1L),
+                    primaryCalendarId = 1L,
+                    exportCourses = false,
+                ),
+            )
+            val sync = SystemCalendarSync(app, app.repo, app.settings, store, testScope)
+
+            // 1) Disabled -> Skipped(DISABLED)
+            assertEquals(CalendarSyncResult.Skipped(CalendarSyncSkipReason.DISABLED), sync.syncNow())
+
+            // 2) Missing permissions -> Skipped(MISSING_PERMISSIONS)
+            store.writePrefs(store.readPrefs().copy(enabled = true))
+            Shadows.shadowOf(app).denyPermissions(
+                Manifest.permission.READ_CALENDAR,
+                Manifest.permission.WRITE_CALENDAR,
+            )
+            assertEquals(CalendarSyncResult.Skipped(CalendarSyncSkipReason.MISSING_PERMISSIONS), sync.syncNow())
+
+            // 3) CalendarContract query throws -> Failed with message, cause, and lastError updated
+            Shadows.shadowOf(app).grantPermissions(
+                Manifest.permission.READ_CALENDAR,
+                Manifest.permission.WRITE_CALENDAR,
+            )
+            provider.failEventQueryWith = { IllegalStateException("provider query boom") }
+            val queryFailed = sync.syncNow()
+            assertTrue("Expected Failed on query throw, got $queryFailed", queryFailed is CalendarSyncResult.Failed)
+            queryFailed as CalendarSyncResult.Failed
+            assertEquals("provider query boom", queryFailed.message)
+            assertTrue(queryFailed.cause is IllegalStateException)
+            assertEquals("provider query boom", sync.state.value.lastError)
+            assertFalse(sync.state.value.syncing)
+
+            // 4) CalendarContract batch + fallback write throws -> Failed
+            provider.failEventQueryWith = null
+            val task =
+                Task(
+                    id = Ids.next(),
+                    title = "Write Failure Task",
+                    due = LocalDate.now().plusDays(1).atTime(11, 0),
+                    dueHasTime = true,
+                )
+            app.repo.commit(Edits.saveAll(app.repo.snapshot.value, listOf(task), "seed-write-fail", System.currentTimeMillis()))
+            provider.failBatchOnCalls[1] = { RuntimeException("batch fail") }
+            provider.failEventInsertWith = { SecurityException("calendar write denied") }
+            val writeFailed = sync.syncNow()
+            assertTrue("Expected Failed on write throw, got $writeFailed", writeFailed is CalendarSyncResult.Failed)
+            writeFailed as CalendarSyncResult.Failed
+            assertEquals("calendar write denied", writeFailed.message)
+            assertTrue(writeFailed.cause is SecurityException)
+            assertEquals("calendar write denied", sync.state.value.lastError)
+            assertFalse(sync.state.value.syncing)
+        }
+
+    @Test
+    fun ensureLocalCalendarReturnsTypedCreatedAlreadyExistsAndFailedResults() =
+        runBlocking {
+            app.repo.load()
+            provider.calendars.clear()
+            provider.addCalendar(id = 10L, displayName = "Cloud", writable = true, accountName = "user@example.com", accountType = "com.google")
+
+            val store = CalendarSyncStore(app, "cal_local_res_${UUID.randomUUID()}")
+            val sync = SystemCalendarSync(app, app.repo, app.settings, store, testScope)
+
+            // 1) Missing permissions -> Failed(MISSING_PERMISSIONS)
+            Shadows.shadowOf(app).denyPermissions(
+                Manifest.permission.READ_CALENDAR,
+                Manifest.permission.WRITE_CALENDAR,
+            )
+            assertEquals(
+                LocalCalendarResult.Failed(LocalCalendarFailureReason.MISSING_PERMISSIONS),
+                sync.ensureLocalCalendar(),
+            )
+
+            Shadows.shadowOf(app).grantPermissions(
+                Manifest.permission.READ_CALENDAR,
+                Manifest.permission.WRITE_CALENDAR,
+            )
+
+            // 2) Provider returns null on OEM ROM -> Failed(INSERT_REJECTED)
+            provider.allowCalendarInsert = false
+            assertEquals(
+                LocalCalendarResult.Failed(LocalCalendarFailureReason.INSERT_REJECTED),
+                sync.ensureLocalCalendar(),
+            )
+
+            // 3) Provider throws -> Failed(PROVIDER_ERROR, cause)
+            provider.allowCalendarInsert = true
+            provider.failCalendarInsertWith = { IllegalStateException("oem insert blocked") }
+            val errRes = sync.ensureLocalCalendar()
+            assertTrue(errRes is LocalCalendarResult.Failed)
+            errRes as LocalCalendarResult.Failed
+            assertEquals(LocalCalendarFailureReason.PROVIDER_ERROR, errRes.reason)
+            assertTrue(errRes.cause is IllegalStateException)
+
+            // 4) Insert succeeds -> Created(id)
+            provider.failCalendarInsertWith = null
+            val created = sync.ensureLocalCalendar()
+            assertTrue("Expected Created, got $created", created is LocalCalendarResult.Created)
+            val createdId = (created as LocalCalendarResult.Created).calendarId
+            assertTrue(createdId in sync.state.value.prefs.selectedCalendarIds)
+
+            // 5) Calling again -> AlreadyExists(id)
+            assertEquals(LocalCalendarResult.AlreadyExists(createdId), sync.ensureLocalCalendar())
+        }
 }
 
 class FakeCalendarProvider : ContentProvider() {
@@ -789,6 +904,8 @@ class FakeCalendarProvider : ContentProvider() {
         val id: Long,
         val displayName: String,
         val writable: Boolean,
+        val accountName: String = SystemCalendarSync.LOCAL_ACCOUNT_NAME,
+        val accountType: String = CalendarContract.ACCOUNT_TYPE_LOCAL,
     )
 
     data class EventRow(
@@ -814,7 +931,12 @@ class FakeCalendarProvider : ContentProvider() {
     val batchReminderInsertOps = AtomicInteger(0)
 
     val failBatchOnCalls = mutableMapOf<Int, () -> Throwable>()
+    var failEventQueryWith: (() -> Throwable)? = null
+    var failEventInsertWith: (() -> Throwable)? = null
+    var failCalendarInsertWith: (() -> Throwable)? = null
+    var allowCalendarInsert: Boolean = true
 
+    private val nextCalendarId = AtomicLong(100L)
     private val nextEventId = AtomicLong(1000L)
     private val nextReminderId = AtomicLong(1L)
     private val inBatch = ThreadLocal.withInitial { false }
@@ -823,8 +945,10 @@ class FakeCalendarProvider : ContentProvider() {
         id: Long,
         displayName: String,
         writable: Boolean,
+        accountName: String = SystemCalendarSync.LOCAL_ACCOUNT_NAME,
+        accountType: String = CalendarContract.ACCOUNT_TYPE_LOCAL,
     ) {
-        calendars[id] = CalRow(id, displayName, writable)
+        calendars[id] = CalRow(id, displayName, writable, accountName, accountType)
     }
 
     fun resetCounters() {
@@ -902,11 +1026,11 @@ class FakeCalendarProvider : ContentProvider() {
                                 }
 
                                 CalendarContract.Calendars.ACCOUNT_NAME -> {
-                                    "Goke"
+                                    cal.accountName
                                 }
 
                                 CalendarContract.Calendars.ACCOUNT_TYPE -> {
-                                    CalendarContract.ACCOUNT_TYPE_LOCAL
+                                    cal.accountType
                                 }
 
                                 CalendarContract.Calendars.CALENDAR_COLOR -> {
@@ -928,6 +1052,7 @@ class FakeCalendarProvider : ContentProvider() {
 
             uri == CalendarContract.Events.CONTENT_URI -> {
                 eventQueryCalls.incrementAndGet()
+                failEventQueryWith?.let { throw it() }
                 val filterIds =
                     if (selection != null && selection.startsWith("${CalendarContract.Events._ID} IN")) {
                         selectionArgs?.mapNotNull { it.toLongOrNull() }?.toSet()
@@ -994,14 +1119,30 @@ class FakeCalendarProvider : ContentProvider() {
     ): Uri? {
         if (inBatch.get() != true) directInsertCalls.incrementAndGet()
         val cv = ContentValues(values)
-        return when (uri) {
-            CalendarContract.Events.CONTENT_URI -> {
+        return when {
+            uri.path == CalendarContract.Calendars.CONTENT_URI.path -> {
+                failCalendarInsertWith?.let { throw it() }
+                if (!allowCalendarInsert) return null
+                val id = nextCalendarId.incrementAndGet()
+                calendars[id] =
+                    CalRow(
+                        id = id,
+                        displayName = cv.getAsString(CalendarContract.Calendars.CALENDAR_DISPLAY_NAME).orEmpty(),
+                        writable = true,
+                        accountName = cv.getAsString(CalendarContract.Calendars.ACCOUNT_NAME).orEmpty(),
+                        accountType = cv.getAsString(CalendarContract.Calendars.ACCOUNT_TYPE).orEmpty(),
+                    )
+                ContentUris.withAppendedId(CalendarContract.Calendars.CONTENT_URI, id)
+            }
+
+            uri == CalendarContract.Events.CONTENT_URI -> {
+                failEventInsertWith?.let { throw it() }
                 val id = nextEventId.incrementAndGet()
                 events[id] = EventRow(id, cv)
                 ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, id)
             }
 
-            CalendarContract.Reminders.CONTENT_URI -> {
+            uri == CalendarContract.Reminders.CONTENT_URI -> {
                 val eventId = cv.getAsLong(CalendarContract.Reminders.EVENT_ID) ?: return null
                 val minutes = cv.getAsInteger(CalendarContract.Reminders.MINUTES) ?: return null
                 reminders.getOrPut(eventId) { mutableListOf() }.add(minutes)

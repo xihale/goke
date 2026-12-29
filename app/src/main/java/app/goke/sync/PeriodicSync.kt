@@ -15,6 +15,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
+import app.goke.calendar.CalendarSyncResult
 import app.goke.core.sync.SyncCryptoException
 import app.goke.core.sync.WebDavErrorCode
 import app.goke.core.sync.WebDavException
@@ -333,18 +334,38 @@ class CalendarSyncWorker(
         val app = applicationContext.gokeApp
         if (!app.calendarSync.state.value.prefs.enabled) return Result.success()
         val contentTriggered = inputData.getBoolean(PeriodicSync.KEY_CONTENT_TRIGGERED, false)
-        if (!contentTriggered) {
-            runCatching { app.calendarSync.syncNow() }
-        } else if (
-            !app.calendarSync.isWithinSelfWriteSuppressionWindow() &&
-            app.calendarSync.hasWatchedCalendarChanges(triggeredContentUris)
-        ) {
-            runCatching { app.calendarSync.syncNow() }
-        }
-        if (contentTriggered && app.calendarSync.state.value.prefs.enabled) {
+        val syncResult =
+            if (!contentTriggered) {
+                app.calendarSync.syncNow()
+            } else if (
+                !app.calendarSync.isWithinSelfWriteSuppressionWindow() &&
+                app.calendarSync.hasWatchedCalendarChanges(triggeredContentUris)
+            ) {
+                app.calendarSync.syncNow()
+            } else {
+                null
+            }
+        val shouldRetry =
+            when (syncResult) {
+                null,
+                is CalendarSyncResult.Synced,
+                is CalendarSyncResult.Skipped,
+                -> {
+                    false
+                }
+
+                is CalendarSyncResult.Failed -> {
+                    syncResult.cause !is SecurityException && runAttemptCount < MAX_RETRY_ATTEMPTS
+                }
+            }
+        if (!shouldRetry && contentTriggered && app.calendarSync.state.value.prefs.enabled) {
             PeriodicSync.scheduleContentTrigger(applicationContext, ExistingWorkPolicy.APPEND_OR_REPLACE)
         }
-        return Result.success()
+        return if (shouldRetry) Result.retry() else Result.success()
+    }
+
+    companion object {
+        internal const val MAX_RETRY_ATTEMPTS = 2
     }
 }
 
