@@ -1316,6 +1316,7 @@ private fun CompactWeekCapsule(
                     color = scheme.onSurface,
                     maxLines = 1,
                     softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
             Box(

@@ -853,6 +853,7 @@ fun TimetableScreen(renderWallpaper: Boolean = true) {
                                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                                     maxLines = 1,
                                     softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                         }
@@ -2451,6 +2452,7 @@ internal fun WeekGrid(
                                         color = badgeFg,
                                         maxLines = 1,
                                         softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
                             }

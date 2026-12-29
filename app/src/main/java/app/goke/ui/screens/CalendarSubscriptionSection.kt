@@ -138,6 +138,7 @@ internal fun CalendarSubscriptionSection() {
                         style = MaterialTheme.typography.labelLarge,
                         maxLines = 1,
                         softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
@@ -213,6 +214,7 @@ internal fun CalendarSubscriptionSection() {
                                 style = MaterialTheme.typography.labelLarge,
                                 maxLines = 1,
                                 softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                         Spacer(Modifier.width(8.dp))

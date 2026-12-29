@@ -2593,6 +2593,7 @@ private fun SnoozeClockBadge(
             color = tint,
             maxLines = 1,
             softWrap = false,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }

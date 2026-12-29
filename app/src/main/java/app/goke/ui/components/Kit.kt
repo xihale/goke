@@ -837,6 +837,7 @@ fun SectionLabel(
                     color = if (globalWallpaper && trailingColor == scheme.onSurfaceVariant) scheme.onSurface else trailingColor,
                     maxLines = 1,
                     softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }

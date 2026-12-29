@@ -161,6 +161,7 @@ internal fun TimetableViewingBanner(
                         color = scheme.primary,
                         maxLines = 1,
                         softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
