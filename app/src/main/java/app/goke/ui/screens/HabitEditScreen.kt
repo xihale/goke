@@ -1,6 +1,14 @@
 package app.goke.ui.screens
 
 import android.app.TimePickerDialog
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -39,6 +47,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
@@ -54,6 +63,7 @@ import app.goke.core.util.Ids
 import app.goke.ui.LocalActions
 import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintCard
+import app.goke.ui.components.MintContentSwap
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SwitchRow
 import app.goke.ui.components.TonalField
@@ -172,6 +182,11 @@ fun HabitEditScreen(
                     ) {
                         for (idx in 0 until 8) {
                             val selected = idx == colorIndex
+                            val ringColor by animateColorAsState(
+                                targetValue = if (selected) MaterialTheme.colorScheme.onSurface else Color.Transparent,
+                                animationSpec = MintTheme.effects(),
+                                label = "habit-color-ring",
+                            )
                             Box(
                                 modifier =
                                     Modifier
@@ -186,16 +201,14 @@ fun HabitEditScreen(
                                             .size(30.dp)
                                             .clip(CircleShape)
                                             .background(mintColors.fg(idx))
-                                            .then(
-                                                if (selected) {
-                                                    Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
-                                                } else {
-                                                    Modifier
-                                                },
-                                            ),
+                                            .border(2.dp, ringColor, CircleShape),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    if (selected) {
+                                    androidx.compose.animation.AnimatedVisibility(
+                                        visible = selected,
+                                        enter = fadeIn(MintTheme.effects()) + scaleIn(MintTheme.expressivePop(), initialScale = 0.7f),
+                                        exit = fadeOut(MintTheme.fastEffects()) + scaleOut(MintTheme.tuckExit(), targetScale = 0.7f),
+                                    ) {
                                         Icon(
                                             imageVector = Icons.Rounded.Check,
                                             contentDescription = null,
@@ -236,39 +249,51 @@ fun HabitEditScreen(
                             )
                         }
                     }
-                    if (mode != HabitCheckInMode.COMPLETE_ALL) {
-                        Spacer(Modifier.height(10.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            TonalField(
-                                label = stringResource(R.string.habit_field_target),
-                                value = targetText,
-                                onChange = { targetText = it.filter(Char::isDigit) },
-                                number = true,
-                                singleLine = true,
-                                modifier = Modifier.weight(1f),
-                            )
-                            TonalField(
-                                label = stringResource(R.string.habit_field_unit),
-                                value = unit,
-                                onChange = { unit = it },
-                                singleLine = true,
-                                modifier = Modifier.weight(1f),
-                            )
+                    AnimatedVisibility(
+                        visible = mode != HabitCheckInMode.COMPLETE_ALL,
+                        enter = fadeIn(MintTheme.effects()) + expandVertically(MintTheme.spec()),
+                        exit = fadeOut(MintTheme.fastEffects()) + shrinkVertically(MintTheme.tuckExit()),
+                    ) {
+                        Column {
+                            Spacer(Modifier.height(10.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                TonalField(
+                                    label = stringResource(R.string.habit_field_target),
+                                    value = targetText,
+                                    onChange = { targetText = it.filter(Char::isDigit) },
+                                    number = true,
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                TonalField(
+                                    label = stringResource(R.string.habit_field_unit),
+                                    value = unit,
+                                    onChange = { unit = it },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
                         }
                     }
-                    if (mode == HabitCheckInMode.AUTO_INCREMENT) {
-                        Spacer(Modifier.height(10.dp))
-                        TonalField(
-                            label = stringResource(R.string.habit_field_increment),
-                            value = incrementText,
-                            onChange = { incrementText = it.filter(Char::isDigit) },
-                            number = true,
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
+                    AnimatedVisibility(
+                        visible = mode == HabitCheckInMode.AUTO_INCREMENT,
+                        enter = fadeIn(MintTheme.effects()) + expandVertically(MintTheme.spec()),
+                        exit = fadeOut(MintTheme.fastEffects()) + shrinkVertically(MintTheme.tuckExit()),
+                    ) {
+                        Column {
+                            Spacer(Modifier.height(10.dp))
+                            TonalField(
+                                label = stringResource(R.string.habit_field_increment),
+                                value = incrementText,
+                                onChange = { incrementText = it.filter(Char::isDigit) },
+                                number = true,
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
                     }
                 }
             }
@@ -299,50 +324,68 @@ fun HabitEditScreen(
                             )
                         }
                     }
-                    if (scheduleType == HabitScheduleType.WEEKDAYS) {
-                        Spacer(Modifier.height(8.dp))
-                        val dayLabels =
-                            listOf(
-                                1 to R.string.dow_short_1,
-                                2 to R.string.dow_short_2,
-                                3 to R.string.dow_short_3,
-                                4 to R.string.dow_short_4,
-                                5 to R.string.dow_short_5,
-                                6 to R.string.dow_short_6,
-                                7 to R.string.dow_short_7,
-                            )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            dayLabels.forEach { (dow, resId) ->
-                                val selected = dow in weekdays
-                                HabitOptionPill(
-                                    label = stringResource(resId),
-                                    selected = selected,
-                                    onClick = {
-                                        weekdays =
-                                            if (selected && weekdays.size > 1) {
-                                                weekdays - dow
-                                            } else {
-                                                weekdays + dow
-                                            }
-                                    },
-                                )
+                    MintContentSwap(
+                        targetState = scheduleType,
+                        animateSize = true,
+                        label = "habit-schedule-options",
+                    ) { currentSchedule ->
+                        when (currentSchedule) {
+                            HabitScheduleType.DAILY -> {
+                                Unit
                             }
-                        }
-                    } else if (scheduleType == HabitScheduleType.WEEKLY_COUNT) {
-                        Spacer(Modifier.height(8.dp))
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            for (days in 1..7) {
-                                HabitOptionPill(
-                                    label = stringResource(R.string.habit_weekly_days_chip, days),
-                                    selected = weeklyTargetDays == days,
-                                    onClick = { weeklyTargetDays = days },
-                                )
+
+                            HabitScheduleType.WEEKDAYS -> {
+                                Column {
+                                    Spacer(Modifier.height(8.dp))
+                                    val dayLabels =
+                                        listOf(
+                                            1 to R.string.dow_short_1,
+                                            2 to R.string.dow_short_2,
+                                            3 to R.string.dow_short_3,
+                                            4 to R.string.dow_short_4,
+                                            5 to R.string.dow_short_5,
+                                            6 to R.string.dow_short_6,
+                                            7 to R.string.dow_short_7,
+                                        )
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        dayLabels.forEach { (dow, resId) ->
+                                            val selected = dow in weekdays
+                                            HabitOptionPill(
+                                                label = stringResource(resId),
+                                                selected = selected,
+                                                onClick = {
+                                                    weekdays =
+                                                        if (selected && weekdays.size > 1) {
+                                                            weekdays - dow
+                                                        } else {
+                                                            weekdays + dow
+                                                        }
+                                                },
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            HabitScheduleType.WEEKLY_COUNT -> {
+                                Column {
+                                    Spacer(Modifier.height(8.dp))
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        for (days in 1..7) {
+                                            HabitOptionPill(
+                                                label = stringResource(R.string.habit_weekly_days_chip, days),
+                                                selected = weeklyTargetDays == days,
+                                                onClick = { weeklyTargetDays = days },
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -379,33 +422,41 @@ fun HabitEditScreen(
                             Text(stringResource(R.string.habit_add_reminder_time))
                         }
                     }
-                    if (reminderTimes.isEmpty()) {
-                        Text(
-                            text = stringResource(R.string.habit_reminders_empty),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    } else {
-                        Spacer(Modifier.height(6.dp))
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            reminderTimes.forEach { t ->
-                                val label = "%02d:%02d".format(t.hour, t.minute)
-                                HabitOptionPill(
-                                    label = label,
-                                    selected = true,
-                                    onClick = { reminderTimes = reminderTimes.filterNot { it == t } },
-                                    trailing = {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Close,
-                                            contentDescription = stringResource(R.string.delete),
-                                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                            modifier = Modifier.size(16.dp),
+                    MintContentSwap(
+                        targetState = reminderTimes.isEmpty(),
+                        animateSize = true,
+                        label = "habit-reminders-content",
+                    ) { isEmpty ->
+                        if (isEmpty) {
+                            Text(
+                                text = stringResource(R.string.habit_reminders_empty),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else {
+                            Column {
+                                Spacer(Modifier.height(6.dp))
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    reminderTimes.forEach { t ->
+                                        val label = "%02d:%02d".format(t.hour, t.minute)
+                                        HabitOptionPill(
+                                            label = label,
+                                            selected = true,
+                                            onClick = { reminderTimes = reminderTimes.filterNot { it == t } },
+                                            trailing = {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Close,
+                                                    contentDescription = stringResource(R.string.delete),
+                                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                    modifier = Modifier.size(16.dp),
+                                                )
+                                            },
                                         )
-                                    },
-                                )
+                                    }
+                                }
                             }
                         }
                     }
