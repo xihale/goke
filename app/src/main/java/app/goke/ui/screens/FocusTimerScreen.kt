@@ -1,6 +1,5 @@
 package app.goke.ui.screens
 
-import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
@@ -211,7 +210,7 @@ fun FocusTimerScreen(
                 } else {
                     res.getString(R.string.focus_short_discarded)
                 }
-            Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
+            actions.toast(msg)
         }
     }
 

@@ -4,7 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.os.Build
-import android.widget.Toast
+import android.view.View
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Text
@@ -17,12 +17,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import app.goke.BuildConfig
+import app.goke.GokeApp
 import app.goke.R
 import app.goke.data.Telemetry
 import app.goke.data.TelemetryFilters
+import app.goke.ui.FeedbackEvent
+import app.goke.ui.postToast
 
 /**
  * 轻量复制诊断信息按钮：在业务错误横幅中一键复制脱敏后的错误摘要、上下文与最近面包屑。
@@ -36,6 +40,7 @@ internal fun CopyErrorButton(
     contentColor: Color = Color.Unspecified,
 ) {
     val ctx = LocalContext.current
+    val view = LocalView.current
     var copied by remember(errorSummary, extraContext) { mutableStateOf(false) }
     val copiedToast = stringResource(R.string.error_modal_copied)
     TextButton(
@@ -47,7 +52,7 @@ internal fun CopyErrorButton(
                     extraContext = extraContext,
                     recentBreadcrumbs = crumbs,
                 )
-            copyPlainText(ctx, "goke_error_report", payload, copiedToast)
+            copyPlainText(ctx, "goke_error_report", payload, copiedToast, view)
             copied = true
         },
         colors =
@@ -113,8 +118,10 @@ internal fun copyPlainText(
     label: String,
     text: String,
     toastText: String,
+    view: View? = null,
 ) {
-    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+    val cm = ctx.getSystemService(ClipboardManager::class.java) ?: return
     cm.setPrimaryClip(ClipData.newPlainText(label, text))
-    Toast.makeText(ctx, toastText, Toast.LENGTH_SHORT).show()
+    (ctx.applicationContext as? GokeApp)?.feedback?.play(FeedbackEvent.SOFT_TICK, view)
+    postToast(ctx, toastText)
 }

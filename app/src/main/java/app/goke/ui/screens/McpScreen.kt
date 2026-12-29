@@ -1,7 +1,5 @@
 package app.goke.ui.screens
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -90,8 +88,7 @@ fun McpScreen(onBack: () -> Unit) {
         text: String,
         toastRes: Int,
     ) {
-        ctx.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(label, text))
-        actions.toast(resources.getString(toastRes))
+        actions.copyToClipboard(label, text, resources.getString(toastRes))
     }
 
     val enableSubtitle =

@@ -7,7 +7,6 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.PowerManager
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -129,6 +128,7 @@ import app.goke.debug.DebugHooks
 import app.goke.hotwater.HotWaterPhase
 import app.goke.notify.Notifications
 import app.goke.notify.ReminderScheduler
+import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
 import app.goke.ui.LocalRecompositionCounter
@@ -171,6 +171,7 @@ import app.goke.ui.icons.CalendarMonth
 import app.goke.ui.icons.CalendarViewWeek
 import app.goke.ui.icons.Checklist
 import app.goke.ui.icons.Event
+import app.goke.ui.icons.FilterList
 import app.goke.ui.icons.FitnessCenter
 import app.goke.ui.icons.Flag
 import app.goke.ui.icons.Grade
@@ -189,6 +190,7 @@ import app.goke.ui.icons.WaterDrop
 import app.goke.ui.icons.Widgets
 import app.goke.ui.icons.Work
 import app.goke.ui.liveSnapshot
+import app.goke.ui.postToast
 import app.goke.ui.reduceMotion
 import app.goke.ui.settingsState
 import app.goke.ui.theme.LocalForegroundBlurDp
@@ -303,12 +305,24 @@ fun SettingsScreen() {
                     },
                     modifier = Modifier.testTag("settings_search_toggle"),
                 ) {
+                    MintContentSwap(
+                        targetState = searching,
+                        contentAlignment = Alignment.Center,
+                        label = "settings-search-icon",
+                    ) { isSearching ->
+                        Icon(
+                            imageVector = if (isSearching) Icons.Rounded.Close else Icons.Rounded.FilterList,
+                            contentDescription =
+                                stringResource(
+                                    if (isSearching) R.string.settings_search_close_cd else R.string.settings_search_cd,
+                                ),
+                        )
+                    }
+                }
+                IconButton(onClick = { nav.openGlobalSearch() }) {
                     Icon(
-                        imageVector = if (searching) Icons.Rounded.Close else Icons.Rounded.Search,
-                        contentDescription =
-                            stringResource(
-                                if (searching) R.string.settings_search_close_cd else R.string.settings_search_cd,
-                            ),
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = stringResource(R.string.global_search_open),
                     )
                 }
             }
@@ -2372,8 +2386,10 @@ internal const val QQ_GROUP_URL = "https://qm.qq.com/q/VWUh0uEhKY"
 @Composable
 fun AboutScreen(onBack: () -> Unit) {
     val app = LocalApp.current
+    val actions = LocalActions.current
     val nav = LocalNav.current
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val st = settingsState()
     val scope = rememberCoroutineScope()
     val checking by app.updateChecker.checking.collectAsStateWithLifecycle()
@@ -2506,11 +2522,11 @@ fun AboutScreen(onBack: () -> Unit) {
                                         }
 
                                         UpdateCheckResult.UpToDate -> {
-                                            Toast.makeText(ctx, R.string.update_uptodate, Toast.LENGTH_SHORT).show()
+                                            actions.toast(resources.getString(R.string.update_uptodate))
                                         }
 
                                         UpdateCheckResult.Error -> {
-                                            Toast.makeText(ctx, R.string.update_check_failed, Toast.LENGTH_SHORT).show()
+                                            actions.toast(resources.getString(R.string.update_check_failed))
                                         }
 
                                         UpdateCheckResult.Idle -> {}
@@ -2881,7 +2897,7 @@ internal fun UpdateAvailableDialog(
                 }
 
                 InstallLaunchResult.FAILED -> {
-                    Toast.makeText(ctx, R.string.update_install_launch_failed, Toast.LENGTH_SHORT).show()
+                    postToast(ctx, R.string.update_install_launch_failed)
                 }
 
                 InstallLaunchResult.NEEDS_PERMISSION -> {}
@@ -3011,7 +3027,7 @@ internal fun UpdateAvailableDialog(
                             }
 
                             InstallLaunchResult.FAILED -> {
-                                Toast.makeText(ctx, R.string.update_install_launch_failed, Toast.LENGTH_SHORT).show()
+                                postToast(ctx, R.string.update_install_launch_failed)
                             }
                         }
                     }) {
@@ -3065,7 +3081,7 @@ internal fun openExternalUrl(
             )
         }.isSuccess
     if (!opened) {
-        Toast.makeText(context, R.string.update_open_failed, Toast.LENGTH_SHORT).show()
+        postToast(context, R.string.update_open_failed)
     }
 }
 
