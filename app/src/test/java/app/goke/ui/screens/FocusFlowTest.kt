@@ -1258,4 +1258,101 @@ class FocusFlowTest {
         rule.onNodeWithTag("focus_stats_pick_task_btn").assertIsDisplayed()
         rule.onNodeWithTag("focus_timeline_row_${session.id}").assertDoesNotExist()
     }
+
+    @Test
+    fun focusReturnPillStaysPopulatedDuringExitAnimationAndUnmountsWhenFinished() {
+        val today = LocalDate.now()
+        val task = Task(id = "t-pill-exit", title = "数据库系统复习", due = today.atStartOfDay(), dueHasTime = false)
+        seedTasksAndClearSessions(listOf(task))
+        app.settings.update {
+            it.copy(
+                darkMode = DarkMode.LIGHT,
+                telemetryNoticeVersion = CURRENT_TELEMETRY_NOTICE_VERSION,
+            )
+        }
+        app.focusTimer.start(
+            taskId = task.id,
+            taskTitle = task.title,
+            courseId = null,
+            courseName = null,
+            mode = FocusMode.POMODORO,
+            workMinutes = 25,
+        )
+
+        rule.setContent {
+            val nav = rememberNav(initialTab = Tab.TODAY)
+            GokeTheme(settings = Settings(themeSource = ThemeSource.DYNAMIC, darkMode = DarkMode.LIGHT)) {
+                GokeRoot(
+                    app = app,
+                    incoming = null,
+                    initialTab = Tab.TODAY,
+                    nav = nav,
+                    onIncomingHandled = {},
+                )
+            }
+        }
+        rule.waitUntil(5_000) { app.repo.ready.value }
+        rule.waitForIdle()
+        rule.onNodeWithTag("focus_return_pill").assertIsDisplayed()
+
+        // Pause auto-advance before cancelling so we can inspect mid-exit animation frames.
+        rule.mainClock.autoAdvance = false
+        app.focusTimer.cancelActive()
+        rule.mainClock.advanceTimeBy(32L)
+
+        // Cached activeFocus & taskTitle keep the pill populated while exit animation runs.
+        rule.onNodeWithTag("focus_return_pill").assertExists()
+        rule.onNodeWithTag("focus_return_pill").assertContentDescriptionContains(task.title, substring = true)
+
+        // Once the exit animation finishes, the pill unmounts cleanly.
+        rule.mainClock.autoAdvance = true
+        rule.waitForIdle()
+        rule.onAllNodesWithTag("focus_return_pill").assertCountEquals(0)
+    }
+
+    @Test
+    fun focusAmbientStatusBannerStaysPopulatedDuringExitAnimationWhenSoundTurnedOff() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val task = Task(id = "t-banner-exit", title = "编译原理复习")
+        seedTasksAndClearSessions(listOf(task))
+        app.settings.update {
+            it.copy(
+                darkMode = DarkMode.LIGHT,
+                focusAmbientSound = FocusAmbientSound.SOFT_RAIN,
+                focusAmbientVolume = 0.6f,
+                focusAmbientMuteOnBreak = true,
+            )
+        }
+
+        rule.setContent {
+            val nav = rememberNav(initialTab = Tab.TODO)
+            val scope = rememberCoroutineScope()
+            val actions = remember { Actions(app, scope, nav) }
+            GokeTheme(settings = Settings(themeSource = ThemeSource.DYNAMIC, darkMode = DarkMode.LIGHT)) {
+                CompositionLocalProvider(LocalApp provides app, LocalActions provides actions, LocalNav provides nav) {
+                    FocusTimerScreen(taskId = task.id, onBack = {})
+                }
+            }
+        }
+        rule.waitUntil(3_000) { app.focusAmbientAudio.playbackState.value == FocusAmbientPlaybackState.IDLE_DEFERRED }
+        rule.waitForIdle()
+
+        rule.onNodeWithTag("focus_sound_picker_btn").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("focus_sound_status_banner").assertIsDisplayed()
+        rule.onNodeWithText(ctx.getString(R.string.focus_sound_status_idle)).assertIsDisplayed()
+
+        // Pause auto-advance before switching sound to OFF so we can inspect mid-exit frames.
+        rule.mainClock.autoAdvance = false
+        rule.onNodeWithTag("focus_sound_option_${FocusAmbientSound.OFF.name}").performClick()
+        rule.mainClock.advanceTimeBy(32L)
+
+        // Cached banner kind keeps the banner populated during shrinkVertically + fadeOut.
+        rule.onNodeWithTag("focus_sound_status_banner").assertExists()
+
+        // Once exit completes, the banner unmounts cleanly.
+        rule.mainClock.autoAdvance = true
+        rule.waitForIdle()
+        rule.onAllNodesWithTag("focus_sound_status_banner").assertCountEquals(0)
+    }
 }
