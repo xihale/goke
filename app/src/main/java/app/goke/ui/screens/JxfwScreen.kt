@@ -573,17 +573,22 @@ private fun AccountPanel(
                 } else {
                     app.jxfw.weeklySync()
                 }
-            val skippedReason = plan?.skippedReason
-            if (skippedReason != null) {
-                actions.toast(skippedReason)
+            if (
+                !dispatchJxfwSyncFeedback(
+                    plan = plan,
+                    fallbackSkipMessage = app.jxfw.state.value.lastResult,
+                    onSuccessFeedback = { actions.feedback(FeedbackEvent.SUCCESS) },
+                    showToast = actions::toast,
+                )
+            ) {
                 return
             }
-            actions.feedback(FeedbackEvent.SUCCESS)
-            val report = plan?.takeIf { !it.isNoop }?.let { TimetableDiff.fromChangeSet(beforeSnap, it.changeSet) }
-            if (plan != null && report != null && !report.isEmpty) {
-                val afterSnap = beforeSnap.apply(plan.changeSet, plan.changeSet.createdAt)
-                lastSyncDiff = LastSyncDiff(beforeSnap, afterSnap, report, plan.targetSemesterId)
-                app.advanced.stageSyncDiffPreview(beforeSnap, afterSnap, report, semesterId = plan.targetSemesterId)
+            val completedPlan = plan ?: return
+            val report = completedPlan.takeIf { !it.isNoop }?.let { TimetableDiff.fromChangeSet(beforeSnap, it.changeSet) }
+            if (report != null && !report.isEmpty) {
+                val afterSnap = beforeSnap.apply(completedPlan.changeSet, completedPlan.changeSet.createdAt)
+                lastSyncDiff = LastSyncDiff(beforeSnap, afterSnap, report, completedPlan.targetSemesterId)
+                app.advanced.stageSyncDiffPreview(beforeSnap, afterSnap, report, semesterId = completedPlan.targetSemesterId)
                 actions.toast(
                     if (forceReset) {
                         resources.getString(R.string.jxfw_reset_done_toast)
@@ -591,7 +596,7 @@ private fun AccountPanel(
                         resources.getString(R.string.sync_diff_done_toast, report.notificationSummary())
                     },
                 )
-                plan.targetSemesterId?.let { nav.pendingSemesterId = it }
+                completedPlan.targetSemesterId?.let { nav.pendingSemesterId = it }
                 nav.tab = Tab.TIMETABLE
                 nav.clearToRoot()
             } else if (forceReset) {
