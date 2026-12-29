@@ -6,6 +6,7 @@ import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.exponentialDecay
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
@@ -64,6 +65,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -94,6 +97,7 @@ import app.goke.ui.theme.LocalReduceMotion
 import app.goke.ui.theme.MintTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
@@ -101,7 +105,9 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.roundToInt
+import kotlin.math.tanh
 
 /**
  * 全屏图片附件查看器：支持左右翻页、双指缩放/平移、双击放大、显隐控制栏，以及保存到相册、分享与删除。
@@ -172,7 +178,10 @@ internal fun ImageViewerDialog(
         }
     }
 
-    fun requestDismiss(dragExitTargetY: Float? = null) {
+    fun requestDismiss(
+        dragExitTargetY: Float? = null,
+        dragExitInitialVelocity: Float = 0f,
+    ) {
         if (dismissing) return
         dismissing = true
         scope.launch {
@@ -191,8 +200,9 @@ internal fun ImageViewerDialog(
                     if (dragExitTargetY != null) {
                         launch {
                             dragDismissY.animateTo(
-                                dragExitTargetY,
-                                MintTheme.tuckExitSpec(r, visibilityThreshold = 0.5f),
+                                targetValue = dragExitTargetY,
+                                animationSpec = MintTheme.tuckExitSpec(r, visibilityThreshold = 0.5f),
+                                initialVelocity = dragExitInitialVelocity,
                             )
                         }
                     }
@@ -246,7 +256,10 @@ internal fun ImageViewerDialog(
             }
         }
         val dismissThresholdPx = with(density) { 110.dp.toPx() }
+        val dismissVelocityThresholdPx = with(density) { 650.dp.toPx() }
+        val maxDismissVelocityPx = with(density) { 3000.dp.toPx() }
         val maxPullScalePx = with(density) { 360.dp.toPx() }
+        val verticalSettleJob = remember { arrayOfNulls<Job>(1) }
         Box(Modifier.fillMaxSize()) {
             Box(
                 Modifier
@@ -265,23 +278,21 @@ internal fun ImageViewerDialog(
                         .fillMaxSize()
                         .pointerInput(canVerticalDrag) {
                             if (!canVerticalDrag) return@pointerInput
+                            val velocityTracker = VelocityTracker()
+                            var hasVelocitySample = false
+                            var latestDragY = 0f
                             detectVerticalDragGestures(
+                                onDragStart = {
+                                    verticalSettleJob[0]?.cancel()
+                                    verticalSettleJob[0] = null
+                                    velocityTracker.resetTracking()
+                                    hasVelocitySample = false
+                                    latestDragY = dragDismissY.value
+                                },
                                 onDragCancel = {
                                     if (dismissing) return@detectVerticalDragGestures
-                                    scope.launch {
-                                        if (currentReduce) {
-                                            dragDismissY.snapTo(0f)
-                                        } else {
-                                            dragDismissY.animateTo(0f, MintTheme.gestureSettleSpec(currentReduce))
-                                        }
-                                    }
-                                },
-                                onDragEnd = {
-                                    if (dismissing) return@detectVerticalDragGestures
-                                    if (abs(dragDismissY.value) > dismissThresholdPx) {
-                                        val exitY = if (dragDismissY.value >= 0f) maxPullScalePx else -maxPullScalePx
-                                        requestDismiss(dragExitTargetY = exitY)
-                                    } else {
+                                    verticalSettleJob[0]?.cancel()
+                                    verticalSettleJob[0] =
                                         scope.launch {
                                             if (currentReduce) {
                                                 dragDismissY.snapTo(0f)
@@ -289,11 +300,60 @@ internal fun ImageViewerDialog(
                                                 dragDismissY.animateTo(0f, MintTheme.gestureSettleSpec(currentReduce))
                                             }
                                         }
+                                },
+                                onDragEnd = {
+                                    if (dismissing) return@detectVerticalDragGestures
+                                    val velocityY = velocityTracker.calculateVelocity().y
+                                    val clampedVelocity =
+                                        if (currentReduce || !velocityY.isFinite()) {
+                                            0f
+                                        } else {
+                                            velocityY.coerceIn(-maxDismissVelocityPx, maxDismissVelocityPx)
+                                        }
+                                    val shouldDismiss =
+                                        shouldDismissImageByVerticalDrag(
+                                            offsetY = latestDragY,
+                                            velocityY = velocityY,
+                                            dismissThresholdPx = dismissThresholdPx,
+                                            velocityThresholdPxPerSec = dismissVelocityThresholdPx,
+                                        )
+                                    if (shouldDismiss) {
+                                        val dir =
+                                            when {
+                                                abs(latestDragY) > dismissThresholdPx -> if (latestDragY >= 0f) 1f else -1f
+                                                velocityY != 0f -> if (velocityY >= 0f) 1f else -1f
+                                                else -> if (latestDragY >= 0f) 1f else -1f
+                                            }
+                                        requestDismiss(
+                                            dragExitTargetY = dir * maxPullScalePx,
+                                            dragExitInitialVelocity = clampedVelocity,
+                                        )
+                                    } else {
+                                        verticalSettleJob[0]?.cancel()
+                                        verticalSettleJob[0] =
+                                            scope.launch {
+                                                if (currentReduce) {
+                                                    dragDismissY.snapTo(0f)
+                                                } else {
+                                                    dragDismissY.animateTo(
+                                                        targetValue = 0f,
+                                                        animationSpec = MintTheme.gestureSettleSpec(currentReduce),
+                                                        initialVelocity = clampedVelocity,
+                                                    )
+                                                }
+                                            }
                                     }
                                 },
-                            ) { _, dragAmount ->
+                            ) { change, dragAmount ->
                                 if (!dismissing) {
-                                    scope.launch { dragDismissY.snapTo(dragDismissY.value + dragAmount) }
+                                    if (!hasVelocitySample) {
+                                        velocityTracker.addPosition(change.previousUptimeMillis, change.previousPosition)
+                                        hasVelocitySample = true
+                                    }
+                                    velocityTracker.addPointerInputChange(change)
+                                    latestDragY += dragAmount
+                                    val targetY = latestDragY
+                                    scope.launch { dragDismissY.snapTo(targetY) }
                                 }
                             }
                         }.graphicsLayer {
@@ -483,6 +543,57 @@ private fun ZoomResetBadge(
     }
 }
 
+internal const val IMAGE_MIN_SCALE = 1f
+internal const val IMAGE_MAX_SCALE = 5f
+internal const val IMAGE_MIN_RUBBER_SCALE = 0.72f
+internal const val IMAGE_MAX_RUBBER_SCALE = 5.65f
+
+internal fun shouldDismissImageByVerticalDrag(
+    offsetY: Float,
+    velocityY: Float,
+    dismissThresholdPx: Float,
+    velocityThresholdPxPerSec: Float,
+): Boolean {
+    if (!offsetY.isFinite()) return false
+    if (abs(offsetY) > dismissThresholdPx) return true
+    if (!velocityY.isFinite() || abs(velocityY) < velocityThresholdPxPerSec) return false
+    return offsetY == 0f || (offsetY > 0f && velocityY > 0f) || (offsetY < 0f && velocityY < 0f)
+}
+
+internal fun rubberBandImageScale(
+    rawScale: Float,
+    minScale: Float = IMAGE_MIN_SCALE,
+    maxScale: Float = IMAGE_MAX_SCALE,
+    minOverscroll: Float = minScale - IMAGE_MIN_RUBBER_SCALE,
+    maxOverscroll: Float = IMAGE_MAX_RUBBER_SCALE - maxScale,
+    reduceMotion: Boolean = false,
+): Float {
+    if (!rawScale.isFinite()) return minScale
+    if (reduceMotion) return rawScale.coerceIn(minScale, maxScale)
+    return when {
+        rawScale < minScale -> minScale - tanh((minScale - rawScale) / 0.45f) * minOverscroll
+        rawScale > maxScale -> maxScale + tanh((rawScale - maxScale) / 1.5f) * maxOverscroll
+        else -> rawScale
+    }
+}
+
+internal fun clampImageOffset(
+    offset: Offset,
+    scale: Float,
+    widthPx: Float,
+    heightPx: Float,
+): Offset {
+    if (!offset.isSpecified || !offset.x.isFinite() || !offset.y.isFinite() || scale <= 1.01f) {
+        return Offset.Zero
+    }
+    val maxX = (widthPx * (scale - 1f) / 2f).coerceAtLeast(0f)
+    val maxY = (heightPx * (scale - 1f) / 2f).coerceAtLeast(0f)
+    return Offset(
+        x = offset.x.coerceIn(-maxX, maxX),
+        y = offset.y.coerceIn(-maxY, maxY),
+    )
+}
+
 internal data class ScaleDispatchKey(
     val canPagerScroll: Boolean,
     val canVerticalDrag: Boolean,
@@ -544,8 +655,14 @@ private fun ZoomableImagePage(
         value = if (file != null) withContext(Dispatchers.IO) { decodeImageWithMeta(file, 2560) } else null
     }
     val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val reduce = LocalReduceMotion.current
+    val currentReduce by rememberUpdatedState(reduce)
     val scaleAnim = remember(file) { Animatable(1f) }
     val offsetAnim = remember(file) { Animatable(Offset.Zero, Offset.VectorConverter) }
+    val motionJob = remember(file) { arrayOfNulls<Job>(1) }
+    val panDecaySpec = remember { exponentialDecay<Offset>(frictionMultiplier = 1.8f) }
+    val minFlingVelocityPx = with(density) { 50.dp.toPx() }
     val onTapRef by rememberUpdatedState(onTap)
     val onScaleChangedRef by rememberUpdatedState(onScaleChanged)
     val scaleSpec by rememberUpdatedState(MintTheme.spec<Float>())
@@ -559,8 +676,17 @@ private fun ZoomableImagePage(
 
     LaunchedEffect(resetTrigger) {
         if (resetTrigger > 0) {
-            launch { scaleAnim.animateTo(1f, scaleSpec) }
-            launch { offsetAnim.animateTo(Offset.Zero, offsetSpec) }
+            motionJob[0]?.cancel()
+            motionJob[0] =
+                scope.launch {
+                    if (currentReduce) {
+                        scaleAnim.snapTo(1f)
+                        offsetAnim.snapTo(Offset.Zero)
+                    } else {
+                        launch { scaleAnim.animateTo(1f, scaleSpec) }
+                        launch { offsetAnim.animateTo(Offset.Zero, offsetSpec) }
+                    }
+                }
         }
     }
 
@@ -572,35 +698,59 @@ private fun ZoomableImagePage(
                     detectTapGestures(
                         onTap = { onTapRef() },
                         onDoubleTap = { tap ->
-                            scope.launch {
-                                if (scaleAnim.value > 1.05f) {
-                                    launch { scaleAnim.animateTo(1f, scaleSpec) }
-                                    launch { offsetAnim.animateTo(Offset.Zero, offsetSpec) }
-                                } else {
-                                    val targetScale = 2.5f
-                                    val center = Offset(size.width / 2f, size.height / 2f)
-                                    val rawOffset = (center - tap) * (targetScale - 1f)
-                                    val maxX = size.width * (targetScale - 1f) / 2f
-                                    val maxY = size.height * (targetScale - 1f) / 2f
-                                    val clamped =
-                                        Offset(
-                                            rawOffset.x.coerceIn(-maxX, maxX),
-                                            rawOffset.y.coerceIn(-maxY, maxY),
-                                        )
-                                    launch { scaleAnim.animateTo(targetScale, scaleSpec) }
-                                    launch { offsetAnim.animateTo(clamped, offsetSpec) }
+                            motionJob[0]?.cancel()
+                            motionJob[0] =
+                                scope.launch {
+                                    if (scaleAnim.value > 1.05f) {
+                                        if (currentReduce) {
+                                            scaleAnim.snapTo(1f)
+                                            offsetAnim.snapTo(Offset.Zero)
+                                        } else {
+                                            launch { scaleAnim.animateTo(1f, scaleSpec) }
+                                            launch { offsetAnim.animateTo(Offset.Zero, offsetSpec) }
+                                        }
+                                    } else {
+                                        val targetScale = 2.5f
+                                        val center = Offset(size.width / 2f, size.height / 2f)
+                                        val rawOffset = (center - tap) * (targetScale - 1f)
+                                        val clamped =
+                                            clampImageOffset(
+                                                offset = rawOffset,
+                                                scale = targetScale,
+                                                widthPx = size.width.toFloat(),
+                                                heightPx = size.height.toFloat(),
+                                            )
+                                        if (currentReduce) {
+                                            scaleAnim.snapTo(targetScale)
+                                            offsetAnim.snapTo(clamped)
+                                        } else {
+                                            launch { scaleAnim.animateTo(targetScale, scaleSpec) }
+                                            launch { offsetAnim.animateTo(clamped, offsetSpec) }
+                                        }
+                                    }
                                 }
-                            }
                         },
                     )
                 }.pointerInput(file) {
+                    val velocityTracker = VelocityTracker()
                     awaitEachGesture {
                         awaitFirstDown(requireUnconsumed = false)
+                        motionJob[0]?.cancel()
+                        motionJob[0] = null
+                        velocityTracker.resetTracking()
+                        var hasVelocitySample = false
+                        var didMultiTouch = false
+                        var didSingleFingerPan = false
+                        var rawScale = scaleAnim.value.coerceIn(IMAGE_MIN_RUBBER_SCALE, IMAGE_MAX_RUBBER_SCALE)
+                        var latestScale = scaleAnim.value
+                        var latestOffset =
+                            offsetAnim.value.takeIf { it.isSpecified && it.x.isFinite() && it.y.isFinite() } ?: Offset.Zero
                         do {
                             val event = awaitPointerEvent()
                             val canceled = event.changes.any { it.isConsumed }
                             val pressedCount = event.changes.count { it.pressed }
-                            val currentScale = scaleAnim.value
+                            if (pressedCount >= 2) didMultiTouch = true
+                            val currentScale = latestScale
                             if (!canceled && pressedCount >= 1 && (pressedCount >= 2 || currentScale > 1.01f)) {
                                 val rawZoom = event.calculateZoom()
                                 val zoomChange = if (rawZoom.isFinite() && rawZoom > 0f) rawZoom else 1f
@@ -611,14 +761,26 @@ private fun ZoomableImagePage(
                                     } else {
                                         Offset.Zero
                                     }
-                                val newScale = (currentScale * zoomChange).coerceIn(1f, 5f)
+                                if (pressedCount == 1 && !didMultiTouch) {
+                                    event.changes.firstOrNull { it.pressed }?.let { activeChange ->
+                                        if (!hasVelocitySample) {
+                                            velocityTracker.addPosition(
+                                                activeChange.previousUptimeMillis,
+                                                activeChange.previousPosition,
+                                            )
+                                            hasVelocitySample = true
+                                        }
+                                        velocityTracker.addPointerInputChange(activeChange)
+                                    }
+                                    if (panChange != Offset.Zero) didSingleFingerPan = true
+                                }
+                                if (zoomChange != 1f) {
+                                    rawScale = (rawScale * zoomChange).coerceIn(0.25f, 12f)
+                                }
+                                val newScale = rubberBandImageScale(rawScale, reduceMotion = currentReduce)
                                 val zoomFactor = if (currentScale > 0f) newScale / currentScale else 1f
                                 val center = Offset(size.width / 2f, size.height / 2f)
                                 val centroid = event.calculateCentroid(useCurrent = true)
-                                val maxX = (size.width * (newScale - 1f) / 2f).coerceAtLeast(0f)
-                                val maxY = (size.height * (newScale - 1f) / 2f).coerceAtLeast(0f)
-                                val currentOffset =
-                                    offsetAnim.value.takeIf { it.isSpecified && it.x.isFinite() && it.y.isFinite() } ?: Offset.Zero
                                 val nextOffset =
                                     if (newScale <= 1.01f) {
                                         Offset.Zero
@@ -634,13 +796,17 @@ private fun ZoomableImagePage(
                                             } else {
                                                 Offset.Zero
                                             }
-                                        val candidate = currentOffset * zoomFactor + zoomOffset + panChange
-                                        Offset(
-                                            candidate.x.coerceIn(-maxX, maxX),
-                                            candidate.y.coerceIn(-maxY, maxY),
+                                        val candidate = latestOffset * zoomFactor + zoomOffset + panChange
+                                        clampImageOffset(
+                                            offset = candidate,
+                                            scale = newScale,
+                                            widthPx = size.width.toFloat(),
+                                            heightPx = size.height.toFloat(),
                                         )
                                     }
                                 if (newScale.isFinite() && nextOffset.x.isFinite() && nextOffset.y.isFinite()) {
+                                    latestScale = newScale
+                                    latestOffset = nextOffset
                                     scope.launch {
                                         scaleAnim.snapTo(newScale)
                                         offsetAnim.snapTo(nextOffset)
@@ -650,10 +816,71 @@ private fun ZoomableImagePage(
                             }
                         } while (event.changes.any { it.pressed })
 
-                        if (scaleAnim.value <= 1.03f && (scaleAnim.value != 1f || offsetAnim.value != Offset.Zero)) {
-                            scope.launch {
-                                launch { scaleAnim.animateTo(1f, scaleSpec) }
-                                launch { offsetAnim.animateTo(Offset.Zero, offsetSpec) }
+                        val finalScale = latestScale
+                        val finalOffset = latestOffset
+                        when {
+                            finalScale <= 1.03f && (finalScale != 1f || finalOffset != Offset.Zero) -> {
+                                motionJob[0] =
+                                    scope.launch {
+                                        val r = currentReduce
+                                        if (r) {
+                                            scaleAnim.snapTo(1f)
+                                            offsetAnim.snapTo(Offset.Zero)
+                                        } else {
+                                            val settleSpecFloat = MintTheme.gestureSettleSpec<Float>(r)
+                                            val settleSpecOffset = MintTheme.gestureSettleSpec<Offset>(r)
+                                            launch { scaleAnim.animateTo(1f, settleSpecFloat) }
+                                            launch { offsetAnim.animateTo(Offset.Zero, settleSpecOffset) }
+                                        }
+                                    }
+                            }
+
+                            finalScale > IMAGE_MAX_SCALE -> {
+                                val clampedOffset =
+                                    clampImageOffset(
+                                        offset = finalOffset,
+                                        scale = IMAGE_MAX_SCALE,
+                                        widthPx = size.width.toFloat(),
+                                        heightPx = size.height.toFloat(),
+                                    )
+                                motionJob[0] =
+                                    scope.launch {
+                                        val r = currentReduce
+                                        if (r) {
+                                            scaleAnim.snapTo(IMAGE_MAX_SCALE)
+                                            offsetAnim.snapTo(clampedOffset)
+                                        } else {
+                                            val settleSpecFloat = MintTheme.gestureSettleSpec<Float>(r)
+                                            val settleSpecOffset = MintTheme.gestureSettleSpec<Offset>(r)
+                                            launch { scaleAnim.animateTo(IMAGE_MAX_SCALE, settleSpecFloat) }
+                                            launch { offsetAnim.animateTo(clampedOffset, settleSpecOffset) }
+                                        }
+                                    }
+                            }
+
+                            didSingleFingerPan && !didMultiTouch && finalScale > 1.01f && !currentReduce -> {
+                                val velocity = velocityTracker.calculateVelocity()
+                                val velOffset = Offset(velocity.x, velocity.y)
+                                val speed = hypot(velOffset.x, velOffset.y)
+                                if (speed.isFinite() && speed > minFlingVelocityPx) {
+                                    val maxX = (size.width * (finalScale - 1f) / 2f).coerceAtLeast(0f)
+                                    val maxY = (size.height * (finalScale - 1f) / 2f).coerceAtLeast(0f)
+                                    motionJob[0] =
+                                        scope.launch {
+                                            offsetAnim.updateBounds(
+                                                lowerBound = Offset(-maxX, -maxY),
+                                                upperBound = Offset(maxX, maxY),
+                                            )
+                                            try {
+                                                offsetAnim.animateDecay(
+                                                    initialVelocity = velOffset,
+                                                    animationSpec = panDecaySpec,
+                                                )
+                                            } finally {
+                                                offsetAnim.updateBounds(lowerBound = null, upperBound = null)
+                                            }
+                                        }
+                                }
                             }
                         }
                     }

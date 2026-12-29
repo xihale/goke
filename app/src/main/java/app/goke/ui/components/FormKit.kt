@@ -94,6 +94,8 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -468,6 +470,8 @@ fun <T> SegmentedPill(
     val dragLift = remember { Animatable(0f) }
     var hasInitialized by remember { mutableStateOf(rawIndex >= 0) }
     var isDragging by remember { mutableStateOf(false) }
+    var settleNonce by remember { mutableIntStateOf(0) }
+    val pendingInitialVelocity = remember { floatArrayOf(0f) }
     var trackWidthPx by remember { mutableFloatStateOf(0f) }
     var lastHapticSlot by remember { mutableIntStateOf(selectedIndex) }
 
@@ -486,20 +490,29 @@ fun <T> SegmentedPill(
         remember(reduce) {
             MintTheme.liquidGlideSpec<Float>(reduce, visibilityThreshold = 0.005f)
         }
-    LaunchedEffect(rawIndex, reduce, isDragging) {
+    LaunchedEffect(rawIndex, reduce, isDragging, settleNonce) {
         if (isDragging) return@LaunchedEffect
+        val initialVelocity = pendingInitialVelocity[0]
+        pendingInitialVelocity[0] = 0f
         if (rawIndex >= 0) {
             val target = rawIndex.toFloat()
             if (!hasInitialized || reduce) {
                 travel.snapTo(target)
                 hasInitialized = true
-            } else if (travel.value != target) {
-                travel.animateTo(target, liquidSpec)
+            } else if (travel.value != target || initialVelocity != 0f) {
+                travel.animateTo(
+                    targetValue = target,
+                    animationSpec = liquidSpec,
+                    initialVelocity = initialVelocity,
+                )
             }
         }
     }
     LaunchedEffect(enabled) {
-        if (!enabled) isDragging = false
+        if (!enabled) {
+            pendingInitialVelocity[0] = 0f
+            isDragging = false
+        }
     }
     LaunchedEffect(isDragging, reduce) {
         val target = if (isDragging && !reduce) 1f else 0f
@@ -545,21 +558,34 @@ fun <T> SegmentedPill(
             .onSizeChanged { trackWidthPx = it.width.toFloat() }
             .pointerInput(options.size, reduce, enabled) {
                 if (!enabled || options.size <= 1) return@pointerInput
+                val velocityTracker = VelocityTracker()
+                var hasVelocitySample = false
                 var dragStartIndex = 0f
+                var latestDragIndex = 0f
                 var totalDragPx = 0f
                 detectHorizontalDragGestures(
                     onDragStart = {
+                        velocityTracker.resetTracking()
+                        hasVelocitySample = false
+                        pendingInitialVelocity[0] = 0f
                         isDragging = true
                         dragStartIndex = travel.value
+                        latestDragIndex = dragStartIndex
                         totalDragPx = 0f
                         lastHapticSlot = currentSelected
                     },
                     onHorizontalDrag = { change, dragAmount ->
                         change.consume()
+                        if (!hasVelocitySample) {
+                            velocityTracker.addPosition(change.previousUptimeMillis, change.previousPosition)
+                            hasVelocitySample = true
+                        }
+                        velocityTracker.addPointerInputChange(change)
                         val slotW = (trackWidthPx / options.size).coerceAtLeast(1f)
                         totalDragPx += dragAmount
                         val raw = dragStartIndex + totalDragPx / slotW
                         val banded = liquidRubberBand(raw, maxIndex)
+                        latestDragIndex = banded
                         scope.launch { travel.snapTo(banded) }
                         val nearest = banded.roundToInt().coerceIn(0, options.lastIndex)
                         if (nearest != lastHapticSlot) {
@@ -568,29 +594,26 @@ fun <T> SegmentedPill(
                         }
                     },
                     onDragEnd = {
-                        val targetIdx = travel.value.roundToInt().coerceIn(0, options.lastIndex)
+                        val slotW = (trackWidthPx / options.size).coerceAtLeast(1f)
+                        val release =
+                            resolvePillDragRelease(
+                                currentIndex = latestDragIndex,
+                                velocityPxPerSec = velocityTracker.calculateVelocity().x,
+                                slotWidthPx = slotW,
+                                lastIndex = options.lastIndex,
+                                reduceMotion = reduce,
+                            )
+                        pendingInitialVelocity[0] = release.initialSlotVelocity
                         isDragging = false
-                        if (targetIdx != currentSelected) {
-                            currentOnSelect(options[targetIdx].first)
-                        }
-                        scope.launch {
-                            if (reduce) {
-                                travel.snapTo(targetIdx.toFloat())
-                            } else {
-                                travel.animateTo(targetIdx.toFloat(), liquidSpec)
-                            }
+                        settleNonce++
+                        if (release.targetIndex != currentSelected) {
+                            currentOnSelect(options[release.targetIndex].first)
                         }
                     },
                     onDragCancel = {
-                        val targetIdx = currentSelected
+                        pendingInitialVelocity[0] = 0f
                         isDragging = false
-                        scope.launch {
-                            if (reduce) {
-                                travel.snapTo(targetIdx.toFloat())
-                            } else {
-                                travel.animateTo(targetIdx.toFloat(), liquidSpec)
-                            }
-                        }
+                        settleNonce++
                     },
                 )
             },

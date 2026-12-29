@@ -46,6 +46,7 @@ import app.goke.ui.theme.LocalGlobalWallpaperActive
 import app.goke.ui.theme.LocalGlobalWallpaperCardOpacity
 import app.goke.ui.theme.LocalLiquidGlassEnabled
 import app.goke.ui.theme.LocalReduceMotion
+import kotlin.math.roundToInt
 import kotlin.math.tanh
 
 /**
@@ -440,6 +441,47 @@ fun liquidRubberBand(
         rawIndex > maxIndex -> maxIndex + tanh((rawIndex - maxIndex) / 1.2f) * overshootCap
         else -> rawIndex
     }
+
+internal data class PillDragRelease(
+    val targetIndex: Int,
+    val initialSlotVelocity: Float,
+)
+
+/**
+ * 根据松手位置与水平速度计算滑动胶囊目标槽位与初始槽位速度：
+ * - 常规模式下将横向像素速度换算为槽位速度并限幅，短距离快划可按动量投影至相邻槽位；
+ * - 减少动画模式下忽略速度并直接四舍五入至最近槽位。
+ */
+internal fun resolvePillDragRelease(
+    currentIndex: Float,
+    velocityPxPerSec: Float,
+    slotWidthPx: Float,
+    lastIndex: Int,
+    reduceMotion: Boolean = false,
+    projectionTimeSec: Float = 0.12f,
+    maxSlotVelocity: Float = 12f,
+): PillDragRelease {
+    if (lastIndex <= 0) return PillDragRelease(targetIndex = 0, initialSlotVelocity = 0f)
+    val safeCurrent = if (currentIndex.isFinite()) currentIndex else 0f
+    if (reduceMotion) {
+        return PillDragRelease(
+            targetIndex = safeCurrent.roundToInt().coerceIn(0, lastIndex),
+            initialSlotVelocity = 0f,
+        )
+    }
+    val rawSlotVelocity =
+        if (velocityPxPerSec.isFinite() && slotWidthPx.isFinite() && slotWidthPx > 0f) {
+            velocityPxPerSec / slotWidthPx
+        } else {
+            0f
+        }
+    val clampedVelocity = rawSlotVelocity.coerceIn(-maxSlotVelocity, maxSlotVelocity)
+    val projectedIndex = (safeCurrent + clampedVelocity * projectionTimeSec).roundToInt().coerceIn(0, lastIndex)
+    return PillDragRelease(
+        targetIndex = projectedIndex,
+        initialSlotVelocity = clampedVelocity,
+    )
+}
 
 /**
  * 绘制扁平哑光滑动胶囊滑块（参考 mini-bangumi `ZenFloatingBottomBar`）：

@@ -130,6 +130,8 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
 import androidx.compose.ui.node.DrawModifierNode
@@ -1248,6 +1250,8 @@ fun FloatingNavBar(
     val travel = remember { Animatable(selectedIndex.toFloat()) }
     val dragLift = remember { Animatable(0f) }
     var isDragging by remember { mutableStateOf(false) }
+    var settleNonce by remember { mutableIntStateOf(0) }
+    val pendingInitialVelocity = remember { floatArrayOf(0f) }
     var barWidthPx by remember { mutableFloatStateOf(0f) }
     var lastHapticSlot by remember { mutableIntStateOf(selectedIndex) }
 
@@ -1274,13 +1278,19 @@ fun FloatingNavBar(
             androidx.compose.runtime.derivedStateOf { !reduce && (isDragging || abs(travel.value - selectedIndex.toFloat()) > 0.06f) }
         }
 
-    LaunchedEffect(selectedIndex, reduce, isDragging) {
+    LaunchedEffect(selectedIndex, reduce, isDragging, settleNonce) {
         if (isDragging) return@LaunchedEffect
+        val initialVelocity = pendingInitialVelocity[0]
+        pendingInitialVelocity[0] = 0f
         val target = selectedIndex.toFloat()
         if (reduce) {
             travel.snapTo(target)
-        } else if (travel.value != target) {
-            travel.animateTo(target, slideSpec)
+        } else if (travel.value != target || initialVelocity != 0f) {
+            travel.animateTo(
+                targetValue = target,
+                animationSpec = slideSpec,
+                initialVelocity = initialVelocity,
+            )
         }
     }
     LaunchedEffect(isMoving, reduce) {
@@ -1377,21 +1387,34 @@ fun FloatingNavBar(
                 .height(NavIslandHeight)
                 .onSizeChanged { barWidthPx = it.width.toFloat() }
                 .pointerInput(items.size, reduce) {
+                    val velocityTracker = VelocityTracker()
+                    var hasVelocitySample = false
                     var dragStartIndex = 0f
+                    var latestDragIndex = 0f
                     var totalDragPx = 0f
                     detectHorizontalDragGestures(
                         onDragStart = {
+                            velocityTracker.resetTracking()
+                            hasVelocitySample = false
+                            pendingInitialVelocity[0] = 0f
                             isDragging = true
                             dragStartIndex = travel.value
+                            latestDragIndex = dragStartIndex
                             totalDragPx = 0f
                             lastHapticSlot = currentSelected
                         },
                         onHorizontalDrag = { change, dragAmount ->
                             change.consume()
+                            if (!hasVelocitySample) {
+                                velocityTracker.addPosition(change.previousUptimeMillis, change.previousPosition)
+                                hasVelocitySample = true
+                            }
+                            velocityTracker.addPointerInputChange(change)
                             val slotW = ((barWidthPx - horizontalInsetPx * 2f) / items.size).coerceAtLeast(1f)
                             totalDragPx += dragAmount
                             val raw = dragStartIndex + totalDragPx / slotW
                             val banded = liquidRubberBand(raw, maxIndex)
+                            latestDragIndex = banded
                             scope.launch { travel.snapTo(banded) }
                             val nearest = banded.roundToInt().coerceIn(0, items.lastIndex)
                             if (nearest != lastHapticSlot) {
@@ -1400,27 +1423,24 @@ fun FloatingNavBar(
                             }
                         },
                         onDragEnd = {
-                            val targetIdx = travel.value.roundToInt().coerceIn(0, items.lastIndex)
+                            val slotW = ((barWidthPx - horizontalInsetPx * 2f) / items.size).coerceAtLeast(1f)
+                            val release =
+                                resolvePillDragRelease(
+                                    currentIndex = latestDragIndex,
+                                    velocityPxPerSec = velocityTracker.calculateVelocity().x,
+                                    slotWidthPx = slotW,
+                                    lastIndex = items.lastIndex,
+                                    reduceMotion = reduce,
+                                )
+                            pendingInitialVelocity[0] = release.initialSlotVelocity
                             isDragging = false
-                            currentOnTab(items[targetIdx].tab)
-                            scope.launch {
-                                if (reduce) {
-                                    travel.snapTo(targetIdx.toFloat())
-                                } else {
-                                    travel.animateTo(targetIdx.toFloat(), slideSpec)
-                                }
-                            }
+                            settleNonce++
+                            currentOnTab(items[release.targetIndex].tab)
                         },
                         onDragCancel = {
-                            val targetIdx = currentSelected
+                            pendingInitialVelocity[0] = 0f
                             isDragging = false
-                            scope.launch {
-                                if (reduce) {
-                                    travel.snapTo(targetIdx.toFloat())
-                                } else {
-                                    travel.animateTo(targetIdx.toFloat(), slideSpec)
-                                }
-                            }
+                            settleNonce++
                         },
                     )
                 },
