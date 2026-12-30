@@ -1,6 +1,13 @@
 name: Branch Protection Audit
 
 on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/rulesets/**'
+      - 'scripts/check_branch_protection.py'
+      - 'scripts/test_check_branch_protection.py'
+      - '.github/workflows/branch-protection-audit.yml'
   schedule:
     - cron: '0 2 * * *'
   workflow_dispatch:
@@ -19,6 +26,22 @@ concurrency:
   cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
 jobs:
+  validate-ruleset-spec:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Validate .github/rulesets/main.json and audit script tests
+        run: |
+          python3 scripts/check_branch_protection.py --validate-only
+          python3 -m unittest discover -s scripts -p "test_check_branch_protection.py" -v
+
   apply-main-ruleset:
     if: github.event_name == 'workflow_dispatch' && inputs.apply == true
     runs-on: ubuntu-latest
@@ -42,7 +65,7 @@ jobs:
 
   audit-main-ruleset:
     needs: apply-main-ruleset
-    if: always() && (needs.apply-main-ruleset.result == 'success' || needs.apply-main-ruleset.result == 'skipped')
+    if: always() && github.event_name != 'pull_request' && (needs.apply-main-ruleset.result == 'success' || needs.apply-main-ruleset.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

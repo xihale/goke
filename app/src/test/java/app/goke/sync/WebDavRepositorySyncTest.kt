@@ -45,6 +45,7 @@ import app.goke.data.MintDb
 import app.goke.data.Repository
 import app.goke.data.WebDavCredentialVault
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
@@ -2565,15 +2566,14 @@ class WebDavRepositorySyncTest {
                 assertNotNull(parentSyncError)
 
                 // Concurrent refreshes coalesce into a single PROPFIND and surface Loading -> Error without altering lastError.
-                // Drive the second refresh from the main coroutine while the first is parked inside PROPFIND, so its entry
-                // into the manager always observes the in-flight deferred: a Default-dispatched second call could previously
-                // start only after the first already finished on a starved runner (CI), issuing a second PROPFIND instead.
+                // Start the second refresh UNDISPATCHED so it synchronously enters refreshRemoteBackups() and attaches to
+                // the in-flight deferred before allowBackupsPropfind is released, eliminating any scheduling race on CI.
                 val first = async(Dispatchers.Default) { mgr.refreshRemoteBackups() }
                 assertTrue(backupsPropfindStarted.await(5, TimeUnit.SECONDS))
                 assertEquals(RemoteBackupsState.Loading, mgr.state.value.backupsState)
-                val releaser = async(Dispatchers.Default) { allowBackupsPropfind.countDown() }
-                val second = mgr.refreshRemoteBackups()
-                val results = listOf(first.await(), second)
+                val second = async(start = CoroutineStart.UNDISPATCHED) { mgr.refreshRemoteBackups() }
+                allowBackupsPropfind.countDown()
+                val results = listOf(first.await(), second.await())
                 assertTrue(results.all { it.isFailure })
                 assertEquals(1, backupsPropfindCount.get())
                 assertTrue(mgr.state.value.backupsState is RemoteBackupsState.Error)
