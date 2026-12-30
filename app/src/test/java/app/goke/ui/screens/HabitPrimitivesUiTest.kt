@@ -386,7 +386,8 @@ class HabitPrimitivesUiTest {
         rule.waitForIdle()
         rule.onNodeWithText("清除记录").performClick()
         rule.waitUntil(5_000) {
-            app.repo.snapshot.value.habitCheckIns.none { it.deletedAt == null && it.habitId == habit.id }
+            app.repo.snapshot.value.habitCheckIns
+                .none { it.deletedAt == null && it.habitId == habit.id }
         }
         rule.waitForIdle()
         rule.onAllNodesWithText("-").assertCountEquals(0)

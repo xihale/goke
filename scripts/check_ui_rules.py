@@ -1709,9 +1709,7 @@ def check_motion_rules(path: pathlib.Path, violations: list[tuple[str, str, int,
         ) or bool(REDUCE_GUARD_INLINE_IF_RE.search(prefix_on_line))
         if not in_reduce_guard:
             prev_line = (
-                lines[call_start_line - 2].split("//", 1)[0].strip()
-                if call_start_line >= 2
-                else ""
+                lines[call_start_line - 2].split("//", 1)[0].strip() if call_start_line >= 2 else ""
             )
             if REDUCE_GUARD_INLINE_IF_RE.search(prev_line) and not prev_line.endswith("{"):
                 in_reduce_guard = True
