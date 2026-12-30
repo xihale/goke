@@ -445,20 +445,80 @@ class WebDavClient(
         maxConflictRetries: Int = MAX_CONFLICT_RETRIES,
         lastEtag: String? = null,
         onUploadedPayload: ((ByteArray, Long) -> Unit)? = null,
+        optimisticPutEtag: String? = null,
     ): WebDavSyncOutcome {
         val folderUrl = resolveFolderUrl(config)
         val normalizedLastEtag = lastEtag?.trim()?.takeIf { it.isNotEmpty() }
+        val normalizedOptimisticPutEtag = optimisticPutEtag?.trim()?.takeIf { it.isNotEmpty() }
+        val syncFileUrl = "${folderUrl}$SYNC_FILE_NAME"
         var collectionEnsured = false
-        if (normalizedLastEtag == null) {
+
+        if (normalizedOptimisticPutEtag != null) {
+            val (localSnapshot, localPurged) = localProvider()
+            val optimisticMerge =
+                if (localPurged.isEmpty()) {
+                    MergeResult(
+                        mergedSnapshot = localSnapshot,
+                        toApplyLocally = emptyList(),
+                        pulledCount = 0,
+                        pushedCount = localSnapshot.allRecords().size,
+                        conflictCount = 0,
+                        remoteNeedsUpdate = true,
+                    )
+                } else {
+                    SnapshotMerger.merge(localSnapshot, null, localPurged)
+                }
+            val now = clock()
+            val outBundle = ExportBundle(exportedAt = now, snapshot = optimisticMerge.mergedSnapshot)
+            val encodedPayload = SyncCrypto.encodeBundle(outBundle, config.passphrase)
+            val putHeaders = LinkedHashMap<String, String>(authHeaders(config))
+            putHeaders["Content-Type"] = "application/json; charset=utf-8"
+            putHeaders["If-Match"] = normalizedOptimisticPutEtag
+
+            val putResp =
+                transport.execute(
+                    WebDavHttpRequest(
+                        method = "PUT",
+                        url = syncFileUrl,
+                        headers = putHeaders,
+                        body = encodedPayload,
+                    ),
+                )
+
+            if (putResp.statusCode in 200..299) {
+                onUploadedPayload?.invoke(encodedPayload, now)
+                val backupCreated =
+                    if (shouldWriteRemoteBackup && config.remoteBackupKeep > 0) {
+                        runCatching {
+                            writeRollingBackup(config, folderUrl, encodedPayload, now)
+                            true
+                        }.getOrDefault(false)
+                    } else {
+                        false
+                    }
+                return WebDavSyncOutcome(
+                    mergeResult = optimisticMerge,
+                    etag = putResp.header("ETag")?.trim()?.takeIf { it.isNotEmpty() },
+                    syncedAt = now,
+                    remoteBackupCreated = backupCreated,
+                )
+            }
+
+            if (putResp.statusCode != 412 && putResp.statusCode != 404 && putResp.statusCode != 409) {
+                checkWriteStatus(putResp)
+            }
+
+            ensureCollection(config, folderUrl)
+            collectionEnsured = true
+        } else if (normalizedLastEtag == null) {
             ensureCollection(config, folderUrl)
             collectionEnsured = true
         }
-        val syncFileUrl = "${folderUrl}$SYNC_FILE_NAME"
 
         var attempt = 0
         while (true) {
             attempt++
-            val sendIfNoneMatch = attempt == 1 && normalizedLastEtag != null
+            val sendIfNoneMatch = attempt == 1 && normalizedOptimisticPutEtag == null && normalizedLastEtag != null
             val getHeaders =
                 if (sendIfNoneMatch) {
                     authHeaders(config) + ("If-None-Match" to normalizedLastEtag)

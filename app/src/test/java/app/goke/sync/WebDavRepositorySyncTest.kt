@@ -890,15 +890,17 @@ class WebDavRepositorySyncTest {
                 assertEquals(0L, downloadedBytes.get())
                 assertEquals("\"etag-1\"", mgr.state.value.prefs.lastEtag)
 
-                // 3. Offline/background local edit -> hash changes -> omits If-None-Match and pushes edit
+                // 3. Offline/background local edit -> hash changes -> optimistic conditional PUT with If-Match
                 val offlineTask = Task(id = "t-offline", title = "Offline Edit", updatedAt = 8000L)
                 repo.commit(ChangeSet(id = "op-2", description = "offline", changes = listOf(Change.Add(offlineTask)), createdAt = 8000L))
                 recordedRequests.clear()
+                downloadedBytes.set(0L)
                 val pushRes = mgr.syncNow()
                 assertTrue(pushRes.isSuccess)
-                val getReq = recordedRequests.first { it.method == "GET" }
-                assertNull(getReq.headers["If-None-Match"])
-                assertTrue(recordedRequests.any { it.method == "PUT" })
+                assertEquals(1, recordedRequests.size)
+                assertEquals("PUT", recordedRequests.single().method)
+                assertEquals("\"etag-1\"", recordedRequests.single().headers["If-Match"])
+                assertEquals(0L, downloadedBytes.get())
                 assertEquals("\"etag-2\"", mgr.state.value.prefs.lastEtag)
                 val decodedRemote = SyncCrypto.decodeBundle(remoteBytes, "shared-secret")
                 assertNotNull(decodedRemote.snapshot.find("t-offline"))
@@ -2979,6 +2981,298 @@ class WebDavRepositorySyncTest {
                 )
             } finally {
                 savedSnapshotFile?.delete()
+                scope.cancel()
+                db.close()
+            }
+        }
+
+    @Test
+    fun optimisticPutReusesSnapshotHashFallsBackOn412AndHandlesMissingEtag() =
+        runBlocking {
+            val db = MintDb(app, name = "webdav-opt-put-${UUID.randomUUID()}.db")
+            val repo = Repository(db = db, clock = { 10_000L })
+            repo.load()
+            val t1 = Task(id = "t-opt-1", title = "Initial", updatedAt = 10_000L)
+            repo.commit(ChangeSet(id = "op-opt-1", description = "add", changes = listOf(Change.Add(t1)), createdAt = 10_000L))
+
+            var remoteBytes =
+                SyncCrypto.encodeBundle(
+                    ExportBundle(exportedAt = 10_000L, snapshot = repo.snapshot.value),
+                    passphrase = "shared-secret",
+                    iterations = 10_000,
+                )
+            var currentEtag = "\"e-1\""
+            var nextPutEtag: String? = "\"e-2\""
+            val recordedRequests = CopyOnWriteArrayList<WebDavHttpRequest>()
+
+            val transport =
+                object : WebDavTransport {
+                    override fun execute(request: WebDavHttpRequest): WebDavHttpResponse {
+                        recordedRequests += request
+                        return when (request.method) {
+                            "PROPFIND" -> {
+                                WebDavHttpResponse(207)
+                            }
+
+                            "GET" -> {
+                                WebDavHttpResponse(200, mapOf("ETag" to currentEtag), remoteBytes)
+                            }
+
+                            "PUT" -> {
+                                val ifMatch = request.headers["If-Match"]
+                                if (ifMatch != null && ifMatch != currentEtag) {
+                                    WebDavHttpResponse(412)
+                                } else {
+                                    remoteBytes = request.body ?: ByteArray(0)
+                                    val respEtag = nextPutEtag
+                                    if (respEtag != null) {
+                                        currentEtag = respEtag
+                                        WebDavHttpResponse(204, mapOf("ETag" to respEtag))
+                                    } else {
+                                        WebDavHttpResponse(204)
+                                    }
+                                }
+                            }
+
+                            else -> {
+                                WebDavHttpResponse(200)
+                            }
+                        }
+                    }
+                }
+
+            val store = WebDavSyncStore(app)
+            store.clear()
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+            try {
+                val mgr =
+                    WebDavSyncManager(
+                        context = app,
+                        repo = repo,
+                        store = store,
+                        vault = MemoryWebDavVault(),
+                        scope = scope,
+                        client = WebDavClient(transport = transport, clock = { 12_000L }),
+                        clock = { 12_000L },
+                    )
+                mgr.saveConfig("https://dav.example.com", "u", "p", "/goke-sync", "shared-secret", false, true)
+                assertTrue(mgr.syncNow().isSuccess)
+                assertEquals("\"e-1\"", mgr.state.value.prefs.lastEtag)
+
+                // 1. Single-device local edit -> optimistic PUT (1 HTTP call, 1 snapshotHash computation)
+                val t2 = Task(id = "t-opt-2", title = "Local Edit", updatedAt = 13_000L)
+                repo.commit(ChangeSet(id = "op-opt-2", description = "edit", changes = listOf(Change.Add(t2)), createdAt = 13_000L))
+                recordedRequests.clear()
+                val hashesBefore = mgr.snapshotHashComputationCount()
+                assertTrue(mgr.syncNow().isSuccess)
+                assertEquals(listOf("PUT"), recordedRequests.map { it.method })
+                assertEquals("\"e-1\"", recordedRequests.single().headers["If-Match"])
+                assertEquals(hashesBefore + 1, mgr.snapshotHashComputationCount())
+                assertEquals("\"e-2\"", mgr.state.value.prefs.lastEtag)
+                assertEquals(
+                    WebDavSyncManager.snapshotHash(repo.snapshot.value),
+                    mgr.state.value.prefs.lastSyncedSnapshotHash,
+                )
+
+                // 2. Concurrent remote edit -> optimistic PUT gets 412 -> falls back to PROPFIND + GET + merge + PUT
+                val remoteConcurrentTask = Task(id = "t-remote-concurrent", title = "From iOS", updatedAt = 14_000L)
+                val remoteSnapshot = repo.snapshot.value.put(remoteConcurrentTask)
+                remoteBytes =
+                    SyncCrypto.encodeBundle(
+                        ExportBundle(exportedAt = 14_000L, snapshot = remoteSnapshot),
+                        passphrase = "shared-secret",
+                        iterations = 10_000,
+                    )
+                currentEtag = "\"e-remote\""
+                nextPutEtag = "\"e-3\""
+
+                val t3 = Task(id = "t-opt-3", title = "Local Concurrent", updatedAt = 14_500L)
+                repo.commit(ChangeSet(id = "op-opt-3", description = "edit3", changes = listOf(Change.Add(t3)), createdAt = 14_500L))
+                recordedRequests.clear()
+                assertTrue(mgr.syncNow().isSuccess)
+                assertEquals(listOf("PUT", "PROPFIND", "GET", "PUT"), recordedRequests.map { it.method })
+                assertEquals("\"e-2\"", recordedRequests[0].headers["If-Match"])
+                assertNull(recordedRequests[2].headers["If-None-Match"])
+                assertEquals("\"e-remote\"", recordedRequests[3].headers["If-Match"])
+                assertEquals("\"e-3\"", mgr.state.value.prefs.lastEtag)
+                assertNotNull(repo.snapshot.value.find("t-remote-concurrent"))
+                assertNotNull(repo.snapshot.value.find("t-opt-3"))
+
+                // 3. Server omits ETag on optimistic PUT -> lastEtag becomes null -> next edit uses standard path
+                nextPutEtag = null
+                val t4 = Task(id = "t-opt-4", title = "Missing ETag Edit", updatedAt = 15_000L)
+                repo.commit(ChangeSet(id = "op-opt-4", description = "edit4", changes = listOf(Change.Add(t4)), createdAt = 15_000L))
+                recordedRequests.clear()
+                assertTrue(mgr.syncNow().isSuccess)
+                assertEquals(listOf("PUT"), recordedRequests.map { it.method })
+                assertNull(mgr.state.value.prefs.lastEtag)
+
+                nextPutEtag = "\"e-5\""
+                val t5 = Task(id = "t-opt-5", title = "After Missing ETag", updatedAt = 16_000L)
+                repo.commit(ChangeSet(id = "op-opt-5", description = "edit5", changes = listOf(Change.Add(t5)), createdAt = 16_000L))
+                recordedRequests.clear()
+                assertTrue(mgr.syncNow().isSuccess)
+                assertEquals(listOf("PROPFIND", "GET", "PUT"), recordedRequests.map { it.method })
+                assertEquals("\"e-5\"", mgr.state.value.prefs.lastEtag)
+            } finally {
+                scope.cancel()
+                db.close()
+            }
+        }
+
+    @Test
+    fun localEditsCoalesceWith15SecondDebounceAndFlushOnBackgrounding() =
+        runBlocking {
+            assertEquals(15_000L, WebDavSyncManager.DEBOUNCE_MS)
+
+            val db = MintDb(app, name = "webdav-debounce-flush-${UUID.randomUUID()}.db")
+            val repo = Repository(db = db, clock = { 20_000L })
+            repo.load()
+
+            var remoteBytes =
+                SyncCrypto.encodeBundle(
+                    ExportBundle(exportedAt = 20_000L, snapshot = repo.snapshot.value),
+                    passphrase = null,
+                )
+            var currentEtag = "\"e-init\""
+            val putCount = AtomicInteger(0)
+            val totalRequests = AtomicInteger(0)
+            val firstFlushLatch = CountDownLatch(1)
+
+            val transport =
+                object : WebDavTransport {
+                    override fun execute(request: WebDavHttpRequest): WebDavHttpResponse {
+                        totalRequests.incrementAndGet()
+                        return when (request.method) {
+                            "PROPFIND" -> {
+                                WebDavHttpResponse(207)
+                            }
+
+                            "GET" -> {
+                                WebDavHttpResponse(200, mapOf("ETag" to currentEtag), remoteBytes)
+                            }
+
+                            "PUT" -> {
+                                if (!request.url.contains("/backups/")) {
+                                    remoteBytes = request.body ?: ByteArray(0)
+                                    val n = putCount.incrementAndGet()
+                                    currentEtag = "\"e-put-$n\""
+                                    firstFlushLatch.countDown()
+                                }
+                                WebDavHttpResponse(204, mapOf("ETag" to currentEtag))
+                            }
+
+                            else -> {
+                                WebDavHttpResponse(200)
+                            }
+                        }
+                    }
+                }
+
+            val store = WebDavSyncStore(app)
+            store.clear()
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+            try {
+                // Part A: Rapid edits coalesce into a single sync
+                val coalescingMgr =
+                    WebDavSyncManager(
+                        context = app,
+                        repo = repo,
+                        store = store,
+                        vault = MemoryWebDavVault(),
+                        scope = scope,
+                        client = WebDavClient(transport = transport, clock = { 21_000L }),
+                        clock = { 21_000L },
+                        debounceMs = 150L,
+                    )
+                coalescingMgr.saveConfig("https://dav.example.com", "u", "p", "/goke-sync", "", false, true)
+                assertTrue(coalescingMgr.syncNow().isSuccess)
+                val putsAfterInit = putCount.get()
+
+                repeat(3) { i ->
+                    repo.commit(
+                        ChangeSet(
+                            id = "op-coal-$i",
+                            description = "coal-$i",
+                            changes = listOf(Change.Add(Task(id = "t-coal-$i", title = "Coal $i", updatedAt = 21_100L + i))),
+                            createdAt = 21_100L + i,
+                        ),
+                    )
+                    coalescingMgr.onLocalSnapshotChanged()
+                }
+                coalescingMgr.awaitPendingDebouncedSync()
+                assertEquals(putsAfterInit + 1, putCount.get())
+
+                // Part B: 15-second debounce cancels and flushes immediately on flushPendingSyncIfNeeded() and GokeApp backgrounding
+                val flushMgr =
+                    WebDavSyncManager(
+                        context = app,
+                        repo = repo,
+                        store = store,
+                        vault = MemoryWebDavVault(),
+                        scope = scope,
+                        client = WebDavClient(transport = transport, clock = { 22_000L }),
+                        clock = { 22_000L },
+                        debounceMs = WebDavSyncManager.DEBOUNCE_MS,
+                    )
+                flushMgr.saveConfig("https://dav.example.com", "u", "p", "/goke-sync", "", false, true)
+
+                // Flushing without pending local edits does zero network I/O
+                val requestsBeforeIdleFlush = totalRequests.get()
+                flushMgr.flushPendingSyncIfNeeded()
+                flushMgr.awaitPendingDebouncedSync()
+                assertEquals(requestsBeforeIdleFlush, totalRequests.get())
+
+                // Pending local edit with 15s debounce flushes immediately on flushPendingSyncIfNeeded()
+                repo.commit(
+                    ChangeSet(
+                        id = "op-flush-1",
+                        description = "flush-1",
+                        changes = listOf(Change.Add(Task(id = "t-flush-1", title = "Flush 1", updatedAt = 22_100L))),
+                        createdAt = 22_100L,
+                    ),
+                )
+                val putsBeforeFlush = putCount.get()
+                flushMgr.onLocalSnapshotChanged()
+                val startMs = System.currentTimeMillis()
+                flushMgr.flushPendingSyncIfNeeded()
+                flushMgr.awaitPendingDebouncedSync()
+                val elapsedMs = System.currentTimeMillis() - startMs
+                assertEquals(putsBeforeFlush + 1, putCount.get())
+                assertTrue("Expected immediate flush well under 15s debounce, took ${elapsedMs}ms", elapsedMs < 5_000L)
+
+                // Subsequent flush without new edits does zero network I/O
+                val requestsAfterFlush = totalRequests.get()
+                flushMgr.flushPendingSyncIfNeeded()
+                flushMgr.awaitPendingDebouncedSync()
+                assertEquals(requestsAfterFlush, totalRequests.get())
+
+                // GokeApp uiActive true -> false triggers flushPendingSyncIfNeeded()
+                app.setWebDavSyncForTest(flushMgr)
+                try {
+                    app.uiActive.value = true
+                    repo.commit(
+                        ChangeSet(
+                            id = "op-bg-1",
+                            description = "bg-1",
+                            changes = listOf(Change.Add(Task(id = "t-bg-1", title = "BG Flush", updatedAt = 22_200L))),
+                            createdAt = 22_200L,
+                        ),
+                    )
+                    val putsBeforeBg = putCount.get()
+                    flushMgr.onLocalSnapshotChanged()
+                    app.uiActive.value = false
+                    val bgDeadline = System.currentTimeMillis() + 5_000L
+                    while (putCount.get() == putsBeforeBg && System.currentTimeMillis() < bgDeadline) {
+                        Thread.sleep(20L)
+                    }
+                    flushMgr.awaitPendingDebouncedSync()
+                    assertEquals(putsBeforeBg + 1, putCount.get())
+                } finally {
+                    app.uiActive.value = false
+                    app.setWebDavSyncForTest(null)
+                }
+            } finally {
                 scope.cancel()
                 db.close()
             }
