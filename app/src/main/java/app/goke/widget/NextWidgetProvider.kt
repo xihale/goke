@@ -1,11 +1,8 @@
 package app.goke.widget
 
 import android.app.PendingIntent
-import android.appwidget.AppWidgetManager
-import android.appwidget.AppWidgetProvider
 import android.content.Context
 import android.net.Uri
-import android.os.Bundle
 import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
@@ -27,55 +24,27 @@ import app.goke.ui.monthDay
 import java.time.LocalDateTime
 
 /** 「下一件事」紧凑 4×1 胶囊小组件：下一节课 / 日程块 / 待取快递 / 今日待办 + 一键开启专注与新建。 */
-class NextWidgetProvider : AppWidgetProvider() {
-    override fun onUpdate(
-        context: Context,
-        manager: AppWidgetManager,
-        appWidgetIds: IntArray,
-    ) {
-        WidgetKit.onUpdateAfterRepoReady(
-            receiver = this,
-            ctx = context,
-            manager = manager,
-            appWidgetIds = appWidgetIds,
-            prepare = { appCtx, snap, st, now ->
-                pickSummaries(appCtx, snap, st, now, limit = MAX_PREVIEW_SUMMARIES)
-            },
-            build = { appCtx, _, snap, st, now, size, summaries ->
-                build(appCtx, snap, st, now = now, size = size, precomputedSummaries = summaries)
-            },
-        )
-    }
+class NextWidgetProvider : RepoWidgetProvider<List<NextWidgetProvider.Summary>>() {
+    override fun prepare(
+        appCtx: Context,
+        snap: Snapshot,
+        st: Settings,
+        now: LocalDateTime,
+    ): List<Summary> = pickSummaries(appCtx, snap, st, now, limit = MAX_PREVIEW_SUMMARIES)
 
-    override fun onAppWidgetOptionsChanged(
-        context: Context,
-        appWidgetManager: AppWidgetManager,
+    override fun buildWidget(
+        appCtx: Context,
         appWidgetId: Int,
-        newOptions: Bundle,
-    ) {
-        WidgetKit.onOptionsChangedAfterRepoReady(
-            receiver = this,
-            ctx = context,
-            manager = appWidgetManager,
-            appWidgetId = appWidgetId,
-            newOptions = newOptions,
-            prepare = { appCtx, snap, st, now ->
-                pickSummaries(appCtx, snap, st, now, limit = MAX_PREVIEW_SUMMARIES)
-            },
-            build = { appCtx, snap, st, now, size, summaries ->
-                build(appCtx, snap, st, now = now, size = size, precomputedSummaries = summaries)
-            },
-        )
-    }
+        snap: Snapshot,
+        st: Settings,
+        now: LocalDateTime,
+        size: WidgetKit.SizeClass,
+        prepared: List<Summary>,
+    ): RemoteViews = build(appCtx, snap, st, now = now, size = size, precomputedSummaries = prepared)
 
-    override fun onDisabled(context: Context) {
-        super.onDisabled(context)
-        WidgetKit.onProviderDisabled(context, NextWidgetProvider::class.java)
-    }
+    enum class BadgeTone { MUTED, CODE, OVERDUE }
 
-    internal enum class BadgeTone { MUTED, CODE, OVERDUE }
-
-    internal data class Summary(
+    data class Summary(
         val badge: String = "",
         val badgeTone: BadgeTone = BadgeTone.MUTED,
         val startTime: String? = null,
@@ -112,19 +81,7 @@ class NextWidgetProvider : AppWidgetProvider() {
             st: Settings,
             rescheduleTick: Boolean = true,
         ) {
-            WidgetKit.refreshAllRepoWidgets(
-                ctx = ctx,
-                providerClass = NextWidgetProvider::class.java,
-                snap = snap,
-                st = st,
-                rescheduleTick = rescheduleTick,
-                prepare = { now ->
-                    pickSummaries(ctx, snap, st, now, limit = MAX_PREVIEW_SUMMARIES)
-                },
-                build = { _, now, size, summaries ->
-                    build(ctx, snap, st, now = now, size = size, precomputedSummaries = summaries)
-                },
-            )
+            NextWidgetProvider().refreshAll(ctx, snap, st, rescheduleTick)
         }
 
         private fun timeRange(

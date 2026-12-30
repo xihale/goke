@@ -116,6 +116,7 @@ import app.goke.ui.LocalNav
 import app.goke.ui.Nav
 import app.goke.ui.Route
 import app.goke.ui.Tab
+import app.goke.ui.components.AnimatedErrorBanner
 import app.goke.ui.components.ChangeList
 import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.EmptyState
@@ -1850,52 +1851,72 @@ fun ImportScreen(
                                     parseDone = true
                                 }
 
-                                if (!parseDone) {
-                                    Row(Modifier.fillMaxWidth().padding(24.dp), horizontalArrangement = Arrangement.Center) {
-                                        MintProgressIndicator()
+                                val timetableParseStage =
+                                    when {
+                                        !parseDone -> ImportParseStage.LOADING
+                                        parsedImport == null -> ImportParseStage.ERROR
+                                        else -> ImportParseStage.READY
                                     }
-                                    return@Column
-                                }
-
-                                val imported = parsedImport
-                                if (imported == null) {
-                                    MintErrorBanner(
-                                        message = parseError ?: stringResource(R.string.import_failed),
-                                    )
-                                    ImportWarningsList(skipped = emptyList(), warnings = parseWarnings)
-                                    FilledTonalButton(
-                                        onClick = { picker.launch(pickerMimes) },
+                                MintContentSwap(
+                                    targetState = timetableParseStage,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    animateSize = true,
+                                    label = "import-timetable-parse",
+                                ) { stage ->
+                                    Column(
                                         modifier = Modifier.fillMaxWidth(),
-                                    ) { Text(stringResource(R.string.import_pick_again)) }
-                                    return@Column
-                                }
+                                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                                    ) {
+                                        when (stage) {
+                                            ImportParseStage.LOADING -> {
+                                                Row(Modifier.fillMaxWidth().padding(24.dp), horizontalArrangement = Arrangement.Center) {
+                                                    MintProgressIndicator()
+                                                }
+                                            }
 
-                                val label = imported.displayName.ifBlank { imported.semesterName.ifBlank { defaultRefName } }
-                                val cardTitle = fileName.ifBlank { label }
-                                TimetableImportPlanSection(
-                                    imported = imported,
-                                    warnings = parseWarnings,
-                                    cardTitle = cardTitle,
-                                    subtitleRes = R.string.import_kind_timetable_json,
-                                    opDescription = resources.getString(R.string.import_op_desc, cardTitle),
-                                    metaSwitchTitleRes = R.string.import_wakeup_apply_meta,
-                                    fallbackReferenceName = label,
-                                    snap = snap,
-                                    activeSemesters = activeSemesters,
-                                    baseSemester = sem,
-                                    targetMode = targetMode,
-                                    onTargetModeChange = { targetMode = it },
-                                    selectedSemesterId = selectedSemesterId,
-                                    onSelectedSemesterIdChange = { selectedSemesterId = it },
-                                    referenceName = referenceName,
-                                    onReferenceNameChange = { referenceName = it },
-                                    replaceImported = replaceImported,
-                                    onReplaceImportedChange = { replaceImported = it },
-                                    newSemId = newSemId,
-                                    todayMonday = todayMonday,
-                                    now = now,
-                                    onPickAgain = { picker.launch(pickerMimes) },
-                                )
+                                            ImportParseStage.ERROR -> {
+                                                MintErrorBanner(
+                                                    message = parseError ?: stringResource(R.string.import_failed),
+                                                )
+                                                ImportWarningsList(skipped = emptyList(), warnings = parseWarnings)
+                                                FilledTonalButton(
+                                                    onClick = { picker.launch(pickerMimes) },
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                ) { Text(stringResource(R.string.import_pick_again)) }
+                                            }
+
+                                            ImportParseStage.READY -> {
+                                                val imported = parsedImport ?: return@Column
+                                                val label = imported.displayName.ifBlank { imported.semesterName.ifBlank { defaultRefName } }
+                                                val cardTitle = fileName.ifBlank { label }
+                                                TimetableImportPlanSection(
+                                                    imported = imported,
+                                                    warnings = parseWarnings,
+                                                    cardTitle = cardTitle,
+                                                    subtitleRes = R.string.import_kind_timetable_json,
+                                                    opDescription = resources.getString(R.string.import_op_desc, cardTitle),
+                                                    metaSwitchTitleRes = R.string.import_wakeup_apply_meta,
+                                                    fallbackReferenceName = label,
+                                                    snap = snap,
+                                                    activeSemesters = activeSemesters,
+                                                    baseSemester = sem,
+                                                    targetMode = targetMode,
+                                                    onTargetModeChange = { targetMode = it },
+                                                    selectedSemesterId = selectedSemesterId,
+                                                    onSelectedSemesterIdChange = { selectedSemesterId = it },
+                                                    referenceName = referenceName,
+                                                    onReferenceNameChange = { referenceName = it },
+                                                    replaceImported = replaceImported,
+                                                    onReplaceImportedChange = { replaceImported = it },
+                                                    newSemId = newSemId,
+                                                    todayMonday = todayMonday,
+                                                    now = now,
+                                                    onPickAgain = { picker.launch(pickerMimes) },
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                                 return@Column
                             }
                             if (s.kind == ImportState.Kind.SHIFT_CSV || s.kind == ImportState.Kind.SHIFT_XLSX) {
@@ -1922,62 +1943,88 @@ fun ImportScreen(
                                         }
                                     parseDone = true
                                 }
-                                if (!parseDone) {
-                                    Row(Modifier.fillMaxWidth().padding(24.dp), horizontalArrangement = Arrangement.Center) {
-                                        MintProgressIndicator()
+                                val shiftParseStage =
+                                    when {
+                                        !parseDone -> ImportParseStage.LOADING
+                                        parsed == null -> ImportParseStage.ERROR
+                                        else -> ImportParseStage.READY
                                     }
-                                    return@Column
-                                }
-                                val schedule = parsed
-                                if (schedule == null) {
-                                    MintErrorBanner(message = stringResource(R.string.shift_parse_failed))
-                                } else {
-                                    val initialMatch =
-                                        remember(schedule, settings.shiftPersonName, shareState.displayName) {
-                                            ShiftCsvImporter.matchPerson(schedule.people, settings.shiftPersonName, shareState.displayName)
-                                        }
-
-                                    fun stageForPerson(person: String) = stageShiftPreview(ctx, app, nav, schedule, person, sem, fileName = fileName)
-
-                                    // 已有记忆姓名 / 课表分享名匹配 / 仅 1 人时，直接进课表高亮预览（顶栏仍可一键切换人员）
-                                    LaunchedEffect(schedule, initialMatch) {
-                                        if (initialMatch != null) {
-                                            stageForPerson(initialMatch.name)
-                                        }
-                                    }
-
-                                    if (initialMatch == null) {
-                                        MintCard {
-                                            Text(fileName.ifBlank { stringResource(R.string.import_file) }, style = MaterialTheme.typography.titleMedium)
-                                            Text(
-                                                stringResource(
-                                                    if (s.kind == ImportState.Kind.SHIFT_XLSX) {
-                                                        R.string.import_kind_shift_xlsx
-                                                    } else {
-                                                        R.string.import_kind_shift_csv
-                                                    },
-                                                ),
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            )
-                                        }
-
-                                        FormSection(stringResource(R.string.shift_who_are_you)) {
-                                            FlatOptionGroup<String?>(
-                                                options =
-                                                    schedule.people.map { name ->
-                                                        name to stringResource(R.string.shift_person_chip, name, schedule.shiftCounts[name] ?: 0)
-                                                    },
-                                                selected = null,
-                                                onSelect = { it?.let(::stageForPerson) },
-                                            )
-                                        }
-                                    }
-                                }
-                                FilledTonalButton(
-                                    onClick = { picker.launch(pickerMimes) },
+                                MintContentSwap(
+                                    targetState = shiftParseStage,
                                     modifier = Modifier.fillMaxWidth(),
-                                ) { Text(stringResource(R.string.import_pick_again)) }
+                                    animateSize = true,
+                                    label = "import-shift-parse",
+                                ) { stage ->
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                                    ) {
+                                        when (stage) {
+                                            ImportParseStage.LOADING -> {
+                                                Row(Modifier.fillMaxWidth().padding(24.dp), horizontalArrangement = Arrangement.Center) {
+                                                    MintProgressIndicator()
+                                                }
+                                            }
+
+                                            ImportParseStage.ERROR -> {
+                                                MintErrorBanner(message = stringResource(R.string.shift_parse_failed))
+                                                FilledTonalButton(
+                                                    onClick = { picker.launch(pickerMimes) },
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                ) { Text(stringResource(R.string.import_pick_again)) }
+                                            }
+
+                                            ImportParseStage.READY -> {
+                                                val schedule = parsed ?: return@Column
+                                                val initialMatch =
+                                                    remember(schedule, settings.shiftPersonName, shareState.displayName) {
+                                                        ShiftCsvImporter.matchPerson(schedule.people, settings.shiftPersonName, shareState.displayName)
+                                                    }
+
+                                                fun stageForPerson(person: String) = stageShiftPreview(ctx, app, nav, schedule, person, sem, fileName = fileName)
+
+                                                // 已有记忆姓名 / 课表分享名匹配 / 仅 1 人时，直接进课表高亮预览（顶栏仍可一键切换人员）
+                                                LaunchedEffect(schedule, initialMatch) {
+                                                    if (initialMatch != null) {
+                                                        stageForPerson(initialMatch.name)
+                                                    }
+                                                }
+
+                                                if (initialMatch == null) {
+                                                    MintCard {
+                                                        Text(fileName.ifBlank { stringResource(R.string.import_file) }, style = MaterialTheme.typography.titleMedium)
+                                                        Text(
+                                                            stringResource(
+                                                                if (s.kind == ImportState.Kind.SHIFT_XLSX) {
+                                                                    R.string.import_kind_shift_xlsx
+                                                                } else {
+                                                                    R.string.import_kind_shift_csv
+                                                                },
+                                                            ),
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        )
+                                                    }
+
+                                                    FormSection(stringResource(R.string.shift_who_are_you)) {
+                                                        FlatOptionGroup<String?>(
+                                                            options =
+                                                                schedule.people.map { name ->
+                                                                    name to stringResource(R.string.shift_person_chip, name, schedule.shiftCounts[name] ?: 0)
+                                                                },
+                                                            selected = null,
+                                                            onSelect = { it?.let(::stageForPerson) },
+                                                        )
+                                                    }
+                                                }
+                                                FilledTonalButton(
+                                                    onClick = { picker.launch(pickerMimes) },
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                ) { Text(stringResource(R.string.import_pick_again)) }
+                                            }
+                                        }
+                                    }
+                                }
                                 return@Column
                             }
                             var committed by remember(s) { mutableStateOf(false) }
@@ -2273,41 +2320,57 @@ fun ImportScreen(
                                 }
                             }
                             val p = plan
-                            if (p == null) {
-                                MintLinearProgressIndicator(Modifier.fillMaxWidth())
-                            } else {
-                                if (p.errors.isNotEmpty()) {
-                                    MintErrorBanner(message = p.errors.joinToString("\n"))
-                                }
-                                if (p.maxWeek > effectiveSem.totalWeeks) Text(stringResource(R.string.import_weeks_exceed, p.maxWeek, effectiveSem.totalWeeks), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                                ImportWarningsList(skipped = p.skipped, warnings = p.warnings)
-
-                                val cs = finalCs
-                                val isRefDestination = effectiveMode == ImportTargetMode.NEW_REFERENCE
-                                if (cs != null) {
-                                    val targetTab = if (isTimetableImport) Tab.TIMETABLE else Tab.CALENDAR
-                                    val targetSemesterId =
-                                        if (isTimetableImport) {
-                                            resolveImportTargetSemesterId(
-                                                mode = effectiveMode,
-                                                selectedExistingSemesterId = selectedExistingSem?.id,
-                                                newSemesterId = newSemId,
-                                            )
-                                        } else {
-                                            null
+                            MintContentSwap(
+                                targetState = p != null,
+                                modifier = Modifier.fillMaxWidth(),
+                                animateSize = true,
+                                label = "import-plan-body",
+                            ) { hasPlan ->
+                                if (!hasPlan) {
+                                    MintLinearProgressIndicator(Modifier.fillMaxWidth())
+                                } else {
+                                    val activePlan = p ?: return@MintContentSwap
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                                    ) {
+                                        AnimatedErrorBanner(
+                                            error = activePlan.errors.takeIf { it.isNotEmpty() }?.joinToString("\n"),
+                                            label = "import-plan-errors",
+                                        ) { errMsg ->
+                                            MintErrorBanner(message = errMsg)
                                         }
-                                    ImportCommitActions(
-                                        cs = cs,
-                                        snap = snap,
-                                        committed = committed,
-                                        onCommitted = { committed = true },
-                                        canPreview = isTimetableImport && !isRefDestination,
-                                        isRefDestination = isRefDestination,
-                                        isTimetableImport = isTimetableImport,
-                                        targetTab = targetTab,
-                                        targetSemesterId = targetSemesterId,
-                                        showChangeList = !isTimetableImport || isRefDestination,
-                                    )
+                                        if (activePlan.maxWeek > effectiveSem.totalWeeks) Text(stringResource(R.string.import_weeks_exceed, activePlan.maxWeek, effectiveSem.totalWeeks), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                                        ImportWarningsList(skipped = activePlan.skipped, warnings = activePlan.warnings)
+
+                                        val cs = finalCs
+                                        val isRefDestination = effectiveMode == ImportTargetMode.NEW_REFERENCE
+                                        if (cs != null) {
+                                            val targetTab = if (isTimetableImport) Tab.TIMETABLE else Tab.CALENDAR
+                                            val targetSemesterId =
+                                                if (isTimetableImport) {
+                                                    resolveImportTargetSemesterId(
+                                                        mode = effectiveMode,
+                                                        selectedExistingSemesterId = selectedExistingSem?.id,
+                                                        newSemesterId = newSemId,
+                                                    )
+                                                } else {
+                                                    null
+                                                }
+                                            ImportCommitActions(
+                                                cs = cs,
+                                                snap = snap,
+                                                committed = committed,
+                                                onCommitted = { committed = true },
+                                                canPreview = isTimetableImport && !isRefDestination,
+                                                isRefDestination = isRefDestination,
+                                                isTimetableImport = isTimetableImport,
+                                                targetTab = targetTab,
+                                                targetSemesterId = targetSemesterId,
+                                                showChangeList = !isTimetableImport || isRefDestination,
+                                            )
+                                        }
+                                    }
                                 }
                             }
                             FilledTonalButton(
@@ -2861,13 +2924,23 @@ internal fun ImportShareScreenContent(
             }
 
             val readyState = uiState as? ShareImportUiState.Ready
+            var lastReadyState by remember { mutableStateOf<ShareImportUiState.Ready?>(null) }
             if (readyState != null) {
-                val imported = readyState.imported
+                lastReadyState = readyState
+            }
+            AnimatedVisibility(
+                visible = readyState != null,
+                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
+                label = "share-import-ready",
+            ) {
+                val activeReady = lastReadyState ?: return@AnimatedVisibility
+                val imported = activeReady.imported
                 val now = remember(imported) { System.currentTimeMillis() }
                 val label = imported.displayName.ifBlank { imported.semesterName.ifBlank { resources.getString(R.string.share_import_default_name) } }
                 TimetableImportPlanSection(
                     imported = imported,
-                    warnings = readyState.warnings,
+                    warnings = activeReady.warnings,
                     cardTitle = label,
                     subtitleRes = null,
                     opDescription = resources.getString(R.string.share_import_op_desc, label),
@@ -3360,4 +3433,10 @@ private fun ImportDestinationSection(
             }
         }
     }
+}
+
+private enum class ImportParseStage {
+    LOADING,
+    ERROR,
+    READY,
 }

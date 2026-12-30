@@ -1,6 +1,11 @@
 package app.goke.ui.screens
 
 import android.content.res.Resources
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -59,6 +64,7 @@ import app.goke.core.subscription.UrlValidationResult
 import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
+import app.goke.ui.components.AnimatedErrorBanner
 import app.goke.ui.components.ColorPicker
 import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.DiscardChangesDialog
@@ -425,7 +431,10 @@ private fun SubscriptionEditorSheet(
                 modifier = Modifier.fillMaxWidth(),
             )
 
-            if (isHttpUrl) {
+            AnimatedErrorBanner(
+                visible = isHttpUrl,
+                label = "cal-sub-http-warning",
+            ) {
                 MintErrorBanner(
                     message = stringResource(R.string.cal_sub_http_warning),
                     trailingAction = {
@@ -493,7 +502,17 @@ private fun SubscriptionEditorSheet(
                 )
             }
 
-            refreshFeedback?.let { feedback ->
+            var cachedFeedback by remember { mutableStateOf(refreshFeedback) }
+            if (refreshFeedback != null) {
+                cachedFeedback = refreshFeedback
+            }
+            AnimatedVisibility(
+                visible = refreshFeedback != null,
+                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
+                label = "cal-sub-refresh-feedback",
+            ) {
+                val feedback = cachedFeedback ?: return@AnimatedVisibility
                 Text(
                     text = feedback.message,
                     style = MaterialTheme.typography.bodySmall,

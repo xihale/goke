@@ -725,45 +725,72 @@ fun FocusTimerScreen(
                                 onClick = { app.focusTimer.togglePauseResume() },
                                 modifier = Modifier.weight(1f).height(50.dp),
                             ) {
-                                Text(stringResource(if (running) R.string.focus_pause else R.string.focus_resume))
-                            }
-                            if (isBreak) {
-                                Button(
-                                    onClick = { app.focusTimer.skipBreak() },
-                                    modifier = Modifier.weight(1f).height(50.dp).testTag("focus_skip_break_btn"),
-                                ) {
-                                    Icon(Icons.Rounded.PlayArrow, null, Modifier.size(18.dp))
-                                    Spacer(Modifier.size(6.dp))
-                                    Text(stringResource(R.string.focus_skip_break))
+                                AnimatedContent(
+                                    targetState = running,
+                                    transitionSpec = {
+                                        (fadeIn(controlsFadeSpec) togetherWith fadeOut(controlsFadeSpec)).using(null)
+                                    },
+                                    contentAlignment = Alignment.Center,
+                                    label = "focus-pause-resume-label",
+                                ) { isRunning ->
+                                    Text(stringResource(if (isRunning) R.string.focus_pause else R.string.focus_resume))
                                 }
-                            } else {
-                                Button(
-                                    onClick = { handleStopAndSave() },
-                                    modifier = Modifier.weight(1f).height(50.dp),
-                                ) {
-                                    Icon(Icons.Rounded.Check, null, Modifier.size(18.dp))
-                                    Spacer(Modifier.size(6.dp))
-                                    Text(stringResource(R.string.focus_stop_save))
+                            }
+                            AnimatedContent(
+                                targetState = isBreak,
+                                modifier = Modifier.weight(1f),
+                                transitionSpec = {
+                                    (fadeIn(controlsFadeSpec) togetherWith fadeOut(controlsFadeSpec)).using(null)
+                                },
+                                label = "focus-primary-action-btn",
+                            ) { breakPhase ->
+                                if (breakPhase) {
+                                    Button(
+                                        onClick = { app.focusTimer.skipBreak() },
+                                        modifier = Modifier.fillMaxWidth().height(50.dp).testTag("focus_skip_break_btn"),
+                                    ) {
+                                        Icon(Icons.Rounded.PlayArrow, null, Modifier.size(18.dp))
+                                        Spacer(Modifier.size(6.dp))
+                                        Text(stringResource(R.string.focus_skip_break))
+                                    }
+                                } else {
+                                    Button(
+                                        onClick = { handleStopAndSave() },
+                                        modifier = Modifier.fillMaxWidth().height(50.dp),
+                                    ) {
+                                        Icon(Icons.Rounded.Check, null, Modifier.size(18.dp))
+                                        Spacer(Modifier.size(6.dp))
+                                        Text(stringResource(R.string.focus_stop_save))
+                                    }
                                 }
                             }
                         }
-                        if (isBreak) {
-                            TextButton(
-                                onClick = { app.focusTimer.cancelActive() },
-                                modifier = Modifier.fillMaxWidth().testTag("focus_end_break_btn"),
-                            ) {
-                                Icon(Icons.Rounded.Close, null, Modifier.size(18.dp))
-                                Spacer(Modifier.size(6.dp))
-                                Text(stringResource(R.string.focus_end_break))
-                            }
-                        } else {
-                            TextButton(
-                                onClick = { confirmCancelOpen = true },
-                                modifier = Modifier.fillMaxWidth().testTag("focus_cancel_btn"),
-                            ) {
-                                Icon(Icons.Rounded.Close, null, Modifier.size(18.dp))
-                                Spacer(Modifier.size(6.dp))
-                                Text(stringResource(R.string.focus_cancel))
+                        AnimatedContent(
+                            targetState = isBreak,
+                            modifier = Modifier.fillMaxWidth(),
+                            transitionSpec = {
+                                (fadeIn(controlsFadeSpec) togetherWith fadeOut(controlsFadeSpec)).using(null)
+                            },
+                            label = "focus-secondary-action-btn",
+                        ) { breakPhase ->
+                            if (breakPhase) {
+                                TextButton(
+                                    onClick = { app.focusTimer.cancelActive() },
+                                    modifier = Modifier.fillMaxWidth().testTag("focus_end_break_btn"),
+                                ) {
+                                    Icon(Icons.Rounded.Close, null, Modifier.size(18.dp))
+                                    Spacer(Modifier.size(6.dp))
+                                    Text(stringResource(R.string.focus_end_break))
+                                }
+                            } else {
+                                TextButton(
+                                    onClick = { confirmCancelOpen = true },
+                                    modifier = Modifier.fillMaxWidth().testTag("focus_cancel_btn"),
+                                ) {
+                                    Icon(Icons.Rounded.Close, null, Modifier.size(18.dp))
+                                    Spacer(Modifier.size(6.dp))
+                                    Text(stringResource(R.string.focus_cancel))
+                                }
                             }
                         }
                     }
@@ -1017,18 +1044,30 @@ private fun FocusTimerClockReadout(
                     color = scheme.onSurfaceVariant,
                 )
             }
-            if (isSameTaskActive && active != null && active.mode == FocusMode.POMODORO) {
-                Spacer(Modifier.height(2.dp))
+            val showCycleProgress = isSameTaskActive && active != null && active.mode == FocusMode.POMODORO
+            val cycleProgressText =
+                if (showCycleProgress) {
+                    stringResource(
+                        R.string.focus_cycle_progress,
+                        active.currentCycleStep,
+                        active.normalizedLongBreakInterval,
+                    )
+                } else {
+                    null
+                }
+            var lastCycleProgressText by remember { mutableStateOf(cycleProgressText.orEmpty()) }
+            if (cycleProgressText != null) lastCycleProgressText = cycleProgressText
+            AnimatedVisibility(
+                visible = showCycleProgress,
+                enter = fadeIn(MintTheme.fastEffects()) + expandVertically(MintTheme.spec()),
+                exit = fadeOut(MintTheme.fastEffects()) + shrinkVertically(MintTheme.tuckExit()),
+                label = "focus-cycle-progress",
+            ) {
                 Text(
-                    text =
-                        stringResource(
-                            R.string.focus_cycle_progress,
-                            active.currentCycleStep,
-                            active.normalizedLongBreakInterval,
-                        ),
+                    text = cycleProgressText ?: lastCycleProgressText,
                     style = MaterialTheme.typography.labelSmall,
                     color = scheme.onSurfaceVariant,
-                    modifier = Modifier.testTag("focus_cycle_progress"),
+                    modifier = Modifier.padding(top = 2.dp).testTag("focus_cycle_progress"),
                 )
             }
         }

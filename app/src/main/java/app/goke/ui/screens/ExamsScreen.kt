@@ -78,6 +78,7 @@ import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
 import app.goke.ui.OnJxfwAuthReturn
 import app.goke.ui.Route
+import app.goke.ui.components.AnimatedErrorBanner
 import app.goke.ui.components.DatePickerDlg
 import app.goke.ui.components.DiscardChangesDialog
 import app.goke.ui.components.EmptyState
@@ -410,11 +411,20 @@ internal fun ExamsContent(
                 )
             }
 
-            if (!syncError.isNullOrBlank() || syncErrorKind != null) {
-                item(key = "error") {
+            val activeError =
+                if (!syncError.isNullOrBlank() || syncErrorKind != null) {
+                    syncErrorKind to syncError
+                } else {
+                    null
+                }
+            item(key = "error") {
+                AnimatedErrorBanner(
+                    error = activeError,
+                    label = "exams-sync-error",
+                ) { (kind, raw) ->
                     JxfwErrorBanner(
-                        kind = syncErrorKind,
-                        raw = syncError,
+                        kind = kind,
+                        raw = raw,
                         source = "Exams",
                         modifier = Modifier.padding(top = 6.dp),
                         onRetry = onSync,

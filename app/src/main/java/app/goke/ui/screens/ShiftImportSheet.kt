@@ -5,6 +5,11 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -51,10 +56,12 @@ import app.goke.ui.Nav
 import app.goke.ui.Route
 import app.goke.ui.Tab
 import app.goke.ui.components.MintBottomSheet
+import app.goke.ui.components.MintContentSwap
 import app.goke.ui.components.mintClickable
 import app.goke.ui.liveSnapshot
 import app.goke.ui.readClipboardTextSafely
 import app.goke.ui.settingsState
+import app.goke.ui.theme.MintTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -263,91 +270,122 @@ fun ShiftImportSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             val schedule = parsed
-            when {
-                sem == null -> {
-                    Text(stringResource(R.string.import_no_semester), style = MaterialTheme.typography.bodyMedium)
-                    Button(
-                        onClick = {
-                            onDismiss()
-                            nav.push(Route.EditTimetable())
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Text(stringResource(R.string.timetable_create_semester)) }
+            val stage =
+                when {
+                    sem == null -> ShiftImportStage.NO_SEMESTER
+                    schedule != null -> ShiftImportStage.PICK_PERSON
+                    else -> ShiftImportStage.ENTRY
                 }
+            MintContentSwap(
+                targetState = stage,
+                modifier = Modifier.fillMaxWidth(),
+                animateSize = true,
+                label = "shift-import-stage",
+            ) { currentStage ->
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    when (currentStage) {
+                        ShiftImportStage.NO_SEMESTER -> {
+                            Text(stringResource(R.string.import_no_semester), style = MaterialTheme.typography.bodyMedium)
+                            Button(
+                                onClick = {
+                                    onDismiss()
+                                    nav.push(Route.EditTimetable())
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) { Text(stringResource(R.string.timetable_create_semester)) }
+                        }
 
-                schedule != null -> {
-                    Text(
-                        stringResource(R.string.shift_who_are_you),
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Column(
-                        Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        schedule.people.forEach { name ->
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .mintClickable {
-                                        onDismiss()
-                                        stageShiftPreview(ctx, app, nav, schedule, name, sem, fileName = parsedFileName)
-                                    }.padding(horizontal = 4.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
+                        ShiftImportStage.PICK_PERSON -> {
+                            val activeSchedule = schedule ?: return@Column
+                            val activeSem = sem ?: return@Column
+                            Text(
+                                stringResource(R.string.shift_who_are_you),
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Column(
+                                Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Text(name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
-                                Text(
-                                    stringResource(R.string.shift_count_label, schedule.shiftCounts[name] ?: 0),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                                activeSchedule.people.forEach { name ->
+                                    Row(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .mintClickable {
+                                                onDismiss()
+                                                stageShiftPreview(ctx, app, nav, activeSchedule, name, activeSem, fileName = parsedFileName)
+                                            }.padding(horizontal = 4.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                                        Text(
+                                            stringResource(R.string.shift_count_label, activeSchedule.shiftCounts[name] ?: 0),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
                             }
                         }
-                    }
-                }
 
-                else -> {
-                    Text(
-                        stringResource(R.string.timetable_import_shift),
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(
-                        stringResource(if (clipDetected) R.string.shift_clip_detected else R.string.shift_import_hint),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    if (failed) {
-                        Text(
-                            stringResource(R.string.shift_parse_failed),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-                    Button(
-                        enabled = !parsing,
-                        onClick = { acceptText(readClipboardText(ctx)) },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                    ) { Text(stringResource(R.string.shift_paste_title)) }
-                    FilledTonalButton(
-                        enabled = !parsing,
-                        onClick = {
-                            picker.launch(
-                                arrayOf(
-                                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                                    "text/csv",
-                                    "text/comma-separated-values",
-                                    "text/plain",
-                                    "application/octet-stream",
-                                    "*/*",
-                                ),
+                        ShiftImportStage.ENTRY -> {
+                            Text(
+                                stringResource(R.string.timetable_import_shift),
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.SemiBold,
                             )
-                        },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                    ) { Text(stringResource(R.string.shift_pick_file)) }
+                            Text(
+                                stringResource(if (clipDetected) R.string.shift_clip_detected else R.string.shift_import_hint),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            AnimatedVisibility(
+                                visible = failed,
+                                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
+                                label = "shift-parse-failed",
+                            ) {
+                                Text(
+                                    stringResource(R.string.shift_parse_failed),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                            Button(
+                                enabled = !parsing,
+                                onClick = { acceptText(readClipboardText(ctx)) },
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                            ) { Text(stringResource(R.string.shift_paste_title)) }
+                            FilledTonalButton(
+                                enabled = !parsing,
+                                onClick = {
+                                    picker.launch(
+                                        arrayOf(
+                                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                            "text/csv",
+                                            "text/comma-separated-values",
+                                            "text/plain",
+                                            "application/octet-stream",
+                                            "*/*",
+                                        ),
+                                    )
+                                },
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                            ) { Text(stringResource(R.string.shift_pick_file)) }
+                        }
+                    }
                 }
             }
         }
     }
+}
+
+private enum class ShiftImportStage {
+    NO_SEMESTER,
+    PICK_PERSON,
+    ENTRY,
 }

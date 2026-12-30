@@ -1,11 +1,8 @@
 package app.goke.widget
 
 import android.app.PendingIntent
-import android.appwidget.AppWidgetManager
-import android.appwidget.AppWidgetProvider
 import android.content.Context
 import android.content.Intent
-import android.os.Bundle
 import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
@@ -22,49 +19,25 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 
 /** 「今日习惯」桌面小组件：展示今日计划打卡习惯列表，支持点击直接打卡或进入习惯详情。 */
-class TodayHabitsWidgetProvider : AppWidgetProvider() {
-    override fun onUpdate(
-        context: Context,
-        manager: AppWidgetManager,
-        appWidgetIds: IntArray,
-    ) {
-        WidgetKit.onUpdateAfterRepoReady(
-            receiver = this,
-            ctx = context,
-            manager = manager,
-            appWidgetIds = appWidgetIds,
-            listViewId = R.id.widget_list,
-            prepare = { appCtx, snap, _, now -> buildSummary(appCtx, snap, now.toLocalDate()) },
-            build = { appCtx, id, _, _, _, size, summary ->
-                build(appCtx, id, summary = summary, size = size)
-            },
-        )
-    }
+class TodayHabitsWidgetProvider : RepoWidgetProvider<TodayHabitsWidgetProvider.Summary>() {
+    override val listViewId: Int = R.id.widget_list
 
-    override fun onAppWidgetOptionsChanged(
-        context: Context,
-        appWidgetManager: AppWidgetManager,
+    override fun prepare(
+        appCtx: Context,
+        snap: Snapshot,
+        st: Settings,
+        now: LocalDateTime,
+    ): Summary = buildSummary(appCtx, snap, now.toLocalDate())
+
+    override fun buildWidget(
+        appCtx: Context,
         appWidgetId: Int,
-        newOptions: Bundle,
-    ) {
-        val optionsCopy = Bundle(newOptions)
-        WidgetKit.runAsyncAfterRepoReady(this, context) { appCtx, snap, _ ->
-            val summary = buildSummary(appCtx, snap, LocalDate.now())
-            appWidgetManager.updateAppWidget(
-                appWidgetId,
-                WidgetKit.buildResponsive(appCtx, optionsCopy) { s ->
-                    build(appCtx, appWidgetId, summary = summary, size = s)
-                },
-            )
-            @Suppress("DEPRECATION")
-            appWidgetManager.notifyAppWidgetViewDataChanged(intArrayOf(appWidgetId), R.id.widget_list)
-        }
-    }
-
-    override fun onDisabled(context: Context) {
-        super.onDisabled(context)
-        WidgetKit.onProviderDisabled(context, TodayHabitsWidgetProvider::class.java)
-    }
+        snap: Snapshot,
+        st: Settings,
+        now: LocalDateTime,
+        size: WidgetKit.SizeClass,
+        prepared: Summary,
+    ): RemoteViews = build(appCtx, appWidgetId, summary = prepared, size = size)
 
     data class Row(
         val habitId: String,
@@ -94,18 +67,7 @@ class TodayHabitsWidgetProvider : AppWidgetProvider() {
             st: Settings,
             rescheduleTick: Boolean = true,
         ) {
-            WidgetKit.refreshAllRepoWidgets(
-                ctx = ctx,
-                providerClass = TodayHabitsWidgetProvider::class.java,
-                snap = snap,
-                st = st,
-                rescheduleTick = rescheduleTick,
-                listViewId = R.id.widget_list,
-                prepare = { now: LocalDateTime -> buildSummary(ctx, snap, now.toLocalDate()) },
-                build = { id, _, size, summary ->
-                    build(ctx, id, summary = summary, size = size)
-                },
-            )
+            TodayHabitsWidgetProvider().refreshAll(ctx, snap, st, rescheduleTick)
         }
 
         fun rows(

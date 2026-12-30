@@ -11,7 +11,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
@@ -90,17 +89,13 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.util.VelocityTracker
-import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -132,7 +127,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlin.math.abs
-import kotlin.math.roundToInt
 
 /**
  * 圆角微色阶输入容器（12dp surfaceContainerHighest）：取代底边横线输入，
@@ -466,66 +460,18 @@ fun <T> SegmentedPill(
     optionTestTag: ((T) -> String?)? = null,
 ) {
     if (options.isEmpty()) return
-    val maxIndex = (options.size - 1).coerceAtLeast(0).toFloat()
     val rawIndex = options.indexOfFirst { it.first == selected }
     val selectedIndex = rawIndex.coerceAtLeast(0)
-    val travel = remember { Animatable(selectedIndex.toFloat()) }
-    val dragLift = remember { Animatable(0f) }
-    var hasInitialized by remember { mutableStateOf(rawIndex >= 0) }
-    var isDragging by remember { mutableStateOf(false) }
-    var settleNonce by remember { mutableIntStateOf(0) }
-    val pendingInitialVelocity = remember { floatArrayOf(0f) }
     var trackWidthPx by remember { mutableFloatStateOf(0f) }
-    var lastHapticSlot by remember { mutableIntStateOf(selectedIndex) }
 
     val reduce = LocalReduceMotion.current
     val glassEnabled = LocalLiquidGlassEnabled.current
-    val haptic = LocalHapticFeedback.current
-    val scope = rememberCoroutineScope()
-    val currentOnSelect by rememberUpdatedState(onSelect)
-    val currentSelected by rememberUpdatedState(selectedIndex)
-    val currentOptions by rememberUpdatedState(options)
-
-    val liquidSpec =
-        remember(reduce) {
-            MintTheme.liquidGlideSpec<Float>(reduce, visibilityThreshold = 0.001f)
-        }
-    val liftSpec =
-        remember(reduce) {
-            MintTheme.liquidGlideSpec<Float>(reduce, visibilityThreshold = 0.005f)
-        }
-    LaunchedEffect(rawIndex, reduce, isDragging, settleNonce) {
-        if (isDragging) return@LaunchedEffect
-        val initialVelocity = pendingInitialVelocity[0]
-        pendingInitialVelocity[0] = 0f
-        if (rawIndex >= 0) {
-            val target = rawIndex.toFloat()
-            if (!hasInitialized || reduce) {
-                travel.snapTo(target)
-                hasInitialized = true
-            } else if (travel.value != target || initialVelocity != 0f) {
-                travel.animateTo(
-                    targetValue = target,
-                    animationSpec = liquidSpec,
-                    initialVelocity = initialVelocity,
-                )
-            }
-        }
-    }
-    LaunchedEffect(enabled) {
-        if (!enabled) {
-            pendingInitialVelocity[0] = 0f
-            isDragging = false
-        }
-    }
-    LaunchedEffect(isDragging, reduce) {
-        val target = if (isDragging && !reduce) 1f else 0f
-        if (reduce) {
-            dragLift.snapTo(target)
-        } else {
-            dragLift.animateTo(target, liftSpec)
-        }
-    }
+    val dragState =
+        rememberLiquidPillDragState(
+            rawSelectedIndex = rawIndex,
+            enabled = enabled,
+            reduceMotion = reduce,
+        )
 
     val contentAlpha by animateFloatAsState(
         targetValue = if (enabled) 1f else 0.5f,
@@ -560,69 +506,18 @@ fun <T> SegmentedPill(
             .heightIn(min = 48.dp)
             .graphicsLayer { alpha = contentAlpha }
             .onSizeChanged { trackWidthPx = it.width.toFloat() }
-            .pointerInput(options.size, reduce, enabled) {
-                if (!enabled || options.size <= 1) return@pointerInput
-                val velocityTracker = VelocityTracker()
-                var hasVelocitySample = false
-                var dragStartIndex = 0f
-                var latestDragIndex = 0f
-                var totalDragPx = 0f
-                detectHorizontalDragGestures(
-                    onDragStart = {
-                        velocityTracker.resetTracking()
-                        hasVelocitySample = false
-                        pendingInitialVelocity[0] = 0f
-                        isDragging = true
-                        dragStartIndex = travel.value
-                        latestDragIndex = dragStartIndex
-                        totalDragPx = 0f
-                        lastHapticSlot = currentSelected
-                    },
-                    onHorizontalDrag = { change, dragAmount ->
-                        change.consume()
-                        if (!hasVelocitySample) {
-                            velocityTracker.addPosition(change.previousUptimeMillis, change.previousPosition)
-                            hasVelocitySample = true
-                        }
-                        velocityTracker.addPointerInputChange(change)
-                        val opts = currentOptions
-                        val slotW = (trackWidthPx / opts.size).coerceAtLeast(1f)
-                        totalDragPx += dragAmount
-                        val raw = dragStartIndex + totalDragPx / slotW
-                        val banded = liquidRubberBand(raw, (opts.size - 1).coerceAtLeast(0).toFloat())
-                        latestDragIndex = banded
-                        scope.launch { travel.snapTo(banded) }
-                        val nearest = banded.roundToInt().coerceIn(0, opts.lastIndex)
-                        if (nearest != lastHapticSlot) {
-                            lastHapticSlot = nearest
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        }
-                    },
-                    onDragEnd = {
-                        val opts = currentOptions
-                        val slotW = (trackWidthPx / opts.size).coerceAtLeast(1f)
-                        val release =
-                            resolvePillDragRelease(
-                                currentIndex = latestDragIndex,
-                                velocityPxPerSec = velocityTracker.calculateVelocity().x,
-                                slotWidthPx = slotW,
-                                lastIndex = opts.lastIndex,
-                                reduceMotion = reduce,
-                            )
-                        pendingInitialVelocity[0] = release.initialSlotVelocity
-                        isDragging = false
-                        settleNonce++
-                        if (release.targetIndex != currentSelected) {
-                            currentOnSelect(opts[release.targetIndex].first)
-                        }
-                    },
-                    onDragCancel = {
-                        pendingInitialVelocity[0] = 0f
-                        isDragging = false
-                        settleNonce++
-                    },
-                )
-            },
+            .liquidPillDragGesture(
+                state = dragState,
+                slotCount = options.size,
+                enabled = enabled,
+                reduceMotion = reduce,
+                slotWidthPx = { trackWidthPx / options.size },
+                onSelectIndex = { targetIndex ->
+                    if (targetIndex != selectedIndex) {
+                        onSelect(options[targetIndex].first)
+                    }
+                },
+            ),
         contentAlignment = Alignment.Center,
     ) {
         Box(
@@ -638,9 +533,9 @@ fun <T> SegmentedPill(
                     val slot = size.width / options.size
                     val baseW = (slot - inset * 2).coerceAtLeast(0f)
                     val baseH = (size.height - inset * 2).coerceAtLeast(0f)
-                    val vel = if (reduce) 0f else travel.velocity
+                    val vel = if (reduce) 0f else dragState.travel.velocity
                     val velEnergy = (abs(vel) * 0.14f).coerceIn(0f, 1f)
-                    val lift = dragLift.value
+                    val lift = dragState.dragLift.value
                     val stretch =
                         if (reduce) {
                             0f
@@ -648,7 +543,7 @@ fun <T> SegmentedPill(
                             (abs(vel) * 0.015f).coerceIn(0f, 0.12f) * slot + lift * 4.dp.toPx()
                         }
                     val liftExpandH = lift * 2.dp.toPx() + velEnergy * 0.5.dp.toPx()
-                    val centerX = travel.value * slot + inset + baseW * 0.5f
+                    val centerX = dragState.travel.value * slot + inset + baseW * 0.5f
                     val stretchedW = baseW + stretch
                     val minLeft = inset
                     val maxRight = (size.width - inset).coerceAtLeast(minLeft)
@@ -1345,7 +1240,7 @@ fun MintDialogOverlay(
     if (visible && !isPresented) isPresented = true
     if (!visible && !isPresented) return
 
-    val progress = remember { Animatable(0f) }
+    val progress = remember { Animatable(if (reduce && visible) 1f else 0f) }
     val predictiveProgress = remember { Animatable(0f) }
     var swipeEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
 
@@ -1462,7 +1357,7 @@ fun MintSheetOverlay(
     if (visible && !isPresented) isPresented = true
     if (!visible && !isPresented) return
 
-    val progress = remember { Animatable(0f) }
+    val progress = remember { Animatable(if (reduce && visible) 1f else 0f) }
     val dragOffsetY = remember { Animatable(0f) }
     val predictiveProgress = remember { Animatable(0f) }
     var swipeEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }

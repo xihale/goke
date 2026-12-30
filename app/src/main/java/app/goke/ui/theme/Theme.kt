@@ -9,9 +9,11 @@ import android.os.PowerManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.core.DecayAnimationSpec
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.exponentialDecay
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -555,6 +557,11 @@ object MintTheme {
         } else {
             tween(durationMillis = 360, easing = FastOutSlowInEasing)
         }
+
+    /**
+     * 图片缩放平移等惯性滑动衰减（摩擦系数 1.8f）。
+     */
+    fun <T> panDecaySpec(): DecayAnimationSpec<T> = exponentialDecay(frictionMultiplier = 1.8f)
 }
 
 private fun defaultBlueLight() =

@@ -62,6 +62,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -109,6 +110,7 @@ import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
 import app.goke.ui.OnJxfwAuthReturn
 import app.goke.ui.Route
+import app.goke.ui.components.AnimatedErrorBanner
 import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.CopyErrorButton
 import app.goke.ui.components.DiscardChangesDialog
@@ -121,6 +123,7 @@ import app.goke.ui.components.InlineTabItem
 import app.goke.ui.components.InlineTabStrip
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
+import app.goke.ui.components.MintContentSwap
 import app.goke.ui.components.MintErrorBanner
 import app.goke.ui.components.MintLinearProgressIndicator
 import app.goke.ui.components.MintProgressIndicator
@@ -857,8 +860,11 @@ fun RepairScreen(onBack: () -> Unit) {
                             )
                         }
                     }
-                    repairState.message?.takeIf { it.isNotBlank() }?.let { msg ->
-                        item(key = "error") {
+                    item(key = "error") {
+                        AnimatedErrorBanner(
+                            error = repairState.message?.takeIf { it.isNotBlank() },
+                            label = "repair-error-banner",
+                        ) { msg ->
                             val mappedMessage = ErrorMessageMapper.mapMessage(msg)
                             val needsRelogin = ErrorMessageMapper.suggestsRelogin(msg)
                             val suggestsSelfCheck = ErrorMessageMapper.suggestsPortalSelfCheck(msg)
@@ -2901,28 +2907,35 @@ private fun RepairQuickSubmitSheet(
                 )
             }
 
+            val cachedFaultCategoriesState = remember { mutableStateOf(faultCategories) }
+            SideEffect { if (faultCategories.isNotEmpty()) cachedFaultCategoriesState.value = faultCategories }
+            val shownFaultCategories = faultCategories.ifEmpty { cachedFaultCategoriesState.value }
             AnimatedVisibility(
                 visible = faultQuery.isBlank() && showAllFaults && faultCategories.isNotEmpty(),
                 enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
                 exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
             ) {
-                MintCard {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        InlineTabStrip(
-                            options = faultCategories.map { it.largeName to it.largeName },
-                            selected = selectedCategoryName,
-                            onSelect = { selectedCategoryName = it },
-                            contentPadding = PaddingValues(0.dp),
-                        )
-                        val group = faultCategories.firstOrNull { it.largeName == selectedCategoryName } ?: faultCategories.first()
-                        FlatOptionGroup(
-                            options = group.items.map { it.id to it.name },
-                            selected = selectedFaultId,
-                            onSelect = { nextId ->
-                                selectedFaultId = nextId
-                                showAllFaults = false
-                            },
-                        )
+                if (shownFaultCategories.isNotEmpty()) {
+                    MintCard {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            InlineTabStrip(
+                                options = shownFaultCategories.map { it.largeName to it.largeName },
+                                selected = selectedCategoryName,
+                                onSelect = { selectedCategoryName = it },
+                                contentPadding = PaddingValues(0.dp),
+                            )
+                            val group =
+                                shownFaultCategories.firstOrNull { it.largeName == selectedCategoryName }
+                                    ?: shownFaultCategories.first()
+                            FlatOptionGroup(
+                                options = group.items.map { it.id to it.name },
+                                selected = selectedFaultId,
+                                onSelect = { nextId ->
+                                    selectedFaultId = nextId
+                                    showAllFaults = false
+                                },
+                            )
+                        }
                     }
                 }
             }
@@ -2986,13 +2999,22 @@ private fun RepairQuickSubmitSheet(
                     }
                 }
             }
-            if (uploadedPhotos.isNotEmpty()) {
+            AnimatedVisibility(
+                visible = uploadedPhotos.isNotEmpty(),
+                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
+                label = "repair-photo-strip",
+            ) {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(uploadedPhotos, key = { it.serverIndex }) { item ->
                         Box(
                             modifier =
                                 Modifier
-                                    .size(76.dp)
+                                    .animateItem(
+                                        fadeInSpec = MintTheme.effects(),
+                                        placementSpec = MintTheme.spec(),
+                                        fadeOutSpec = MintTheme.fastEffects(),
+                                    ).size(76.dp)
                                     .clip(RoundedCornerShape(12.dp))
                                     .background(MaterialTheme.colorScheme.surfaceContainerHighest),
                         ) {
@@ -3043,18 +3065,24 @@ private fun RepairQuickSubmitSheet(
                                             .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    if (isDeleting) {
-                                        MintProgressIndicator(
-                                            modifier = Modifier.size(12.dp),
-                                            strokeWidth = 1.5.dp,
-                                        )
-                                    } else {
-                                        Icon(
-                                            Icons.Rounded.Close,
-                                            contentDescription = stringResource(R.string.repair_photo_remove),
-                                            tint = MaterialTheme.colorScheme.onSurface,
-                                            modifier = Modifier.size(14.dp),
-                                        )
+                                    MintContentSwap(
+                                        targetState = isDeleting,
+                                        contentAlignment = Alignment.Center,
+                                        label = "repair-photo-delete",
+                                    ) { deleting ->
+                                        if (deleting) {
+                                            MintProgressIndicator(
+                                                modifier = Modifier.size(12.dp),
+                                                strokeWidth = 1.5.dp,
+                                            )
+                                        } else {
+                                            Icon(
+                                                Icons.Rounded.Close,
+                                                contentDescription = stringResource(R.string.repair_photo_remove),
+                                                tint = MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.size(14.dp),
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -3063,7 +3091,10 @@ private fun RepairQuickSubmitSheet(
                 }
             }
 
-            errorMsg?.let { err ->
+            AnimatedErrorBanner(
+                error = errorMsg,
+                label = "repair-submit-error",
+            ) { err ->
                 MintErrorBanner(message = err)
             }
 

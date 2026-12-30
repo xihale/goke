@@ -3,6 +3,7 @@ package app.goke.ui.screens
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.expandHorizontally
@@ -474,6 +475,7 @@ fun TimetableScreen(renderWallpaper: Boolean = true) {
     val currentWeek = cal.weekOf(today)
     val startPage = (currentWeek.coerceIn(1, sem.totalWeeks)) - 1
     val pager = rememberPagerState(initialPage = startPage, pageCount = { sem.totalWeeks })
+    val pagerSpec = MintTheme.spec<Float>()
     var lastSemId by remember { mutableStateOf(sem.id) }
     LaunchedEffect(sem.id) {
         if (sem.id != lastSemId) {
@@ -648,13 +650,13 @@ fun TimetableScreen(renderWallpaper: Boolean = true) {
                 }
             }
         if (targetWeek != null) {
-            if (reduce) pager.scrollToPage(targetWeek - 1) else pager.animateScrollToPage(targetWeek - 1)
+            if (reduce) pager.scrollToPage(targetWeek - 1) else pager.animateScrollToPage(targetWeek - 1, animationSpec = pagerSpec)
         }
     }
     // 再次点按「课表」Tab：跳回本周（仅在当前就是课表 Tab 时响应）
     LaunchedEffect(nav.reselect) {
         if (nav.reselect > 0 && nav.tab == Tab.TIMETABLE) {
-            if (reduce) pager.scrollToPage(startPage) else pager.animateScrollToPage(startPage)
+            if (reduce) pager.scrollToPage(startPage) else pager.animateScrollToPage(startPage, animationSpec = pagerSpec)
         }
     }
     // 冲突面板「去查看」：跳到那一天所在的周并选中它
@@ -662,7 +664,7 @@ fun TimetableScreen(renderWallpaper: Boolean = true) {
         val d = nav.focusDate ?: return@LaunchedEffect
         val w = cal.weekOf(d)
         if (w in 1..sem.totalWeeks) {
-            if (reduce) pager.scrollToPage(w - 1) else pager.animateScrollToPage(w - 1)
+            if (reduce) pager.scrollToPage(w - 1) else pager.animateScrollToPage(w - 1, animationSpec = pagerSpec)
         }
         nav.focusDate = null
     }
@@ -748,7 +750,13 @@ fun TimetableScreen(renderWallpaper: Boolean = true) {
     val actionSlots = topBarLayout.actionSlots
     val canReturn = syncDiff == null && viewedWeek != currentWeek && currentWeek in 1..sem.totalWeeks
     val returnToWeek: () -> Unit = {
-        scope.launch { if (reduce) pager.scrollToPage(currentWeek - 1) else pager.animateScrollToPage(currentWeek - 1) }
+        scope.launch {
+            if (reduce) {
+                pager.scrollToPage(currentWeek - 1)
+            } else {
+                pager.animateScrollToPage(currentWeek - 1, animationSpec = pagerSpec)
+            }
+        }
     }
     Box(Modifier.fillMaxSize()) {
         if (renderWallpaper && hasWallpaper) {
@@ -1015,7 +1023,11 @@ fun TimetableScreen(renderWallpaper: Boolean = true) {
                         onJumpToWeek = { targetWeek ->
                             if (previewCs != null && targetWeek in 1..sem.totalWeeks) {
                                 scope.launch {
-                                    if (reduce) pager.scrollToPage(targetWeek - 1) else pager.animateScrollToPage(targetWeek - 1)
+                                    if (reduce) {
+                                        pager.scrollToPage(targetWeek - 1)
+                                    } else {
+                                        pager.animateScrollToPage(targetWeek - 1, animationSpec = pagerSpec)
+                                    }
                                 }
                             }
                         },
@@ -1334,7 +1346,11 @@ fun TimetableScreen(renderWallpaper: Boolean = true) {
             onJumpToWeek = { targetWeek ->
                 if (targetWeek in 1..sem.totalWeeks && targetWeek != pager.currentPage + 1) {
                     scope.launch {
-                        if (reduce) pager.scrollToPage(targetWeek - 1) else pager.animateScrollToPage(targetWeek - 1)
+                        if (reduce) {
+                            pager.scrollToPage(targetWeek - 1)
+                        } else {
+                            pager.animateScrollToPage(targetWeek - 1, animationSpec = pagerSpec)
+                        }
                     }
                 }
             },
@@ -1482,7 +1498,11 @@ fun TimetableScreen(renderWallpaper: Boolean = true) {
                 showWeekPicker = false
                 if (w in 1..sem.totalWeeks && w != pager.currentPage + 1) {
                     scope.launch {
-                        if (reduce) pager.scrollToPage(w - 1) else pager.animateScrollToPage(w - 1)
+                        if (reduce) {
+                            pager.scrollToPage(w - 1)
+                        } else {
+                            pager.animateScrollToPage(w - 1, animationSpec = pagerSpec)
+                        }
                     }
                 }
             },
@@ -1559,7 +1579,11 @@ fun TimetableScreen(renderWallpaper: Boolean = true) {
                         highlightDiffTarget = entry to System.currentTimeMillis()
                         scope.launch {
                             if (targetWeek != null && targetWeek != pager.currentPage + 1) {
-                                if (reduce) pager.scrollToPage(targetWeek - 1) else pager.animateScrollToPage(targetWeek - 1)
+                                if (reduce) {
+                                    pager.scrollToPage(targetWeek - 1)
+                                } else {
+                                    pager.animateScrollToPage(targetWeek - 1, animationSpec = pagerSpec)
+                                }
                             }
                             if (targetCell != null) {
                                 val fontScale = sheetDensity.fontScale.coerceIn(1f, 1.35f)
@@ -1986,6 +2010,7 @@ private fun PreviewBanner(
                     .padding(end = 8.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(colors.conflictBg)
+                    .animateContentSize(MintTheme.spec())
                     .padding(horizontal = 10.dp, vertical = 7.dp),
                 verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
@@ -2061,12 +2086,19 @@ private fun PreviewBanner(
                 }
             }
         }
+        val cachedPersonSwitcherState = remember { mutableStateOf(personSwitcher?.takeIf { it.people.size > 1 }) }
+        SideEffect {
+            if (personSwitcher != null && personSwitcher.people.size > 1) {
+                cachedPersonSwitcherState.value = personSwitcher
+            }
+        }
+        val shownPersonSwitcher = personSwitcher?.takeIf { it.people.size > 1 } ?: cachedPersonSwitcherState.value
         AnimatedVisibility(
             visible = personSwitcher != null && personSwitcher.people.size > 1,
             enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
             exit = shrinkVertically(MintTheme.tuckExit()) + fadeOut(MintTheme.fastEffects()),
         ) {
-            val switcher = personSwitcher ?: return@AnimatedVisibility
+            val switcher = shownPersonSwitcher ?: return@AnimatedVisibility
             InlineTabStrip(
                 options = remember(switcher.people) { switcher.people.map { it to it } },
                 selected = switcher.selected,
@@ -3285,13 +3317,27 @@ internal fun WeekGrid(
                                 },
                         )
                     }
-                    // 框选高亮：出现带一拍淡入，不突兀
-                    box?.let { b ->
-                        val boxAlpha by animateFloatAsState(if (box != null) 1f else 0f, MintTheme.effects(), label = "box-sel")
-                        val top = periodTop(b.first, n) + 2.dp
-                        val bottom = periodTop(b.last, n) + rowH - 2.dp
-                        val c1 = minOf(b.col1, b.col2)
-                        val c2 = maxOf(b.col1, b.col2)
+                    // 框选高亮：缓存最后一次非空框选以支持出现淡入与松手淡出，结束后卸载
+                    val cachedBoxState = remember { mutableStateOf<BoxSel?>(null) }
+                    val boxAlpha by
+                        animateFloatAsState(
+                            targetValue = if (box != null) 1f else 0f,
+                            animationSpec = if (box != null) MintTheme.effects() else MintTheme.fastEffects(),
+                            label = "box-sel-alpha",
+                        )
+                    SideEffect {
+                        if (box != null) {
+                            cachedBoxState.value = box
+                        } else if (boxAlpha == 0f && cachedBoxState.value != null) {
+                            cachedBoxState.value = null
+                        }
+                    }
+                    val shownBox = box ?: if (boxAlpha > 0f) cachedBoxState.value else null
+                    if (shownBox != null) {
+                        val top = periodTop(shownBox.first, n) + 2.dp
+                        val bottom = periodTop(shownBox.last, n) + rowH - 2.dp
+                        val c1 = minOf(shownBox.col1, shownBox.col2)
+                        val c2 = maxOf(shownBox.col1, shownBox.col2)
                         Box(
                             Modifier
                                 .graphicsLayer { alpha = boxAlpha }

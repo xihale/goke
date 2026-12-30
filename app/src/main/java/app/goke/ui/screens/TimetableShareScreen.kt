@@ -60,11 +60,13 @@ import app.goke.share.TimetableShareManager
 import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
+import app.goke.ui.components.AnimatedErrorBanner
 import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.CuteQrCode
 import app.goke.ui.components.ErrorMessageMapper
 import app.goke.ui.components.InlineTabStrip
 import app.goke.ui.components.MintCard
+import app.goke.ui.components.MintContentSwap
 import app.goke.ui.components.MintErrorBanner
 import app.goke.ui.components.MintProgressIndicator
 import app.goke.ui.components.MintScreen
@@ -211,8 +213,19 @@ fun TimetableShareScreen(
                     }
                 }
             }
+            var cachedActiveUrl by remember { mutableStateOf(state.shareUrl.orEmpty()) }
+            var cachedExpiresAt by remember { mutableStateOf(state.expiresAt) }
             if (state.hasActiveShare) {
-                val activeUrl = state.shareUrl.orEmpty()
+                cachedActiveUrl = state.shareUrl.orEmpty()
+                cachedExpiresAt = state.expiresAt
+            }
+            AnimatedVisibility(
+                visible = state.hasActiveShare,
+                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
+                label = "share-active-card",
+            ) {
+                val activeUrl = cachedActiveUrl
                 MintCard(color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(
@@ -247,7 +260,7 @@ fun TimetableShareScreen(
                                 modifier = Modifier.size(18.dp),
                             )
                         }
-                        state.expiresAt?.let { exp ->
+                        cachedExpiresAt?.let { exp ->
                             Text(
                                 stringResource(R.string.share_expires_at, formatShareDate(exp)),
                                 style = MaterialTheme.typography.bodySmall,
@@ -294,7 +307,7 @@ fun TimetableShareScreen(
                         AnimatedVisibility(
                             visible = showQr,
                             enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
-                            exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
+                            exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
                         ) {
                             Column(
                                 Modifier.fillMaxWidth().padding(top = 4.dp),
@@ -434,32 +447,64 @@ fun TimetableShareScreen(
                 },
             )
 
-            state.lastError?.let { err ->
+            AnimatedErrorBanner(
+                error = state.lastError,
+                label = "share-last-error",
+            ) { err ->
                 MintErrorBanner(message = err)
             }
 
-            if (!state.hasActiveShare) {
-                Button(
-                    onClick = { submitPublish(isUpdate = false) },
-                    enabled = !state.busy && sem != null,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
-                ) {
-                    if (state.busy) {
-                        MintProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary,
-                        )
-                        Spacer(Modifier.width(8.dp))
-                    }
-                    Text(stringResource(R.string.share_publish_action))
+            val publishFooterMode =
+                when {
+                    !state.hasActiveShare -> SharePublishFooterMode.PUBLISH
+                    state.busy -> SharePublishFooterMode.BUSY
+                    else -> SharePublishFooterMode.NONE
                 }
-            } else if (state.busy) {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.Center,
-                ) {
-                    MintProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+            MintContentSwap(
+                targetState = publishFooterMode,
+                modifier = Modifier.fillMaxWidth(),
+                animateSize = true,
+                label = "share-publish-footer",
+            ) { mode ->
+                when (mode) {
+                    SharePublishFooterMode.PUBLISH -> {
+                        Button(
+                            onClick = { submitPublish(isUpdate = false) },
+                            enabled = !state.busy && sem != null,
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
+                        ) {
+                            MintContentSwap(
+                                targetState = state.busy,
+                                contentAlignment = Alignment.Center,
+                                label = "share-publish-btn-label",
+                            ) { busy ->
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (busy) {
+                                        MintProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            strokeWidth = 2.dp,
+                                            color = MaterialTheme.colorScheme.onPrimary,
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                    }
+                                    Text(stringResource(R.string.share_publish_action))
+                                }
+                            }
+                        }
+                    }
+
+                    SharePublishFooterMode.BUSY -> {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.Center,
+                        ) {
+                            MintProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                        }
+                    }
+
+                    SharePublishFooterMode.NONE -> {
+                        Spacer(Modifier.fillMaxWidth())
+                    }
                 }
             }
         }
@@ -510,4 +555,10 @@ fun TimetableShareScreen(
             onDismiss = { confirmDelete = false },
         )
     }
+}
+
+private enum class SharePublishFooterMode {
+    PUBLISH,
+    BUSY,
+    NONE,
 }

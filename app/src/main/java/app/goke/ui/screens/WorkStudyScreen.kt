@@ -88,6 +88,7 @@ import app.goke.ui.LocalNav
 import app.goke.ui.OnJxfwAuthReturn
 import app.goke.ui.Route
 import app.goke.ui.Tab
+import app.goke.ui.components.AnimatedErrorBanner
 import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.EmptyState
 import app.goke.ui.components.ErrorMessageMapper
@@ -415,9 +416,11 @@ fun WorkStudyScreen(onBack: () -> Unit) {
                 }
             }
 
-            val noticeText = notice
-            if (noticeText != null) {
-                item(key = "notice") {
+            item(key = "notice") {
+                AnimatedErrorBanner(
+                    error = notice,
+                    label = "work-study-notice",
+                ) { noticeText ->
                     MintErrorBanner(
                         message = noticeText,
                         primaryActionLabel = stringResource(R.string.close),
