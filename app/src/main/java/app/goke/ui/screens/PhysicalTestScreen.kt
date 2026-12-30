@@ -98,6 +98,7 @@ import app.goke.ui.components.SectionLabel
 import app.goke.ui.components.SegmentedPill
 import app.goke.ui.components.Tag
 import app.goke.ui.components.TonalField
+import app.goke.ui.components.mintAnimateItem
 import app.goke.ui.components.mintClickable
 import app.goke.ui.icons.FitnessCenter
 import app.goke.ui.theme.LocalThemeScope
@@ -241,6 +242,7 @@ fun PhysicalTestScreen(onBack: () -> Unit) {
                                     historySummary = if (showAllYears) historySummary else null,
                                     state = tzcsState,
                                     onRefresh = onRefresh,
+                                    modifier = mintAnimateItem(),
                                 )
                             }
 
@@ -249,6 +251,7 @@ fun PhysicalTestScreen(onBack: () -> Unit) {
                                     TzcsGraduationBanner(
                                         estimate = graduationEstimate,
                                         onOpenCalculator = { mode = TzcsScreenMode.CALCULATOR },
+                                        modifier = mintAnimateItem(),
                                     )
                                 }
                             }
@@ -264,6 +267,7 @@ fun PhysicalTestScreen(onBack: () -> Unit) {
                                         errorKind = tzcsState.lastErrorKind,
                                         onRetry = onRefresh,
                                         retryEnabled = !tzcsState.busy,
+                                        modifier = mintAnimateItem(),
                                     )
                                 }
                             }
@@ -277,7 +281,7 @@ fun PhysicalTestScreen(onBack: () -> Unit) {
                                         options = yearOptions,
                                         selected = if (showAllYears) ALL_YEARS_FILTER else (activeReport?.year ?: ALL_YEARS_FILTER),
                                         onSelect = { selectedYear = it },
-                                        modifier = Modifier.padding(top = 2.dp),
+                                        modifier = mintAnimateItem().padding(top = 2.dp),
                                         contentPadding = PaddingValues(0.dp),
                                     )
                                 }
@@ -287,11 +291,14 @@ fun PhysicalTestScreen(onBack: () -> Unit) {
                                 item(key = "history-header") {
                                     SectionLabel(
                                         stringResource(R.string.tzcs_history_section, reports.size),
-                                        modifier = Modifier.padding(top = 2.dp),
+                                        modifier = mintAnimateItem().padding(top = 2.dp),
                                     )
                                 }
                                 item(key = "history-group") {
-                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Column(
+                                        modifier = mintAnimateItem(),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    ) {
                                         reports.forEachIndexed { index, report ->
                                             ExpressiveGroupItem(index = index, count = reports.size) {
                                                 TzcsYearHistoryRow(
@@ -311,18 +318,21 @@ fun PhysicalTestScreen(onBack: () -> Unit) {
                                             icon = Icons.Rounded.FitnessCenter,
                                             actionLabel = if (tzcsState.busy) null else stringResource(R.string.tzcs_refresh),
                                             onAction = if (tzcsState.busy) null else onRefresh,
-                                            modifier = Modifier.padding(top = 20.dp, start = 8.dp, end = 8.dp),
+                                            modifier = mintAnimateItem().padding(top = 20.dp, start = 8.dp, end = 8.dp),
                                         )
                                     }
                                 } else {
                                     item(key = "list-header") {
                                         SectionLabel(
                                             stringResource(R.string.tzcs_items_section, items.size),
-                                            modifier = Modifier.padding(top = 2.dp),
+                                            modifier = mintAnimateItem().padding(top = 2.dp),
                                         )
                                     }
                                     item(key = "items-group") {
-                                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Column(
+                                            modifier = mintAnimateItem(),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                                        ) {
                                             items.forEachIndexed { index, item ->
                                                 ExpressiveGroupItem(index = index, count = items.size) {
                                                     TzcsItemRow(item)
@@ -335,7 +345,7 @@ fun PhysicalTestScreen(onBack: () -> Unit) {
 
                             item(key = "account-footer") {
                                 Row(
-                                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp, start = 4.dp),
+                                    modifier = mintAnimateItem().fillMaxWidth().padding(top = 6.dp, start = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                 ) {
@@ -672,6 +682,7 @@ private fun TzcsSummaryCard(
     historySummary: TzcsSummary?,
     state: TzcsState,
     onRefresh: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val dash = stringResource(R.string.tzcs_dash)
     val fetchedText =
@@ -720,7 +731,7 @@ private fun TzcsSummaryCard(
     val heroBg = if (campusTheme) scheme.primaryContainer else scheme.surfaceContainerHigh
     val heroFg = if (campusTheme) scheme.onPrimaryContainer else scheme.onSurface
     val heroSubFg = if (campusTheme) scheme.onPrimaryContainer.copy(alpha = 0.78f) else scheme.onSurfaceVariant
-    ExpressiveHeroCard(containerColor = heroBg) {
+    ExpressiveHeroCard(modifier = modifier, containerColor = heroBg) {
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -800,6 +811,7 @@ private fun TzcsErrorBanner(
     errorKind: TzcsException.Kind? = null,
     onRetry: (() -> Unit)? = null,
     retryEnabled: Boolean = true,
+    modifier: Modifier = Modifier,
 ) {
     val campusHint = stringResource(R.string.tzcs_campus_net_hint)
     val app = LocalApp.current
@@ -815,6 +827,7 @@ private fun TzcsErrorBanner(
         }
     MintErrorBanner(
         message = message,
+        modifier = modifier,
         subtitle = if (isNetworkError && message != campusHint) campusHint else null,
         primaryActionLabel = if (onRetry != null) stringResource(R.string.error_banner_retry) else null,
         onPrimaryAction = onRetry,
@@ -1573,6 +1586,7 @@ private fun TzcsCalculatorPanel(
 private fun TzcsGraduationBanner(
     estimate: TzcsGraduationEstimate,
     onOpenCalculator: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
     val (badgeText, badgeBg, badgeFg) = graduationBadgeSpec(estimate.status)
@@ -1587,7 +1601,7 @@ private fun TzcsGraduationBanner(
                 estimate.remainingCount,
             )
         }
-    ExpressiveGroup(title = stringResource(R.string.tzcs_grad_section)) {
+    ExpressiveGroup(modifier = modifier, title = stringResource(R.string.tzcs_grad_section)) {
         item {
             Column(
                 Modifier.fillMaxWidth().padding(16.dp),

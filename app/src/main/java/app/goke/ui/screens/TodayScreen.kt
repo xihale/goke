@@ -118,6 +118,7 @@ import app.goke.ui.components.NavListInset
 import app.goke.ui.components.SectionLabel
 import app.goke.ui.components.TaskRow
 import app.goke.ui.components.expressiveItemShape
+import app.goke.ui.components.mintAnimateItem
 import app.goke.ui.components.mintClickable
 import app.goke.ui.components.mintFrostedSurface
 import app.goke.ui.components.parcelCode
@@ -809,19 +810,14 @@ private fun TodayDayPage(
                 SectionLabel(
                     stringResource(R.string.parcel_pickup_section),
                     trailing = parcels.size.toString(),
-                    modifier = Modifier.padding(top = 6.dp, bottom = 4.dp),
+                    modifier = mintAnimateItem().padding(top = 6.dp, bottom = 4.dp),
                 )
             }
             itemsIndexed(parcels, key = { _, t -> "parcel-" + t.id }, contentType = { _, _ -> "parcel" }) { idx, t ->
                 ExpressiveGroupItem(
                     index = idx,
                     count = parcels.size,
-                    modifier =
-                        Modifier.animateItem(
-                            fadeInSpec = MintTheme.effects(),
-                            placementSpec = MintTheme.spec(),
-                            fadeOutSpec = MintTheme.fastEffects(),
-                        ),
+                    modifier = mintAnimateItem(),
                 ) {
                     TaskRow(
                         task = t,
@@ -840,14 +836,14 @@ private fun TodayDayPage(
                     stringResource(R.string.bucket_overdue),
                     trailing = overdue.size.toString(),
                     trailingColor = MintTheme.colors.removed,
-                    modifier = Modifier.padding(top = 6.dp, bottom = 4.dp),
+                    modifier = mintAnimateItem().padding(top = 6.dp, bottom = 4.dp),
                 )
             }
             items(overdue, key = { "od-" + it.id }) { t ->
                 ExpressiveGroupItem(
                     index = 0,
                     count = 1,
-                    modifier = Modifier.animateItem(fadeInSpec = MintTheme.effects(), placementSpec = MintTheme.spec(), fadeOutSpec = MintTheme.fastEffects()),
+                    modifier = mintAnimateItem(),
                 ) {
                     TaskRow(
                         t,
@@ -862,7 +858,7 @@ private fun TodayDayPage(
             }
         } else if (overdue.size >= 2) {
             item(key = "overdue-banner") {
-                MintCard(modifier = Modifier.padding(top = 6.dp, bottom = 2.dp), color = MintTheme.colors.conflictBg) {
+                MintCard(modifier = mintAnimateItem().padding(top = 6.dp, bottom = 2.dp), color = MintTheme.colors.conflictBg) {
                     Row(
                         Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -899,7 +895,7 @@ private fun TodayDayPage(
                 SectionLabel(
                     stringResource(R.string.timeline),
                     trailing = pendingItems.size.toString(),
-                    modifier = Modifier.padding(top = 6.dp, bottom = 4.dp),
+                    modifier = mintAnimateItem().padding(top = 6.dp, bottom = 4.dp),
                 )
             }
         }
@@ -916,7 +912,7 @@ private fun TodayDayPage(
                 shape = expressiveItemShape(idx, pendingItems.size),
                 onRescheduleTask = onRescheduleTask,
                 onStartFocusTask = { nav.push(Route.FocusTimer(it.id)) },
-                modifier = Modifier.animateItem(fadeInSpec = MintTheme.effects(), placementSpec = MintTheme.spec(), fadeOutSpec = MintTheme.fastEffects()),
+                modifier = mintAnimateItem(),
             )
         }
         if (doneItems.isNotEmpty()) {
@@ -924,7 +920,7 @@ private fun TodayDayPage(
                 val expansion = stringResource(if (showDone) R.string.state_expanded else R.string.state_collapsed)
                 val rot by animateFloatAsState(if (showDone) 0f else -90f, MintTheme.spec(), label = "done-rot")
                 Row(
-                    Modifier
+                    mintAnimateItem()
                         .fillMaxWidth()
                         .padding(top = 12.dp, bottom = 2.dp)
                         .heightIn(min = 48.dp)
@@ -967,12 +963,7 @@ private fun TodayDayPage(
                     ExpressiveGroupItem(
                         index = idx,
                         count = doneItems.size,
-                        modifier =
-                            Modifier.animateItem(
-                                fadeInSpec = MintTheme.effects(),
-                                placementSpec = MintTheme.spec(),
-                                fadeOutSpec = MintTheme.fastEffects(),
-                            ),
+                        modifier = mintAnimateItem(),
                     ) {
                         TaskRow(
                             task,
@@ -987,7 +978,7 @@ private fun TodayDayPage(
             item(key = "empty") {
                 val needsTimetableImport = snap.currentSemester == null || snap.courses.isEmpty()
                 // 空状态放视口中间，而不是顶着标题留一大片空白
-                Box(Modifier.fillParentMaxHeight(0.6f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Box(mintAnimateItem().fillParentMaxHeight(0.6f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                     EmptyState(
                         title = EmptyPoetry.rememberPoem(if (isToday) EmptyPoetry.Kind.TODAY else EmptyPoetry.Kind.DAY, date = date),
                         hint = null,

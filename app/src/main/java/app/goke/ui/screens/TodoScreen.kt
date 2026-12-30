@@ -115,6 +115,7 @@ import app.goke.ui.components.MintOverflowMenu
 import app.goke.ui.components.MintSearchBar
 import app.goke.ui.components.NavClearance
 import app.goke.ui.components.expressiveItemShape
+import app.goke.ui.components.mintAnimateItem
 import app.goke.ui.components.mintClickable
 import app.goke.ui.icons.Checklist
 import app.goke.ui.icons.ExpandMore
@@ -652,7 +653,7 @@ fun TodoScreen() {
                                 ),
                             )
                         },
-                        modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
+                        modifier = mintAnimateItem().padding(top = 8.dp, bottom = 4.dp),
                     )
                 }
             }
@@ -676,6 +677,7 @@ fun TodoScreen() {
                         } else {
                             EmptyPoetry.rememberPoem(EmptyPoetry.Kind.TODO_ALL)
                         },
+                        modifier = mintAnimateItem(),
                         hint = null,
                         actionLabel = stringResource(if (hasActiveFilter) R.string.todo_clear_filter else R.string.shortcut_add_task),
                         onAction = emptyPrimaryAction,

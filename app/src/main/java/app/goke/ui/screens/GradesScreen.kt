@@ -87,6 +87,7 @@ import app.goke.ui.components.SectionLabel
 import app.goke.ui.components.Tag
 import app.goke.ui.components.TonalField
 import app.goke.ui.components.expressiveItemShape
+import app.goke.ui.components.mintAnimateItem
 import app.goke.ui.components.mintClickable
 import app.goke.ui.components.rememberJxfwCaptchaRecovery
 import app.goke.ui.icons.Grade
@@ -468,303 +469,278 @@ internal fun GradesContent(
                 if (gradesState.busy) R.string.grades_refreshing else R.string.grades_refresh,
             ),
     ) {
-        if (!loggedIn) {
-            EmptyState(
-                title = stringResource(R.string.grades_not_logged_in_title),
-                hint = stringResource(R.string.grades_not_logged_in_hint),
-                icon = Icons.Rounded.School,
-                actionLabel = stringResource(R.string.jxfw_card_bind_action),
-                onAction = onOpenJxfw,
-                modifier = Modifier.padding(top = 48.dp, start = 24.dp, end = 24.dp),
-            )
-            return@MintScreen
-        }
-
-        LazyColumn(
-            modifier = Modifier.fillMaxSize().navigationBarsPadding(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            item(key = "summary") {
-                GradesSummaryCard(
-                    summary = summary,
-                    officialSummary = officialSummary,
-                    weightedAverageScore = weightedAverageScore,
-                    gpaDelta = gpaDelta,
-                    scale = activeScale,
-                    onSelectScale = handleSelectScale,
-                    gradesState = gradesState,
-                    filteredByTerm = activeTerm != null,
-                    hasFilter = hasFilter,
-                    hasSimulationEdits = hasSimulationEdits,
+        MintContentSwap(
+            targetState = loggedIn,
+            modifier = Modifier.fillMaxSize(),
+            label = "grades-login-state",
+        ) { isLoggedIn ->
+            if (!isLoggedIn) {
+                EmptyState(
+                    title = stringResource(R.string.grades_not_logged_in_title),
+                    hint = stringResource(R.string.grades_not_logged_in_hint),
+                    icon = Icons.Rounded.School,
+                    actionLabel = stringResource(R.string.jxfw_card_bind_action),
+                    onAction = onOpenJxfw,
+                    modifier = Modifier.padding(top = 48.dp, start = 24.dp, end = 24.dp),
                 )
-            }
-
-            if (trendPoints.size >= 2) {
-                item(key = "trend") {
-                    GradesTrendCard(
-                        points = trendPoints,
-                        scale = activeScale,
-                        selectedTerm = activeTerm,
-                        expanded = trendExpanded,
-                        onToggleExpanded = { trendExpanded = !trendExpanded },
-                        onSelectTerm = { selectedTerm = it },
-                        modifier = Modifier.padding(top = 8.dp),
-                    )
-                }
-            }
-
-            if (gradesState.grades.isNotEmpty()) {
-                item(key = "simulator") {
-                    GradesSimulatorCard(
-                        enabled = simulatorMode,
-                        onToggleEnabled = { simulatorMode = it },
-                        scale = activeScale,
-                        currentGpaCredits = summary.gpaCredits,
-                        currentWeightedGpa = summary.weightedGpa,
-                        targetGpaText = targetGpaText,
-                        onTargetGpaChange = { targetGpaText = it },
-                        plannedCreditsText = plannedCreditsText,
-                        onPlannedCreditsChange = { plannedCreditsText = it },
-                        hasModifications = hasAnyModification,
-                        hasPausedDrafts = hasSavedSimulationDrafts,
-                        onAddPlannedCourse = { showAddPlannedSheet = true },
-                        onResetSimulation = { showResetSimulationConfirm = true },
-                        modifier = Modifier.padding(top = 8.dp),
-                    )
-                }
-            }
-
-            if (transcriptBusy) {
-                item(key = "transcript-loading") {
-                    MintCard(
-                        modifier =
-                            Modifier.animateItem(
-                                fadeInSpec = MintTheme.effects(),
-                                placementSpec = MintTheme.spec(),
-                                fadeOutSpec = MintTheme.fastEffects(),
-                            ),
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            MintProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp,
-                            )
-                            Text(
-                                stringResource(R.string.grades_transcript_loading_hint),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (gradesState.lastError != null) {
-                item(key = "error") {
-                    GradesErrorBanner(
-                        gradesState = gradesState,
-                        busy = isBusy,
-                        modifier =
-                            Modifier.animateItem(
-                                fadeInSpec = MintTheme.effects(),
-                                placementSpec = MintTheme.spec(),
-                                fadeOutSpec = MintTheme.fastEffects(),
-                            ),
-                        onRetry = onRetryError,
-                        onOpenJxfw = onOpenJxfw,
-                        onStartCaptcha = onStartCaptcha,
-                        onPortalSelfCheck = onPortalSelfCheck,
-                    )
-                }
-            }
-
-            if (terms.isNotEmpty()) {
-                item(key = "terms") {
-                    val termOptions =
-                        listOf<Pair<String?, String>>(null to stringResource(R.string.grades_all_terms)) +
-                            terms.map { it to JxfwParse.termLabel(it) }
-                    InlineTabStrip(
-                        options = termOptions,
-                        selected = activeTerm,
-                        onSelect = { selectedTerm = it },
-                        modifier = Modifier.padding(top = 4.dp),
-                        contentPadding = PaddingValues(0.dp),
-                    )
-                }
-            }
-
-            if (categories.isNotEmpty()) {
-                item(key = "categories") {
-                    LazyRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    ) {
-                        item(key = "category-all") {
-                            InlineTabItem(
-                                label = stringResource(R.string.grades_filter_all),
-                                selected = !hasFilter,
-                                role = Role.Checkbox,
-                                onClick = {
-                                    excludedCategories = emptySet()
-                                    excludedKeys = emptySet()
-                                },
-                            )
-                        }
-                        items(categories, key = { it }) { category ->
-                            val included = category !in activeExcludedCategories
-                            InlineTabItem(
-                                label = category,
-                                selected = included,
-                                role = Role.Checkbox,
-                                onClick = {
-                                    excludedCategories =
-                                        if (category in excludedCategories) {
-                                            excludedCategories - category
-                                        } else {
-                                            excludedCategories + category
-                                        }
-                                },
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (gradesState.grades.isEmpty()) {
-                item(key = "empty") {
-                    EmptyState(
-                        title = stringResource(R.string.grades_empty_title),
-                        hint = stringResource(R.string.grades_empty_hint),
-                        icon = Icons.Rounded.Grade,
-                        actionLabel = if (isBusy) null else stringResource(R.string.grades_refresh),
-                        onAction = if (isBusy) null else onRefresh,
-                        modifier = Modifier.padding(top = 20.dp, start = 8.dp, end = 8.dp),
-                    )
-                }
             } else {
-                val totalListedCount = visibleGrades.size + activeHypotheticals.size
-                item(key = "list-header") {
-                    Column(
-                        modifier = Modifier.padding(top = 10.dp, bottom = 4.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        SectionLabel(stringResource(R.string.grades_list_section, totalListedCount))
-                        Text(
-                            stringResource(
-                                if (simulatorMode) R.string.grades_sim_hint else R.string.grades_filter_toggle_hint,
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-                if (activeHypotheticals.isNotEmpty()) {
-                    itemsIndexed(
-                        activeHypotheticals,
-                        key = { _, h -> "hyp|${h.id}" },
-                    ) { idx, hyp ->
-                        HypotheticalGradeRow(
-                            item = hyp,
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize().navigationBarsPadding(),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    item(key = "summary") {
+                        GradesSummaryCard(
+                            summary = summary,
+                            officialSummary = officialSummary,
+                            weightedAverageScore = weightedAverageScore,
+                            gpaDelta = gpaDelta,
                             scale = activeScale,
-                            shape = expressiveItemShape(idx, totalListedCount),
-                            modifier =
-                                Modifier.animateItem(
-                                    fadeInSpec = MintTheme.effects(),
-                                    placementSpec = MintTheme.spec(),
-                                    fadeOutSpec = MintTheme.fastEffects(),
-                                ),
-                            onClick = { editingHypothetical = hyp },
+                            onSelectScale = handleSelectScale,
+                            gradesState = gradesState,
+                            filteredByTerm = activeTerm != null,
+                            hasFilter = hasFilter,
+                            hasSimulationEdits = hasSimulationEdits,
                         )
                     }
-                }
-                itemsIndexed(
-                    keyedVisibleGrades,
-                    key = { _, (rowKey, _) -> rowKey },
-                ) { idx, (_, grade) ->
-                    val excluded = grade.filterKey in activeExcludedKeys
-                    val overriddenScore = activeScoreOverrides[grade.filterKey]
-                    val superseded = grade.filterKey in effectiveSupersededKeys
-                    GradeRow(
-                        grade = grade,
-                        scale = activeScale,
-                        overriddenScore = overriddenScore,
-                        showTerm = activeTerm == null,
-                        excluded = excluded,
-                        superseded = superseded,
-                        shape = expressiveItemShape(idx + activeHypotheticals.size, totalListedCount),
-                        modifier =
-                            Modifier.animateItem(
-                                fadeInSpec = MintTheme.effects(),
-                                placementSpec = MintTheme.spec(),
-                                fadeOutSpec = MintTheme.fastEffects(),
-                            ),
-                        onOpenEval = { onOpenEval(grade) },
-                        onClick = { inspectedGrade = grade },
-                    )
-                }
 
-                // 不计入汇总的课程行照常渲染在计入课程之后：其中「转专业前」的课带一个标题，其余（未通过 / 重修旧记录）不带。
-                if (grouping && excludedVisible.isNotEmpty()) {
-                    if (preTransferVisible.isNotEmpty()) {
-                        item(key = "pre-transfer-header") {
-                            SectionLabel(
-                                stringResource(R.string.grades_pre_transfer_section, preTransferVisible.size),
-                                modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
+                    if (trendPoints.size >= 2) {
+                        item(key = "trend") {
+                            GradesTrendCard(
+                                points = trendPoints,
+                                scale = activeScale,
+                                selectedTerm = activeTerm,
+                                expanded = trendExpanded,
+                                onToggleExpanded = { trendExpanded = !trendExpanded },
+                                onSelectTerm = { selectedTerm = it },
+                                modifier = mintAnimateItem().padding(top = 8.dp),
                             )
+                        }
+                    }
+
+                    if (gradesState.grades.isNotEmpty()) {
+                        item(key = "simulator") {
+                            GradesSimulatorCard(
+                                enabled = simulatorMode,
+                                onToggleEnabled = { simulatorMode = it },
+                                scale = activeScale,
+                                currentGpaCredits = summary.gpaCredits,
+                                currentWeightedGpa = summary.weightedGpa,
+                                targetGpaText = targetGpaText,
+                                onTargetGpaChange = { targetGpaText = it },
+                                plannedCreditsText = plannedCreditsText,
+                                onPlannedCreditsChange = { plannedCreditsText = it },
+                                hasModifications = hasAnyModification,
+                                hasPausedDrafts = hasSavedSimulationDrafts,
+                                onAddPlannedCourse = { showAddPlannedSheet = true },
+                                onResetSimulation = { showResetSimulationConfirm = true },
+                                modifier = mintAnimateItem().padding(top = 8.dp),
+                            )
+                        }
+                    }
+
+                    if (transcriptBusy) {
+                        item(key = "transcript-loading") {
+                            MintCard(
+                                modifier = mintAnimateItem(),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    MintProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                    )
+                                    Text(
+                                        stringResource(R.string.grades_transcript_loading_hint),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (gradesState.lastError != null) {
+                        item(key = "error") {
+                            GradesErrorBanner(
+                                gradesState = gradesState,
+                                busy = isBusy,
+                                modifier = mintAnimateItem(),
+                                onRetry = onRetryError,
+                                onOpenJxfw = onOpenJxfw,
+                                onStartCaptcha = onStartCaptcha,
+                                onPortalSelfCheck = onPortalSelfCheck,
+                            )
+                        }
+                    }
+
+                    if (terms.isNotEmpty()) {
+                        item(key = "terms") {
+                            val termOptions =
+                                listOf<Pair<String?, String>>(null to stringResource(R.string.grades_all_terms)) +
+                                    terms.map { it to JxfwParse.termLabel(it) }
+                            InlineTabStrip(
+                                options = termOptions,
+                                selected = activeTerm,
+                                onSelect = { selectedTerm = it },
+                                modifier = mintAnimateItem().padding(top = 4.dp),
+                                contentPadding = PaddingValues(0.dp),
+                            )
+                        }
+                    }
+
+                    if (categories.isNotEmpty()) {
+                        item(key = "categories") {
+                            LazyRow(
+                                modifier = mintAnimateItem().fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            ) {
+                                item(key = "category-all") {
+                                    InlineTabItem(
+                                        label = stringResource(R.string.grades_filter_all),
+                                        selected = !hasFilter,
+                                        role = Role.Checkbox,
+                                        onClick = {
+                                            excludedCategories = emptySet()
+                                            excludedKeys = emptySet()
+                                        },
+                                    )
+                                }
+                                items(categories, key = { it }) { category ->
+                                    val included = category !in activeExcludedCategories
+                                    InlineTabItem(
+                                        label = category,
+                                        selected = included,
+                                        role = Role.Checkbox,
+                                        onClick = {
+                                            excludedCategories =
+                                                if (category in excludedCategories) {
+                                                    excludedCategories - category
+                                                } else {
+                                                    excludedCategories + category
+                                                }
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (gradesState.grades.isEmpty()) {
+                        item(key = "empty") {
+                            EmptyState(
+                                title = stringResource(R.string.grades_empty_title),
+                                hint = stringResource(R.string.grades_empty_hint),
+                                icon = Icons.Rounded.Grade,
+                                actionLabel = if (isBusy) null else stringResource(R.string.grades_refresh),
+                                onAction = if (isBusy) null else onRefresh,
+                                modifier = mintAnimateItem().padding(top = 20.dp, start = 8.dp, end = 8.dp),
+                            )
+                        }
+                    } else {
+                        val totalListedCount = visibleGrades.size + activeHypotheticals.size
+                        item(key = "list-header") {
+                            Column(
+                                modifier = mintAnimateItem().padding(top = 10.dp, bottom = 4.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                SectionLabel(stringResource(R.string.grades_list_section, totalListedCount))
+                                Text(
+                                    stringResource(
+                                        if (simulatorMode) R.string.grades_sim_hint else R.string.grades_filter_toggle_hint,
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        if (activeHypotheticals.isNotEmpty()) {
+                            itemsIndexed(
+                                activeHypotheticals,
+                                key = { _, h -> "hyp|${h.id}" },
+                            ) { idx, hyp ->
+                                HypotheticalGradeRow(
+                                    item = hyp,
+                                    scale = activeScale,
+                                    shape = expressiveItemShape(idx, totalListedCount),
+                                    modifier = mintAnimateItem(),
+                                    onClick = { editingHypothetical = hyp },
+                                )
+                            }
                         }
                         itemsIndexed(
-                            keyedPreTransferVisible,
+                            keyedVisibleGrades,
                             key = { _, (rowKey, _) -> rowKey },
                         ) { idx, (_, grade) ->
+                            val excluded = grade.filterKey in activeExcludedKeys
+                            val overriddenScore = activeScoreOverrides[grade.filterKey]
+                            val superseded = grade.filterKey in effectiveSupersededKeys
                             GradeRow(
                                 grade = grade,
                                 scale = activeScale,
-                                overriddenScore = activeScoreOverrides[grade.filterKey],
-                                showTerm = true,
-                                excluded = grade.filterKey in excludedKeys,
-                                superseded = grade.filterKey in effectiveSupersededKeys,
-                                shape = expressiveItemShape(idx, preTransferVisible.size),
-                                modifier =
-                                    Modifier.animateItem(
-                                        fadeInSpec = MintTheme.effects(),
-                                        placementSpec = MintTheme.spec(),
-                                        fadeOutSpec = MintTheme.fastEffects(),
-                                    ),
+                                overriddenScore = overriddenScore,
+                                showTerm = activeTerm == null,
+                                excluded = excluded,
+                                superseded = superseded,
+                                shape = expressiveItemShape(idx + activeHypotheticals.size, totalListedCount),
+                                modifier = mintAnimateItem(),
                                 onOpenEval = { onOpenEval(grade) },
                                 onClick = { inspectedGrade = grade },
                             )
                         }
-                    }
-                    if (otherExcludedVisible.isNotEmpty()) {
-                        item(key = "other-excluded-spacer") {
-                            Spacer(Modifier.height(8.dp))
+
+                        // 不计入汇总的课程行照常渲染在计入课程之后：其中「转专业前」的课带一个标题，其余（未通过 / 重修旧记录）不带。
+                        if (grouping && excludedVisible.isNotEmpty()) {
+                            if (preTransferVisible.isNotEmpty()) {
+                                item(key = "pre-transfer-header") {
+                                    SectionLabel(
+                                        stringResource(R.string.grades_pre_transfer_section, preTransferVisible.size),
+                                        modifier = mintAnimateItem().padding(top = 12.dp, bottom = 4.dp),
+                                    )
+                                }
+                                itemsIndexed(
+                                    keyedPreTransferVisible,
+                                    key = { _, (rowKey, _) -> rowKey },
+                                ) { idx, (_, grade) ->
+                                    GradeRow(
+                                        grade = grade,
+                                        scale = activeScale,
+                                        overriddenScore = activeScoreOverrides[grade.filterKey],
+                                        showTerm = true,
+                                        excluded = grade.filterKey in excludedKeys,
+                                        superseded = grade.filterKey in effectiveSupersededKeys,
+                                        shape = expressiveItemShape(idx, preTransferVisible.size),
+                                        modifier = mintAnimateItem(),
+                                        onOpenEval = { onOpenEval(grade) },
+                                        onClick = { inspectedGrade = grade },
+                                    )
+                                }
+                            }
+                            if (otherExcludedVisible.isNotEmpty()) {
+                                item(key = "other-excluded-spacer") {
+                                    Spacer(mintAnimateItem().height(8.dp))
+                                }
+                            }
+                            itemsIndexed(
+                                keyedOtherExcludedVisible,
+                                key = { _, (rowKey, _) -> rowKey },
+                            ) { idx, (_, grade) ->
+                                GradeRow(
+                                    grade = grade,
+                                    scale = activeScale,
+                                    overriddenScore = activeScoreOverrides[grade.filterKey],
+                                    showTerm = true,
+                                    excluded = grade.filterKey in excludedKeys,
+                                    superseded = grade.filterKey in effectiveSupersededKeys,
+                                    shape = expressiveItemShape(idx, otherExcludedVisible.size),
+                                    modifier = mintAnimateItem(),
+                                    onOpenEval = { onOpenEval(grade) },
+                                    onClick = { inspectedGrade = grade },
+                                )
+                            }
                         }
-                    }
-                    itemsIndexed(
-                        keyedOtherExcludedVisible,
-                        key = { _, (rowKey, _) -> rowKey },
-                    ) { idx, (_, grade) ->
-                        GradeRow(
-                            grade = grade,
-                            scale = activeScale,
-                            overriddenScore = activeScoreOverrides[grade.filterKey],
-                            showTerm = true,
-                            excluded = grade.filterKey in excludedKeys,
-                            superseded = grade.filterKey in effectiveSupersededKeys,
-                            shape = expressiveItemShape(idx, otherExcludedVisible.size),
-                            modifier =
-                                Modifier.animateItem(
-                                    fadeInSpec = MintTheme.effects(),
-                                    placementSpec = MintTheme.spec(),
-                                    fadeOutSpec = MintTheme.fastEffects(),
-                                ),
-                            onOpenEval = { onOpenEval(grade) },
-                            onClick = { inspectedGrade = grade },
-                        )
                     }
                 }
             }

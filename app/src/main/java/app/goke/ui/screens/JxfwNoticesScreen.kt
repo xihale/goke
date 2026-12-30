@@ -65,6 +65,7 @@ import app.goke.ui.components.MintContentSwap
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SegmentedPill
 import app.goke.ui.components.expressiveItemShape
+import app.goke.ui.components.mintAnimateItem
 import app.goke.ui.components.rememberJxfwCaptchaRecovery
 import app.goke.ui.icons.NotificationsNone
 import app.goke.ui.icons.OpenInNew
@@ -264,7 +265,7 @@ internal fun JxfwNoticesContent(
                         if (state.fetchedAt != null || state.lastError != null || hadMetaError) {
                             item(key = "meta") {
                                 Column(
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                                    modifier = mintAnimateItem().fillMaxWidth().padding(horizontal = 4.dp),
                                     verticalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
                                     state.fetchedAt?.let { ts ->
@@ -304,12 +305,7 @@ internal fun JxfwNoticesContent(
                                 notice = notice,
                                 unread = unread,
                                 shape = expressiveItemShape(idx, visibleNotices.size),
-                                modifier =
-                                    Modifier.animateItem(
-                                        fadeInSpec = MintTheme.effects(),
-                                        placementSpec = MintTheme.spec(),
-                                        fadeOutSpec = MintTheme.fastEffects(),
-                                    ),
+                                modifier = mintAnimateItem(),
                                 onClick = { onNoticeClick(notice) },
                             )
                         }
