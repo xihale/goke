@@ -4,6 +4,7 @@ import android.graphics.BitmapFactory
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -354,134 +355,153 @@ internal fun SliderCaptchaSheetContent(
                 }
             }
             val activeChallenge = contentState.challengeOrNull
-            if (activeChallenge != null) {
-                val canDrag = !loading && !verifying && effectiveDecodeState is CaptchaDecodeState.Ready
-                val maxTravel = (activeChallenge.canvasLength - SLIDER_HANDLE_WIDTH).coerceAtLeast(0)
-                val trackFillColor = MaterialTheme.colorScheme.primaryContainer
-                val handleContainerColor =
-                    if (canDrag) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
-                    }
-                val handleIconTint =
-                    if (canDrag) {
-                        MaterialTheme.colorScheme.onPrimary
-                    } else {
-                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
-                    }
-                val helperText =
-                    when {
-                        verifying -> stringResource(R.string.jxfw_captcha_verifying)
-                        contentState is SliderCaptchaContentState.Decoding -> stringResource(R.string.jxfw_captcha_decoding_hint)
-                        contentState is SliderCaptchaContentState.DecodeFailed -> stringResource(R.string.jxfw_captcha_decode_failed_hint)
-                        else -> hint
-                    }
-                Spacer(Modifier.height(14.dp))
-                Box(
-                    modifier =
-                        Modifier
-                            .align(Alignment.CenterHorizontally)
-                            .width(activeChallenge.canvasLength.dp)
-                            .height(SLIDER_TRACK_HEIGHT.dp)
-                            .clip(RoundedCornerShape(SLIDER_TRACK_HEIGHT.dp / 2))
-                            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
-                            .drawBehind {
-                                val fillWidth =
-                                    drag.offset.value
-                                        .coerceAtLeast(0f)
-                                        .dp
-                                        .toPx()
-                                        .coerceIn(0f, size.width)
-                                if (fillWidth > 0f) {
-                                    drawRect(
-                                        color = trackFillColor,
-                                        size = Size(fillWidth, size.height),
-                                    )
-                                }
+            var lastChallenge by remember { mutableStateOf<JxfwSliderChallenge?>(null) }
+            if (activeChallenge != null) lastChallenge = activeChallenge
+            AnimatedVisibility(
+                visible = activeChallenge != null,
+                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.fastEffects()),
+                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
+            ) {
+                val displayChallenge = activeChallenge ?: lastChallenge
+                if (displayChallenge != null) {
+                    val canDrag = activeChallenge != null && !loading && !verifying && effectiveDecodeState is CaptchaDecodeState.Ready
+                    val maxTravel = (displayChallenge.canvasLength - SLIDER_HANDLE_WIDTH).coerceAtLeast(0)
+                    val trackFillColor = MaterialTheme.colorScheme.primaryContainer
+                    val handleContainerColor by animateColorAsState(
+                        targetValue =
+                            if (canDrag) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
                             },
-                ) {
-                    Box(
-                        modifier =
-                            Modifier
-                                .graphicsLayer {
-                                    translationX =
-                                        drag.offset.value.dp
-                                            .toPx()
-                                }.size(SLIDER_HANDLE_WIDTH.dp, SLIDER_TRACK_HEIGHT.dp)
-                                .clip(RoundedCornerShape(SLIDER_TRACK_HEIGHT.dp / 2))
-                                .background(handleContainerColor)
-                                .semantics {
-                                    contentDescription = hint
-                                    if (!canDrag) disabled()
-                                }.pointerInput(activeChallenge, canDrag, density) {
-                                    if (!canDrag) return@pointerInput
-                                    val limit = maxTravel.toFloat()
-                                    detectDragGestures(
-                                        onDragStart = {
-                                            drag.dragging = true
-                                            drag.activeOffset = 0f
-                                            drag.cumulativeY = 0f
-                                            scope.launch { drag.offset.snapTo(0f) }
-                                            drag.recorder.begin(System.currentTimeMillis())
-                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        },
-                                        onDrag = { change, dragAmount ->
-                                            change.consume()
-                                            drag.cumulativeY += dragAmount.y / density
-                                            val next = (drag.activeOffset + dragAmount.x / density).coerceIn(0f, limit)
-                                            drag.activeOffset = next
-                                            scope.launch { drag.offset.snapTo(next) }
-                                            drag.recorder.onMove(
-                                                next,
-                                                drag.cumulativeY,
-                                                System.currentTimeMillis(),
+                        animationSpec = MintTheme.effects(),
+                        label = "captcha-handle-bg",
+                    )
+                    val handleIconTint by animateColorAsState(
+                        targetValue =
+                            if (canDrag) {
+                                MaterialTheme.colorScheme.onPrimary
+                            } else {
+                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                            },
+                        animationSpec = MintTheme.effects(),
+                        label = "captcha-handle-icon",
+                    )
+                    val helperText =
+                        when {
+                            verifying -> stringResource(R.string.jxfw_captcha_verifying)
+                            contentState is SliderCaptchaContentState.Decoding -> stringResource(R.string.jxfw_captcha_decoding_hint)
+                            contentState is SliderCaptchaContentState.DecodeFailed -> stringResource(R.string.jxfw_captcha_decode_failed_hint)
+                            else -> hint
+                        }
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Spacer(Modifier.height(14.dp))
+                        Box(
+                            modifier =
+                                Modifier
+                                    .align(Alignment.CenterHorizontally)
+                                    .width(displayChallenge.canvasLength.dp)
+                                    .height(SLIDER_TRACK_HEIGHT.dp)
+                                    .clip(RoundedCornerShape(SLIDER_TRACK_HEIGHT.dp / 2))
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                                    .drawBehind {
+                                        val fillWidth =
+                                            drag.offset.value
+                                                .coerceAtLeast(0f)
+                                                .dp
+                                                .toPx()
+                                                .coerceIn(0f, size.width)
+                                        if (fillWidth > 0f) {
+                                            drawRect(
+                                                color = trackFillColor,
+                                                size = Size(fillWidth, size.height),
+                                            )
+                                        }
+                                    },
+                        ) {
+                            Box(
+                                modifier =
+                                    Modifier
+                                        .graphicsLayer {
+                                            translationX =
+                                                drag.offset.value.dp
+                                                    .toPx()
+                                        }.size(SLIDER_HANDLE_WIDTH.dp, SLIDER_TRACK_HEIGHT.dp)
+                                        .clip(RoundedCornerShape(SLIDER_TRACK_HEIGHT.dp / 2))
+                                        .background(handleContainerColor)
+                                        .semantics {
+                                            contentDescription = hint
+                                            if (!canDrag) disabled()
+                                        }.pointerInput(displayChallenge, canDrag, density) {
+                                            if (!canDrag) return@pointerInput
+                                            val limit = maxTravel.toFloat()
+                                            detectDragGestures(
+                                                onDragStart = {
+                                                    drag.dragging = true
+                                                    drag.activeOffset = 0f
+                                                    drag.cumulativeY = 0f
+                                                    scope.launch { drag.offset.snapTo(0f) }
+                                                    drag.recorder.begin(System.currentTimeMillis())
+                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                },
+                                                onDrag = { change, dragAmount ->
+                                                    change.consume()
+                                                    drag.cumulativeY += dragAmount.y / density
+                                                    val next = (drag.activeOffset + dragAmount.x / density).coerceIn(0f, limit)
+                                                    drag.activeOffset = next
+                                                    scope.launch { drag.offset.snapTo(next) }
+                                                    drag.recorder.onMove(
+                                                        next,
+                                                        drag.cumulativeY,
+                                                        System.currentTimeMillis(),
+                                                    )
+                                                },
+                                                onDragEnd = {
+                                                    drag.dragging = false
+                                                    val finalOffset = drag.activeOffset
+                                                    val tracks =
+                                                        drag.recorder.end(
+                                                            finalOffset,
+                                                            drag.cumulativeY,
+                                                            System.currentTimeMillis(),
+                                                        )
+                                                    val moveLength = finalOffset.roundToInt()
+                                                    drag.cumulativeY = 0f
+                                                    submit.value(displayChallenge.canvasLength, moveLength, tracks)
+                                                },
+                                                onDragCancel = {
+                                                    drag.dragging = false
+                                                    drag.activeOffset = 0f
+                                                    drag.cumulativeY = 0f
+                                                    scope.launch {
+                                                        val r = currentReduce
+                                                        if (r) {
+                                                            drag.offset.snapTo(0f)
+                                                        } else {
+                                                            drag.offset.animateTo(0f, MintTheme.gestureSettleSpec(r))
+                                                        }
+                                                    }
+                                                },
                                             )
                                         },
-                                        onDragEnd = {
-                                            drag.dragging = false
-                                            val finalOffset = drag.activeOffset
-                                            val tracks =
-                                                drag.recorder.end(
-                                                    finalOffset,
-                                                    drag.cumulativeY,
-                                                    System.currentTimeMillis(),
-                                                )
-                                            val moveLength = finalOffset.roundToInt()
-                                            drag.cumulativeY = 0f
-                                            submit.value(activeChallenge.canvasLength, moveLength, tracks)
-                                        },
-                                        onDragCancel = {
-                                            drag.dragging = false
-                                            drag.activeOffset = 0f
-                                            drag.cumulativeY = 0f
-                                            scope.launch {
-                                                val r = currentReduce
-                                                if (r) {
-                                                    drag.offset.snapTo(0f)
-                                                } else {
-                                                    drag.offset.animateTo(0f, MintTheme.gestureSettleSpec(r))
-                                                }
-                                            }
-                                        },
-                                    )
-                                },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                            contentDescription = null,
-                            tint = handleIconTint,
-                            modifier = Modifier.size(20.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                    contentDescription = null,
+                                    tint = handleIconTint,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = helperText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    text = helperText,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
             AnimatedVisibility(
                 visible = showBottomError,

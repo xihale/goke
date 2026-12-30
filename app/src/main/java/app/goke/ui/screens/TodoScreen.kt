@@ -5,9 +5,11 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
@@ -1494,6 +1496,8 @@ private fun TodoFilterBar(
                     },
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
                 )
+                var lastSelectedList by remember { mutableStateOf<TaskList?>(null) }
+                if (selectedList != null) lastSelectedList = selectedList
                 Row(
                     Modifier
                         .fillMaxWidth()
@@ -1505,15 +1509,27 @@ private fun TodoFilterBar(
                     TextButton(onClick = onCreateList) {
                         Text(stringResource(R.string.quick_add_new_list))
                     }
-                    if (selectedList != null) {
-                        TextButton(onClick = { onRenameList(selectedList) }) {
-                            Text(stringResource(R.string.list_rename_action))
-                        }
-                        TextButton(
-                            onClick = { onDeleteList(selectedList) },
-                            colors = ButtonDefaults.textButtonColors(contentColor = scheme.error),
-                        ) {
-                            Text(stringResource(R.string.delete))
+                    AnimatedVisibility(
+                        visible = selectedList != null,
+                        enter = expandHorizontally(MintTheme.spec()) + fadeIn(MintTheme.fastEffects()),
+                        exit = shrinkHorizontally(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
+                    ) {
+                        val activeList = selectedList ?: lastSelectedList
+                        if (activeList != null) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                TextButton(onClick = { onRenameList(activeList) }) {
+                                    Text(stringResource(R.string.list_rename_action))
+                                }
+                                TextButton(
+                                    onClick = { onDeleteList(activeList) },
+                                    colors = ButtonDefaults.textButtonColors(contentColor = scheme.error),
+                                ) {
+                                    Text(stringResource(R.string.delete))
+                                }
+                            }
                         }
                     }
                 }
@@ -1649,7 +1665,11 @@ private fun TodoViewOptionsSheet(
                     color = scheme.onSurface,
                 )
                 Spacer(Modifier.weight(1f))
-                if (isCustom) {
+                AnimatedVisibility(
+                    visible = isCustom,
+                    enter = expandHorizontally(MintTheme.spec()) + fadeIn(MintTheme.fastEffects()),
+                    exit = shrinkHorizontally(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
+                ) {
                     TextButton(onClick = onReset) {
                         Text(stringResource(R.string.todo_view_options_reset))
                     }

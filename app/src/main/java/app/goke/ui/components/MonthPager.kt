@@ -1,5 +1,6 @@
 package app.goke.ui.components
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +21,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -39,6 +41,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import app.goke.R
 import app.goke.ui.reduceMotion
+import app.goke.ui.theme.MintTheme
 import app.goke.ui.weekdayShort
 import app.goke.ui.yearMonth
 import kotlinx.coroutines.launch
@@ -77,7 +80,11 @@ fun MonthPager(
             (PAGE_CENTER + ChronoUnit.MONTHS.between(anchor, targetMonth).toInt())
                 .coerceIn(0, PAGE_CENTER * 2 - 1)
         if (targetPage != pager.currentPage) {
-            if (reduce) pager.scrollToPage(targetPage) else pager.animateScrollToPage(targetPage)
+            if (reduce) {
+                pager.scrollToPage(targetPage)
+            } else {
+                pager.animateScrollToPage(targetPage, animationSpec = MintTheme.layoutSettleSpec(reduce))
+            }
         }
     }
 
@@ -92,7 +99,11 @@ fun MonthPager(
                 onClick = {
                     scope.launch {
                         val target = pager.currentPage - 1
-                        if (reduce) pager.scrollToPage(target) else pager.animateScrollToPage(target)
+                        if (reduce) {
+                            pager.scrollToPage(target)
+                        } else {
+                            pager.animateScrollToPage(target, animationSpec = MintTheme.layoutSettleSpec(reduce))
+                        }
                     }
                 },
             ) { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, stringResource(R.string.a11y_prev_month)) }
@@ -100,7 +111,11 @@ fun MonthPager(
                 onClick = {
                     scope.launch {
                         val target = pager.currentPage + 1
-                        if (reduce) pager.scrollToPage(target) else pager.animateScrollToPage(target)
+                        if (reduce) {
+                            pager.scrollToPage(target)
+                        } else {
+                            pager.animateScrollToPage(target, animationSpec = MintTheme.layoutSettleSpec(reduce))
+                        }
                     }
                 },
             ) { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, stringResource(R.string.a11y_next_month)) }
@@ -171,23 +186,33 @@ private fun MonthGrid(
                             },
                         contentAlignment = Alignment.Center,
                     ) {
+                        val dayBg by animateColorAsState(
+                            targetValue = if (sel) MaterialTheme.colorScheme.primary else Color.Transparent,
+                            animationSpec = MintTheme.effects(),
+                            label = "month-day-bg",
+                        )
+                        val dayTextColor by animateColorAsState(
+                            targetValue =
+                                when {
+                                    sel -> MaterialTheme.colorScheme.onPrimary
+                                    !inMonth -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                                    isToday -> MaterialTheme.colorScheme.primary
+                                    else -> MaterialTheme.colorScheme.onSurface
+                                },
+                            animationSpec = MintTheme.effects(),
+                            label = "month-day-text",
+                        )
                         Box(
                             Modifier
                                 .size(34.dp)
                                 .clip(CircleShape)
-                                .background(if (sel) MaterialTheme.colorScheme.primary else Color.Transparent),
+                                .background(dayBg),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
                                 "${d.dayOfMonth}",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color =
-                                    when {
-                                        sel -> MaterialTheme.colorScheme.onPrimary
-                                        !inMonth -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
-                                        isToday -> MaterialTheme.colorScheme.primary
-                                        else -> MaterialTheme.colorScheme.onSurface
-                                    },
+                                color = dayTextColor,
                             )
                         }
                     }
