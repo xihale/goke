@@ -36,6 +36,7 @@ import app.goke.data.ThemeSource
 import app.goke.data.TimetableCardStyle
 import app.goke.ui.theme.GokeTheme
 import app.goke.ui.theme.LocalOpaqueColorScheme
+import app.goke.ui.theme.LocalReduceMotion
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -197,5 +198,62 @@ class MintOverflowMenuTest {
                 abs(android.graphics.Color.green(samplePixel) - android.graphics.Color.green(expectedArgb)) <= 8 &&
                 abs(android.graphics.Color.blue(samplePixel) - android.graphics.Color.blue(expectedArgb)) <= 8,
         )
+    }
+
+    @Test
+    fun overflowMenuOpensAtFullOpacityAndClosesImmediatelyUnderReduceMotion() {
+        var expanded by mutableStateOf(true)
+        var opaqueSurfaceContainer: Color? = null
+        rule.mainClock.autoAdvance = false
+
+        rule.setContent {
+            GokeTheme(settings = wallpaperLiquidGlassSettings, allowGlobalWallpaper = true) {
+                CompositionLocalProvider(LocalReduceMotion provides true) {
+                    opaqueSurfaceContainer = LocalOpaqueColorScheme.current?.surfaceContainer
+                    Box(
+                        modifier = Modifier.fillMaxSize().background(Color(0xFF1E88E5)).padding(24.dp),
+                        contentAlignment = Alignment.TopEnd,
+                    ) {
+                        Box {
+                            MintOverflowMenu(
+                                expanded = expanded,
+                                onDismissRequest = { expanded = false },
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Instant Action") },
+                                    onClick = { expanded = false },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Second Action") },
+                                    onClick = { expanded = false },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Frame 1: popup must already be visible and fully opaque without any tween delay.
+        rule.mainClock.advanceTimeByFrame()
+        rule.waitForIdle()
+        rule.onNodeWithText("Instant Action").assertIsDisplayed()
+        val popupBmp = rule.onNode(isPopup()).captureToImage().asAndroidBitmap()
+        val samplePixel = popupBmp.getPixel(popupBmp.width - 20, popupBmp.height / 2)
+        val expectedArgb = opaqueSurfaceContainer!!.toArgb()
+        assertEquals("Expected MintOverflowMenu fully opaque on frame 1 under reduced motion", 255, android.graphics.Color.alpha(samplePixel))
+        assertTrue(
+            "Expected popup background close to opaque surfaceContainer on frame 1 " +
+                "(sample=${Integer.toHexString(samplePixel)}, expected=${Integer.toHexString(expectedArgb)})",
+            abs(android.graphics.Color.red(samplePixel) - android.graphics.Color.red(expectedArgb)) <= 8 &&
+                abs(android.graphics.Color.green(samplePixel) - android.graphics.Color.green(expectedArgb)) <= 8 &&
+                abs(android.graphics.Color.blue(samplePixel) - android.graphics.Color.blue(expectedArgb)) <= 8,
+        )
+
+        // Closing under reduced motion unmounts immediately without waiting for any exit tween.
+        expanded = false
+        rule.mainClock.advanceTimeByFrame()
+        rule.waitForIdle()
+        rule.onNodeWithText("Instant Action").assertDoesNotExist()
     }
 }

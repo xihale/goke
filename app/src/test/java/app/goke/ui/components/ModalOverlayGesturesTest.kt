@@ -359,4 +359,193 @@ class ModalOverlayGesturesTest {
 
         assertEquals("Predictive back commit must still invoke onDismissRequest under reduced motion", 1, dismissCalls)
     }
+
+    @Test
+    fun mintSheetOverlayClampsUpwardDragUnderReduceMotion() {
+        rule.mainClock.autoAdvance = false
+        rule.setContent {
+            GokeTheme(settings = lightSettings) {
+                CompositionLocalProvider(LocalReduceMotion provides true) {
+                    Box(Modifier.fillMaxSize()) {
+                        MintSheetOverlay(
+                            visible = true,
+                            onDismissRequest = {},
+                            dragHandle = true,
+                        ) {
+                            Box(
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .height(260.dp)
+                                        .verticalScroll(rememberScrollState())
+                                        .testTag("sheet-body"),
+                            ) {
+                                Text("Reduced Sheet")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        rule.mainClock.advanceTimeByFrame()
+        rule.waitForIdle()
+
+        val restingTop =
+            rule
+                .onNodeWithTag("sheet-body")
+                .getUnclippedBoundsInRoot()
+                .top.value
+
+        // Drag upward past top bound: under reduced motion, sheet must stay strictly at restingTop (zero overshoot).
+        rule.onNodeWithTag("sheet-body").performTouchInput {
+            down(center)
+            moveBy(Offset(0f, -180f))
+        }
+        rule.mainClock.advanceTimeByFrame()
+        rule.waitForIdle()
+
+        val duringUpDragTop =
+            rule
+                .onNodeWithTag("sheet-body")
+                .getUnclippedBoundsInRoot()
+                .top.value
+        assertEquals(
+            "Expected zero upward overshoot under reduced motion",
+            restingTop,
+            duringUpDragTop,
+            0.5f,
+        )
+    }
+
+    @Test
+    fun mintSheetOverlayAccumulatesRapidNestedScrollDeltasWithoutSnapRace() {
+        rule.mainClock.autoAdvance = false
+        rule.setContent {
+            GokeTheme(settings = lightSettings) {
+                CompositionLocalProvider(LocalReduceMotion provides true) {
+                    Box(Modifier.fillMaxSize()) {
+                        MintSheetOverlay(
+                            visible = true,
+                            onDismissRequest = {},
+                            dragHandle = true,
+                        ) {
+                            Box(
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .height(260.dp)
+                                        .verticalScroll(rememberScrollState())
+                                        .testTag("sheet-body"),
+                            ) {
+                                Text("Rapid Delta Sheet")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        rule.mainClock.advanceTimeByFrame()
+        rule.waitForIdle()
+
+        val restingTop =
+            rule
+                .onNodeWithTag("sheet-body")
+                .getUnclippedBoundsInRoot()
+                .top.value
+
+        // Dispatch multiple rapid downward deltas within a single touch gesture before any frame settles.
+        rule.onNodeWithTag("sheet-body").performTouchInput {
+            down(center)
+            moveBy(Offset(0f, 40f), delayMillis = 0L)
+            moveBy(Offset(0f, 60f), delayMillis = 0L)
+            moveBy(Offset(0f, 60f), delayMillis = 0L)
+            moveBy(Offset(0f, 60f), delayMillis = 0L)
+        }
+        rule.mainClock.advanceTimeByFrame()
+        rule.waitForIdle()
+
+        val draggedTop =
+            rule
+                .onNodeWithTag("sheet-body")
+                .getUnclippedBoundsInRoot()
+                .top.value
+        // Touch slop consumes ~24px (~8dp) from the first move; remaining ~196px (~65dp) must accumulate,
+        // NOT collapse to only the last 60px (~20dp) delta.
+        assertTrue(
+            "Expected rapid consecutive nested-scroll deltas to accumulate past 45dp (resting=$restingTop, got=$draggedTop)",
+            draggedTop - restingTop > 45f,
+        )
+    }
+
+    @Test
+    fun mintSheetOverlayUnwindsUpwardRubberBandInPreScrollWhenReduceMotionDisabled() {
+        rule.mainClock.autoAdvance = false
+        rule.setContent {
+            GokeTheme(settings = lightSettings) {
+                CompositionLocalProvider(LocalReduceMotion provides false) {
+                    Box(Modifier.fillMaxSize()) {
+                        MintSheetOverlay(
+                            visible = true,
+                            onDismissRequest = {},
+                            dragHandle = true,
+                        ) {
+                            Box(
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .height(260.dp)
+                                        .verticalScroll(rememberScrollState())
+                                        .testTag("sheet-body"),
+                            ) {
+                                Text("Rubber Band Sheet")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        rule.mainClock.advanceTimeBy(1_000)
+        rule.waitForIdle()
+
+        val restingTop =
+            rule
+                .onNodeWithTag("sheet-body")
+                .getUnclippedBoundsInRoot()
+                .top.value
+
+        // Drag upward to engage upward rubber-band offset (negative dragOffsetY).
+        rule.onNodeWithTag("sheet-body").performTouchInput {
+            down(center)
+            moveBy(Offset(0f, -200f))
+        }
+        rule.mainClock.advanceTimeByFrame()
+        rule.waitForIdle()
+
+        val rubberTop =
+            rule
+                .onNodeWithTag("sheet-body")
+                .getUnclippedBoundsInRoot()
+                .top.value
+        assertTrue(
+            "Expected upward rubber-band overshoot when reduced motion is off (resting=$restingTop, got=$rubberTop)",
+            rubberTop < restingTop - 2f,
+        )
+
+        // Reverse drag downward: onPreScroll should unwind the negative rubber-band offset smoothly back to restingTop.
+        rule.onNodeWithTag("sheet-body").performTouchInput {
+            moveBy(Offset(0f, 30f))
+        }
+        rule.mainClock.advanceTimeByFrame()
+        rule.waitForIdle()
+
+        val unwoundTop =
+            rule
+                .onNodeWithTag("sheet-body")
+                .getUnclippedBoundsInRoot()
+                .top.value
+        assertTrue(
+            "Expected downward drag to unwind upward rubber-band offset (rubberTop=$rubberTop, unwoundTop=$unwoundTop, resting=$restingTop)",
+            unwoundTop > rubberTop + 1f,
+        )
+    }
 }

@@ -225,8 +225,9 @@ internal object WeekTrackMath {
         minX: Float,
         maxX: Float,
         maxOvershootPx: Float,
+        reduceMotion: Boolean = false,
     ): Float {
-        if (maxOvershootPx <= 0f) return 0f
+        if (reduceMotion || maxOvershootPx <= 0f) return 0f
         val lo = minOf(minX, maxX)
         val hi = maxOf(minX, maxX)
         return when {
@@ -1099,10 +1100,11 @@ fun WeekScrubberBar(
                                     val detented = WeekTrackMath.applyMagneticDetent(rawWeek, 1, maxW)
                                     val overshoot =
                                         WeekTrackMath.rubberBandOffset(
-                                            x,
-                                            trackStartX,
-                                            trackEndX,
-                                            maxOvershootPx,
+                                            x = x,
+                                            minX = trackStartX,
+                                            maxX = trackEndX,
+                                            maxOvershootPx = maxOvershootPx,
+                                            reduceMotion = currentReduce,
                                         )
                                     scope.launch {
                                         thumbWeekAnim.snapTo(detented)

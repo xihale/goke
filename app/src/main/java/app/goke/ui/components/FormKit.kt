@@ -130,6 +130,7 @@ import app.goke.ui.theme.LocalReduceMotion
 import app.goke.ui.theme.MintTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -587,7 +588,7 @@ fun <T> SegmentedPill(
                         val slotW = (trackWidthPx / options.size).coerceAtLeast(1f)
                         totalDragPx += dragAmount
                         val raw = dragStartIndex + totalDragPx / slotW
-                        val banded = liquidRubberBand(raw, maxIndex)
+                        val banded = liquidRubberBand(raw, maxIndex, reduceMotion = reduce)
                         latestDragIndex = banded
                         scope.launch { travel.snapTo(banded) }
                         val nearest = banded.roundToInt().coerceIn(0, options.lastIndex)
@@ -1342,11 +1343,12 @@ fun MintDialogOverlay(
     if (visible && !isPresented) isPresented = true
     if (!visible && !isPresented) return
 
-    val progress = remember { Animatable(0f) }
+    val progress = remember { Animatable(if (reduce) 1f else 0f) }
     val predictiveProgress = remember { Animatable(0f) }
     var swipeEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
 
     val currentVisible by rememberUpdatedState(visible)
+    val currentReduce by rememberUpdatedState(reduce)
     val currentOnDismiss by rememberUpdatedState(onDismissRequest)
     val currentCanClickOutside by rememberUpdatedState(dismissOnClickOutside)
 
@@ -1380,7 +1382,7 @@ fun MintDialogOverlay(
             Modifier
                 .matchParentSize()
                 .graphicsLayer {
-                    val p = progress.value.coerceIn(0f, 1f)
+                    val p = if (currentReduce && currentVisible) 1f else progress.value.coerceIn(0f, 1f)
                     val pred = predictiveProgress.value.coerceIn(0f, 1f)
                     alpha = p * (1f - pred * 0.65f)
                 }.background(scrimColor.copy(alpha = scrimAlpha))
@@ -1400,7 +1402,7 @@ fun MintDialogOverlay(
                     .widthIn(min = 280.dp, max = maxWidth)
                     .fillMaxWidth()
                     .graphicsLayer {
-                        val p = progress.value.coerceIn(0f, 1f)
+                        val p = if (currentReduce && currentVisible) 1f else progress.value.coerceIn(0f, 1f)
                         val pred = predictiveProgress.value.coerceIn(0f, 1f)
                         val dir = if (swipeEdge == BackEventCompat.EDGE_RIGHT) -1f else 1f
                         val sc = (0.90f + 0.10f * p) * (1f - 0.10f * pred)
@@ -1459,12 +1461,31 @@ fun MintSheetOverlay(
     if (visible && !isPresented) isPresented = true
     if (!visible && !isPresented) return
 
-    val progress = remember { Animatable(0f) }
+    val progress = remember { Animatable(if (reduce) 1f else 0f) }
     val dragOffsetY = remember { Animatable(0f) }
     val predictiveProgress = remember { Animatable(0f) }
     var swipeEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
     var sheetHeightPx by remember { mutableFloatStateOf(0f) }
     var pendingExitVelocityPx by remember { mutableFloatStateOf(0f) }
+    var dragCursorActive by remember { mutableStateOf(false) }
+    var dragCursor by remember { mutableFloatStateOf(0f) }
+    var dragSnapJob by remember { mutableStateOf<Job?>(null) }
+
+    fun currentDragOffset(): Float = if (dragCursorActive) dragCursor else dragOffsetY.value
+
+    fun clearDragCursor() {
+        dragSnapJob?.cancel()
+        dragSnapJob = null
+        dragCursorActive = false
+        dragCursor = 0f
+    }
+
+    fun updateDragOffset(next: Float) {
+        dragCursor = next
+        dragCursorActive = true
+        dragSnapJob?.cancel()
+        dragSnapJob = scope.launch { dragOffsetY.snapTo(next) }
+    }
 
     val currentVisible by rememberUpdatedState(visible)
     val currentOnDismiss by rememberUpdatedState(onDismissRequest)
@@ -1485,11 +1506,13 @@ fun MintSheetOverlay(
         predictiveProgress = predictiveProgress,
         onEnterReset = {
             pendingExitVelocityPx = 0f
+            clearDragCursor()
             dragOffsetY.snapTo(0f)
         },
         onBeforeExit = {
             val slidePx = if (sheetHeightPx > 0f) sheetHeightPx else fallbackSlidePx
-            val cur = dragOffsetY.value
+            val cur = currentDragOffset()
+            clearDragCursor()
             val velPx = pendingExitVelocityPx
             pendingExitVelocityPx = 0f
             if (cur > 0f && slidePx > 0f) {
@@ -1503,6 +1526,7 @@ fun MintSheetOverlay(
         },
         onExitReset = {
             pendingExitVelocityPx = 0f
+            clearDragCursor()
             dragOffsetY.snapTo(0f)
         },
         onExited = {
@@ -1530,20 +1554,29 @@ fun MintSheetOverlay(
 
     fun applyDragDelta(dy: Float): Float {
         if (!currentCanDrag || !currentVisible) return 0f
-        val cur = dragOffsetY.value
+        val cur = currentDragOffset()
+        if (currentReduce) {
+            val next = (cur + dy).coerceAtLeast(0f)
+            val consumed = next - cur
+            if (consumed == 0f) return 0f
+            updateDragOffset(next)
+            return consumed
+        }
         val next =
-            if (cur + dy >= 0f) {
-                cur + dy
-            } else {
-                (cur + dy * 0.18f).coerceAtLeast(-maxRubberUpPx)
+            when {
+                cur + dy >= 0f -> cur + dy
+                dy > 0f -> cur + dy
+                cur > 0f -> ((cur + dy) * 0.18f).coerceAtLeast(-maxRubberUpPx)
+                else -> (cur + dy * 0.18f).coerceAtLeast(-maxRubberUpPx)
             }
-        scope.launch { dragOffsetY.snapTo(next) }
+        updateDragOffset(next)
         return dy
     }
 
     suspend fun finishDrag(velocityY: Float) {
         if (!currentVisible) return
-        val cur = dragOffsetY.value
+        val cur = currentDragOffset()
+        clearDragCursor()
         if (cur == 0f) return
         val shouldDismiss = currentCanDrag && (cur > dismissThresholdPx || (cur > 0f && velocityY > flingVelocityPx))
         if (shouldDismiss) {
@@ -1583,11 +1616,17 @@ fun MintSheetOverlay(
                     source: NestedScrollSource,
                 ): Offset {
                     if (!currentCanDrag || !currentVisible || source != NestedScrollSource.UserInput) return Offset.Zero
-                    val cur = dragOffsetY.value
+                    val cur = currentDragOffset()
                     if (cur > 0f && available.y < 0f) {
                         val next = (cur + available.y).coerceAtLeast(0f)
                         val consumed = next - cur
-                        scope.launch { dragOffsetY.snapTo(next) }
+                        updateDragOffset(next)
+                        return Offset(0f, consumed)
+                    }
+                    if (!currentReduce && cur < 0f && available.y > 0f) {
+                        val next = (cur + available.y).coerceAtMost(0f)
+                        val consumed = next - cur
+                        updateDragOffset(next)
                         return Offset(0f, consumed)
                     }
                     return Offset.Zero
@@ -1605,7 +1644,7 @@ fun MintSheetOverlay(
                 }
 
                 override suspend fun onPreFling(available: Velocity): Velocity {
-                    if (dragOffsetY.value != 0f) {
+                    if (currentDragOffset() != 0f) {
                         finishDrag(available.y)
                         return available
                     }
@@ -1616,7 +1655,7 @@ fun MintSheetOverlay(
                     consumed: Velocity,
                     available: Velocity,
                 ): Velocity {
-                    if (dragOffsetY.value != 0f) {
+                    if (currentDragOffset() != 0f) {
                         finishDrag(available.y)
                     }
                     return Velocity.Zero
@@ -1637,7 +1676,7 @@ fun MintSheetOverlay(
             Modifier
                 .matchParentSize()
                 .graphicsLayer {
-                    val p = progress.value.coerceIn(0f, 1f)
+                    val p = if (currentReduce && currentVisible) 1f else progress.value.coerceIn(0f, 1f)
                     val pred = predictiveProgress.value.coerceIn(0f, 1f)
                     val slidePx = if (sheetHeightPx > 0f) sheetHeightPx else fallbackSlidePx
                     val dragFrac = (dragOffsetY.value / slidePx).coerceIn(0f, 1f)
@@ -1653,7 +1692,7 @@ fun MintSheetOverlay(
                 .onSizeChanged { sheetHeightPx = it.height.toFloat() }
                 .nestedScroll(nestedScrollConnection)
                 .graphicsLayer {
-                    val p = progress.value.coerceIn(0f, 1f)
+                    val p = if (currentReduce && currentVisible) 1f else progress.value.coerceIn(0f, 1f)
                     val pred = predictiveProgress.value.coerceIn(0f, 1f)
                     val slidePx = if (sheetHeightPx > 0f) sheetHeightPx else fallbackSlidePx
                     val dir = if (swipeEdge == BackEventCompat.EDGE_RIGHT) -1f else 1f

@@ -777,4 +777,21 @@ class LiquidGlassTest {
             shadowPowerManager.setIsPowerSaveMode(false)
         }
     }
+
+    @Test
+    fun liquidRubberBandClampsStrictlyWhenReduceMotionEnabledAndOvershootsWhenDisabled() {
+        // Under reduced motion, values outside [0, maxIndex] clamp strictly without overshoot.
+        assertEquals(0f, liquidRubberBand(-1.5f, maxIndex = 3f, reduceMotion = true), 1e-5f)
+        assertEquals(0f, liquidRubberBand(-0.01f, maxIndex = 3f, reduceMotion = true), 1e-5f)
+        assertEquals(1.4f, liquidRubberBand(1.4f, maxIndex = 3f, reduceMotion = true), 1e-5f)
+        assertEquals(3f, liquidRubberBand(3.01f, maxIndex = 3f, reduceMotion = true), 1e-5f)
+        assertEquals(3f, liquidRubberBand(5.2f, maxIndex = 3f, reduceMotion = true), 1e-5f)
+
+        // When reduced motion is off, existing rubber-band overshoot is preserved.
+        val below = liquidRubberBand(-1.5f, maxIndex = 3f, reduceMotion = false)
+        val above = liquidRubberBand(4.5f, maxIndex = 3f, reduceMotion = false)
+        assertTrue("Expected negative overshoot below 0, got $below", below < 0f && below > -0.28f)
+        assertTrue("Expected positive overshoot above maxIndex, got $above", above > 3f && above < 3.28f)
+        assertEquals(1.4f, liquidRubberBand(1.4f, maxIndex = 3f, reduceMotion = false), 1e-5f)
+    }
 }

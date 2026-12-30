@@ -13,6 +13,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -26,8 +29,11 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
@@ -404,5 +410,148 @@ class ReducedMotionComponentsTest {
         val frame2 = rule.onNodeWithTag("linear-anim").captureToImage().asAndroidBitmap()
 
         assertFalse("Expected MintLinearProgressIndicator to animate when reduced motion is disabled", frame1.sameAs(frame2))
+    }
+
+    @Test
+    fun mintDialogOverlayRendersFullAlphaOnFrameOneAndReopenUnderReduceMotion() {
+        var visible by mutableStateOf(true)
+        rule.mainClock.autoAdvance = false
+        rule.setContent {
+            GokeTheme(settings = lightSettings) {
+                CompositionLocalProvider(LocalReduceMotion provides true) {
+                    Box(Modifier.fillMaxSize().background(Color.White)) {
+                        MintDialogOverlay(
+                            visible = visible,
+                            onDismissRequest = { visible = false },
+                        ) {
+                            Box(
+                                modifier =
+                                    Modifier
+                                        .size(160.dp)
+                                        .background(Color.Red)
+                                        .testTag("dialog-frame1-body"),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        // Capture immediately before advancing frames: dialog must already be fully opaque on frame 1.
+        val firstOpenBmp = rule.onNodeWithTag("dialog-frame1-body").captureToImage().asAndroidBitmap()
+        assertEquals(
+            "Expected MintDialogOverlay at full alpha on frame 1 under reduced motion",
+            Color.Red.toArgb(),
+            firstOpenBmp.getPixel(firstOpenBmp.width / 2, firstOpenBmp.height / 2),
+        )
+
+        // Close and re-open while mounted to confirm zero-alpha flash does not recur.
+        visible = false
+        rule.mainClock.advanceTimeByFrame()
+        rule.waitForIdle()
+        visible = true
+        val reopenBmp = rule.onNodeWithTag("dialog-frame1-body").captureToImage().asAndroidBitmap()
+        assertEquals(
+            "Expected MintDialogOverlay at full alpha on re-open frame 1 under reduced motion",
+            Color.Red.toArgb(),
+            reopenBmp.getPixel(reopenBmp.width / 2, reopenBmp.height / 2),
+        )
+    }
+
+    @Test
+    fun mintSheetOverlayRendersFullAlphaOnFrameOneAndReopenUnderReduceMotion() {
+        var visible by mutableStateOf(true)
+        rule.mainClock.autoAdvance = false
+        rule.setContent {
+            GokeTheme(settings = lightSettings) {
+                CompositionLocalProvider(LocalReduceMotion provides true) {
+                    Box(Modifier.fillMaxSize().background(Color.White)) {
+                        MintSheetOverlay(
+                            visible = visible,
+                            onDismissRequest = { visible = false },
+                            containerColor = Color.Red,
+                        ) {
+                            Box(
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .height(180.dp)
+                                        .background(Color.Red)
+                                        .testTag("sheet-frame1-body"),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        val firstOpenBmp = rule.onNodeWithTag("sheet-frame1-body").captureToImage().asAndroidBitmap()
+        assertEquals(
+            "Expected MintSheetOverlay at full alpha on frame 1 under reduced motion",
+            Color.Red.toArgb(),
+            firstOpenBmp.getPixel(firstOpenBmp.width / 2, firstOpenBmp.height / 2),
+        )
+
+        visible = false
+        rule.mainClock.advanceTimeByFrame()
+        rule.waitForIdle()
+        visible = true
+        val reopenBmp = rule.onNodeWithTag("sheet-frame1-body").captureToImage().asAndroidBitmap()
+        assertEquals(
+            "Expected MintSheetOverlay at full alpha on re-open frame 1 under reduced motion",
+            Color.Red.toArgb(),
+            reopenBmp.getPixel(reopenBmp.width / 2, reopenBmp.height / 2),
+        )
+    }
+
+    @Test
+    fun holdDragMenuRendersFullAlphaOnFrameOneAndReopenUnderReduceMotion() {
+        var selected by mutableStateOf("a")
+        val options =
+            listOf(
+                HoldDragOption(value = "a", label = "Option A"),
+                HoldDragOption(value = "b", label = "Option B"),
+            )
+        rule.mainClock.autoAdvance = false
+        rule.setContent {
+            GokeTheme(settings = lightSettings) {
+                CompositionLocalProvider(LocalReduceMotion provides true) {
+                    Box(
+                        modifier = Modifier.fillMaxSize().background(Color.White),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        HoldDragMenu(
+                            options = options,
+                            selected = selected,
+                            onSelect = { selected = it },
+                            modifier = Modifier.testTag("hold-drag-trigger"),
+                        ) {
+                            Text("Trigger")
+                        }
+                    }
+                }
+            }
+        }
+        rule.mainClock.advanceTimeByFrame()
+        rule.waitForIdle()
+
+        // Tap trigger to open while mounted; verify popup renders at full alpha on frame 1.
+        rule.onNodeWithTag("hold-drag-trigger").performClick()
+        rule.mainClock.advanceTimeByFrame()
+        rule.waitForIdle()
+        val firstPopupBmp = rule.onNodeWithText("Option A").captureToImage().asAndroidBitmap()
+        val firstAlpha = android.graphics.Color.alpha(firstPopupBmp.getPixel(firstPopupBmp.width / 2, firstPopupBmp.height / 2))
+        assertEquals("Expected HoldDragMenu popup at full alpha on frame 1 under reduced motion", 255, firstAlpha)
+
+        // Select an option to close, then re-open and verify frame 1 again.
+        rule.onNodeWithText("Option B").performClick()
+        rule.mainClock.advanceTimeByFrame()
+        rule.waitForIdle()
+        assertEquals("b", selected)
+
+        rule.onNodeWithTag("hold-drag-trigger").performClick()
+        rule.mainClock.advanceTimeByFrame()
+        rule.waitForIdle()
+        val reopenPopupBmp = rule.onNodeWithText("Option A").captureToImage().asAndroidBitmap()
+        val reopenAlpha = android.graphics.Color.alpha(reopenPopupBmp.getPixel(reopenPopupBmp.width / 2, reopenPopupBmp.height / 2))
+        assertEquals("Expected HoldDragMenu popup at full alpha on re-open frame 1 under reduced motion", 255, reopenAlpha)
     }
 }

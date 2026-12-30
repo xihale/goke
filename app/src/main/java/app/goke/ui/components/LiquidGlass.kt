@@ -583,8 +583,10 @@ fun liquidRubberBand(
     rawIndex: Float,
     maxIndex: Float,
     overshootCap: Float = 0.28f,
+    reduceMotion: Boolean = false,
 ): Float =
     when {
+        reduceMotion -> rawIndex.coerceIn(0f, maxIndex.coerceAtLeast(0f))
         rawIndex < 0f -> -tanh((-rawIndex) / 1.2f) * overshootCap
         rawIndex > maxIndex -> maxIndex + tanh((rawIndex - maxIndex) / 1.2f) * overshootCap
         else -> rawIndex

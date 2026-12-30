@@ -102,6 +102,11 @@ BARE_ANIMATION_SPEC_POSITIONS: dict[str, int] = {
 ALPHA_IDENTIFIER_RE = re.compile(r"(?:alpha|opacity)", re.IGNORECASE)
 LABEL_ARG_RE = re.compile(r'\blabel\s*=\s*"([^"]*)"')
 ADHOC_MOTION_SPEC_RE = re.compile(r"(?<![.\w])(?:spring|tween)\s*(?:<[^>]+>\s*)?\(")
+OVERLAY_PROGRESS_ANIMATABLE_ZERO_RE = re.compile(
+    r"\b(?:val|var)\s+(?:(?:open|enter|overlay|dialog|sheet|menu|popup)Progress|progress)\s*=\s*"
+    r"remember(?:\s*\([^)]*\))?\s*\{\s*Animatable\s*\(\s*0(?:f|\.0f?)?\s*\)\s*\}",
+    re.MULTILINE,
+)
 COMPOSE_FILE_RE = re.compile(r"@Composable\b|(?<![.\w])setContent\s*[\({]")
 TOUCH_TARGET_DIM_RE = re.compile(
     r"\.(size|height|width)\(\s*(\d+(?:\.\d+)?)\.dp\s*\)"
@@ -612,11 +617,6 @@ def check_kotlin_file(path: pathlib.Path, violations: list[tuple[str, str, int, 
                 "页面层禁止直接使用 BasicTextField，请改用 MintSearchBar / TonalField / FieldText",
             ),
             (
-                "no-raw-dropdown-menu",
-                re.compile(r"(?<![.\w])DropdownMenu\s*\("),
-                "禁止直接使用原始 DropdownMenu，工具栏高频档位请改用 HoldDragMenu，溢出菜单请改用 MintOverflowMenu（确需豁免请加 // ui-lint-ok:）",
-            ),
-            (
                 "no-raw-chip",
                 re.compile(r"(?<![.\w])(FilterChip|AssistChip|InputChip|SuggestionChip)\s*\("),
                 "禁止直接使用原始 Material 3 Chip，请改用 InlineTabStrip / SegmentedPill / FlatOptionGroup（确需豁免请加 // ui-lint-ok:）",
@@ -645,6 +645,32 @@ def check_kotlin_file(path: pathlib.Path, violations: list[tuple[str, str, int, 
             for rule_id, pattern, message in primitive_rules:
                 if pattern.search(line) and not has_opt_out(lines, i, KT_OPT_OUT):
                     violations.append((rule_id, rel, i, message))
+
+    # 8a. Direct Material 3 DropdownMenu calls outside Kit.kt
+    is_kit = path.is_relative_to(UI_DIR) and path.relative_to(UI_DIR).parts == (
+        "components",
+        "Kit.kt",
+    )
+    if not is_kit:
+        dropdown_re = re.compile(r"(?<![.\w])DropdownMenu\s*\(")
+        for i, line in enumerate(lines, 1):
+            stripped = line.lstrip()
+            if (
+                stripped.startswith("//")
+                or stripped.startswith("*")
+                or stripped.startswith("import ")
+            ):
+                continue
+            code_part = line.split("//", 1)[0]
+            if dropdown_re.search(code_part) and not has_opt_out(lines, i, KT_OPT_OUT):
+                violations.append(
+                    (
+                        "no-raw-dropdown-menu",
+                        rel,
+                        i,
+                        "禁止在 Kit.kt 之外直接使用原始 DropdownMenu，工具栏高频档位请改用 HoldDragMenu，溢出菜单请改用 MintOverflowMenu（确需豁免请加 // ui-lint-ok:）",
+                    )
+                )
 
     # 8b. Direct MintSheetOverlay calls outside FormKit.kt
     is_form_kit = path.is_relative_to(UI_DIR) and path.relative_to(UI_DIR).parts == (
@@ -1582,6 +1608,25 @@ def check_motion_rules(path: pathlib.Path, violations: list[tuple[str, str, int,
                     rel,
                     call_start_line,
                     f"{name} 缺少显式 animationSpec（会回退默认弹簧/补间并绕过 LocalReduceMotion），请传入 MintTheme 动效令牌（确需豁免请加 // ui-lint-ok:）",
+                )
+            )
+
+    # 17. no-unguarded-overlay-animatable
+    for m_anim in OVERLAY_PROGRESS_ANIMATABLE_ZERO_RE.finditer(code_text):
+        decl_line = text[: m_anim.start()].count("\n") + 1
+        end_line = text[: m_anim.end()].count("\n") + 1
+        stripped = lines[decl_line - 1].lstrip()
+        if stripped.startswith("*") or stripped.startswith("import "):
+            continue
+        if not has_opt_out(lines, decl_line, KT_OPT_OUT) and not has_opt_out(
+            lines, end_line, KT_OPT_OUT
+        ):
+            violations.append(
+                (
+                    "no-unguarded-overlay-animatable",
+                    rel,
+                    decl_line,
+                    "浮层展示进度禁止直接初始化为 Animatable(0f)（会在 LocalReduceMotion 下首帧闪白），请改用 Animatable(if (reduce) 1f else 0f)（确需豁免请加 // ui-lint-ok:）",
                 )
             )
 

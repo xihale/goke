@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -53,10 +54,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.progressSemantics
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
@@ -70,7 +73,6 @@ import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
@@ -121,11 +123,13 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -156,8 +160,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import app.goke.R
 import app.goke.ui.LocalRouteBackHolder
@@ -1465,7 +1474,7 @@ fun FloatingNavBar(
                             val slotW = ((barWidthPx - horizontalInsetPx * 2f) / items.size).coerceAtLeast(1f)
                             totalDragPx += dragAmount
                             val raw = dragStartIndex + totalDragPx / slotW
-                            val banded = liquidRubberBand(raw, maxIndex)
+                            val banded = liquidRubberBand(raw, maxIndex, reduceMotion = reduce)
                             latestDragIndex = banded
                             scope.launch { travel.snapTo(banded) }
                             val nearest = banded.roundToInt().coerceIn(0, items.lastIndex)
@@ -2198,7 +2207,8 @@ fun rememberNoFocusPopup(): PopupProperties = remember { PopupProperties(focusab
 
 /**
  * 溢出菜单（顶栏 / 行内「更多」）：统一解析 [LocalOpaqueColorScheme] 的不透明 `surfaceContainer`、
- * `24.dp`（[MaterialTheme.shapes.large]）圆角与 [rememberNoFocusPopup]，确保全局壁纸或液态玻璃下菜单始终清晰可读且不抢占输入法焦点。
+ * `24.dp`（[MaterialTheme.shapes.large]）圆角与 [rememberNoFocusPopup]，以自定义 [Popup] + [Surface]
+ * 遵循 [LocalReduceMotion] 与 [MintTheme] 动效令牌，确保全局壁纸或液态玻璃下菜单清晰可读且不抢占输入法焦点。
  */
 @Composable
 fun MintOverflowMenu(
@@ -2211,16 +2221,126 @@ fun MintOverflowMenu(
     properties: PopupProperties = rememberNoFocusPopup(),
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    DropdownMenu(
-        expanded = expanded,
+    val reduce = LocalReduceMotion.current
+    var isPresented by remember { mutableStateOf(expanded) }
+    if (expanded && !isPresented) isPresented = true
+    if (reduce && !expanded && isPresented) isPresented = false
+    if (!expanded && !isPresented) return
+
+    val progress = remember { Animatable(if (reduce) 1f else 0f) }
+    val currentExpanded by rememberUpdatedState(expanded)
+    val currentReduce by rememberUpdatedState(reduce)
+    val density = LocalDensity.current
+    val transformOriginState = remember { mutableStateOf(TransformOrigin(1f, 0f)) }
+
+    LaunchedEffect(expanded, reduce) {
+        if (expanded) {
+            if (reduce) {
+                progress.snapTo(1f)
+            } else {
+                progress.animateTo(
+                    1f,
+                    MintTheme.expressivePopSpec(reduce, visibilityThreshold = 0.001f),
+                )
+            }
+        } else {
+            if (!reduce && progress.value > 0.001f) {
+                progress.animateTo(
+                    0f,
+                    MintTheme.tuckExitSpec(reduce, visibilityThreshold = 0.002f),
+                )
+            } else {
+                progress.snapTo(0f)
+            }
+            isPresented = false
+        }
+    }
+
+    val offsetXPx = with(density) { offset.x.roundToPx() }
+    val offsetYPx = with(density) { offset.y.roundToPx() }
+    val marginPx = with(density) { 8.dp.roundToPx() }
+    val positionProvider =
+        remember(offsetXPx, offsetYPx, marginPx) {
+            object : PopupPositionProvider {
+                override fun calculatePosition(
+                    anchorBounds: IntRect,
+                    windowSize: IntSize,
+                    layoutDirection: LayoutDirection,
+                    popupContentSize: IntSize,
+                ): IntOffset {
+                    val isRtl = layoutDirection == LayoutDirection.Rtl
+                    val signedOffsetX = if (isRtl) -offsetXPx else offsetXPx
+                    val toRight = anchorBounds.left + signedOffsetX
+                    val toLeft = anchorBounds.right - popupContentSize.width + signedOffsetX
+                    val maxX = (windowSize.width - popupContentSize.width - marginPx).coerceAtLeast(marginPx)
+                    val preferredX =
+                        if (isRtl) {
+                            if (toLeft >= marginPx) toLeft else toRight
+                        } else {
+                            if (toRight + popupContentSize.width <= windowSize.width - marginPx) toRight else toLeft
+                        }
+                    val x = preferredX.coerceIn(marginPx, maxX)
+
+                    val toBottom = anchorBounds.bottom + offsetYPx
+                    val toTop = anchorBounds.top - popupContentSize.height + offsetYPx
+                    val maxY = (windowSize.height - popupContentSize.height - marginPx).coerceAtLeast(marginPx)
+                    val openAbove =
+                        toBottom + popupContentSize.height > windowSize.height - marginPx &&
+                            toTop >= marginPx
+                    val y = (if (openAbove) toTop else toBottom).coerceIn(marginPx, maxY)
+
+                    val pivotX =
+                        if (popupContentSize.width > 0) {
+                            val anchorCenterX = (anchorBounds.left + anchorBounds.right) * 0.5f
+                            ((anchorCenterX - x) / popupContentSize.width).coerceIn(0f, 1f)
+                        } else {
+                            0.5f
+                        }
+                    transformOriginState.value = TransformOrigin(pivotX, if (openAbove) 1f else 0f)
+                    return IntOffset(x, y)
+                }
+            }
+        }
+
+    Popup(
+        popupPositionProvider = positionProvider,
         onDismissRequest = onDismissRequest,
-        modifier = modifier,
-        offset = offset,
         properties = properties,
-        shape = shape,
-        containerColor = containerColor,
-        content = content,
-    )
+    ) {
+        val renderMenuSurface: @Composable () -> Unit = {
+            Surface(
+                modifier =
+                    Modifier.graphicsLayer {
+                        val p = if (currentReduce && currentExpanded) 1f else progress.value.coerceIn(0f, 1f)
+                        transformOrigin = transformOriginState.value
+                        val s = 0.88f + 0.12f * p
+                        scaleX = s
+                        scaleY = s
+                        alpha = (p * 1.8f).coerceIn(0f, 1f)
+                    },
+                shape = shape,
+                color = containerColor,
+                shadowElevation = 3.dp, // ui-lint-ok: 溢出菜单浮层保留 3dp 轻阴影以区分底层内容
+            ) {
+                Column(
+                    modifier =
+                        modifier
+                            .padding(vertical = 8.dp)
+                            .width(IntrinsicSize.Max)
+                            .verticalScroll(rememberScrollState()),
+                    content = content,
+                )
+            }
+        }
+        val opaqueScheme = LocalOpaqueColorScheme.current
+        if (opaqueScheme != null) {
+            CompositionLocalProvider(LocalGlobalWallpaperActive provides false) {
+                MaterialTheme(colorScheme = opaqueScheme, content = renderMenuSurface)
+            }
+        } else {
+            renderMenuSurface()
+        }
+    }
 }
 
 /** 一次可撤销操作：条还在时持有对应变更集和当时的说明。 */

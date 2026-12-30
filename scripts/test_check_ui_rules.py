@@ -994,6 +994,46 @@ class CheckUiRulesMotionTokensTest(unittest.TestCase):
                 check_ui_rules.check_motion_rules(target_path, violations)
             return violations
 
+    def test_flags_unguarded_overlay_animatable_zero_and_allows_reduced_motion_init(self) -> None:
+        violations = self._check_motion(
+            """
+            @Composable
+            fun BadOverlay() {
+                val progress = remember { Animatable(0f) }
+                val openProgress = remember {
+                    Animatable(0f)
+                }
+                val sheetProgress = remember(Unit) { Animatable(0.0f) }
+            }
+            """,
+            rel_subpath="components/FormKit.kt",
+        )
+        self.assertEqual(
+            [v[0] for v in violations],
+            [
+                "no-unguarded-overlay-animatable",
+                "no-unguarded-overlay-animatable",
+                "no-unguarded-overlay-animatable",
+            ],
+        )
+
+        allowed = self._check_motion(
+            """
+            @Composable
+            fun GoodOverlay(reduce: Boolean) {
+                val progress = remember { Animatable(if (reduce) 1f else 0f) }
+                val openProgress = remember { Animatable(if (reduce) 1f else 0f) }
+                val predictiveProgress = remember { Animatable(0f) }
+                val dragOffsetY = remember { Animatable(0f) }
+                val handleGrabProgress = remember { Animatable(0f) }
+                // ui-lint-ok: test exemption
+                val menuProgress = remember { Animatable(0f) }
+            }
+            """,
+            rel_subpath="components/FormKit.kt",
+        )
+        self.assertEqual(allowed, [])
+
     def test_flags_fade_variable_prefixes_with_spatial_tokens_and_allows_effects_and_opt_out(
         self,
     ) -> None:
@@ -1923,6 +1963,29 @@ class CheckUiRulesFormPrimitivesGuardrailsTest(unittest.TestCase):
             """,
         )
         self.assertEqual(screen_allowed, [])
+
+    def test_flags_raw_dropdown_menu_in_formkit_and_other_files_outside_kit(self) -> None:
+        formkit_violations = self._check_file(
+            "app/src/main/java/app/goke/ui/components/FormKit.kt",
+            """
+            @Composable
+            fun SomeFormOverlay() {
+                DropdownMenu(expanded = true, onDismissRequest = {}) {}
+            }
+            """,
+        )
+        self.assertEqual([v[0] for v in formkit_violations], ["no-raw-dropdown-menu"])
+
+        kit_violations = self._check_file(
+            "app/src/main/java/app/goke/ui/components/Kit.kt",
+            """
+            @Composable
+            fun MintOverflowMenu() {
+                DropdownMenu(expanded = true, onDismissRequest = {}) {}
+            }
+            """,
+        )
+        self.assertEqual(kit_violations, [])
 
 
 if __name__ == "__main__":

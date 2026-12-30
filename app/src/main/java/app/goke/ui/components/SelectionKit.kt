@@ -351,7 +351,7 @@ fun <T> HoldDragMenu(
     val rowBoundsCache = remember(options.size) { RowBoundsCache(options.size) }
     val latestRowBoundsCache by rememberUpdatedState(rowBoundsCache)
 
-    val openProgress = remember { Animatable(0f) }
+    val openProgress = remember { Animatable(if (reduce) 1f else 0f) }
     val menuRubberY = remember { Animatable(0f) }
     val triggerScale = remember { Animatable(1f) }
     val capsuleCenterY = remember { Animatable(0f) }
@@ -735,7 +735,12 @@ fun <T> HoldDragMenu(
                 Surface(
                     modifier =
                         Modifier.graphicsLayer {
-                            val p = openProgress.value
+                            val p =
+                                if (latestReduce) {
+                                    if (expanded) 1f else 0f
+                                } else {
+                                    openProgress.value
+                                }
                             val clamped = p.coerceIn(0f, 1f)
                             transformOrigin = TransformOrigin(popupPivotX, if (resolvedOpenAbove) 1f else 0f)
                             val s = 0.84f + 0.16f * p

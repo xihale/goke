@@ -224,6 +224,11 @@ class WeekTrackMathTest {
 
         val extreme = WeekTrackMath.rubberBandOffset(maxX + 10_000f, minX, maxX, limit)
         assertTrue("Expected bounded overshoot, got $extreme", abs(extreme) <= limit + 1e-5f)
+
+        // Under reduced motion, edge overshoot is strictly 0f even far beyond track bounds.
+        assertEquals(0f, WeekTrackMath.rubberBandOffset(minX - 50f, minX, maxX, limit, reduceMotion = true), 1e-5f)
+        assertEquals(0f, WeekTrackMath.rubberBandOffset(maxX + 50f, minX, maxX, limit, reduceMotion = true), 1e-5f)
+        assertEquals(0f, WeekTrackMath.rubberBandOffset(120f, minX, maxX, limit, reduceMotion = true), 1e-5f)
     }
 
     @Test

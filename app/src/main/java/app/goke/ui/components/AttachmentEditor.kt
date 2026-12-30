@@ -331,10 +331,16 @@ internal fun magneticDisplayWidth(
     containerWidth: Float,
     snappedCols: Int,
     gapPx: Float,
+    reduceMotion: Boolean = false,
 ): Float {
     if (containerWidth <= 0f) return rawWidthPx.coerceAtLeast(0f)
-    val minW = tileWidthForColumns(containerWidth, 3, gapPx) * 0.86f
-    val maxW = tileWidthForColumns(containerWidth, 1, gapPx) * 1.03f
+    val minColW = tileWidthForColumns(containerWidth, 3, gapPx)
+    val maxColW = tileWidthForColumns(containerWidth, 1, gapPx)
+    if (reduceMotion) {
+        return rawWidthPx.coerceIn(minColW, maxColW)
+    }
+    val minW = minColW * 0.86f
+    val maxW = maxColW * 1.03f
     val clamped = rawWidthPx.coerceIn(minW, maxW)
     val snapW = tileWidthForColumns(containerWidth, snappedCols, gapPx)
     val pullZone = containerWidth * 0.14f
@@ -547,7 +553,7 @@ private fun ImageAttachmentGrid(
                 val isActive = isResizing && index == activeIndex
                 val targetW =
                     if (isActive) {
-                        magneticDisplayWidth(rawDragWidthPx, containerWidthPx, targetCols, gapPx)
+                        magneticDisplayWidth(rawDragWidthPx, containerWidthPx, targetCols, gapPx, reduceMotion = reduce)
                     } else {
                         slotW
                     }
