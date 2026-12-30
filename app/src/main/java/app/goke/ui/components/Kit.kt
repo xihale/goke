@@ -20,7 +20,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.snapping.SnapPosition
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.interaction.InteractionSource
@@ -130,9 +129,6 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.util.VelocityTracker
-import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
 import androidx.compose.ui.node.DrawModifierNode
@@ -181,7 +177,6 @@ import java.time.LocalDate
 import java.time.LocalTime
 import java.time.YearMonth
 import kotlin.math.abs
-import kotlin.math.roundToInt
 
 /**
  * 统一的不确定环形进度指示器：正常动效下复用 Material 3 [CircularProgressIndicator]，
@@ -1297,62 +1292,18 @@ fun FloatingNavBar(
     modifier: Modifier = Modifier,
 ) {
     val items = NAV_ITEMS
-    val maxIndex = (items.size - 1).coerceAtLeast(0).toFloat()
     val selectedIndex = items.indexOfFirst { it.tab == tab }.coerceAtLeast(0)
-    val travel = remember { Animatable(selectedIndex.toFloat()) }
-    val dragLift = remember { Animatable(0f) }
-    var isDragging by remember { mutableStateOf(false) }
-    var settleNonce by remember { mutableIntStateOf(0) }
-    val pendingInitialVelocity = remember { floatArrayOf(0f) }
     var barWidthPx by remember { mutableFloatStateOf(0f) }
-    var lastHapticSlot by remember { mutableIntStateOf(selectedIndex) }
 
     val reduce = LocalReduceMotion.current
     val glassEnabled = LocalLiquidGlassEnabled.current
     val density = LocalDensity.current
-    val haptic = LocalHapticFeedback.current
-    val scope = rememberCoroutineScope()
-    val currentOnTab by rememberUpdatedState(onTab)
-    val currentSelected by rememberUpdatedState(selectedIndex)
-
-    // 哑光滑动透镜阻尼弹簧：参考 mini-bangumi ZenFloatingBottomBar，减少动画时直接吸附
-    val slideSpec =
-        remember(reduce) {
-            MintTheme.liquidGlideSpec<Float>(reduce, visibilityThreshold = 0.001f)
-        }
-    val liftSpec =
-        remember(reduce) {
-            MintTheme.liquidGlideSpec<Float>(reduce, visibilityThreshold = 0.005f)
-        }
-
-    val isMoving by
-        remember(selectedIndex, reduce) {
-            androidx.compose.runtime.derivedStateOf { !reduce && (isDragging || abs(travel.value - selectedIndex.toFloat()) > 0.06f) }
-        }
-
-    LaunchedEffect(selectedIndex, reduce, isDragging, settleNonce) {
-        if (isDragging) return@LaunchedEffect
-        val initialVelocity = pendingInitialVelocity[0]
-        pendingInitialVelocity[0] = 0f
-        val target = selectedIndex.toFloat()
-        if (reduce) {
-            travel.snapTo(target)
-        } else if (travel.value != target || initialVelocity != 0f) {
-            travel.animateTo(
-                targetValue = target,
-                animationSpec = slideSpec,
-                initialVelocity = initialVelocity,
-            )
-        }
-    }
-    LaunchedEffect(isMoving, reduce) {
-        val target = if (isMoving && !reduce) 1f else 0f
-        if (reduce) {
-            dragLift.snapTo(target)
-        } else {
-            dragLift.animateTo(target, liftSpec)
-        }
-    }
+    val dragState =
+        rememberLiquidPillDragState(
+            rawSelectedIndex = selectedIndex,
+            reduceMotion = reduce,
+            liftActive = { isDragging || abs(travel.value - selectedIndex.toFloat()) > 0.06f },
+        )
 
     val scheme = MaterialTheme.colorScheme
     val dark = scheme.background.luminance() < 0.5f
@@ -1403,9 +1354,9 @@ fun FloatingNavBar(
         if (items.isNotEmpty() && width > 0f && height > 0f) {
             val contentW = (width - horizontalInsetPx * 2f).coerceAtLeast(0f)
             val tabW = contentW / items.size
-            val lift = if (reduce) 0f else dragLift.value.coerceIn(0f, 1f)
+            val lift = if (reduce) 0f else dragState.dragLift.value.coerceIn(0f, 1f)
             val expandX = activeHorizontalExpandPx * lift
-            val left = horizontalInsetPx + travel.value * tabW - expandX
+            val left = horizontalInsetPx + dragState.travel.value * tabW - expandX
             val right = left + tabW + expandX * 2f
             val top =
                 androidx.compose.ui.util
@@ -1438,64 +1389,13 @@ fun FloatingNavBar(
                 .fillMaxWidth()
                 .height(NavIslandHeight)
                 .onSizeChanged { barWidthPx = it.width.toFloat() }
-                .pointerInput(items.size, reduce) {
-                    val velocityTracker = VelocityTracker()
-                    var hasVelocitySample = false
-                    var dragStartIndex = 0f
-                    var latestDragIndex = 0f
-                    var totalDragPx = 0f
-                    detectHorizontalDragGestures(
-                        onDragStart = {
-                            velocityTracker.resetTracking()
-                            hasVelocitySample = false
-                            pendingInitialVelocity[0] = 0f
-                            isDragging = true
-                            dragStartIndex = travel.value
-                            latestDragIndex = dragStartIndex
-                            totalDragPx = 0f
-                            lastHapticSlot = currentSelected
-                        },
-                        onHorizontalDrag = { change, dragAmount ->
-                            change.consume()
-                            if (!hasVelocitySample) {
-                                velocityTracker.addPosition(change.previousUptimeMillis, change.previousPosition)
-                                hasVelocitySample = true
-                            }
-                            velocityTracker.addPointerInputChange(change)
-                            val slotW = ((barWidthPx - horizontalInsetPx * 2f) / items.size).coerceAtLeast(1f)
-                            totalDragPx += dragAmount
-                            val raw = dragStartIndex + totalDragPx / slotW
-                            val banded = liquidRubberBand(raw, maxIndex)
-                            latestDragIndex = banded
-                            scope.launch { travel.snapTo(banded) }
-                            val nearest = banded.roundToInt().coerceIn(0, items.lastIndex)
-                            if (nearest != lastHapticSlot) {
-                                lastHapticSlot = nearest
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            }
-                        },
-                        onDragEnd = {
-                            val slotW = ((barWidthPx - horizontalInsetPx * 2f) / items.size).coerceAtLeast(1f)
-                            val release =
-                                resolvePillDragRelease(
-                                    currentIndex = latestDragIndex,
-                                    velocityPxPerSec = velocityTracker.calculateVelocity().x,
-                                    slotWidthPx = slotW,
-                                    lastIndex = items.lastIndex,
-                                    reduceMotion = reduce,
-                                )
-                            pendingInitialVelocity[0] = release.initialSlotVelocity
-                            isDragging = false
-                            settleNonce++
-                            currentOnTab(items[release.targetIndex].tab)
-                        },
-                        onDragCancel = {
-                            pendingInitialVelocity[0] = 0f
-                            isDragging = false
-                            settleNonce++
-                        },
-                    )
-                },
+                .liquidPillDragGesture(
+                    state = dragState,
+                    slotCount = items.size,
+                    reduceMotion = reduce,
+                    slotWidthPx = { (barWidthPx - horizontalInsetPx * 2f) / items.size },
+                    onSelectIndex = { targetIndex -> onTab(items[targetIndex].tab) },
+                ),
     ) {
         // 外层哑光磨砂胶囊底座：独立绘制阴影并避免裁切滑动透镜的纵向微溢
         Box(
