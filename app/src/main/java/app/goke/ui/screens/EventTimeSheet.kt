@@ -21,15 +21,12 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DateRange
@@ -55,7 +52,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.goke.R
@@ -77,7 +73,6 @@ import app.goke.ui.hm
 import app.goke.ui.icons.Alarm
 import app.goke.ui.icons.Bedtime
 import app.goke.ui.icons.CalendarToday
-import app.goke.ui.icons.Remove
 import app.goke.ui.icons.Repeat
 import app.goke.ui.icons.Schedule
 import app.goke.ui.icons.Timer
@@ -85,7 +80,6 @@ import app.goke.ui.icons.WbSunny
 import app.goke.ui.monthDayWeekday
 import app.goke.ui.theme.MintTheme
 import app.goke.ui.weekdayFull
-import app.goke.ui.weekdayShort
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalDateTime

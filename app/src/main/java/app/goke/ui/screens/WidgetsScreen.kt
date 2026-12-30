@@ -107,7 +107,6 @@ import app.goke.ui.LocalApp
 import app.goke.ui.LocalRecompositionCounter
 import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.ExpressiveHeroCard
-import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintContentSwap
 import app.goke.ui.components.MintScreen
