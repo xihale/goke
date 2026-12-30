@@ -1,7 +1,7 @@
 name: Release
 
 # 正式发版时通过 ADAPTERS_SSH_KEY（Deploy Key）从私有仓库拉取 adapters/ 后由 CI 签名打包并发布。
-# resolve-adapters 先解析并校验 .adapters-ref（或手动传入的 adapters_ref），随后 verify 与 build 并行检出同一提交，publish 在两者均通过后发布 GitHub Release。
+# resolve-adapters 先解析并校验 .adapters-ref（或手动传入的 adapters_ref），随后 verify 先检出并完成校验，通过后 build 再检出同一提交签名打包，publish 在三者均通过后发布 GitHub Release。
 #
 # Secret scoping notes:
 # - verify binds `environment: adapters-ci` (never `environment: release`), which restricts
@@ -164,7 +164,7 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
-          cache-read-only: false
+          cache-read-only: true
           cache-cleanup: on-success
 
       - name: Verify strings, UI rules, and tests
@@ -188,7 +188,7 @@ jobs:
           retention-days: 7
 
   build:
-    needs: resolve-adapters
+    needs: [resolve-adapters, verify]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: release
