@@ -22,12 +22,15 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
+import app.goke.BuildConfig
 import app.goke.DeepLinks
+import app.goke.GokeApp
 import app.goke.MainActivity
 import app.goke.R
 import app.goke.core.jxfw.JxfwGrade
 import app.goke.core.jxfw.JxfwNotice
 import app.goke.hotwater.HotWaterShowerRecord
+import app.goke.sync.PeriodicSync
 import app.goke.widget.WidgetOverlayActivity
 import java.time.LocalDate
 import java.util.concurrent.ConcurrentHashMap
@@ -60,6 +63,14 @@ object Notifications {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val postedReminderIds: MutableSet<Int> = ConcurrentHashMap.newKeySet()
 
+    private val channelsLock = Any()
+
+    @Volatile
+    private var ensuredAppCtxIdentity: Int = 0
+
+    @Volatile
+    private var ensuredVersionCode: Int = Int.MIN_VALUE
+
     @Volatile
     private var lastOrdinaryAlertAtMs: Long = 0L
 
@@ -71,91 +82,133 @@ object Notifications {
 
     private var volumeDismissTimeout: Runnable? = null
 
-    fun ensureChannels(ctx: Context) {
-        val nm = ctx.getSystemService(NotificationManager::class.java)
-        // 清理旧渠道，确保升级用户也能切换至新版现代提示音配置
-        runCatching {
-            for (legacyId in LEGACY_CHANNELS) {
-                nm.deleteNotificationChannel(legacyId)
+    fun ensureChannels(
+        ctx: Context,
+        force: Boolean = false,
+    ) {
+        val appCtx = ctx.applicationContext ?: ctx
+        val versionCode = BuildConfig.VERSION_CODE
+        val identity = System.identityHashCode(appCtx)
+        if (!force && ensuredVersionCode == versionCode && ensuredAppCtxIdentity == identity) return
+        synchronized(channelsLock) {
+            if (!force && ensuredVersionCode == versionCode && ensuredAppCtxIdentity == identity) return
+            val sp = appCtx.getSharedPreferences(PeriodicSync.GUARD_PREFS_NAME, Context.MODE_PRIVATE)
+            if (!force && sp.getInt(GokeApp.KEY_CHANNELS_VERSION_CODE, -1) == versionCode) {
+                ensuredAppCtxIdentity = identity
+                ensuredVersionCode = versionCode
+                return
             }
+            val nm = appCtx.getSystemService(NotificationManager::class.java) ?: return
+            // 清理旧渠道，确保升级用户也能切换至新版现代提示音配置
+            runCatching {
+                for (legacyId in LEGACY_CHANNELS) {
+                    nm.deleteNotificationChannel(legacyId)
+                }
+            }
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL_REMINDER, appCtx.getString(R.string.channel_reminder), NotificationManager.IMPORTANCE_HIGH)
+                    .apply {
+                        description = appCtx.getString(R.string.channel_reminder_desc)
+                        setSound(normalChimeUri(appCtx), notifAudioAttributes())
+                        enableVibration(true)
+                        vibrationPattern = longArrayOf(0L, 140L)
+                        enableLights(true)
+                        lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                    },
+            )
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL_DIGEST, appCtx.getString(R.string.channel_digest), NotificationManager.IMPORTANCE_HIGH)
+                    .apply {
+                        description = appCtx.getString(R.string.channel_digest_desc)
+                        setSound(digestChimeUri(appCtx), notifAudioAttributes())
+                        enableVibration(true)
+                        vibrationPattern = longArrayOf(0L, 80L)
+                        enableLights(true)
+                        lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                    },
+            )
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL_EXAM, appCtx.getString(R.string.channel_exam), NotificationManager.IMPORTANCE_HIGH).apply {
+                    description = appCtx.getString(R.string.channel_exam_desc)
+                    setSound(urgentChimeUri(appCtx), notifAudioAttributes())
+                    enableVibration(true)
+                    vibrationPattern = longArrayOf(0L, 500L, 250L, 500L)
+                    enableLights(true)
+                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                },
+            )
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL_PARCEL, appCtx.getString(R.string.channel_parcel), NotificationManager.IMPORTANCE_DEFAULT),
+            )
+            nm.createNotificationChannel(
+                NotificationChannel(
+                    CHANNEL_HOT_WATER,
+                    appCtx.getString(R.string.channel_hot_water),
+                    NotificationManager.IMPORTANCE_DEFAULT,
+                ),
+            )
+            nm.createNotificationChannel(
+                NotificationChannel(
+                    CHANNEL_JXFW_NOTICE,
+                    appCtx.getString(R.string.channel_jxfw_notice),
+                    NotificationManager.IMPORTANCE_DEFAULT,
+                ).apply {
+                    description = appCtx.getString(R.string.channel_jxfw_notice_desc)
+                },
+            )
+            nm.createNotificationChannel(
+                NotificationChannel(
+                    CHANNEL_JXFW_GRADE,
+                    appCtx.getString(R.string.channel_jxfw_grade),
+                    NotificationManager.IMPORTANCE_HIGH,
+                ).apply {
+                    description = appCtx.getString(R.string.channel_jxfw_grade_desc)
+                    setSound(urgentChimeUri(appCtx), notifAudioAttributes())
+                    enableVibration(true)
+                    vibrationPattern = longArrayOf(0L, 500L, 250L, 500L)
+                    enableLights(true)
+                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                },
+            )
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL_QUICK, appCtx.getString(R.string.channel_quick), NotificationManager.IMPORTANCE_LOW).apply {
+                    setShowBadge(false)
+                },
+            )
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL_LAN_WEB, appCtx.getString(R.string.channel_lan_web), NotificationManager.IMPORTANCE_LOW)
+                    .apply {
+                        setShowBadge(false)
+                    },
+            )
+            nm.createNotificationChannel(
+                NotificationChannel(
+                    CHANNEL_FOCUS_TIMER,
+                    appCtx.getString(R.string.channel_focus_timer),
+                    NotificationManager.IMPORTANCE_LOW,
+                ).apply {
+                    description = appCtx.getString(R.string.channel_focus_timer_desc)
+                    setShowBadge(false)
+                },
+            )
+            nm.createNotificationChannel(
+                NotificationChannel(
+                    CHANNEL_FOCUS_ALERT,
+                    appCtx.getString(R.string.channel_focus_alert),
+                    NotificationManager.IMPORTANCE_HIGH,
+                ).apply {
+                    description = appCtx.getString(R.string.channel_focus_alert_desc)
+                    setSound(normalChimeUri(appCtx), notifAudioAttributes())
+                    enableVibration(true)
+                    vibrationPattern = longArrayOf(0L, 180L, 120L, 180L)
+                    enableLights(true)
+                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                },
+            )
+            sp.edit().putInt(GokeApp.KEY_CHANNELS_VERSION_CODE, versionCode).apply()
+            ensuredAppCtxIdentity = identity
+            ensuredVersionCode = versionCode
         }
-        nm.createNotificationChannel(
-            NotificationChannel(CHANNEL_REMINDER, ctx.getString(R.string.channel_reminder), NotificationManager.IMPORTANCE_HIGH).apply {
-                description = ctx.getString(R.string.channel_reminder_desc)
-                setSound(normalChimeUri(ctx), notifAudioAttributes())
-                enableVibration(true)
-                vibrationPattern = longArrayOf(0L, 140L)
-                enableLights(true)
-                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-            },
-        )
-        nm.createNotificationChannel(
-            NotificationChannel(CHANNEL_DIGEST, ctx.getString(R.string.channel_digest), NotificationManager.IMPORTANCE_HIGH).apply {
-                description = ctx.getString(R.string.channel_digest_desc)
-                setSound(digestChimeUri(ctx), notifAudioAttributes())
-                enableVibration(true)
-                vibrationPattern = longArrayOf(0L, 80L)
-                enableLights(true)
-                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-            },
-        )
-        nm.createNotificationChannel(
-            NotificationChannel(CHANNEL_EXAM, ctx.getString(R.string.channel_exam), NotificationManager.IMPORTANCE_HIGH).apply {
-                description = ctx.getString(R.string.channel_exam_desc)
-                setSound(urgentChimeUri(ctx), notifAudioAttributes())
-                enableVibration(true)
-                vibrationPattern = longArrayOf(0L, 500L, 250L, 500L)
-                enableLights(true)
-                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-            },
-        )
-        nm.createNotificationChannel(
-            NotificationChannel(CHANNEL_PARCEL, ctx.getString(R.string.channel_parcel), NotificationManager.IMPORTANCE_DEFAULT),
-        )
-        nm.createNotificationChannel(
-            NotificationChannel(CHANNEL_HOT_WATER, ctx.getString(R.string.channel_hot_water), NotificationManager.IMPORTANCE_DEFAULT),
-        )
-        nm.createNotificationChannel(
-            NotificationChannel(CHANNEL_JXFW_NOTICE, ctx.getString(R.string.channel_jxfw_notice), NotificationManager.IMPORTANCE_DEFAULT).apply {
-                description = ctx.getString(R.string.channel_jxfw_notice_desc)
-            },
-        )
-        nm.createNotificationChannel(
-            NotificationChannel(CHANNEL_JXFW_GRADE, ctx.getString(R.string.channel_jxfw_grade), NotificationManager.IMPORTANCE_HIGH).apply {
-                description = ctx.getString(R.string.channel_jxfw_grade_desc)
-                setSound(urgentChimeUri(ctx), notifAudioAttributes())
-                enableVibration(true)
-                vibrationPattern = longArrayOf(0L, 500L, 250L, 500L)
-                enableLights(true)
-                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-            },
-        )
-        nm.createNotificationChannel(
-            NotificationChannel(CHANNEL_QUICK, ctx.getString(R.string.channel_quick), NotificationManager.IMPORTANCE_LOW).apply {
-                setShowBadge(false)
-            },
-        )
-        nm.createNotificationChannel(
-            NotificationChannel(CHANNEL_LAN_WEB, ctx.getString(R.string.channel_lan_web), NotificationManager.IMPORTANCE_LOW).apply {
-                setShowBadge(false)
-            },
-        )
-        nm.createNotificationChannel(
-            NotificationChannel(CHANNEL_FOCUS_TIMER, ctx.getString(R.string.channel_focus_timer), NotificationManager.IMPORTANCE_LOW).apply {
-                description = ctx.getString(R.string.channel_focus_timer_desc)
-                setShowBadge(false)
-            },
-        )
-        nm.createNotificationChannel(
-            NotificationChannel(CHANNEL_FOCUS_ALERT, ctx.getString(R.string.channel_focus_alert), NotificationManager.IMPORTANCE_HIGH).apply {
-                description = ctx.getString(R.string.channel_focus_alert_desc)
-                setSound(normalChimeUri(ctx), notifAudioAttributes())
-                enableVibration(true)
-                vibrationPattern = longArrayOf(0L, 180L, 120L, 180L)
-                enableLights(true)
-                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-            },
-        )
     }
 
     /** 常驻通知栏的「快速添加待办」入口：点按进新建页。若通知已在状态栏展示则不重复 notify，避免触发 HyperBridge 岛闪烁。 */
@@ -276,7 +329,7 @@ object Notifications {
                 .setContentTitle(taskTitle)
                 .setContentText(subtitle)
                 .setContentIntent(open)
-                .setOngoing(true)
+                .setOngoing(isRunning)
                 .setOnlyAlertOnce(true)
                 .setSilent(true)
                 .setPriority(NotificationCompat.PRIORITY_LOW)
@@ -358,6 +411,19 @@ object Notifications {
                 .build()
         try {
             NotificationManagerCompat.from(ctx).notify(NOTIFY_FOCUS_STATUS_ID, n)
+        } catch (_: SecurityException) {
+            // Permission revoked concurrently after canPost(ctx).
+        }
+    }
+
+    fun postFocusTimerNotification(
+        ctx: Context,
+        notification: Notification,
+    ) {
+        if (!canPost(ctx)) return
+        ensureChannels(ctx)
+        try {
+            NotificationManagerCompat.from(ctx).notify(NOTIFY_FOCUS_TIMER_ID, notification)
         } catch (_: SecurityException) {
             // Permission revoked concurrently after canPost(ctx).
         }
@@ -914,6 +980,13 @@ object Notifications {
         val watcher = volumeDismissWatcher ?: return
         volumeDismissWatcher = null
         watcher.stop()
+    }
+
+    internal fun resetChannelGuardForTest() {
+        synchronized(channelsLock) {
+            ensuredAppCtxIdentity = 0
+            ensuredVersionCode = Int.MIN_VALUE
+        }
     }
 
     internal fun resetAlertCooldownForTest() {

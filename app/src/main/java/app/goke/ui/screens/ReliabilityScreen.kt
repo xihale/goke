@@ -128,7 +128,7 @@ fun ReliabilityScreen(onBack: () -> Unit) {
             val s =
                 withContext(Dispatchers.IO) {
                     val notif = NotificationManagerCompat.from(ctx).areNotificationsEnabled()
-                    Notifications.ensureChannels(ctx)
+                    Notifications.ensureChannels(ctx, force = true)
                     val nm = ctx.getSystemService(NotificationManager::class.java)
                     val channel =
                         nm?.getNotificationChannel(Notifications.CHANNEL_REMINDER)?.let {
