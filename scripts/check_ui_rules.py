@@ -113,6 +113,9 @@ COLLECTION_READ_METHODS = (
     "forEach|forEachIndexed|map|mapIndexed|take|first|firstOrNull|"
     "last|lastOrNull|size|count|joinToString|filter|sortedBy|indices"
 )
+MINT_CONTENT_SWAP_EARLY_RETURN_RE = re.compile(
+    r"\?:\s*return@(?:MintContentSwap|Column|Row|Box|Surface|MintCard|AnimatedContent|Crossfade)\b"
+)
 OVERLAY_ZERO_ANIMATABLE_RE = re.compile(
     r"\b(?:val|var)\s+("
     r"(?:overlay|dialog|sheet|modal|popup|scrim|enter|fade|box)(?:Progress|Alpha)"
@@ -1660,7 +1663,8 @@ def check_motion_rules(path: pathlib.Path, violations: list[tuple[str, str, int,
             if var in reported_vars:
                 continue
             pat = re.compile(
-                rf"(?<![.\w]){re.escape(var)}(?:\s*\.\s*(?:{COLLECTION_READ_METHODS})\b|\s*\[)"
+                rf"(?:(?<![.\w]){re.escape(var)}(?:\s*\.\s*(?:{COLLECTION_READ_METHODS})\b|\s*\[)"
+                rf"|(?<![.\w])items(?:Indexed)?\s*\(\s*(?:items\s*=\s*)?{re.escape(var)}(?![.\w]))"
             )
             m_read = pat.search(body_code)
             if not m_read:
@@ -1692,6 +1696,42 @@ def check_motion_rules(path: pathlib.Path, violations: list[tuple[str, str, int,
                     f"浮层进度/透明度 {m_anim.group(1)} 直接初始化为 Animatable(0f) 会在 LocalReduceMotion 下首帧闪白/闪透明，请改为根据 reduce/visible 初始化（如 Animatable(if (reduce && visible) 1f else 0f)，确需豁免请加 // ui-lint-ok:）",
                 )
             )
+
+    # 19. no-early-return-in-mint-content-swap
+    reported_swap_return_lines: set[int] = set()
+    for _name, start, call in iter_calls(text, ("MintContentSwap",)):
+        call_start_line = text[:start].count("\n") + 1
+        stripped = lines[call_start_line - 1].lstrip()
+        if stripped.startswith("//") or stripped.startswith("*") or stripped.startswith("import "):
+            continue
+        line_start_offset = text.rfind("\n", 0, start) + 1
+        if "//" in text[line_start_offset:start]:
+            continue
+        if has_opt_out(lines, call_start_line, KT_OPT_OUT):
+            continue
+        end_of_call = start + len(call)
+        m_trailing = re.match(r"\s*\{", text[end_of_call:])
+        if not m_trailing:
+            continue
+        b_open = end_of_call + m_trailing.end() - 1
+        b_end = find_balanced_braces(text, b_open)
+        if b_end is None:
+            continue
+        body_code = re.sub(r"//[^\n]*", lambda m: " " * len(m.group(0)), text[b_open:b_end])
+        for m_ret in MINT_CONTENT_SWAP_EARLY_RETURN_RE.finditer(body_code):
+            match_line = text[: b_open + m_ret.start()].count("\n") + 1
+            if match_line in reported_swap_return_lines:
+                continue
+            if not has_opt_out(lines, match_line, KT_OPT_OUT):
+                reported_swap_return_lines.add(match_line)
+                violations.append(
+                    (
+                        "no-early-return-in-mint-content-swap",
+                        rel,
+                        match_line,
+                        f"MintContentSwap 内容分支内使用 {m_ret.group(0)} 会在退场首帧直接提前返回导致内容消失，请将负载装入 sealed stage 并配合稳定 contentKey，或用 remember + SideEffect 缓存快照（确需豁免请加 // ui-lint-ok:）",
+                    )
+                )
 
 
 def main() -> int:

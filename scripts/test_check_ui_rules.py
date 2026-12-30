@@ -1631,6 +1631,134 @@ class CheckUiRulesMotionTokensTest(unittest.TestCase):
         )
         self.assertEqual(violations, [])
 
+    def test_flags_uncached_lazy_items_inside_animated_visibility_and_allows_cached(self) -> None:
+        flagged = self._check_motion(
+            """
+            @Composable
+            fun Demo(
+                uploadedPhotos: List<String>,
+                attachments: List<String>,
+                namedItems: List<String>,
+            ) {
+                AnimatedVisibility(
+                    visible = uploadedPhotos.isNotEmpty(),
+                    enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                    exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
+                ) {
+                    LazyRow {
+                        items(uploadedPhotos, key = { it }) { item -> Text(item) }
+                    }
+                }
+                AnimatedVisibility(
+                    visible = attachments.isNotEmpty(),
+                    enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                    exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
+                ) {
+                    LazyRow {
+                        itemsIndexed(attachments) { _, item -> Text(item) }
+                    }
+                }
+                AnimatedVisibility(
+                    visible = namedItems.isNotEmpty(),
+                    enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                    exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
+                ) {
+                    LazyRow {
+                        items(items = namedItems) { item -> Text(item) }
+                    }
+                }
+            }
+            """
+        )
+        self.assertEqual([v[0] for v in flagged], ["no-uncached-animated-visibility-exit"] * 3)
+
+        allowed = self._check_motion(
+            """
+            @Composable
+            fun Demo(uploadedPhotos: List<String>) {
+                val cached = remember { mutableStateOf(uploadedPhotos) }
+                val shown = uploadedPhotos.ifEmpty { cached.value }
+                AnimatedVisibility(
+                    visible = uploadedPhotos.isNotEmpty(),
+                    enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                    exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
+                ) {
+                    LazyRow {
+                        items(shown, key = { it }) { item -> Text(item) }
+                    }
+                }
+                AnimatedVisibility(
+                    visible = uploadedPhotos.isNotEmpty(),
+                    enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                    exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
+                ) {
+                    LazyRow {
+                        // ui-lint-ok: intentional uncached list
+                        items(uploadedPhotos, key = { it }) { item -> Text(item) }
+                    }
+                }
+            }
+            """
+        )
+        self.assertEqual(allowed, [])
+
+    def test_flags_early_return_in_mint_content_swap_and_allows_opt_out_or_handler_return(
+        self,
+    ) -> None:
+        flagged = self._check_motion(
+            """
+            @Composable
+            fun Demo(stage: String, parsed: String?, plan: String?) {
+                MintContentSwap(targetState = stage, label = "parse") { s ->
+                    Column {
+                        if (s == "READY") {
+                            val item = parsed ?: return@Column
+                            Text(item)
+                        }
+                    }
+                }
+                MintContentSwap(targetState = plan != null, label = "plan") { hasPlan ->
+                    if (hasPlan) {
+                        val activePlan = plan ?: return@MintContentSwap
+                        Text(activePlan)
+                    }
+                }
+            }
+            """
+        )
+        self.assertEqual([v[0] for v in flagged], ["no-early-return-in-mint-content-swap"] * 2)
+
+        allowed = self._check_motion(
+            """
+            @Composable
+            fun Demo(stage: String, parsed: String?, dayOverride: String?) {
+                MintContentSwap(targetState = stage, label = "handler") { _ ->
+                    Column {
+                        TextButton(
+                            onClick = {
+                                val ov = dayOverride ?: return@TextButton
+                                println(ov)
+                            },
+                        ) { Text("Revert") }
+                    }
+                }
+                MintContentSwap(targetState = stage, label = "opt-out-line") { _ ->
+                    Column {
+                        // ui-lint-ok: intentional early return
+                        val item = parsed ?: return@Column
+                        Text(item)
+                    }
+                }
+                // ui-lint-ok: intentional swap opt-out
+                MintContentSwap(targetState = stage, label = "opt-out-swap") { _ ->
+                    val item = parsed ?: return@MintContentSwap
+                    Text(item)
+                }
+            }
+            """
+        )
+        self.assertEqual(allowed, [])
+
     def test_flags_unguarded_zero_animatable_overlay_and_allows_guarded_or_opt_out(self) -> None:
         flagged = self._check_motion(
             """

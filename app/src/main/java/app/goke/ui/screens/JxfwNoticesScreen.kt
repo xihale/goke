@@ -28,6 +28,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,6 +56,7 @@ import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
 import app.goke.ui.OnJxfwAuthReturn
 import app.goke.ui.Route
+import app.goke.ui.components.AnimatedErrorBanner
 import app.goke.ui.components.EmptyState
 import app.goke.ui.components.JxfwCaptchaRecoveryHost
 import app.goke.ui.components.JxfwErrorBanner
@@ -230,9 +232,12 @@ internal fun JxfwNoticesContent(
                         modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        if (state.lastError != null) {
+                        AnimatedErrorBanner(
+                            error = state.takeIf { it.lastError != null },
+                            label = "jxfw-notices-empty-error",
+                        ) { errorState ->
                             JxfwNoticesErrorBanner(
-                                state = state,
+                                state = errorState,
                                 onRetry = onRefresh,
                                 onOpenJxfw = onOpenJxfw,
                                 onStartCaptcha = onStartCaptcha,
@@ -246,15 +251,21 @@ internal fun JxfwNoticesContent(
                         )
                     }
                 } else {
+                    var hadMetaError by remember { mutableStateOf(state.lastError != null) }
+                    SideEffect {
+                        if (state.lastError != null) {
+                            hadMetaError = true
+                        }
+                    }
                     LazyColumn(
                         modifier = Modifier.fillMaxSize().navigationBarsPadding(),
                         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
-                        if (state.fetchedAt != null || state.lastError != null) {
+                        if (state.fetchedAt != null || state.lastError != null || hadMetaError) {
                             item(key = "meta") {
                                 Column(
-                                    modifier = mintAnimateItem().fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 2.dp, bottom = 8.dp),
+                                    modifier = mintAnimateItem().fillMaxWidth().padding(horizontal = 4.dp),
                                     verticalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
                                     state.fetchedAt?.let { ts ->
@@ -262,15 +273,27 @@ internal fun JxfwNoticesContent(
                                             text = stringResource(R.string.jxfw_notices_last_fetched, jxfwStamp(ts)),
                                             style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(top = 2.dp, bottom = if (state.lastError == null) 8.dp else 0.dp),
                                         )
                                     }
-                                    if (state.lastError != null) {
-                                        JxfwNoticesErrorBanner(
-                                            state = state,
-                                            onRetry = onRefresh,
-                                            onOpenJxfw = onOpenJxfw,
-                                            onStartCaptcha = onStartCaptcha,
-                                        )
+                                    AnimatedErrorBanner(
+                                        error = state.takeIf { it.lastError != null },
+                                        label = "jxfw-notices-meta-error",
+                                    ) { errorState ->
+                                        Box(
+                                            modifier =
+                                                Modifier.padding(
+                                                    top = if (errorState.fetchedAt == null) 2.dp else 0.dp,
+                                                    bottom = 8.dp,
+                                                ),
+                                        ) {
+                                            JxfwNoticesErrorBanner(
+                                                state = errorState,
+                                                onRetry = onRefresh,
+                                                onOpenJxfw = onOpenJxfw,
+                                                onStartCaptcha = onStartCaptcha,
+                                            )
+                                        }
                                     }
                                 }
                             }

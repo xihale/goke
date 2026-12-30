@@ -29,6 +29,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -242,7 +243,33 @@ fun HotWaterBillsScreen(onBack: () -> Unit) {
         isRefreshing = active.refreshing,
         refreshEnabled = !active.isBusy,
     ) {
-        val showSummary = active.loaded && active.orders.isNotEmpty() && tab == HotWaterBillTab.CURRENT
+        val showSummary = currentTab.loaded && currentTab.orders.isNotEmpty() && tab == HotWaterBillTab.CURRENT
+        val currentTabSummaryText =
+            if (currentTab.loaded && currentTab.orders.isNotEmpty()) {
+                val total =
+                    currentTab.totalAmount
+                        ?: currentTab.orders.sumOf { it.usePrice.toDoubleOrNull() ?: 0.0 }
+                if (currentTab.totalCount != null || !currentTab.hasMore) {
+                    stringResource(
+                        R.string.hotwater_bills_summary,
+                        currentTab.totalCount ?: currentTab.orders.size,
+                        total,
+                    )
+                } else {
+                    stringResource(
+                        R.string.hotwater_bills_summary_partial,
+                        currentTab.orders.size,
+                        total,
+                    )
+                }
+            } else {
+                null
+            }
+        val cachedSummaryTextState = remember { mutableStateOf(currentTabSummaryText) }
+        SideEffect {
+            if (currentTabSummaryText != null) cachedSummaryTextState.value = currentTabSummaryText
+        }
+        val shownSummaryText = currentTabSummaryText ?: cachedSummaryTextState.value
         val bodyState =
             when {
                 active.initialLoading && active.orders.isEmpty() -> HotWaterBillsBodyState.LOADING
@@ -271,30 +298,15 @@ fun HotWaterBillsScreen(onBack: () -> Unit) {
                     enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
                     exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
                 ) {
-                    val total =
-                        active.totalAmount
-                            ?: active.orders.sumOf { it.usePrice.toDoubleOrNull() ?: 0.0 }
-                    val summaryText =
-                        if (active.totalCount != null || !active.hasMore) {
-                            stringResource(
-                                R.string.hotwater_bills_summary,
-                                active.totalCount ?: active.orders.size,
-                                total,
-                            )
-                        } else {
-                            stringResource(
-                                R.string.hotwater_bills_summary_partial,
-                                active.orders.size,
-                                total,
-                            )
-                        }
-                    Text(
-                        text = summaryText,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    if (shownSummaryText != null) {
+                        Text(
+                            text = shownSummaryText,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
 

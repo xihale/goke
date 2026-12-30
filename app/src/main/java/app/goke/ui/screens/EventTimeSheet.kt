@@ -333,7 +333,11 @@ internal fun WhenPanel(
                         durDlg = true
                     }
                 }
-                if (start != null && (m ?: 0) > 180) {
+                AnimatedVisibility(
+                    visible = start != null && (m ?: 0) > 180,
+                    enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                    exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
+                ) {
                     Text(
                         text = stringResource(R.string.timetable_over_3h_hint),
                         style = MaterialTheme.typography.bodySmall,
