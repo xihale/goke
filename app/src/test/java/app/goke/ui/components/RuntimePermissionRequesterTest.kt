@@ -8,6 +8,8 @@ import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -21,7 +23,11 @@ import app.goke.GokeApp
 import app.goke.R
 import app.goke.SmokeTestApp
 import app.goke.data.Settings
+import app.goke.ui.Actions
+import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
+import app.goke.ui.LocalNav
+import app.goke.ui.rememberNav
 import app.goke.ui.screens.ImportShareScreen
 import app.goke.ui.theme.GokeTheme
 import org.junit.Assert.assertEquals
@@ -163,8 +169,13 @@ class RuntimePermissionRequesterTest {
         Shadows.shadowOf(app).clearNextStartedActivities()
 
         rule.setContent {
+            val nav = rememberNav()
+            val scope = rememberCoroutineScope()
+            val actions = remember { Actions(app, scope, nav) }
             CompositionLocalProvider(
                 LocalApp provides app,
+                LocalActions provides actions,
+                LocalNav provides nav,
                 LocalContext provides app,
                 LocalActivityResultRegistryOwner provides rule.activity,
             ) {

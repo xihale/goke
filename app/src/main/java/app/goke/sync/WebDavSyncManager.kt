@@ -34,6 +34,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
@@ -305,20 +306,24 @@ class WebDavSyncManager(
     private fun launchRemoteBackup(pending: PendingRemoteBackup) {
         synchronized(remoteBackupLock) {
             if (remoteBackupJob?.isActive == true) return
+            val generation = backupsTargetGeneration.get()
             val job =
                 scope.launch(Dispatchers.IO) {
                     try {
                         client.writeRollingBackup(pending.config, pending.encodedPayload, pending.uploadedAt)
                         syncMutex.withLock {
-                            val latestPrefs = _state.value.prefs
-                            val stillSameTarget =
-                                latestPrefs.isConfigured &&
-                                    latestPrefs.serverUrl == pending.config.serverUrl &&
-                                    latestPrefs.remotePath == pending.config.remotePath
-                            if (stillSameTarget) {
-                                val updated = latestPrefs.copy(lastRemoteBackupAt = pending.uploadedAt)
-                                store.save(updated)
-                                _state.update { it.copy(prefs = updated) }
+                            synchronized(remoteBackupLock) {
+                                if (!isActive || generation != backupsTargetGeneration.get()) return@synchronized
+                                val latestPrefs = _state.value.prefs
+                                val stillSameTarget =
+                                    latestPrefs.isConfigured &&
+                                        latestPrefs.serverUrl == pending.config.serverUrl &&
+                                        latestPrefs.remotePath == pending.config.remotePath
+                                if (stillSameTarget) {
+                                    val updated = latestPrefs.copy(lastRemoteBackupAt = pending.uploadedAt)
+                                    store.save(updated)
+                                    _state.update { it.copy(prefs = updated) }
+                                }
                             }
                         }
                     } catch (e: CancellationException) {
@@ -909,15 +914,15 @@ class WebDavSyncManager(
         synchronized(remoteBackupLock) {
             remoteBackupJob?.cancel()
             remoteBackupJob = null
+            vault.clearWebDavCredentials()
+            store.clear()
+            _state.value = WebDavSyncState(prefs = WebDavPrefs())
         }
         cachedSnapshotHash = null
         inFlightDownloads.values.toList().forEach { it.cancel() }
         inFlightDownloads.clear()
         resetFailureBackoff()
         PeriodicSync.cancelWebDavAttachmentSync(context)
-        vault.clearWebDavCredentials()
-        store.clear()
-        _state.value = WebDavSyncState(prefs = WebDavPrefs())
     }
 
     private fun currentConfig(prefs: WebDavPrefs): WebDavConfig =

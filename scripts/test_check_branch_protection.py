@@ -203,15 +203,24 @@ class CheckBranchProtectionCliAndApiTest(unittest.TestCase):
     def test_cli_audit_exits_nonzero_with_remediation_when_empty(self) -> None:
         stdout = io.StringIO()
         stderr = io.StringIO()
-        with (
-            mock.patch.object(cbp.GitHubRulesetsClient, "list_rulesets", return_value=[]),
-            redirect_stdout(stdout),
-            redirect_stderr(stderr),
-        ):
-            code = cbp.main(["--repo", "xihale/goke"])
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            summary_file = Path(tmp_dir) / "step_summary.md"
+            with (
+                mock.patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": str(summary_file)}),
+                mock.patch.object(cbp.GitHubRulesetsClient, "list_rulesets", return_value=[]),
+                redirect_stdout(stdout),
+                redirect_stderr(stderr),
+            ):
+                code = cbp.main(["--repo", "xihale/goke"])
+            summary_content = summary_file.read_text(encoding="utf-8")
         self.assertEqual(code, 1)
         self.assertIn("::error::", stderr.getvalue())
         self.assertIn("--apply", stderr.getvalue())
+        self.assertIn("Drift Detected (xihale/goke)", summary_content)
+        self.assertIn("No branch rulesets configured on GitHub (rulesets: [])", summary_content)
+        self.assertIn("BRANCH_PROTECTION_ADMIN_TOKEN", summary_content)
+        self.assertIn("apply=true", summary_content)
+        self.assertIn("--apply", summary_content)
 
     def test_plan_limitation_403_reports_clear_error_and_fails(self) -> None:
         body = json.dumps(

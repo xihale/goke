@@ -556,6 +556,27 @@ def format_plan_limitation_summary(
     )
 
 
+def format_drift_step_summary(
+    repo: str,
+    issues: list[str],
+    ruleset_path: Path,
+) -> str:
+    """Build an actionable Markdown step summary for missing-ruleset or drift failures."""
+    remediation = build_remediation_command(repo, ruleset_path)
+    issue_lines = "\n".join(f"  - {issue}" for issue in issues)
+    return (
+        f"### Branch Protection Audit: Drift Detected ({repo})\n\n"
+        "- **Status**: Live GitHub rulesets do not match the checked-in ruleset specification.\n"
+        f"- **Findings**:\n{issue_lines}\n"
+        "- **Remediation**:\n"
+        "  1. Ensure repository secret `BRANCH_PROTECTION_ADMIN_TOKEN` is configured with "
+        "`Administration: Read and write` permission.\n"
+        "  2. Trigger the `Branch Protection Audit` workflow via `workflow_dispatch` with "
+        "`apply=true` (or run the command below locally):\n\n"
+        f"```bash\n{remediation}\n```\n"
+    )
+
+
 def write_step_summary(markdown: str) -> None:
     """Append a Markdown summary to GITHUB_STEP_SUMMARY when running in GitHub Actions."""
     summary_path = os.environ.get("GITHUB_STEP_SUMMARY", "").strip()
@@ -674,6 +695,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"::error::{repo}: {issue}", file=sys.stderr)
         remediation = build_remediation_command(repo, args.ruleset)
         print(f"Remediation: {remediation}", file=sys.stderr)
+        write_step_summary(format_drift_step_summary(repo, issues, args.ruleset))
         return 1
 
     print(
