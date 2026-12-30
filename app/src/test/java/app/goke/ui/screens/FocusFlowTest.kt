@@ -825,8 +825,45 @@ class FocusFlowTest {
 
         rule.onNodeWithTag("focus_cancel_btn").assertIsDisplayed()
         rule.onNodeWithText(ctx.getString(R.string.focus_phase_work)).assertIsDisplayed()
+        rule.onNodeWithTag("focus_cycle_progress").assertIsDisplayed()
 
-        // Show completion banner -> snaps immediately on next frame
+        // Pause and resume -> label snaps immediately under reduce motion
+        app.focusTimer.togglePauseResume()
+        rule.mainClock.advanceTimeByFrame()
+        rule.mainClock.advanceTimeByFrame()
+        rule.onNodeWithText(ctx.getString(R.string.focus_resume)).assertIsDisplayed()
+
+        app.focusTimer.togglePauseResume()
+        rule.mainClock.advanceTimeByFrame()
+        rule.mainClock.advanceTimeByFrame()
+        rule.onNodeWithText(ctx.getString(R.string.focus_resume)).assertDoesNotExist()
+
+        // Work -> Break -> Work controls snap immediately under reduce motion
+        app.focusTimer.start(
+            taskId = task.id,
+            taskTitle = task.title,
+            courseId = null,
+            courseName = null,
+            mode = FocusMode.POMODORO,
+            workMinutes = 25,
+            breakMinutes = 5,
+            phase = FocusPhase.BREAK,
+            completedPomodorosInCycle = 1,
+        )
+        rule.mainClock.advanceTimeByFrame()
+        rule.mainClock.advanceTimeByFrame()
+        rule.onNodeWithTag("focus_skip_break_btn").assertIsDisplayed()
+        rule.onNodeWithTag("focus_end_break_btn").assertIsDisplayed()
+        rule.onAllNodesWithTag("focus_cancel_btn").assertCountEquals(0)
+
+        app.focusTimer.skipBreak()
+        rule.mainClock.advanceTimeByFrame()
+        rule.mainClock.advanceTimeByFrame()
+        rule.onNodeWithTag("focus_cancel_btn").assertIsDisplayed()
+        rule.onAllNodesWithTag("focus_skip_break_btn").assertCountEquals(0)
+        rule.onAllNodesWithTag("focus_end_break_btn").assertCountEquals(0)
+
+        // Show completion banner -> cycle progress and controls snap away immediately on next frame
         app.focusTimer.cancelActive()
         setCompletedBanner(
             CompletedFocusBanner(
@@ -840,6 +877,7 @@ class FocusFlowTest {
         rule.mainClock.advanceTimeByFrame()
         rule.mainClock.advanceTimeByFrame()
 
+        rule.onAllNodesWithTag("focus_cycle_progress").assertCountEquals(0)
         rule.onNodeWithText(ctx.getString(R.string.focus_completed_title)).assertIsDisplayed()
 
         // Dismiss banner -> snaps away immediately
