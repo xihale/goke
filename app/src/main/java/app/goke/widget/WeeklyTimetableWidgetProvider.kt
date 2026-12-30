@@ -12,11 +12,13 @@ import android.os.Build
 import android.os.Bundle
 import android.view.View
 import android.widget.RemoteViews
+import androidx.core.content.FileProvider
 import androidx.core.content.edit
 import app.goke.DeepLinks
 import app.goke.R
 import app.goke.core.model.Snapshot
 import app.goke.data.Settings
+import java.io.File
 import java.time.LocalDateTime
 
 /**
