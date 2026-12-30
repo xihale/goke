@@ -536,7 +536,7 @@ object LiveClassNotifier {
     }
 
     internal fun isInteractive(ctx: Context): Boolean {
-        val pm = ctx.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return true
+        val pm = ctx.getSystemService(PowerManager::class.java) ?: return true
         return pm.isInteractive
     }
 
@@ -553,7 +553,7 @@ object LiveClassNotifier {
         }
         val triggerAtMillis = nextPhaseBoundaryAt.atZone(zoneId).toInstant().toEpochMilli() + REFRESH_BUFFER_MILLIS
         if (lastScheduledPhaseTriggerAtMillis == triggerAtMillis) return
-        val am = ctx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+        val am = ctx.getSystemService(AlarmManager::class.java) ?: return
         val pi = refreshPendingIntent(ctx)
         val scheduled =
             runCatching {
@@ -582,7 +582,7 @@ object LiveClassNotifier {
         }
         val triggerAtMillis = nextProgressStepAt.atZone(zoneId).toInstant().toEpochMilli() + REFRESH_BUFFER_MILLIS
         if (lastScheduledProgressTriggerAtMillis == triggerAtMillis) return
-        val am = ctx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+        val am = ctx.getSystemService(AlarmManager::class.java) ?: return
         val pi = progressRefreshPendingIntent(ctx)
         val scheduled =
             runCatching {
@@ -605,7 +605,7 @@ object LiveClassNotifier {
 
     private fun cancelPhaseBoundaryRefresh(ctx: Context) {
         synchronized(postLock) {
-            val am = ctx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+            val am = ctx.getSystemService(AlarmManager::class.java)
             if (am != null) {
                 runCatching { am.cancel(refreshPendingIntent(ctx)) }
             }
@@ -615,7 +615,7 @@ object LiveClassNotifier {
 
     internal fun cancelProgressRefresh(ctx: Context) {
         synchronized(postLock) {
-            val am = ctx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+            val am = ctx.getSystemService(AlarmManager::class.java)
             if (am != null) {
                 runCatching { am.cancel(progressRefreshPendingIntent(ctx)) }
             }

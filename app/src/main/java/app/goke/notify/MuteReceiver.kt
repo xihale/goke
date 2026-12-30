@@ -31,9 +31,9 @@ class MuteReceiver : BroadcastReceiver() {
         context: Context,
         intent: Intent,
     ) {
-        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return
         if (!nm.isNotificationPolicyAccessGranted) return
-        val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val am = context.getSystemService(AudioManager::class.java) ?: return
         val sp = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val action = intent.action
         val mode = intent.getStringExtra(EXTRA_MODE) ?: MODE_SILENT

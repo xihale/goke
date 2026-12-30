@@ -284,7 +284,7 @@ internal fun checkShortcutPermission(ctx: Context): Boolean? {
     val mfr = Build.MANUFACTURER.lowercase()
     if (mfr !in listOf("xiaomi", "redmi", "blackshark", "poco")) return null
     return runCatching {
-        val appOps = ctx.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
+        val appOps = ctx.getSystemService(AppOpsManager::class.java) ?: return@runCatching null
         val method =
             AppOpsManager::class.java.getMethod(
                 "checkOpNoThrow",

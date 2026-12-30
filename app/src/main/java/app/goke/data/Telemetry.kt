@@ -469,7 +469,7 @@ internal class PostHogHttpTelemetrySink(
         if (postTransport != null) return true
         val context = appContext ?: return true
         return runCatching {
-            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return@runCatching true
+            val cm = context.getSystemService(ConnectivityManager::class.java) ?: return@runCatching true
             val network = cm.activeNetwork ?: return@runCatching false
             val caps = cm.getNetworkCapabilities(network) ?: return@runCatching false
             caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&

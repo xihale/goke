@@ -641,11 +641,11 @@ fun PreferencesScreen(onBack: () -> Unit) {
 }
 
 private fun readReminderPermissionSnapshot(ctx: Context): ReminderPermissionSnapshot {
-    val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+    val nm = ctx.getSystemService(NotificationManager::class.java)
     return ReminderPermissionSnapshot(
         canPostNotifications = Notifications.canPost(ctx),
         areNotificationsEnabled = NotificationManagerCompat.from(ctx).areNotificationsEnabled(),
-        dndAccessGranted = nm.isNotificationPolicyAccessGranted,
+        dndAccessGranted = nm?.isNotificationPolicyAccessGranted == true,
     )
 }
 
@@ -1720,13 +1720,13 @@ private fun ReliabilityNavRow(
 private fun permGrantedCount(ctx: Context): Int {
     val notif = NotificationManagerCompat.from(ctx).areNotificationsEnabled()
     Notifications.ensureChannels(ctx)
-    val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+    val nm = ctx.getSystemService(NotificationManager::class.java)
     val channel =
-        nm.getNotificationChannel(Notifications.CHANNEL_REMINDER)?.let {
+        nm?.getNotificationChannel(Notifications.CHANNEL_REMINDER)?.let {
             it.importance != NotificationManager.IMPORTANCE_NONE && it.importance >= NotificationManager.IMPORTANCE_DEFAULT
         } ?: false
-    val exact = AlarmManagerCompat.canScheduleExactAlarms(ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager)
-    val battery = (ctx.getSystemService(Context.POWER_SERVICE) as PowerManager).isIgnoringBatteryOptimizations(ctx.packageName)
+    val exact = ctx.getSystemService(AlarmManager::class.java)?.let { AlarmManagerCompat.canScheduleExactAlarms(it) } ?: false
+    val battery = ctx.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(ctx.packageName) == true
     return listOf(notif, channel, exact, battery).count { it }
 }
 

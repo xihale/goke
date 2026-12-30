@@ -1385,7 +1385,7 @@ private fun OverlayParcelCard(
         }
 
     fun copyCode() {
-        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val cm = ctx.getSystemService(ClipboardManager::class.java) ?: return
         cm.setPrimaryClip(ClipData.newPlainText("parcel_code", code))
         Toast.makeText(ctx, resources.getString(R.string.parcel_code_copied, code), Toast.LENGTH_SHORT).show()
     }
@@ -2917,7 +2917,7 @@ internal fun OverlayWidgetListCard(
     val showQuickAdd = kind == WidgetListKind.NEXT || kind == WidgetListKind.TODAY || kind == WidgetListKind.TODO
 
     fun copyPickupCode(code: String) {
-        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val cm = ctx.getSystemService(ClipboardManager::class.java) ?: return
         cm.setPrimaryClip(ClipData.newPlainText("parcel_code", code))
         Toast.makeText(ctx, resources.getString(R.string.parcel_code_copied, code), Toast.LENGTH_SHORT).show()
     }
