@@ -95,6 +95,7 @@ import app.goke.ui.components.MintSearchBar
 import app.goke.ui.components.SectionLabel
 import app.goke.ui.components.SegmentedPill
 import app.goke.ui.components.expressiveItemShape
+import app.goke.ui.components.mintAnimateItem
 import app.goke.ui.components.mintClickable
 import app.goke.ui.icons.Schedule
 import app.goke.ui.theme.LocalThemeScope
@@ -589,13 +590,14 @@ fun ErkeScreen(onBack: () -> Unit) {
                 if (isBusy) {
                     item(key = "loading_bar") {
                         MintLinearProgressIndicator(
-                            modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp).clip(CircleShape),
+                            modifier = mintAnimateItem().fillMaxWidth().padding(bottom = 10.dp).clip(CircleShape),
                         )
                     }
                 }
                 item(key = "error_banner") {
                     AnimatedErrorBanner(
                         error = erkeState.message?.takeIf { it.isNotBlank() },
+                        modifier = mintAnimateItem(),
                         label = "erke-error-banner",
                     ) { err ->
                         val mappedMessage = ErrorMessageMapper.mapMessage(err)
@@ -643,7 +645,7 @@ fun ErkeScreen(onBack: () -> Unit) {
                 }
                 erkeState.overview?.let { overview ->
                     item(key = "overview") {
-                        Box(Modifier.padding(bottom = 10.dp)) {
+                        Box(mintAnimateItem().padding(bottom = 10.dp)) {
                             ErkeOverviewCard(overview)
                         }
                     }
@@ -651,7 +653,7 @@ fun ErkeScreen(onBack: () -> Unit) {
                 if (erkeState.modules.isNotEmpty()) {
                     item(key = "modules_section") {
                         Column(
-                            modifier = Modifier.padding(bottom = 12.dp),
+                            modifier = mintAnimateItem().padding(bottom = 12.dp),
                             verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
                             SectionLabel(stringResource(R.string.erke_modules_section))
@@ -673,7 +675,7 @@ fun ErkeScreen(onBack: () -> Unit) {
                     }
                 }
                 item(key = "tabs") {
-                    Box(Modifier.padding(bottom = 10.dp)) {
+                    Box(mintAnimateItem().padding(bottom = 10.dp)) {
                         SegmentedPill(
                             options =
                                 listOf(
@@ -689,7 +691,7 @@ fun ErkeScreen(onBack: () -> Unit) {
                 item(key = "tab_content") {
                     MintContentSwap(
                         targetState = activeTab,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = mintAnimateItem().fillMaxWidth(),
                         label = "erke-tab-content",
                     ) { currentTab ->
                         when (currentTab) {

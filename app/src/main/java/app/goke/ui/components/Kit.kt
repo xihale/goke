@@ -50,6 +50,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.progressSemantics
@@ -2469,3 +2470,16 @@ fun <T> MintContentSwap(
         content = content,
     )
 }
+
+/**
+ * 列表动态项的统一入场、重排与退场动效：
+ * - 入场使用 [MintTheme.effects]（临界阻尼无过冲），位移重排使用 [MintTheme.spec]，退场使用 [MintTheme.fastEffects]；
+ * - [LocalReduceMotion] 开启时所有规格自动退化为 `snap()`。
+ */
+@Composable
+fun LazyItemScope.mintAnimateItem(modifier: Modifier = Modifier): Modifier =
+    modifier.animateItem(
+        fadeInSpec = MintTheme.effects(),
+        placementSpec = MintTheme.spec(),
+        fadeOutSpec = MintTheme.fastEffects(),
+    )
