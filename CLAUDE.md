@@ -87,6 +87,7 @@ ruff format --check scripts/
 # - GitHub Actions 手动应用（release / adapters-ci 环境策略）：在 Release Environment Audit 工作流触发 workflow_dispatch 并勾选 apply=true（或 `gh workflow run release-environment-audit.yml -f apply=true`），需先配置仓库 Secret `RELEASE_ENVIRONMENT_ADMIN_TOKEN`（细粒度 PAT，授予目标仓库 `Environments: Read and write` 权限；未配置时回退读取 `BRANCH_PROTECTION_ADMIN_TOKEN`）；应用成功后会自动串联只读环境策略巡检与 `adapters-ci` 中 `ADAPTERS_SSH_KEY` 存在性校验。
 # - 每日定时巡检与默认 workflow_dispatch（apply=false）严格保持 `permissions: contents: read`（仅使用 `github.token`，绝不读取管理员写权限 Secret）。
 # - 私有个人仓库（如 `xihale/goke-adapters`）强制规则集需 GitHub Pro 及以上套餐；若 API 返回含 `PLAN_LIMITATION_MARKERS` 的 HTTP 403，脚本会将其与缺失规则集漂移区分，输出明确的 plan-gate 摘要与升级指引，并仍以非零退出码暴露治理缺口。
+python3 scripts/check_branch_protection.py --validate-only                                       # 本地离线校验 .github/rulesets/main.json 规则集定义（无需 Token）
 python3 scripts/check_branch_protection.py --repo xihale/goke                                    # 校验远端 ruleset 是否与 .github/rulesets/main.json 一致
 python3 -m unittest discover -s scripts -p "test_check_branch_protection.py" -v                  # 分支保护巡检脚本单测
 GH_TOKEN=<maintainer-token> python3 scripts/check_branch_protection.py --repo xihale/goke --apply # 本地手动应用规则集（需维护者 Administration: Read and write 权限 Token）
