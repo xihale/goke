@@ -44,6 +44,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.io.ByteArrayInputStream
 import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
@@ -160,8 +161,14 @@ class ImportScreenCsvHtmlTest {
                 exportedAt = 1_766_486_400_000L,
                 snapshot = Snapshot(courses = listOf(course)),
             )
-        val zipBytes = BackupArchive.writeZip(bundle, readAttachment = { name -> if (name == att.file) payload else null })
-        val zipFile = File(ctx.cacheDir, "goke-backup.zip").apply { writeBytes(zipBytes) }
+        val zipFile = File(ctx.cacheDir, "goke-backup.zip")
+        zipFile.outputStream().use { out ->
+            BackupArchive.writeZip(
+                bundle = bundle,
+                output = out,
+                openAttachment = { name -> if (name == att.file) ByteArrayInputStream(payload) else null },
+            )
+        }
         var backedOut = false
 
         try {

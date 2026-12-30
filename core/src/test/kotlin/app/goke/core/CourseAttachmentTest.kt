@@ -343,126 +343,164 @@ class CourseAttachmentTest {
             assertFalse(remoteFiles["${remoteDir}local.pdf.enc"]!!.decodeToString().contains("local-pdf-content"))
         }
 
+    private fun writeBackupZipBytes(
+        bundle: ExportBundle,
+        readAttachment: (String) -> ByteArray? = { null },
+    ): ByteArray {
+        val out = ByteArrayOutputStream()
+        BackupArchive.writeZip(
+            bundle = bundle,
+            output = out,
+            openAttachment = { name -> readAttachment(name)?.let(::ByteArrayInputStream) },
+        )
+        return out.toByteArray()
+    }
+
     @Test
     fun `BackupArchive round-trips ZIP bundle and rejects zip-slip and oversized entries`() {
-        val att = Attachment(name = "slides.pdf", mime = "application/pdf", file = "slides-1.pdf")
-        val bundle = ExportBundle(exportedAt = 999L, snapshot = Snapshot(courses = listOf(sampleCourse(attachments = listOf(att)))))
-        val rawBytes = "pdf-binary-payload".encodeToByteArray()
+        val dir = Files.createTempDirectory("goke-roundtrip-zip-test").toFile()
+        try {
+            val att = Attachment(name = "slides.pdf", mime = "application/pdf", file = "slides-1.pdf")
+            val bundle = ExportBundle(exportedAt = 999L, snapshot = Snapshot(courses = listOf(sampleCourse(attachments = listOf(att)))))
+            val rawBytes = "pdf-binary-payload".encodeToByteArray()
 
-        val zipBytes = BackupArchive.writeZip(bundle, readAttachment = { name -> if (name == "slides-1.pdf") rawBytes else null })
-        assertTrue(BackupArchive.isZipHeader(zipBytes))
+            val zipBytes = writeBackupZipBytes(bundle) { name -> if (name == "slides-1.pdf") rawBytes else null }
+            assertTrue(BackupArchive.isZipHeader(zipBytes))
 
-        val parsed = BackupArchive.readZip(ByteArrayInputStream(zipBytes))
-        assertEquals(
-            listOf(att),
-            parsed.bundle.snapshot.courses
-                .single()
-                .attachments,
-        )
-        assertContentEquals(rawBytes, parsed.attachments["slides-1.pdf"])
+            val zipFile = File(dir, "roundtrip.zip").apply { writeBytes(zipBytes) }
+            val summary = BackupArchive.inspectZip(zipFile)
+            assertEquals(
+                listOf(att),
+                summary.bundle.snapshot.courses
+                    .single()
+                    .attachments,
+            )
+            assertEquals(setOf("slides-1.pdf"), summary.attachmentNames)
+            val extracted = linkedMapOf<String, ByteArray>()
+            val failed =
+                BackupArchive.extractAttachments(zipFile, summary.attachmentNames) { fileName, input ->
+                    extracted[fileName] = input.readBytes()
+                    true
+                }
+            assertEquals(0, failed)
+            assertContentEquals(rawBytes, extracted["slides-1.pdf"])
 
-        // Craft a ZIP containing a zip-slip entry (ignored) and valid json
-        val zipSlipBytes = ByteArrayOutputStream()
-        ZipOutputStream(zipSlipBytes).use { zos ->
-            zos.putNextEntry(ZipEntry(BackupArchive.BACKUP_JSON_ENTRY))
-            zos.write(bundle.toJson(pretty = false).encodeToByteArray())
-            zos.closeEntry()
-            zos.putNextEntry(ZipEntry("attachments/../evil.txt"))
-            zos.write("evil".encodeToByteArray())
-            zos.closeEntry()
+            // Craft a ZIP containing a zip-slip entry (ignored) and valid json
+            val zipSlipBytes = ByteArrayOutputStream()
+            ZipOutputStream(zipSlipBytes).use { zos ->
+                zos.putNextEntry(ZipEntry(BackupArchive.BACKUP_JSON_ENTRY))
+                zos.write(bundle.toJson(pretty = false).encodeToByteArray())
+                zos.closeEntry()
+                zos.putNextEntry(ZipEntry("attachments/../evil.txt"))
+                zos.write("evil".encodeToByteArray())
+                zos.closeEntry()
+            }
+            val zipSlipFile = File(dir, "zip-slip.zip").apply { writeBytes(zipSlipBytes.toByteArray()) }
+            val parsedSlip = BackupArchive.inspectZip(zipSlipFile)
+            assertTrue(parsedSlip.attachmentNames.isEmpty())
+
+            // Craft a ZIP containing an oversized attachment entry (rejected)
+            val oversizedZip = ByteArrayOutputStream()
+            ZipOutputStream(oversizedZip).use { zos ->
+                zos.putNextEntry(ZipEntry(BackupArchive.BACKUP_JSON_ENTRY))
+                zos.write(bundle.toJson(pretty = false).encodeToByteArray())
+                zos.closeEntry()
+                zos.putNextEntry(ZipEntry("attachments/slides-1.pdf"))
+                zos.write(ByteArray(32))
+                zos.closeEntry()
+            }
+            val oversizedFile = File(dir, "oversized.zip").apply { writeBytes(oversizedZip.toByteArray()) }
+            assertFailsWith<IllegalArgumentException> {
+                BackupArchive.inspectZip(oversizedFile, maxAttachmentBytes = 16L)
+            }
+            assertEquals(MAX_ATTACHMENT_BYTES, 20L * 1024L * 1024L)
+        } finally {
+            dir.deleteRecursively()
         }
-        val parsedSlip = BackupArchive.readZip(ByteArrayInputStream(zipSlipBytes.toByteArray()))
-        assertTrue(parsedSlip.attachments.isEmpty())
-
-        // Craft a ZIP containing an oversized attachment entry (rejected)
-        val oversizedZip = ByteArrayOutputStream()
-        ZipOutputStream(oversizedZip).use { zos ->
-            zos.putNextEntry(ZipEntry(BackupArchive.BACKUP_JSON_ENTRY))
-            zos.write(bundle.toJson(pretty = false).encodeToByteArray())
-            zos.closeEntry()
-            zos.putNextEntry(ZipEntry("attachments/slides-1.pdf"))
-            zos.write(ByteArray(32))
-            zos.closeEntry()
-        }
-        assertFailsWith<IllegalArgumentException> {
-            BackupArchive.readZip(ByteArrayInputStream(oversizedZip.toByteArray()), maxAttachmentBytes = 16L)
-        }
-        assertEquals(MAX_ATTACHMENT_BYTES, 20L * 1024L * 1024L)
     }
 
     @Test
     fun `BackupArchive throws BackupArchiveLimitException for entry count and size overflows and detects backup json`() {
-        val att = Attachment(name = "slides.pdf", mime = "application/pdf", file = "slides-1.pdf")
-        val bundle = ExportBundle(exportedAt = 999L, snapshot = Snapshot(courses = listOf(sampleCourse(attachments = listOf(att)))))
-        val validZip = BackupArchive.writeZip(bundle, readAttachment = { "hello".encodeToByteArray() })
-        assertTrue(BackupArchive.containsBackupJson(validZip))
+        val dir = Files.createTempDirectory("goke-limits-zip-test").toFile()
+        try {
+            val att = Attachment(name = "slides.pdf", mime = "application/pdf", file = "slides-1.pdf")
+            val bundle = ExportBundle(exportedAt = 999L, snapshot = Snapshot(courses = listOf(sampleCourse(attachments = listOf(att)))))
+            val validZip = writeBackupZipBytes(bundle) { "hello".encodeToByteArray() }
+            val validFile = File(dir, "valid.zip").apply { writeBytes(validZip) }
+            assertNotNull(BackupArchive.inspectZipOrNull(validFile))
 
-        // Non-backup ZIP (e.g. XLSX) returns false for containsBackupJson
-        val xlsxZip = ByteArrayOutputStream()
-        ZipOutputStream(xlsxZip).use { zos ->
-            zos.putNextEntry(ZipEntry("xl/workbook.xml"))
-            zos.write("<workbook/>".encodeToByteArray())
-            zos.closeEntry()
-        }
-        assertFalse(BackupArchive.containsBackupJson(xlsxZip.toByteArray()))
-
-        // Entry count overflow throws BackupArchiveLimitException(ENTRIES)
-        val tooManyEntriesZip = ByteArrayOutputStream()
-        ZipOutputStream(tooManyEntriesZip).use { zos ->
-            zos.putNextEntry(ZipEntry(BackupArchive.BACKUP_JSON_ENTRY))
-            zos.write(bundle.toJson(pretty = false).encodeToByteArray())
-            zos.closeEntry()
-            repeat(BackupArchive.MAX_ENTRIES) { idx ->
-                zos.putNextEntry(ZipEntry("extra-$idx.txt"))
-                zos.write("x".encodeToByteArray())
+            // Non-backup ZIP (e.g. XLSX) returns null for inspectZipOrNull
+            val xlsxZip = ByteArrayOutputStream()
+            ZipOutputStream(xlsxZip).use { zos ->
+                zos.putNextEntry(ZipEntry("xl/workbook.xml"))
+                zos.write("<workbook/>".encodeToByteArray())
                 zos.closeEntry()
             }
+            val xlsxFile = File(dir, "sheet.xlsx").apply { writeBytes(xlsxZip.toByteArray()) }
+            assertNull(BackupArchive.inspectZipOrNull(xlsxFile))
+
+            // Entry count overflow throws BackupArchiveLimitException(ENTRIES)
+            val tooManyEntriesZip = ByteArrayOutputStream()
+            ZipOutputStream(tooManyEntriesZip).use { zos ->
+                zos.putNextEntry(ZipEntry(BackupArchive.BACKUP_JSON_ENTRY))
+                zos.write(bundle.toJson(pretty = false).encodeToByteArray())
+                zos.closeEntry()
+                repeat(BackupArchive.MAX_ENTRIES) { idx ->
+                    zos.putNextEntry(ZipEntry("extra-$idx.txt"))
+                    zos.write("x".encodeToByteArray())
+                    zos.closeEntry()
+                }
+            }
+            val tooManyEntriesFile = File(dir, "too-many.zip").apply { writeBytes(tooManyEntriesZip.toByteArray()) }
+            val entriesErr =
+                assertFailsWith<BackupArchiveLimitException> {
+                    BackupArchive.inspectZip(tooManyEntriesFile)
+                }
+            assertEquals(BackupArchiveLimitException.LimitKind.ENTRIES, entriesErr.limitKind)
+
+            // Attachment entry size overflow throws BackupArchiveLimitException(ATTACHMENT_BYTES)
+            val oversizedAttZip = ByteArrayOutputStream()
+            ZipOutputStream(oversizedAttZip).use { zos ->
+                zos.putNextEntry(ZipEntry(BackupArchive.BACKUP_JSON_ENTRY))
+                zos.write(bundle.toJson(pretty = false).encodeToByteArray())
+                zos.closeEntry()
+                zos.putNextEntry(ZipEntry("attachments/slides-1.pdf"))
+                zos.write(ByteArray(32))
+                zos.closeEntry()
+            }
+            val oversizedAttFile = File(dir, "oversized-att.zip").apply { writeBytes(oversizedAttZip.toByteArray()) }
+            val attErr =
+                assertFailsWith<BackupArchiveLimitException> {
+                    BackupArchive.inspectZip(oversizedAttFile, maxAttachmentBytes = 16L)
+                }
+            assertEquals(BackupArchiveLimitException.LimitKind.ATTACHMENT_BYTES, attErr.limitKind)
+
+            // JSON entry size overflow throws BackupArchiveLimitException(JSON_BYTES)
+            val jsonErr =
+                assertFailsWith<BackupArchiveLimitException> {
+                    BackupArchive.inspectZip(validFile, maxJsonBytes = 8)
+                }
+            assertEquals(BackupArchiveLimitException.LimitKind.JSON_BYTES, jsonErr.limitKind)
+
+            // Total byte budget overflow throws BackupArchiveLimitException(TOTAL_BYTES)
+            val totalErr =
+                assertFailsWith<BackupArchiveLimitException> {
+                    BackupArchive.inspectZip(
+                        oversizedAttFile,
+                        maxJsonBytes = 4096,
+                        maxAttachmentBytes = 4096L,
+                        maxTotalBytes =
+                            bundle
+                                .toJson(pretty = false)
+                                .encodeToByteArray()
+                                .size
+                                .toLong() + 8L,
+                    )
+                }
+            assertEquals(BackupArchiveLimitException.LimitKind.TOTAL_BYTES, totalErr.limitKind)
+        } finally {
+            dir.deleteRecursively()
         }
-        val entriesErr =
-            assertFailsWith<BackupArchiveLimitException> {
-                BackupArchive.readZip(ByteArrayInputStream(tooManyEntriesZip.toByteArray()))
-            }
-        assertEquals(BackupArchiveLimitException.LimitKind.ENTRIES, entriesErr.limitKind)
-
-        // Attachment entry size overflow throws BackupArchiveLimitException(ATTACHMENT_BYTES)
-        val oversizedAttZip = ByteArrayOutputStream()
-        ZipOutputStream(oversizedAttZip).use { zos ->
-            zos.putNextEntry(ZipEntry(BackupArchive.BACKUP_JSON_ENTRY))
-            zos.write(bundle.toJson(pretty = false).encodeToByteArray())
-            zos.closeEntry()
-            zos.putNextEntry(ZipEntry("attachments/slides-1.pdf"))
-            zos.write(ByteArray(32))
-            zos.closeEntry()
-        }
-        val attErr =
-            assertFailsWith<BackupArchiveLimitException> {
-                BackupArchive.readZip(ByteArrayInputStream(oversizedAttZip.toByteArray()), maxAttachmentBytes = 16L)
-            }
-        assertEquals(BackupArchiveLimitException.LimitKind.ATTACHMENT_BYTES, attErr.limitKind)
-
-        // JSON entry size overflow throws BackupArchiveLimitException(JSON_BYTES)
-        val jsonErr =
-            assertFailsWith<BackupArchiveLimitException> {
-                BackupArchive.readZip(ByteArrayInputStream(validZip), maxJsonBytes = 8)
-            }
-        assertEquals(BackupArchiveLimitException.LimitKind.JSON_BYTES, jsonErr.limitKind)
-
-        // Total byte budget overflow throws BackupArchiveLimitException(TOTAL_BYTES)
-        val totalErr =
-            assertFailsWith<BackupArchiveLimitException> {
-                BackupArchive.readZip(
-                    ByteArrayInputStream(oversizedAttZip.toByteArray()),
-                    maxJsonBytes = 4096,
-                    maxAttachmentBytes = 4096L,
-                    maxTotalBytes =
-                        bundle
-                            .toJson(pretty = false)
-                            .encodeToByteArray()
-                            .size
-                            .toLong() + 8L,
-                )
-            }
-        assertEquals(BackupArchiveLimitException.LimitKind.TOTAL_BYTES, totalErr.limitKind)
     }
 
     @Test
@@ -490,7 +528,7 @@ class CourseAttachmentTest {
                 )
             }
 
-            assertTrue(BackupArchive.containsBackupJson(zipFile))
+            assertNotNull(BackupArchive.inspectZipOrNull(zipFile))
             val summary = BackupArchive.inspectZip(zipFile)
             assertEquals(setOf("a.pdf", "b.pdf"), summary.attachmentNames)
             assertEquals(
@@ -589,16 +627,6 @@ class CourseAttachmentTest {
             for ((idx, entryName) in listOf("ignored.bin", "attachments/../evil.bin", "dir/").withIndex()) {
                 val zipBytes = writeCompressedBackupZip(listOf(entryName to oversized), bundle)
                 val zipFile = File(dir, "oversized-$idx.zip").apply { writeBytes(zipBytes) }
-                val err =
-                    assertFailsWith<BackupArchiveLimitException>("Expected TOTAL_BYTES limit for $entryName") {
-                        BackupArchive.readZip(
-                            input = ByteArrayInputStream(zipBytes),
-                            maxJsonBytes = 1024 * 1024,
-                            maxAttachmentBytes = 1024 * 1024L,
-                            maxTotalBytes = budget,
-                        )
-                    }
-                assertEquals(BackupArchiveLimitException.LimitKind.TOTAL_BYTES, err.limitKind, "Entry: $entryName")
                 val inspectErr =
                     assertFailsWith<BackupArchiveLimitException>("Expected inspectZip TOTAL_BYTES limit for $entryName") {
                         BackupArchive.inspectZip(
@@ -609,13 +637,19 @@ class CourseAttachmentTest {
                         )
                     }
                 assertEquals(BackupArchiveLimitException.LimitKind.TOTAL_BYTES, inspectErr.limitKind, "inspectZip Entry: $entryName")
-                assertFalse(
-                    BackupArchive.containsBackupJson(zipBytes, maxTotalBytes = budget),
-                    "containsBackupJson(ByteArray) should stop and return false for oversized $entryName",
-                )
-                assertFalse(
-                    BackupArchive.containsBackupJson(zipFile, maxTotalBytes = budget),
-                    "containsBackupJson(File) should stop and return false for oversized $entryName",
+                val inspectOrNullErr =
+                    assertFailsWith<BackupArchiveLimitException>("Expected inspectZipOrNull TOTAL_BYTES limit for $entryName") {
+                        BackupArchive.inspectZipOrNull(
+                            file = zipFile,
+                            maxJsonBytes = 1024 * 1024,
+                            maxAttachmentBytes = 1024 * 1024L,
+                            maxTotalBytes = budget,
+                        )
+                    }
+                assertEquals(
+                    BackupArchiveLimitException.LimitKind.TOTAL_BYTES,
+                    inspectOrNullErr.limitKind,
+                    "inspectZipOrNull Entry: $entryName",
                 )
             }
 
@@ -626,10 +660,7 @@ class CourseAttachmentTest {
                     bundle = bundle,
                 )
             val validFile = File(dir, "valid-skipped.zip").apply { writeBytes(validWithSkipped) }
-            assertTrue(BackupArchive.containsBackupJson(validWithSkipped, maxTotalBytes = budget))
-            assertTrue(BackupArchive.containsBackupJson(validFile, maxTotalBytes = budget))
-            val parsed = BackupArchive.readZip(ByteArrayInputStream(validWithSkipped), maxTotalBytes = budget)
-            assertEquals(1, parsed.bundle.snapshot.courses.size)
+            assertNotNull(BackupArchive.inspectZipOrNull(validFile, maxTotalBytes = budget))
             val summary = BackupArchive.inspectZip(validFile, maxTotalBytes = budget)
             assertEquals(1, summary.bundle.snapshot.courses.size)
         } finally {
@@ -715,7 +746,7 @@ class CourseAttachmentTest {
             val att = Attachment(name = "notes.txt", mime = "text/plain", file = "notes.txt")
             val bundle = ExportBundle(exportedAt = 456L, snapshot = Snapshot(courses = listOf(sampleCourse(attachments = listOf(att)))))
             val payload = "compressible-text-body-".repeat(64).encodeToByteArray()
-            val zipBytes = BackupArchive.writeZip(bundle, readAttachment = { name -> if (name == "notes.txt") payload else null })
+            val zipBytes = writeBackupZipBytes(bundle) { name -> if (name == "notes.txt") payload else null }
 
             // Corrupt the compressed data of attachments/notes.txt while leaving the ZIP central directory intact.
             // If inspectZip decompressed attachment payloads, this would fail with ZipException.
@@ -729,7 +760,6 @@ class CourseAttachmentTest {
             }
 
             val zipFile = File(dir, "corrupt-att-payload.zip").apply { writeBytes(corrupted) }
-            assertTrue(BackupArchive.containsBackupJson(zipFile))
             val summary = BackupArchive.inspectZip(zipFile)
             assertEquals(setOf("notes.txt"), summary.attachmentNames)
             assertEquals(
@@ -763,7 +793,7 @@ class CourseAttachmentTest {
             val att = Attachment(name = "bomb.txt", mime = "text/plain", file = "bomb.txt")
             val bundle = ExportBundle(exportedAt = 789L, snapshot = Snapshot(courses = listOf(sampleCourse(attachments = listOf(att)))))
             val payload = ByteArray(256) { 'A'.code.toByte() }
-            val validZip = BackupArchive.writeZip(bundle, readAttachment = { name -> if (name == "bomb.txt") payload else null })
+            val validZip = writeBackupZipBytes(bundle) { name -> if (name == "bomb.txt") payload else null }
 
             // 1. Spoof backup.json central-directory uncompressed size to 4 bytes while actual JSON > 32 bytes
             val spoofedJsonZip = patchCentralDirectoryUncompressedSize(validZip, BackupArchive.BACKUP_JSON_ENTRY, 4)
@@ -924,7 +954,7 @@ object BackupArchiveBoundedHeapMain {
                 )
             }
             check(zipFile.length() >= 40L * 1024L * 1024L) { "Expected >= 40 MiB archive, got ${zipFile.length()}" }
-            check(BackupArchive.containsBackupJson(zipFile)) { "containsBackupJson(File) returned false" }
+            check(BackupArchive.inspectZipOrNull(zipFile) != null) { "inspectZipOrNull(File) returned null" }
 
             // 2. Inspect ZIP in a single pass without retaining attachment bytes
             val summary = BackupArchive.inspectZip(zipFile)

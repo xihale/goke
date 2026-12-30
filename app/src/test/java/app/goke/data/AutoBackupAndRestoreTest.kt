@@ -651,6 +651,19 @@ class AutoBackupAndRestoreTest {
         assertEquals(ImportState.Kind.TIMETABLE_JSON, (emptyState as ImportState.Ready).kind)
     }
 
+    private fun writeBackupZipBytes(
+        bundle: ExportBundle,
+        readAttachment: (String) -> ByteArray? = { null },
+    ): ByteArray {
+        val out = ByteArrayOutputStream()
+        BackupArchive.writeZip(
+            bundle = bundle,
+            output = out,
+            openAttachment = { name -> readAttachment(name)?.let(::ByteArrayInputStream) },
+        )
+        return out.toByteArray()
+    }
+
     @Test
     fun `parseBackupArchiveStream maps BackupArchiveLimitException to TooLarge with localized limit messages`() {
         val app = ApplicationProvider.getApplicationContext<SmokeTestApp>()
@@ -678,7 +691,7 @@ class AutoBackupAndRestoreTest {
             backupLoadErrorMessage(app, entriesErr!!),
         )
 
-        val zipBytes = BackupArchive.writeZip(bundle, readAttachment = { null })
+        val zipBytes = writeBackupZipBytes(bundle)
         val jsonOverflowErr =
             runCatching {
                 parseBackupArchiveStream(ByteArrayInputStream(zipBytes), maxBytes = 16)
@@ -713,7 +726,7 @@ class AutoBackupAndRestoreTest {
             )
         val bundle = ExportBundle(exportedAt = 123L, snapshot = Snapshot(courses = listOf(course)))
         val payload = "pdf-payload-data".encodeToByteArray()
-        val zipBytes = BackupArchive.writeZip(bundle, readAttachment = { name -> if (name == "syllabus.pdf") payload else null })
+        val zipBytes = writeBackupZipBytes(bundle) { name -> if (name == "syllabus.pdf") payload else null }
 
         // Even when maxImportBytes is smaller than zipBytes.size, ZIP backup is allowed up to maxBackupZipBytes
         val backupState =
@@ -808,7 +821,7 @@ class AutoBackupAndRestoreTest {
             val noopBundle = ExportBundle(exportedAt = 1L, snapshot = Snapshot(tasks = listOf(existingTask)))
             val noopZip =
                 File(backupStagingDir(app), "noop-test.zip").apply {
-                    writeBytes(BackupArchive.writeZip(noopBundle, readAttachment = { "data".encodeToByteArray() }))
+                    writeBytes(writeBackupZipBytes(noopBundle) { "data".encodeToByteArray() })
                 }
             var writesOnNoop = 0
             val noopPreview =
@@ -851,10 +864,7 @@ class AutoBackupAndRestoreTest {
             val mergeZip =
                 File(backupStagingDir(app), "merge-test.zip").apply {
                     writeBytes(
-                        BackupArchive.writeZip(
-                            mergeBundle,
-                            readAttachment = { name -> name.encodeToByteArray() },
-                        ),
+                        writeBackupZipBytes(mergeBundle) { name -> name.encodeToByteArray() },
                     )
                 }
             val mergePreview =
@@ -902,10 +912,7 @@ class AutoBackupAndRestoreTest {
             val replaceZip =
                 File(backupStagingDir(app), "replace-test.zip").apply {
                     writeBytes(
-                        BackupArchive.writeZip(
-                            replaceBundle,
-                            readAttachment = { name -> name.encodeToByteArray() },
-                        ),
+                        writeBackupZipBytes(replaceBundle) { name -> name.encodeToByteArray() },
                     )
                 }
             val preview =
@@ -956,7 +963,7 @@ class AutoBackupAndRestoreTest {
             assertEquals(Sharing.MIME_ZIP, mime)
             assertEquals("goke-backup.zip", zipFile.name)
             assertTrue(zipFile.isFile)
-            assertTrue(BackupArchive.containsBackupJson(zipFile))
+            assertNotNull(BackupArchive.inspectZipOrNull(zipFile))
 
             val stale = File(backupStagingDir(app), "stale-old.zip").apply { writeText("old") }
             assertTrue(stale.exists())

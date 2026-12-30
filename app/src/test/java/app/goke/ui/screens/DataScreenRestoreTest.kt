@@ -43,6 +43,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.time.LocalDate
 
@@ -325,11 +326,14 @@ class DataScreenRestoreTest {
                 exportedAt = 1_766_486_400_000L,
                 snapshot = Snapshot(tasks = listOf(Task("t-cancel", "Cancel test", attachments = listOf(att)))),
             )
-        val zipBytes = BackupArchive.writeZip(bundle, readAttachment = { "cancel-bytes".encodeToByteArray() })
-        val stagedZip =
-            File(backupStagingDir(ctx), "cancel-preview-test.zip").apply {
-                writeBytes(zipBytes)
-            }
+        val stagedZip = File(backupStagingDir(ctx), "cancel-preview-test.zip")
+        stagedZip.outputStream().use { out ->
+            BackupArchive.writeZip(
+                bundle = bundle,
+                output = out,
+                openAttachment = { ByteArrayInputStream("cancel-bytes".encodeToByteArray()) },
+            )
+        }
         var dismissed = false
 
         try {
