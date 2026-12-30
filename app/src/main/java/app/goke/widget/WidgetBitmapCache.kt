@@ -92,7 +92,10 @@ internal object WidgetBitmapCache {
                 runCatching {
                     FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", file)
                 }.getOrElse {
-                    file.delete()
+                    // 确定性缓存文件与唯一命名 PNG 不同：URI 授权失败时保留文件供下次命中，仅放弃本次 URI
+                    if (fileName == null) {
+                        file.delete()
+                    }
                     return@runCatching null
                 }
             launcherPkgs.forEach { pkg ->
