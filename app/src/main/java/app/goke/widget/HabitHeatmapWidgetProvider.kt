@@ -1,9 +1,6 @@
 package app.goke.widget
 
-import android.appwidget.AppWidgetManager
-import android.appwidget.AppWidgetProvider
 import android.content.Context
-import android.os.Bundle
 import android.widget.RemoteViews
 import app.goke.DeepLinks
 import app.goke.R
@@ -13,46 +10,23 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 
 /** 「习惯热力图」桌面小组件：以紧凑色块矩阵展示近期全习惯打卡密度，点击直达习惯页。 */
-class HabitHeatmapWidgetProvider : AppWidgetProvider() {
-    override fun onUpdate(
-        context: Context,
-        manager: AppWidgetManager,
-        appWidgetIds: IntArray,
-    ) {
-        WidgetKit.onUpdateAfterRepoReady(
-            receiver = this,
-            ctx = context,
-            manager = manager,
-            appWidgetIds = appWidgetIds,
-            prepare = { _, _, _, _ -> Unit },
-            build = { appCtx, _, snap, st, now, size, _ ->
-                build(appCtx, snap, st, now.toLocalDate(), size)
-            },
-        )
-    }
+class HabitHeatmapWidgetProvider : RepoWidgetProvider<LocalDate>() {
+    override fun prepare(
+        appCtx: Context,
+        snap: Snapshot,
+        st: Settings,
+        now: LocalDateTime,
+    ): LocalDate = now.toLocalDate()
 
-    override fun onAppWidgetOptionsChanged(
-        context: Context,
-        appWidgetManager: AppWidgetManager,
+    override fun buildWidget(
+        appCtx: Context,
         appWidgetId: Int,
-        newOptions: Bundle,
-    ) {
-        val optionsCopy = Bundle(newOptions)
-        WidgetKit.runAsyncAfterRepoReady(this, context) { appCtx, snap, st ->
-            val today = LocalDate.now()
-            appWidgetManager.updateAppWidget(
-                appWidgetId,
-                WidgetKit.buildResponsive(appCtx, optionsCopy) { s ->
-                    build(appCtx, snap, st, today, s)
-                },
-            )
-        }
-    }
-
-    override fun onDisabled(context: Context) {
-        super.onDisabled(context)
-        WidgetKit.onProviderDisabled(context, HabitHeatmapWidgetProvider::class.java)
-    }
+        snap: Snapshot,
+        st: Settings,
+        now: LocalDateTime,
+        size: WidgetKit.SizeClass,
+        prepared: LocalDate,
+    ): RemoteViews = build(appCtx, snap, st, prepared, size)
 
     companion object {
         private const val REQUEST_CODE_OPEN_HABITS = 760
@@ -63,17 +37,7 @@ class HabitHeatmapWidgetProvider : AppWidgetProvider() {
             st: Settings,
             rescheduleTick: Boolean = true,
         ) {
-            WidgetKit.refreshAllRepoWidgets(
-                ctx = ctx,
-                providerClass = HabitHeatmapWidgetProvider::class.java,
-                snap = snap,
-                st = st,
-                rescheduleTick = rescheduleTick,
-                prepare = { now: LocalDateTime -> now.toLocalDate() },
-                build = { _, _, size, date ->
-                    build(ctx, snap, st, date, size)
-                },
-            )
+            HabitHeatmapWidgetProvider().refreshAll(ctx, snap, st, rescheduleTick)
         }
 
         internal fun build(
