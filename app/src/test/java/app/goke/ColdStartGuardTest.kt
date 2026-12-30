@@ -1,12 +1,18 @@
 package app.goke
 
+import android.Manifest
 import android.app.AlarmManager
+import android.app.NotificationManager
 import android.appwidget.AppWidgetManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Looper
+import androidx.core.content.edit
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.test.core.app.ApplicationProvider
+import app.goke.calendar.CalendarSyncStore
 import app.goke.core.change.Edits
 import app.goke.core.model.Course
 import app.goke.core.model.Semester
@@ -15,13 +21,18 @@ import app.goke.core.model.Task
 import app.goke.data.McpTokenVault
 import app.goke.data.Settings
 import app.goke.data.SettingsStore
+import app.goke.focus.FocusTimerStore
+import app.goke.focus.PersistedFocusTimer
 import app.goke.hotwater.HotWaterArrearsWorker
 import app.goke.lanweb.LanWebManager
 import app.goke.mcp.LocalMcpManager
 import app.goke.mcp.McpStore
 import app.goke.notify.BootReceiver
+import app.goke.notify.Notifications
+import app.goke.notify.ParcelSmsReceiver
 import app.goke.notify.ReminderScheduler
 import app.goke.sync.PeriodicSync
+import app.goke.widget.ExamWidgetProvider
 import app.goke.widget.TodayWidgetProvider
 import app.goke.widget.WidgetKit
 import app.goke.widget.WidgetTickReceiver
@@ -31,6 +42,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -40,19 +52,74 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.shadows.ShadowApplicationPackageManager
+import org.robolectric.shadows.ShadowNotificationManager
 import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.util.TimeZone
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
-@Config(application = SmokeTestApp::class, sdk = [35])
+@Config(
+    application = SmokeTestApp::class,
+    sdk = [35],
+    shadows = [
+        ColdStartGuardTest.CountingNotificationManagerShadow::class,
+        ColdStartGuardTest.CountingPackageManagerShadow::class,
+    ],
+)
 class ColdStartGuardTest {
     private val app: SmokeTestApp get() = ApplicationProvider.getApplicationContext()
+
+    @Implements(NotificationManager::class)
+    class CountingNotificationManagerShadow : ShadowNotificationManager() {
+        @Implementation
+        override fun cancel(
+            tag: String?,
+            id: Int,
+        ) {
+            canceledIds.add(id)
+            super.cancel(tag, id)
+        }
+
+        companion object {
+            val canceledIds = CopyOnWriteArrayList<Int>()
+
+            fun reset() {
+                canceledIds.clear()
+            }
+        }
+    }
+
+    @Implements(className = "android.app.ApplicationPackageManager")
+    class CountingPackageManagerShadow : ShadowApplicationPackageManager() {
+        @Implementation
+        override fun getComponentEnabledSetting(componentName: ComponentName): Int {
+            queriedComponents.add(componentName)
+            return super.getComponentEnabledSetting(componentName)
+        }
+
+        companion object {
+            val queriedComponents = CopyOnWriteArrayList<ComponentName>()
+
+            fun reset() {
+                queriedComponents.clear()
+            }
+        }
+    }
+
+    @After
+    fun tearDown() {
+        CountingNotificationManagerShadow.reset()
+        CountingPackageManagerShadow.reset()
+    }
 
     private class CountingVault(
         private var stored: String? = null,
@@ -457,6 +524,175 @@ class ColdStartGuardTest {
         waitUntil { app.repo.ready.value && app.settings.value.examTasksMigrated }
         assertTrue(app.settings.value.examTasksMigrated)
         assertTrue(SettingsStore(app).value.examTasksMigrated)
+    }
+
+    @Test
+    fun widgetTickWithoutExamWidgetLeavesJxfwUninitializedAndExamWidgetHydratesJxfw() {
+        assertFalse(app.uiActive.value)
+        waitUntil { app.repo.ready.value }
+
+        val shadowMgr = shadowOf(AppWidgetManager.getInstance(app))
+        awaitAsyncBroadcast {
+            shadowMgr.createWidget(TodayWidgetProvider::class.java, R.layout.widget_today)
+        }
+
+        val am = app.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        am.cancelAll()
+        WidgetTickReceiver().onReceive(app, Intent(WidgetTickReceiver.ACTION_TICK))
+        assertTickScheduled(am)
+
+        val snap = app.repo.snapshot.value
+        val st = app.settings.value
+        WidgetKit.planRefresh(app, null, snap, null, st)
+        WidgetKit.syncTickAlarm(app, snap, st)
+        WidgetKit.refreshAffectedWidgets(app, snap, snap, st)
+
+        assertFalse(
+            "WidgetTickReceiver and WidgetKit without ExamWidgetProvider must leave jxfw uninitialized",
+            app.isManagerInitializedForTest("jxfw"),
+        )
+
+        // Installing an ExamWidgetProvider still hydrates jxfw on demand
+        awaitAsyncBroadcast {
+            shadowMgr.createWidget(ExamWidgetProvider::class.java, R.layout.widget_exam_wide)
+        }
+        assertTrue(
+            "ExamWidgetProvider must hydrate jxfw when installed",
+            app.isManagerInitializedForTest("jxfw"),
+        )
+    }
+
+    @Test
+    fun headlessColdStartSkipsQuickAddCancelAndSmsReceiverQueryAndRuntimeTogglesWork() {
+        assertFalse(app.uiActive.value)
+        waitUntil { app.repo.ready.value }
+        waitElapsed(200L)
+
+        assertFalse(app.settings.value.quickAddNotif)
+        assertFalse(app.settings.value.smsCaptureEnabled)
+        assertTrue(
+            "Headless cold start with default quickAddNotif=false must not call NotificationManagerCompat.cancel",
+            CountingNotificationManagerShadow.canceledIds.isEmpty(),
+        )
+        val gokeQueried =
+            CountingPackageManagerShadow.queriedComponents.filter {
+                it.className.startsWith("app.goke.")
+            }
+        assertTrue(
+            "Headless cold start with default smsCaptureEnabled=false must not query PackageManager.getComponentEnabledSetting, but queried: $gokeQueried",
+            gokeQueried.isEmpty(),
+        )
+
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val nm = app.getSystemService(NotificationManager::class.java)
+        app.settings.update { it.copy(quickAddNotif = true) }
+        waitUntil { shadowOf(nm).getNotification(Notifications.NOTIFY_QUICK_ID) != null }
+
+        app.settings.update { it.copy(quickAddNotif = false) }
+        waitUntil { Notifications.NOTIFY_QUICK_ID in CountingNotificationManagerShadow.canceledIds }
+        assertNull(shadowOf(nm).getNotification(Notifications.NOTIFY_QUICK_ID))
+
+        val receiverComponent = ComponentName(app, ParcelSmsReceiver::class.java)
+        app.settings.update { it.copy(parcelEnabled = true) }
+        waitUntil {
+            app.packageManager.getComponentEnabledSetting(receiverComponent) ==
+                PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+        }
+        assertTrue(
+            "Runtime smsCaptureEnabled toggle must call ParcelSmsReceiver.syncEnabled",
+            receiverComponent in CountingPackageManagerShadow.queriedComponents,
+        )
+
+        app.settings.update { it.copy(parcelEnabled = false) }
+        waitUntil {
+            app.packageManager.getComponentEnabledSetting(receiverComponent) ==
+                PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+        }
+    }
+
+    @Test
+    fun backgroundRepoCommitSkipsCalendarSyncWhenDisabledAndTriggersWhenEnabledOrLinked(): Unit =
+        runBlocking {
+            assertFalse(app.uiActive.value)
+            waitUntil { app.repo.ready.value }
+
+            val helperPrefs = "calendar_sync_guard_helper_test"
+            assertFalse(CalendarSyncStore.shouldSyncOnLocalChange(app, helperPrefs))
+            app.getSharedPreferences(helperPrefs, Context.MODE_PRIVATE).edit(commit = true) {
+                putString("course_links", "[]")
+            }
+            assertFalse(CalendarSyncStore.shouldSyncOnLocalChange(app, helperPrefs))
+            app.getSharedPreferences(helperPrefs, Context.MODE_PRIVATE).edit(commit = true) {
+                putBoolean("enabled", true)
+            }
+            assertTrue(CalendarSyncStore.shouldSyncOnLocalChange(app, helperPrefs))
+
+            assertFalse(CalendarSyncStore.shouldSyncOnLocalChange(app))
+            val firstTask = Task(id = "cal-guard-1", title = "Disabled calendar sync write")
+            app.repo.commit(Edits.save(app.repo.snapshot.value, firstTask, "test", System.currentTimeMillis()))
+            waitElapsed(200L)
+            assertFalse(
+                "Background repo.commit with calendar sync disabled and no course links must leave calendarSync uninitialized",
+                app.isManagerInitializedForTest("calendarSync"),
+            )
+
+            // Persisted course_links with enabled=false must still wake calendarSync on local writes
+            app.getSharedPreferences(CalendarSyncStore.DEFAULT_PREFS_NAME, Context.MODE_PRIVATE).edit(commit = true) {
+                putString("course_links", "[{\"courseId\":\"c-1\"}]")
+            }
+            assertTrue(CalendarSyncStore.shouldSyncOnLocalChange(app))
+
+            val secondTask = Task(id = "cal-guard-2", title = "Linked calendar sync write")
+            app.repo.commit(Edits.save(app.repo.snapshot.value, secondTask, "test", System.currentTimeMillis()))
+            waitUntil { app.isManagerInitializedForTest("calendarSync") }
+            assertTrue(app.isManagerInitializedForTest("calendarSync"))
+        }
+
+    @Test
+    fun bootReceiverWithoutActiveFocusTimerLeavesFocusManagersUninitialized() {
+        assertFalse(app.uiActive.value)
+        waitUntil { app.repo.ready.value }
+        assertFalse(FocusTimerStore.hasActive(app))
+
+        val shadowMgr = shadowOf(AppWidgetManager.getInstance(app))
+        awaitAsyncBroadcast {
+            shadowMgr.createWidget(TodayWidgetProvider::class.java, R.layout.widget_today)
+        }
+        val am = app.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+
+        val actions =
+            listOf(
+                Intent.ACTION_BOOT_COMPLETED,
+                Intent.ACTION_MY_PACKAGE_REPLACED,
+                Intent.ACTION_TIME_CHANGED,
+                Intent.ACTION_TIMEZONE_CHANGED,
+            )
+        for (action in actions) {
+            am.cancelAll()
+            BootReceiver().onReceive(app, Intent(action))
+            assertTickScheduled(am)
+            assertFalse(
+                "BootReceiver($action) without active focus timer must leave focusTimer uninitialized",
+                app.isManagerInitializedForTest("focusTimer"),
+            )
+            assertFalse(
+                "BootReceiver($action) without active focus timer must leave focusAmbientAudio uninitialized",
+                app.isManagerInitializedForTest("focusAmbientAudio"),
+            )
+        }
+
+        // With an active focus timer persisted, BootReceiver still restores focusTimer
+        FocusTimerStore(app).save(
+            PersistedFocusTimer(
+                taskId = "focus-boot-task",
+                startedAtMs = System.currentTimeMillis(),
+                taskTitle = "Active focus",
+            ),
+        )
+        assertTrue(FocusTimerStore.hasActive(app))
+        BootReceiver().onReceive(app, Intent(Intent.ACTION_BOOT_COMPLETED))
+        waitUntil { app.isManagerInitializedForTest("focusTimer") }
+        assertTrue(app.isManagerInitializedForTest("focusTimer"))
     }
 
     private fun waitElapsed(durationMs: Long) {

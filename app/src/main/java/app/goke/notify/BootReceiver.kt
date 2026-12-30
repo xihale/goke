@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import app.goke.focus.FocusTimerStore
 import app.goke.gokeApp
 import app.goke.widget.WidgetKit
 import kotlinx.coroutines.Dispatchers
@@ -28,9 +29,11 @@ class BootReceiver : BroadcastReceiver() {
         app.scope.launch(Dispatchers.Default) {
             try {
                 app.repo.ready.first { it }
-                app.focusTimer.restore(
-                    allowStartForegroundService = Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM,
-                )
+                if (FocusTimerStore.hasActive(appCtx)) {
+                    app.focusTimer.restore(
+                        allowStartForegroundService = Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM,
+                    )
+                }
                 app.calendarSubscriptions.ensureLoaded()
                 val snap = app.repo.snapshot.value
                 val st = app.settings.value

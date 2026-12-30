@@ -32,13 +32,16 @@ internal object WidgetBitmapCache {
         bitmap: Bitmap,
         launcherPkgs: Set<String>,
         nowMs: Long = System.currentTimeMillis(),
+        compressFormat: Bitmap.CompressFormat = Bitmap.CompressFormat.PNG,
+        compressQuality: Int = 100,
+        fileName: String? = null,
     ): Uri? =
         runCatching {
             val dir = File(ctx.cacheDir, CACHE_SUBDIR).apply { mkdirs() }
             val scopedPrefix = "${filePrefix}_${widgetId}_"
             dir.listFiles()?.forEach { f ->
-                // 避免并发刷新时删掉 Launcher 尚未异步解码完成的上一帧 PNG
-                if (f.name.startsWith(scopedPrefix) && nowMs - f.lastModified() > STALE_FILE_GRACE_MS) {
+                // 避免并发刷新时删掉 Launcher 尚未异步解码完成的上一帧 PNG / WebP（fileName 为确定性缓存名时跳过目标文件）
+                if (f.name.startsWith(scopedPrefix) && f.name != fileName && nowMs - f.lastModified() > STALE_FILE_GRACE_MS) {
                     runCatching {
                         val oldUri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", f)
                         ctx.revokeUriPermission(oldUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -47,10 +50,39 @@ internal object WidgetBitmapCache {
                 }
             }
             val seq = uriSeq.incrementAndGet()
-            val file = File(dir, "$scopedPrefix${size.widthDp}x${size.heightDp}_${nowMs}_$seq.png")
+            val file =
+                fileName?.let { File(dir, it) }
+                    ?: File(dir, "$scopedPrefix${size.widthDp}x${size.heightDp}_${nowMs}_$seq.png")
+            // 确定性文件名（如内容哈希）走临时文件 + 原子替换，避免并发刷新发布半帧；
+            // 压缩失败时保留上一帧目标文件，仅清理临时文件
             val compressed =
-                file.outputStream().use { out ->
-                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+                if (fileName == null) {
+                    file.outputStream().use { out ->
+                        bitmap.compress(compressFormat, compressQuality, out)
+                    }
+                } else {
+                    val tempFile = File(dir, "$scopedPrefix${size.widthDp}x${size.heightDp}_${nowMs}_$seq.tmp")
+                    val ok =
+                        try {
+                            tempFile.outputStream().use { out ->
+                                bitmap.compress(compressFormat, compressQuality, out)
+                            }
+                        } catch (t: Throwable) {
+                            tempFile.delete()
+                            throw t
+                        }
+                    if (!ok) {
+                        tempFile.delete()
+                        return@runCatching null
+                    }
+                    if (file.exists()) {
+                        file.delete()
+                    }
+                    if (!tempFile.renameTo(file)) {
+                        tempFile.copyTo(file, overwrite = true)
+                        tempFile.delete()
+                    }
+                    true
                 }
             if (!compressed) {
                 file.delete()

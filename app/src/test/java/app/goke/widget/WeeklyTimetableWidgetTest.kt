@@ -5,6 +5,7 @@ import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
@@ -305,7 +306,7 @@ class WeeklyTimetableWidgetTest {
             assertTrue("Width $w exceeds max", w <= WeeklyTimetableRenderer.MAX_BITMAP_DIM_PX)
             assertTrue("Height $h exceeds max", h <= WeeklyTimetableRenderer.MAX_BITMAP_DIM_PX)
             assertTrue("Area ${w * h} exceeds max", w * h <= WeeklyTimetableRenderer.MAX_BITMAP_PIXELS)
-            // ARGB_8888 delivered as lossless PNG via FileProvider (no raw Bitmap Binder IPC limit)
+            // RGB_565 delivered as lossy WebP via FileProvider (no raw Bitmap Binder IPC limit)
             assertTrue("Bitmap dimensions must be positive", w >= 64 && h >= 64)
         }
     }
@@ -364,7 +365,7 @@ class WeeklyTimetableWidgetTest {
         assertEquals(WeeklyTimetableRenderer.LayoutMode.TALL_GRID, result.mode)
         assertEquals(12, result.displayedWeek)
         assertEquals("12/21 - 12/27", result.dateRangeText)
-        assertEquals(Bitmap.Config.ARGB_8888, result.bitmap.config)
+        assertEquals(Bitmap.Config.RGB_565, result.bitmap.config)
 
         // Tuesday (colIndex = 1) has two overlapping courses at periods 5..6 -> 2 side-by-side lanes
         val tueConflicts = result.placements.filter { it.colIndex == 1 && it.startRow == 4 && it.endRow == 5 }
@@ -709,5 +710,152 @@ class WeeklyTimetableWidgetTest {
         val wed = placements.filter { it.colIndex == 2 }.single()
         assertEquals(rows.lastIndex, wed.startRow)
         assertEquals(rows.lastIndex, wed.endRow)
+    }
+
+    @Test
+    fun buildEncodesWebpCacheFileAndCleansLegacyPngOnDelete() {
+        val sem = sampleSemester()
+        val snap = Snapshot(semesters = listOf(sem), courses = sampleCourses())
+        val now = LocalDate.of(2026, 12, 23).atTime(15, 0)
+        val st = Settings(courseColorMode = CourseColorMode.PLANT_CLASSIC, showWeekend = false)
+        val size = WidgetKit.sizeClassFor(320, 240)
+        val widgetId = 41
+        val widgetsDir = File(ctx.cacheDir, "widgets").apply { mkdirs() }
+        val legacyPng = File(widgetsDir, "weekly_${widgetId}_320x240_legacy.png").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+
+        try {
+            WeeklyTimetableWidgetProvider.build(ctx, widgetId, snap, st, now, size)
+
+            val plan = WeeklyTimetableRenderer.prepare(ctx, snap, st, size, now, weekOffset = 0)
+            val webpFile = File(widgetsDir, WeeklyTimetableWidgetProvider.widgetCacheFileName(widgetId, size, plan.visualStateHash))
+            assertTrue("Expected cached .webp file to exist", webpFile.isFile)
+            assertTrue("Expected cached .webp file to be non-empty", webpFile.length() > 12L)
+            val header = webpFile.inputStream().use { it.readNBytes(12) }
+            assertEquals("RIFF", String(header, 0, 4, Charsets.US_ASCII))
+            assertEquals("WEBP", String(header, 8, 4, Charsets.US_ASCII))
+            val decoded = BitmapFactory.decodeFile(webpFile.absolutePath)
+            assertNotNull("Expected cached .webp file to decode cleanly", decoded)
+            decoded?.recycle()
+
+            // Legacy PNG & WebP files for the widget prefix are both removed on widget deletion
+            WeeklyTimetableWidgetProvider().onDeleted(ctx, intArrayOf(widgetId))
+            assertFalse("Expected .webp cache file to be deleted", webpFile.exists())
+            assertFalse("Expected legacy .png file to be deleted", legacyPng.exists())
+        } finally {
+            WeeklyTimetableWidgetProvider().onDeleted(ctx, intArrayOf(widgetId))
+            legacyPng.delete()
+        }
+    }
+
+    @Test
+    fun buildReusesCachedWebpOnUnchangedVisualStateAndFallsBackWhenMissingOrEmpty() {
+        val sem = sampleSemester()
+        val snap = Snapshot(semesters = listOf(sem), courses = sampleCourses())
+        val now = LocalDate.of(2026, 12, 23).atTime(14, 20)
+        val st = Settings(courseColorMode = CourseColorMode.PLANT_CLASSIC, showWeekend = false)
+        val size = WidgetKit.sizeClassFor(320, 240)
+        val widgetId = 42
+        val events = mutableListOf<Boolean>()
+        val launcherPkg = "com.example.launcher"
+
+        WeeklyTimetableWidgetProvider.onBitmapRenderForTest = { id, cacheHit ->
+            if (id == widgetId) events += cacheHit
+        }
+        try {
+            // 1. First build -> cache miss & full render
+            val rv1 = WeeklyTimetableWidgetProvider.build(ctx, widgetId, snap, st, now, size, launcherPkgs = setOf(launcherPkg))
+            val view1 = rv1.apply(ctx, FrameLayout(ctx))
+            assertEquals(listOf(false), events)
+
+            val plan = WeeklyTimetableRenderer.prepare(ctx, snap, st, size, now, weekOffset = 0)
+            val cacheFile = File(File(ctx.cacheDir, "widgets"), WeeklyTimetableWidgetProvider.widgetCacheFileName(widgetId, size, plan.visualStateHash))
+            assertTrue(cacheFile.isFile && cacheFile.length() > 0L)
+
+            // 2. Second build with identical visual state (even with unrelated setting changed) -> cache hit
+            val rv2 =
+                WeeklyTimetableWidgetProvider.build(
+                    ctx,
+                    widgetId,
+                    snap,
+                    st.copy(autoBackup = !st.autoBackup),
+                    now.plusMinutes(5), // still before 14:40 period 6 -> same TimePhase for all courses
+                    size,
+                    launcherPkgs = setOf(launcherPkg),
+                )
+            val view2 = rv2.apply(ctx, FrameLayout(ctx))
+            assertEquals(listOf(false, true), events)
+            val d1Badge = view1.findViewById<TextView>(R.id.weekly_week_badge).text.toString()
+            val d2Badge = view2.findViewById<TextView>(R.id.weekly_week_badge).text.toString()
+            assertEquals(d1Badge, d2Badge)
+            assertEquals(
+                view1.findViewById<TextView>(R.id.weekly_date_range).text.toString(),
+                view2.findViewById<TextView>(R.id.weekly_date_range).text.toString(),
+            )
+            val decodedCached = BitmapFactory.decodeFile(cacheFile.absolutePath)
+            assertNotNull("Expected cached .webp file to remain decodable on cache hit", decodedCached)
+            decodedCached?.recycle()
+
+            // 3. Externally deleted cache file -> falls back to full render
+            assertTrue(cacheFile.delete())
+            WeeklyTimetableWidgetProvider.build(ctx, widgetId, snap, st, now, size, launcherPkgs = setOf(launcherPkg))
+            assertEquals(listOf(false, true, false), events)
+            assertTrue(cacheFile.isFile && cacheFile.length() > 0L)
+
+            // 4. Truncated (0-byte) cache file -> falls back to full render
+            cacheFile.writeBytes(ByteArray(0))
+            assertEquals(0L, cacheFile.length())
+            WeeklyTimetableWidgetProvider.build(ctx, widgetId, snap, st, now, size, launcherPkgs = setOf(launcherPkg))
+            assertEquals(listOf(false, true, false, false), events)
+            assertTrue(cacheFile.isFile && cacheFile.length() > 0L)
+        } finally {
+            WeeklyTimetableWidgetProvider.onBitmapRenderForTest = null
+            WeeklyTimetableWidgetProvider().onDeleted(ctx, intArrayOf(widgetId))
+        }
+    }
+
+    @Test
+    fun visualStateHashInvalidatesOnCourseWeekSettingsTimePhaseAndProgressChanges() {
+        val sem = sampleSemester()
+        val courses = sampleCourses()
+        val snap = Snapshot(semesters = listOf(sem), courses = courses)
+        val st = Settings(courseColorMode = CourseColorMode.PLANT_CLASSIC, showWeekend = false)
+        val size = WidgetKit.sizeClassFor(320, 240)
+        // Wednesday week 12: period 6..8 runs 14:40..17:15
+        val beforeClass = LocalDate.of(2026, 12, 23).atTime(14, 20)
+        val duringClassStart = LocalDate.of(2026, 12, 23).atTime(14, 45)
+        val duringClassLater = LocalDate.of(2026, 12, 23).atTime(15, 45)
+        val afterClass = LocalDate.of(2026, 12, 23).atTime(17, 20)
+
+        val baseHash = WeeklyTimetableRenderer.prepare(ctx, snap, st, size, beforeClass, weekOffset = 0).visualStateHash
+        // Unchanged visual state produces identical hash
+        assertEquals(
+            baseHash,
+            WeeklyTimetableRenderer.prepare(ctx, snap, st.copy(autoBackup = !st.autoBackup), size, beforeClass.plusMinutes(10), weekOffset = 0).visualStateHash,
+        )
+        // Course change invalidates hash
+        val renamedSnap = snap.put(courses.first().copy(name = "高等数学 II"))
+        assertNotEquals(
+            baseHash,
+            WeeklyTimetableRenderer.prepare(ctx, renamedSnap, st, size, beforeClass, weekOffset = 0).visualStateHash,
+        )
+        // Week offset change invalidates hash
+        assertNotEquals(
+            baseHash,
+            WeeklyTimetableRenderer.prepare(ctx, snap, st, size, beforeClass, weekOffset = 1).visualStateHash,
+        )
+        // Relevant setting change invalidates hash
+        val gridLinesSettings = st.copy(timetableCardStyle = st.timetableCardStyle.copy(showGridLines = true))
+        assertNotEquals(
+            baseHash,
+            WeeklyTimetableRenderer.prepare(ctx, snap, gridLinesSettings, size, beforeClass, weekOffset = 0).visualStateHash,
+        )
+        // Course TimePhase transition (UPCOMING -> ONGOING -> FINISHED) and quantized ongoing progress invalidate hash
+        val ongoingStartHash = WeeklyTimetableRenderer.prepare(ctx, snap, st, size, duringClassStart, weekOffset = 0).visualStateHash
+        val ongoingLaterHash = WeeklyTimetableRenderer.prepare(ctx, snap, st, size, duringClassLater, weekOffset = 0).visualStateHash
+        val finishedHash = WeeklyTimetableRenderer.prepare(ctx, snap, st, size, afterClass, weekOffset = 0).visualStateHash
+        assertNotEquals(baseHash, ongoingStartHash)
+        assertNotEquals(ongoingStartHash, ongoingLaterHash)
+        assertNotEquals(ongoingLaterHash, finishedHash)
+        assertNotEquals(baseHash, finishedHash)
     }
 }

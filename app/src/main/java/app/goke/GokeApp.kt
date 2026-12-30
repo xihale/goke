@@ -74,6 +74,7 @@ import app.goke.sync.PeriodicSync
 import app.goke.sync.WebDavSyncManager
 import app.goke.sync.WebDavSyncStore
 import app.goke.ui.campus.clearRepairBitmapCache
+import app.goke.ui.components.clearAttachmentBitmapCache
 import app.goke.ui.components.clearWallpaperCache
 import app.goke.ui.screens.jxfwTermLabel
 import app.goke.widget.HotWaterWidgetProvider
@@ -89,6 +90,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
@@ -156,6 +158,12 @@ open class GokeApp : Application() {
             campusAdapterFactoryLazy.value.createJxfw(this, campusHostLazy.value)
         }
     val jxfw: JxfwAdapter get() = jxfwLazy.get()
+
+    internal fun cachedGradesIfInitialized(): List<JxfwGrade>? =
+        jxfwFlow.value
+            ?.gradesState
+            ?.value
+            ?.grades
 
     private val tzcsLazy =
         lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
@@ -407,6 +415,9 @@ open class GokeApp : Application() {
                     } else if (wasActive) {
                         wasActive = false
                         Telemetry.onAppBackgrounded()
+                        if (webDavSyncLazy.isInitialized) {
+                            webDavSync.flushPendingSyncIfNeeded()
+                        }
                     }
                 }
             }
@@ -418,7 +429,9 @@ open class GokeApp : Application() {
                         if (uiActive.value || workStudySyncLazy.isInitialized()) {
                             workStudySync.onLocalSnapshotChanged(snap)
                         }
-                        calendarSync.onLocalSnapshotChanged(snap)
+                        if (calendarSyncLazy.isInitialized || CalendarSyncStore.shouldSyncOnLocalChange(this@GokeApp)) {
+                            calendarSync.onLocalSnapshotChanged(snap)
+                        }
                     }
                     if (!isInitial && uiActive.value) {
                         webDavSync.onLocalSnapshotChanged()
@@ -427,17 +440,25 @@ open class GokeApp : Application() {
                 }
             }
             launch {
+                var isInitial = true
                 settings.flow
                     .map { it.quickAddNotif }
                     .distinctUntilChanged()
                     .collect { enabled ->
-                        if (enabled) Notifications.postQuickAdd(this@GokeApp) else Notifications.cancelQuickAdd(this@GokeApp)
+                        val initial = isInitial
+                        isInitial = false
+                        if (enabled) {
+                            Notifications.postQuickAdd(this@GokeApp)
+                        } else if (!initial) {
+                            Notifications.cancelQuickAdd(this@GokeApp)
+                        }
                     }
             }
             launch {
                 settings.flow
                     .map { it.smsCaptureEnabled }
                     .distinctUntilChanged()
+                    .drop(1)
                     .collect { enabled ->
                         ParcelSmsReceiver.syncEnabled(this@GokeApp, enabled)
                     }
@@ -619,11 +640,7 @@ open class GokeApp : Application() {
             }
         val plan =
             withContext(Dispatchers.Default) {
-                val grades =
-                    jxfwFlow.value
-                        ?.gradesState
-                        ?.value
-                        ?.grades
+                val grades = cachedGradesIfInitialized()
                 WidgetKit.refreshAffectedWidgets(
                     ctx = this@GokeApp,
                     prevSnap = prevSnap,
@@ -709,7 +726,6 @@ open class GokeApp : Application() {
                 .collect { HotWaterArrearsWorker.follow(this@GokeApp, it) }
         }
         PeriodicSync.cancelLegacyCloudSync(this)
-        JxfwWeeklySyncWorker.cancelLegacyAlarm(this)
         updateChecker.clearStalePendingUpdate(cacheDir)
         val sp = getSharedPreferences(PeriodicSync.GUARD_PREFS_NAME, Context.MODE_PRIVATE)
         val versionCode = BuildConfig.VERSION_CODE
@@ -728,6 +744,7 @@ open class GokeApp : Application() {
         if (level >= TRIM_MEMORY_UI_HIDDEN) {
             clearWallpaperCache()
             clearRepairBitmapCache()
+            clearAttachmentBitmapCache()
         }
     }
 

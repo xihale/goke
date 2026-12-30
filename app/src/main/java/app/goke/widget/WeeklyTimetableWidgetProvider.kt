@@ -7,6 +7,8 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.view.View
 import android.widget.RemoteViews
@@ -91,7 +93,9 @@ class WeeklyTimetableWidgetProvider : AppWidgetProvider() {
         internal const val ACTION_PREV_WEEK = "app.goke.widget.WEEKLY_PREV_WEEK"
         internal const val ACTION_NEXT_WEEK = "app.goke.widget.WEEKLY_NEXT_WEEK"
         internal const val ACTION_RESET_WEEK = "app.goke.widget.WEEKLY_RESET_WEEK"
+        private const val WEBP_QUALITY = 88
         internal var onRenderForTest: ((widgetId: Int, weekOffset: Int) -> Unit)? = null
+        internal var onBitmapRenderForTest: ((widgetId: Int, cacheHit: Boolean) -> Unit)? = null
         internal var onResolveLauncherPackagesForTest: (() -> Unit)? = null
 
         private fun offsetKey(widgetId: Int): String = "week_offset_$widgetId"
@@ -224,41 +228,49 @@ class WeeklyTimetableWidgetProvider : AppWidgetProvider() {
         ): RemoteViews {
             val views = RemoteViews(ctx.packageName, R.layout.widget_weekly_timetable)
             onRenderForTest?.invoke(widgetId, weekOffset)
-            val rendered = WeeklyTimetableRenderer.render(ctx, snap, st, size, now, weekOffset)
-            val gridUri = saveWidgetBitmapUri(ctx, widgetId, size, rendered.bitmap, launcherPkgs)
-            if (gridUri != null) {
-                views.setImageViewUri(R.id.weekly_grid, gridUri)
-                rendered.bitmap.recycle()
+            val plan = WeeklyTimetableRenderer.prepare(ctx, snap, st, size, now, weekOffset)
+            val cachedUri = findCachedWidgetBitmapUri(ctx, widgetId, size, plan.visualStateHash, launcherPkgs)
+            if (cachedUri != null) {
+                onBitmapRenderForTest?.invoke(widgetId, true)
+                views.setImageViewUri(R.id.weekly_grid, cachedUri)
             } else {
-                views.setImageViewBitmap(R.id.weekly_grid, rendered.bitmap)
+                onBitmapRenderForTest?.invoke(widgetId, false)
+                val rendered = WeeklyTimetableRenderer.render(ctx, plan, now, st)
+                val gridUri = saveWidgetBitmapUri(ctx, widgetId, size, plan.visualStateHash, rendered.bitmap, launcherPkgs)
+                if (gridUri != null) {
+                    views.setImageViewUri(R.id.weekly_grid, gridUri)
+                    rendered.bitmap.recycle()
+                } else {
+                    views.setImageViewBitmap(R.id.weekly_grid, rendered.bitmap)
+                }
             }
 
             val openTimetable = WidgetKit.mainActivityIntent(ctx, 70, DeepLinks.timetableUri())
             views.setOnClickPendingIntent(R.id.weekly_grid, openTimetable)
             views.setOnClickPendingIntent(R.id.widget_root, openTimetable)
 
-            val showHeader = rendered.mode != WeeklyTimetableRenderer.LayoutMode.COMPACT_MINIMAP
+            val showHeader = plan.mode != WeeklyTimetableRenderer.LayoutMode.COMPACT_MINIMAP
             if (!showHeader) {
                 views.setViewVisibility(R.id.weekly_header, View.GONE)
                 return views
             }
 
             views.setViewVisibility(R.id.weekly_header, View.VISIBLE)
-            val weekNum = rendered.displayedWeek
+            val weekNum = plan.displayedWeek
             if (weekNum != null) {
                 views.setViewVisibility(R.id.weekly_week_badge, View.VISIBLE)
                 views.setTextViewText(R.id.weekly_week_badge, ctx.getString(R.string.week_n, weekNum))
-                views.setTextColor(R.id.weekly_week_badge, rendered.palette.headerAccent)
+                views.setTextColor(R.id.weekly_week_badge, plan.palette.headerAccent)
                 views.setOnClickPendingIntent(
                     R.id.weekly_week_badge,
                     weekActionIntent(ctx, widgetId, ACTION_RESET_WEEK, 0),
                 )
 
-                val rangeText = rendered.dateRangeText
+                val rangeText = plan.dateRangeText
                 if (rangeText != null) {
                     views.setViewVisibility(R.id.weekly_date_range, View.VISIBLE)
                     views.setTextViewText(R.id.weekly_date_range, rangeText)
-                    views.setTextColor(R.id.weekly_date_range, rendered.palette.secondaryInk)
+                    views.setTextColor(R.id.weekly_date_range, plan.palette.secondaryInk)
                 } else {
                     views.setViewVisibility(R.id.weekly_date_range, View.GONE)
                 }
@@ -276,7 +288,7 @@ class WeeklyTimetableWidgetProvider : AppWidgetProvider() {
             } else {
                 views.setViewVisibility(R.id.weekly_week_badge, View.VISIBLE)
                 views.setTextViewText(R.id.weekly_week_badge, ctx.getString(R.string.widget_weekly_name))
-                views.setTextColor(R.id.weekly_week_badge, rendered.palette.primaryInk)
+                views.setTextColor(R.id.weekly_week_badge, plan.palette.primaryInk)
                 views.setOnClickPendingIntent(R.id.weekly_week_badge, openTimetable)
                 views.setViewVisibility(R.id.weekly_date_range, View.GONE)
                 views.setViewVisibility(R.id.weekly_prev_btn, View.GONE)
@@ -299,13 +311,57 @@ class WeeklyTimetableWidgetProvider : AppWidgetProvider() {
             return WidgetBitmapCache.resolveLauncherPackages(ctx)
         }
 
+        private fun webpCompressFormat(): Bitmap.CompressFormat =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                Bitmap.CompressFormat.WEBP_LOSSY
+            } else {
+                @Suppress("DEPRECATION")
+                Bitmap.CompressFormat.WEBP
+            }
+
+        internal fun widgetCacheFileName(
+            widgetId: Int,
+            size: WidgetKit.SizeClass,
+            visualStateHash: String,
+        ): String = "weekly_${widgetId}_${size.widthDp}x${size.heightDp}_$visualStateHash.webp"
+
+        private fun grantLauncherReadPermissions(
+            ctx: Context,
+            uri: Uri,
+            launcherPkgs: Set<String>,
+        ) {
+            launcherPkgs.forEach { pkg ->
+                runCatching {
+                    ctx.grantUriPermission(pkg, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+            }
+        }
+
+        private fun findCachedWidgetBitmapUri(
+            ctx: Context,
+            widgetId: Int,
+            size: WidgetKit.SizeClass,
+            visualStateHash: String,
+            launcherPkgs: Set<String>,
+        ): Uri? =
+            runCatching {
+                val dir = File(ctx.cacheDir, "widgets")
+                val file = File(dir, widgetCacheFileName(widgetId, size, visualStateHash))
+                if (!file.isFile || file.length() <= 0L) return@runCatching null
+                runCatching { file.setLastModified(System.currentTimeMillis()) }
+                val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", file)
+                grantLauncherReadPermissions(ctx, uri, launcherPkgs)
+                uri
+            }.getOrNull()
+
         private fun saveWidgetBitmapUri(
             ctx: Context,
             widgetId: Int,
             size: WidgetKit.SizeClass,
+            visualStateHash: String,
             bitmap: Bitmap,
             launcherPkgs: Set<String>,
-        ): android.net.Uri? =
+        ): Uri? =
             WidgetBitmapCache.saveBitmapUri(
                 ctx = ctx,
                 filePrefix = FILE_PREFIX,
@@ -313,6 +369,9 @@ class WeeklyTimetableWidgetProvider : AppWidgetProvider() {
                 size = size,
                 bitmap = bitmap,
                 launcherPkgs = launcherPkgs,
+                compressFormat = webpCompressFormat(),
+                compressQuality = WEBP_QUALITY,
+                fileName = widgetCacheFileName(widgetId, size, visualStateHash),
             )
     }
 }

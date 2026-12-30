@@ -1,6 +1,7 @@
 package app.goke.links
 
 import android.app.PendingIntent
+import android.content.ComponentName
 import android.content.Intent
 import android.os.Build
 import android.service.quicksettings.Tile
@@ -16,6 +17,16 @@ import app.goke.focus.PersistedFocusTimer
 
 /** 快速设置面板里的「专注计时」磁贴：展示当前专注状态，点击直达专注计时页。 */
 class FocusTileService : TileService() {
+    override fun onTileAdded() {
+        super.onTileAdded()
+        runCatching {
+            TileService.requestListeningState(
+                this,
+                ComponentName(this, FocusTileService::class.java),
+            )
+        }
+    }
+
     override fun onStartListening() {
         val active = loadActiveTimer()
         qsTile?.apply {
