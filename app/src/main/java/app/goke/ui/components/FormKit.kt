@@ -1240,7 +1240,7 @@ fun MintDialogOverlay(
     if (visible && !isPresented) isPresented = true
     if (!visible && !isPresented) return
 
-    val progress = remember { Animatable(0f) }
+    val progress = remember { Animatable(if (reduce && visible) 1f else 0f) }
     val predictiveProgress = remember { Animatable(0f) }
     var swipeEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
 
@@ -1357,7 +1357,7 @@ fun MintSheetOverlay(
     if (visible && !isPresented) isPresented = true
     if (!visible && !isPresented) return
 
-    val progress = remember { Animatable(0f) }
+    val progress = remember { Animatable(if (reduce && visible) 1f else 0f) }
     val dragOffsetY = remember { Animatable(0f) }
     val predictiveProgress = remember { Animatable(0f) }
     var swipeEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }

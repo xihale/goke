@@ -1471,6 +1471,196 @@ class CheckUiRulesMotionTokensTest(unittest.TestCase):
         )
         self.assertEqual(violations, [])
 
+    def test_flags_adhoc_exponential_decay_outside_theme_and_allows_theme_and_opt_out(self) -> None:
+        flagged = self._check_motion(
+            """
+            @Composable
+            fun ImageViewer() {
+                val panDecay = remember { exponentialDecay<Offset>(frictionMultiplier = 1.8f) }
+                val scalarDecay = remember { exponentialDecay(frictionMultiplier = 2.0f) }
+            }
+            """,
+            rel_subpath="components/ImageViewerDialog.kt",
+        )
+        self.assertEqual([v[0] for v in flagged], ["no-adhoc-motion-spec", "no-adhoc-motion-spec"])
+
+        in_theme = self._check_motion(
+            """
+            object MintTheme {
+                fun <T> panDecaySpec(): DecayAnimationSpec<T> = exponentialDecay(frictionMultiplier = 1.8f)
+            }
+            """,
+            rel_subpath="theme/Theme.kt",
+        )
+        self.assertEqual(in_theme, [])
+
+        opted_out = self._check_motion(
+            """
+            @Composable
+            fun ImageViewer() {
+                // ui-lint-ok: custom physics test
+                val panDecay = remember { exponentialDecay<Offset>(frictionMultiplier = 1.8f) }
+                val tokenDecay = remember { MintTheme.panDecaySpec<Offset>() }
+            }
+            """,
+            rel_subpath="components/ImageViewerDialog.kt",
+        )
+        self.assertEqual(opted_out, [])
+
+    def test_flags_bare_animate_scroll_to_page_and_allows_explicit_spec_and_opt_out(self) -> None:
+        flagged = self._check_motion(
+            """
+            @Composable
+            fun MonthPager(pager: PagerState, target: Int) {
+                LaunchedEffect(target) {
+                    pager.animateScrollToPage(target)
+                    pager.animateScrollToPage(target, 0f)
+                }
+            }
+            """
+        )
+        self.assertEqual(
+            [v[0] for v in flagged], ["no-bare-animation-spec", "no-bare-animation-spec"]
+        )
+
+        allowed = self._check_motion(
+            """
+            @Composable
+            fun MonthPager(pager: PagerState, target: Int) {
+                val pagerSpec = MintTheme.spec<Float>()
+                LaunchedEffect(target) {
+                    pager.animateScrollToPage(target, animationSpec = pagerSpec)
+                    pager.animateScrollToPage(target, 0f, pagerSpec)
+                    // ui-lint-ok: test pager exemption
+                    pager.animateScrollToPage(target)
+                }
+            }
+            """
+        )
+        self.assertEqual(allowed, [])
+
+    def test_flags_uncached_animated_visibility_exit_reads(self) -> None:
+        violations = self._check_motion(
+            """
+            @Composable
+            fun Demo(
+                lastError: String?,
+                personSwitcher: Switcher?,
+                relatedTodos: List<String>,
+                clashes: List<String>,
+            ) {
+                AnimatedVisibility(
+                    visible = lastError != null,
+                    enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                    exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
+                ) {
+                    lastError?.let { err -> Text(err) }
+                }
+                AnimatedVisibility(
+                    visible = personSwitcher != null && personSwitcher.people.size > 1,
+                    enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                    exit = shrinkVertically(MintTheme.tuckExit()) + fadeOut(MintTheme.fastEffects()),
+                ) {
+                    val switcher = personSwitcher ?: return@AnimatedVisibility
+                    Text(switcher.selected)
+                }
+                AnimatedVisibility(
+                    visible = relatedTodos.isNotEmpty(),
+                    enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                    exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
+                ) {
+                    relatedTodos.forEach { Text(it) }
+                }
+                AnimatedVisibility(
+                    visible = clashes.isNotEmpty(),
+                    enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                    exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
+                ) {
+                    clashes.take(4).forEach { Text(it) }
+                }
+            }
+            """
+        )
+        self.assertEqual([v[0] for v in violations], ["no-uncached-animated-visibility-exit"] * 4)
+
+    def test_allows_cached_animated_visibility_exits_and_opt_out(self) -> None:
+        violations = self._check_motion(
+            """
+            @Composable
+            fun Demo(
+                lastError: String?,
+                clashes: List<String>,
+                activeWeeks: Set<Int>,
+            ) {
+                val cachedError = remember { mutableStateOf(lastError) }
+                val shownError = lastError ?: cachedError.value
+                AnimatedVisibility(
+                    visible = lastError != null,
+                    enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                    exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
+                ) {
+                    val err = lastError ?: cachedError.value ?: return@AnimatedVisibility
+                    Text(err)
+                }
+                val cachedClashes = remember { mutableStateOf(clashes) }
+                AnimatedVisibility(
+                    visible = clashes.isNotEmpty(),
+                    enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                    exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
+                ) {
+                    val shown = clashes.ifEmpty { cachedClashes.value }
+                    shown.forEach { Text(it) }
+                }
+                AnimatedVisibility(
+                    visible = activeWeeks.isNotEmpty(),
+                    enter = fadeIn(MintTheme.fastEffects()),
+                    exit = fadeOut(MintTheme.fastEffects()),
+                ) {
+                    Button(onClick = { activeWeeks.toString() }) { Text("Clear") }
+                }
+                // ui-lint-ok: intentional uncached exit
+                AnimatedVisibility(
+                    visible = lastError != null,
+                    enter = fadeIn(MintTheme.effects()),
+                    exit = fadeOut(MintTheme.fastEffects()),
+                ) {
+                    lastError?.let { Text(it) }
+                }
+            }
+            """
+        )
+        self.assertEqual(violations, [])
+
+    def test_flags_unguarded_zero_animatable_overlay_and_allows_guarded_or_opt_out(self) -> None:
+        flagged = self._check_motion(
+            """
+            @Composable
+            fun Overlay(visible: Boolean) {
+                val progress = remember { Animatable(0f) }
+                val scrimAlpha = remember { Animatable(0f) }
+                val overlayProgress = remember(visible) { Animatable(0f) }
+            }
+            """
+        )
+        self.assertEqual(
+            [v[0] for v in flagged],
+            ["no-unguarded-zero-animatable-overlay"] * 3,
+        )
+
+        allowed = self._check_motion(
+            """
+            @Composable
+            fun Overlay(visible: Boolean, reduce: Boolean) {
+                val progress = remember { Animatable(if (reduce && visible) 1f else 0f) }
+                val predictiveProgress = remember { Animatable(0f) }
+                val dragOffsetY = remember { Animatable(0f) }
+                // ui-lint-ok: starts hidden until user gesture
+                val overlayAlpha = remember { Animatable(0f) }
+            }
+            """
+        )
+        self.assertEqual(allowed, [])
+
 
 class CheckUiRulesTonalSurfaceAndCardNestingTest(unittest.TestCase):
     def _check_snippet(

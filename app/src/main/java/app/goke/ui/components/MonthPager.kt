@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import app.goke.R
 import app.goke.ui.reduceMotion
+import app.goke.ui.theme.MintTheme
 import app.goke.ui.weekdayShort
 import app.goke.ui.yearMonth
 import kotlinx.coroutines.launch
@@ -66,6 +67,7 @@ fun MonthPager(
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val reduce = reduceMotion()
+    val pagerSpec = MintTheme.spec<Float>()
     val anchor = remember { initial }
     val pager = rememberPagerState(initialPage = PAGE_CENTER) { PAGE_CENTER * 2 }
 
@@ -77,7 +79,11 @@ fun MonthPager(
             (PAGE_CENTER + ChronoUnit.MONTHS.between(anchor, targetMonth).toInt())
                 .coerceIn(0, PAGE_CENTER * 2 - 1)
         if (targetPage != pager.currentPage) {
-            if (reduce) pager.scrollToPage(targetPage) else pager.animateScrollToPage(targetPage)
+            if (reduce) {
+                pager.scrollToPage(targetPage)
+            } else {
+                pager.animateScrollToPage(targetPage, animationSpec = pagerSpec)
+            }
         }
     }
 
@@ -92,7 +98,11 @@ fun MonthPager(
                 onClick = {
                     scope.launch {
                         val target = pager.currentPage - 1
-                        if (reduce) pager.scrollToPage(target) else pager.animateScrollToPage(target)
+                        if (reduce) {
+                            pager.scrollToPage(target)
+                        } else {
+                            pager.animateScrollToPage(target, animationSpec = pagerSpec)
+                        }
                     }
                 },
             ) { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, stringResource(R.string.a11y_prev_month)) }
@@ -100,7 +110,11 @@ fun MonthPager(
                 onClick = {
                     scope.launch {
                         val target = pager.currentPage + 1
-                        if (reduce) pager.scrollToPage(target) else pager.animateScrollToPage(target)
+                        if (reduce) {
+                            pager.scrollToPage(target)
+                        } else {
+                            pager.animateScrollToPage(target, animationSpec = pagerSpec)
+                        }
                     }
                 },
             ) { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, stringResource(R.string.a11y_next_month)) }

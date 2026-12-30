@@ -66,6 +66,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -2058,6 +2059,7 @@ private fun ClassroomRoomScheduleView(
 ) {
     val ctx = LocalContext.current
     val reduce = reduceMotion()
+    val pagerSpec = MintTheme.spec<Float>()
     val pageCount = maxWeeks.coerceAtLeast(1)
     val pager = rememberPagerState(initialPage = (week - 1).coerceIn(0, pageCount - 1), pageCount = { pageCount })
     val scroll = rememberScrollState()
@@ -2065,7 +2067,11 @@ private fun ClassroomRoomScheduleView(
     LaunchedEffect(week, reduce) {
         val target = (week - 1).coerceIn(0, pageCount - 1)
         if (pager.currentPage != target && !pager.isScrollInProgress) {
-            if (reduce) pager.scrollToPage(target) else pager.animateScrollToPage(target)
+            if (reduce) {
+                pager.scrollToPage(target)
+            } else {
+                pager.animateScrollToPage(target, animationSpec = pagerSpec)
+            }
         }
     }
     LaunchedEffect(pager.settledPage) {
@@ -2417,6 +2423,9 @@ private fun ClassroomWeekGrid(
                 val overlayScaleInSpec = MintTheme.spec<Float>()
                 val overlayFadeOutSpec = MintTheme.fastEffects<Float>()
                 val overlayScaleOutSpec = MintTheme.press<Float>()
+                val cachedPersonalItemsState = remember { mutableStateOf(personalItems) }
+                SideEffect { if (personalItems.isNotEmpty()) cachedPersonalItemsState.value = personalItems }
+                val shownPersonalItems = personalItems.ifEmpty { cachedPersonalItemsState.value }
                 androidx.compose.animation.AnimatedVisibility(
                     visible = showPersonalOverlay && personalItems.isNotEmpty(),
                     enter =
@@ -2433,7 +2442,7 @@ private fun ClassroomWeekGrid(
                         },
                 ) {
                     Box(Modifier.fillMaxSize()) {
-                        personalItems.forEach { item ->
+                        shownPersonalItems.forEach { item ->
                             val roomOccs = occByDay[item.dayOfWeek].orEmpty()
                             val overlapsRoom = roomOccs.any { occ -> occ.periods.any { it in item.startPeriod..item.endPeriod } }
                             if (!overlapsRoom) {

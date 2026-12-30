@@ -262,11 +262,13 @@ fun TodayScreen() {
         onDispose { if (courseSheetOpen) nav.composerOpen = false }
     }
 
+    val pagerSpec = MintTheme.spec<Float>()
+
     fun gotoToday() {
         val target = pageOf(today)
         if (pager.currentPage != target) {
             scope.launch {
-                if (reduce) pager.scrollToPage(target) else pager.animateScrollToPage(target)
+                if (reduce) pager.scrollToPage(target) else pager.animateScrollToPage(target, animationSpec = pagerSpec)
             }
         }
     }
@@ -275,7 +277,7 @@ fun TodayScreen() {
         if (nav.reselect > 0 && nav.tab == Tab.TODAY) {
             val target = pageOf(today)
             if (pager.currentPage != target) {
-                if (reduce) pager.scrollToPage(target) else pager.animateScrollToPage(target)
+                if (reduce) pager.scrollToPage(target) else pager.animateScrollToPage(target, animationSpec = pagerSpec)
             }
             scrollToTopSignal++
         }

@@ -27,6 +27,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -141,12 +142,15 @@ fun McpScreen(onBack: () -> Unit) {
                 }
             }
 
+            val cachedLastErrorState = remember { mutableStateOf(state.lastError) }
+            SideEffect { if (state.lastError != null) cachedLastErrorState.value = state.lastError }
+            val shownLastError = state.lastError ?: cachedLastErrorState.value
             AnimatedVisibility(
                 visible = state.lastError != null,
                 enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
                 exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
             ) {
-                state.lastError?.let { err ->
+                shownLastError?.let { err ->
                     val mappedMessage = ErrorMessageMapper.mapMessage(err)
                     val extraContext =
                         remember(state.prefs.enabled, state.prefs.allowLan, state.prefs.port, err) {
