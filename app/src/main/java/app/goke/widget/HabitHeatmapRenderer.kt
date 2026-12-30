@@ -14,13 +14,55 @@ import app.goke.core.model.Snapshot
 import app.goke.data.Settings
 import java.time.LocalDate
 import kotlin.math.ceil
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /** 桌面小组件「习惯热力图」位图渲染器（无第三方图表库）。 */
 internal object HabitHeatmapRenderer {
+    internal const val DEFAULT_WIDTH_DP = 320
+    internal const val DEFAULT_CONTENT_HEIGHT_DP = 112
+    internal const val HEADER_RESERVE_DP = 44
+    internal const val MIN_WIDTH_DP = 140
+    internal const val MAX_WIDTH_DP = 460
+    internal const val MIN_HEIGHT_DP = 72
+    internal const val MAX_HEIGHT_DP = 220
+    internal const val MAX_RENDER_DENSITY = 2.0f
+    internal const val MAX_BITMAP_PIXELS = 250_000
+
     data class RenderedHeatmap(
         val bitmap: Bitmap,
         val heatmap: YearlyHabitHeatmap,
     )
+
+    private fun clampContentDp(
+        widthDp: Int,
+        heightDp: Int,
+    ): Pair<Int, Int> {
+        val clampedW = (if (widthDp > 0) widthDp else DEFAULT_WIDTH_DP).coerceIn(MIN_WIDTH_DP, MAX_WIDTH_DP)
+        val clampedH =
+            (if (heightDp > 0) heightDp - HEADER_RESERVE_DP else DEFAULT_CONTENT_HEIGHT_DP)
+                .coerceIn(MIN_HEIGHT_DP, MAX_HEIGHT_DP)
+        return clampedW to clampedH
+    }
+
+    internal fun computeBitmapSize(
+        widthDp: Int,
+        heightDp: Int,
+        density: Float,
+    ): Pair<Int, Int> {
+        val (clampedW, clampedH) = clampContentDp(widthDp, heightDp)
+        val safeDensity = (if (density.isFinite()) density else 1f).coerceIn(1f, MAX_RENDER_DENSITY)
+        var w = (clampedW * safeDensity).roundToInt().coerceAtLeast(1)
+        var h = (clampedH * safeDensity).roundToInt().coerceAtLeast(1)
+
+        val pixels = w.toLong() * h.toLong()
+        if (pixels > MAX_BITMAP_PIXELS) {
+            val scale = sqrt(MAX_BITMAP_PIXELS.toDouble() / pixels.toDouble())
+            w = (w * scale).toInt().coerceAtLeast(1)
+            h = (h * scale).toInt().coerceAtLeast(1)
+        }
+        return w to h
+    }
 
     fun render(
         ctx: Context,
@@ -39,11 +81,9 @@ internal object HabitHeatmapRenderer {
         val daysCount = weeksToShow * 7
         val heatmap = HabitLogic.aggregateHeatmap(live.habits, live.habitCheckIns, endDate = date, days = daysCount)
 
-        val density =
-            ctx.resources.displayMetrics.density
-                .coerceAtLeast(1f)
-        val widthPx = ((if (size.widthDp > 0) size.widthDp else 320).coerceIn(140, 460) * density).toInt()
-        val heightPx = ((if (size.heightDp > 0) size.heightDp - 44 else 112).coerceIn(72, 220) * density).toInt()
+        val (clampedWDp, clampedHDp) = clampContentDp(size.widthDp, size.heightDp)
+        val (widthPx, heightPx) = computeBitmapSize(size.widthDp, size.heightDp, ctx.resources.displayMetrics.density)
+        val pxPerDp = minOf(widthPx / clampedWDp.toFloat(), heightPx / clampedHDp.toFloat()).coerceAtLeast(0.5f)
         val bitmap = createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
 
@@ -75,7 +115,7 @@ internal object HabitHeatmapRenderer {
         val columns = ceil(totalSlots / 7f).toInt().coerceAtLeast(1)
         val rows = 7
 
-        val gap = 3f * density
+        val gap = 3f * pxPerDp
         val maxCellW = (widthPx - gap * (columns - 1)) / columns.toFloat()
         val maxCellH = (heightPx - gap * (rows - 1)) / rows.toFloat()
         val cellSize = minOf(maxCellW, maxCellH).coerceAtLeast(3f)

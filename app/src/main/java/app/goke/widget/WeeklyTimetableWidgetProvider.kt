@@ -10,13 +10,11 @@ import android.graphics.Bitmap
 import android.os.Bundle
 import android.view.View
 import android.widget.RemoteViews
-import androidx.core.content.FileProvider
 import androidx.core.content.edit
 import app.goke.DeepLinks
 import app.goke.R
 import app.goke.core.model.Snapshot
 import app.goke.data.Settings
-import java.io.File
 import java.time.LocalDateTime
 
 /**
@@ -287,39 +285,19 @@ class WeeklyTimetableWidgetProvider : AppWidgetProvider() {
             return views
         }
 
-        private val uriSeq =
-            java.util.concurrent.atomic
-                .AtomicLong(0L)
+        private const val FILE_PREFIX = "weekly"
 
         private fun cleanupWidgetFiles(
             ctx: Context,
             widgetId: Int?,
         ) {
-            runCatching {
-                val dir = File(ctx.cacheDir, "widgets")
-                if (!dir.exists()) return@runCatching
-                val prefix = widgetId?.let { "weekly_${it}_" } ?: "weekly_"
-                dir.listFiles()?.forEach { f ->
-                    if (f.name.startsWith(prefix)) {
-                        runCatching {
-                            val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", f)
-                            ctx.revokeUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        }
-                        f.delete()
-                    }
-                }
-            }
+            WidgetBitmapCache.cleanupFiles(ctx, FILE_PREFIX, widgetId)
         }
 
-        internal fun resolveLauncherPackages(ctx: Context): Set<String> =
-            runCatching {
-                onResolveLauncherPackagesForTest?.invoke()
-                val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-                ctx.packageManager
-                    .queryIntentActivities(homeIntent, 0)
-                    .mapNotNull { it.activityInfo?.packageName }
-                    .toSet()
-            }.getOrDefault(emptySet())
+        internal fun resolveLauncherPackages(ctx: Context): Set<String> {
+            onResolveLauncherPackagesForTest?.invoke()
+            return WidgetBitmapCache.resolveLauncherPackages(ctx)
+        }
 
         private fun saveWidgetBitmapUri(
             ctx: Context,
@@ -328,32 +306,13 @@ class WeeklyTimetableWidgetProvider : AppWidgetProvider() {
             bitmap: Bitmap,
             launcherPkgs: Set<String>,
         ): android.net.Uri? =
-            runCatching {
-                val dir = File(ctx.cacheDir, "widgets").apply { mkdirs() }
-                val prefix = "weekly_${widgetId}_"
-                val nowMs = System.currentTimeMillis()
-                dir.listFiles()?.forEach { f ->
-                    // 避免并发刷新时删掉 Launcher 尚未异步解码完成的上一帧 PNG
-                    if (f.name.startsWith(prefix) && nowMs - f.lastModified() > 10_000L) {
-                        runCatching {
-                            val oldUri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", f)
-                            ctx.revokeUriPermission(oldUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        }
-                        f.delete()
-                    }
-                }
-                val seq = uriSeq.incrementAndGet()
-                val file = File(dir, "$prefix${size.widthDp}x${size.heightDp}_${nowMs}_$seq.png")
-                file.outputStream().use { out ->
-                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
-                }
-                val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", file)
-                launcherPkgs.forEach { pkg ->
-                    runCatching {
-                        ctx.grantUriPermission(pkg, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    }
-                }
-                uri
-            }.getOrNull()
+            WidgetBitmapCache.saveBitmapUri(
+                ctx = ctx,
+                filePrefix = FILE_PREFIX,
+                widgetId = widgetId,
+                size = size,
+                bitmap = bitmap,
+                launcherPkgs = launcherPkgs,
+            )
     }
 }

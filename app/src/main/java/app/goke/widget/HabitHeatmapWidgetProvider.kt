@@ -1,6 +1,8 @@
 package app.goke.widget
 
+import android.appwidget.AppWidgetManager
 import android.content.Context
+import android.graphics.Bitmap
 import android.widget.RemoteViews
 import app.goke.DeepLinks
 import app.goke.R
@@ -10,13 +12,22 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 
 /** 「习惯热力图」桌面小组件：以紧凑色块矩阵展示近期全习惯打卡密度，点击直达习惯页。 */
-class HabitHeatmapWidgetProvider : RepoWidgetProvider<LocalDate>() {
+class HabitHeatmapWidgetProvider : RepoWidgetProvider<HabitHeatmapWidgetProvider.Prepared>() {
+    data class Prepared(
+        val date: LocalDate,
+        val launcherPkgs: Set<String>,
+    )
+
     override fun prepare(
         appCtx: Context,
         snap: Snapshot,
         st: Settings,
         now: LocalDateTime,
-    ): LocalDate = now.toLocalDate()
+    ): Prepared =
+        Prepared(
+            date = now.toLocalDate(),
+            launcherPkgs = resolveLauncherPackages(appCtx),
+        )
 
     override fun buildWidget(
         appCtx: Context,
@@ -25,11 +36,43 @@ class HabitHeatmapWidgetProvider : RepoWidgetProvider<LocalDate>() {
         st: Settings,
         now: LocalDateTime,
         size: WidgetKit.SizeClass,
-        prepared: LocalDate,
-    ): RemoteViews = build(appCtx, snap, st, prepared, size)
+        prepared: Prepared,
+    ): RemoteViews =
+        build(
+            ctx = appCtx,
+            snap = snap,
+            st = st,
+            date = prepared.date,
+            size = size,
+            widgetId = appWidgetId,
+            launcherPkgs = prepared.launcherPkgs,
+        )
+
+    override fun onDeleted(
+        context: Context,
+        appWidgetIds: IntArray,
+    ) {
+        super.onDeleted(context, appWidgetIds)
+        for (id in appWidgetIds) {
+            WidgetBitmapCache.cleanupFiles(context, FILE_PREFIX, id)
+        }
+    }
+
+    override fun onDisabled(context: Context) {
+        super.onDisabled(context)
+        WidgetBitmapCache.cleanupFiles(context, FILE_PREFIX, widgetId = null)
+    }
 
     companion object {
         private const val REQUEST_CODE_OPEN_HABITS = 760
+        internal const val FILE_PREFIX = "habit_heatmap"
+        internal var onResolveLauncherPackagesForTest: (() -> Unit)? = null
+        internal var onRenderedBitmapForTest: ((Bitmap) -> Unit)? = null
+
+        internal fun resolveLauncherPackages(ctx: Context): Set<String> {
+            onResolveLauncherPackagesForTest?.invoke()
+            return WidgetBitmapCache.resolveLauncherPackages(ctx)
+        }
 
         fun refreshAll(
             ctx: Context,
@@ -46,8 +89,11 @@ class HabitHeatmapWidgetProvider : RepoWidgetProvider<LocalDate>() {
             st: Settings = Settings(),
             date: LocalDate = LocalDate.now(),
             size: WidgetKit.SizeClass = WidgetKit.SizeClass(),
+            widgetId: Int = AppWidgetManager.INVALID_APPWIDGET_ID,
+            launcherPkgs: Set<String> = resolveLauncherPackages(ctx),
         ): RemoteViews {
             val rendered = HabitHeatmapRenderer.render(ctx, snap, st, date, size)
+            onRenderedBitmapForTest?.invoke(rendered.bitmap)
             val views = RemoteViews(ctx.packageName, R.layout.widget_habit_heatmap)
             views.setTextViewText(R.id.widget_title, ctx.getString(R.string.widget_habit_heatmap_name))
             views.setTextViewText(
@@ -58,7 +104,21 @@ class HabitHeatmapWidgetProvider : RepoWidgetProvider<LocalDate>() {
                     rendered.heatmap.totalCompleted,
                 ),
             )
-            views.setImageViewBitmap(R.id.widget_heatmap_image, rendered.bitmap)
+            val heatmapUri =
+                WidgetBitmapCache.saveBitmapUri(
+                    ctx = ctx,
+                    filePrefix = FILE_PREFIX,
+                    widgetId = widgetId,
+                    size = size,
+                    bitmap = rendered.bitmap,
+                    launcherPkgs = launcherPkgs,
+                )
+            if (heatmapUri != null) {
+                views.setImageViewUri(R.id.widget_heatmap_image, heatmapUri)
+                rendered.bitmap.recycle()
+            } else {
+                views.setImageViewBitmap(R.id.widget_heatmap_image, rendered.bitmap)
+            }
             val openHabits = WidgetKit.mainActivityIntent(ctx, REQUEST_CODE_OPEN_HABITS, DeepLinks.habitsUri())
             views.setOnClickPendingIntent(R.id.widget_root, openHabits)
             return views
