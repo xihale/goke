@@ -129,10 +129,13 @@ class WebDavSyncManager(
     private val downloadMapMutex = Mutex()
     private val remoteBackupLock = Any()
     private val backupsRefreshLock = Any()
+    private val debounceLock = Any()
     private val backupsTargetGeneration = AtomicInteger(0)
     private val inFlightDownloads = ConcurrentHashMap<String, Deferred<AttachmentDownloadResult>>()
     private var inFlightBackupsRefresh: Deferred<Result<List<RemoteBackupInfo>>>? = null
     private var debounceJob: Job? = null
+    private var flushJob: Job? = null
+    private var pendingLocalEditSync = false
     private var remoteBackupJob: Job? = null
 
     private class PreRestoreSnapshotException(
@@ -257,12 +260,22 @@ class WebDavSyncManager(
         val updated = _state.value.prefs.copy(enabled = enabled)
         store.save(updated)
         _state.update { it.copy(prefs = updated) }
+        if (!enabled) {
+            synchronized(debounceLock) {
+                pendingLocalEditSync = false
+                debounceJob?.cancel()
+                debounceJob = null
+            }
+        }
     }
 
     fun onLocalSnapshotChanged() {
         if (applyingRemote) return
         val prefs = _state.value.prefs
         if (!prefs.enabled || !prefs.isConfigured) return
+        synchronized(debounceLock) {
+            pendingLocalEditSync = true
+        }
         requestDebouncedSync(delayMs = debounceMs, respectResumeCooldown = false)
     }
 
@@ -273,16 +286,35 @@ class WebDavSyncManager(
         val prefs = _state.value.prefs
         if (!prefs.enabled || !prefs.isConfigured) return
         if (respectResumeCooldown && isWithinForegroundResumeCooldown(prefs)) return
-        debounceJob?.cancel()
-        debounceJob =
-            scope.launch(Dispatchers.IO) {
-                delay(delayMs)
-                runCatching { syncNow() }
-            }
+        synchronized(debounceLock) {
+            debounceJob?.cancel()
+            debounceJob =
+                scope.launch(Dispatchers.IO) {
+                    delay(delayMs)
+                    runCatching { syncNow() }
+                }
+        }
+    }
+
+    fun flushPendingSyncIfNeeded() {
+        synchronized(debounceLock) {
+            if (!pendingLocalEditSync) return
+            pendingLocalEditSync = false
+            debounceJob?.cancel()
+            debounceJob = null
+            val prefs = _state.value.prefs
+            if (!prefs.enabled || !prefs.isConfigured) return
+            flushJob =
+                scope.launch(Dispatchers.IO) {
+                    runCatching { syncNow() }
+                }
+        }
     }
 
     internal suspend fun awaitPendingDebouncedSync() {
-        debounceJob?.join()
+        val (pendingDebounce, pendingFlush) = synchronized(debounceLock) { debounceJob to flushJob }
+        pendingDebounce?.join()
+        pendingFlush?.join()
     }
 
     internal suspend fun awaitPendingRemoteBackup() {
@@ -385,6 +417,9 @@ class WebDavSyncManager(
                         val now = clock()
                         val shouldBackup =
                             prefs.lastRemoteBackupAt == null || (now - prefs.lastRemoteBackupAt) >= REMOTE_BACKUP_INTERVAL_MS
+                        synchronized(debounceLock) {
+                            pendingLocalEditSync = false
+                        }
                         val localSnapshotBeforeSync = repo.snapshot.value
                         val canCheckConditionalEtag =
                             !prefs.lastEtag.isNullOrBlank() && prefs.lastSyncedSnapshotHash != null
@@ -394,9 +429,13 @@ class WebDavSyncManager(
                             } else {
                                 null
                             }
+                        val localMatchesLastSynced =
+                            localHashBeforeSync != null && prefs.lastSyncedSnapshotHash == localHashBeforeSync
                         val conditionalEtag =
+                            prefs.lastEtag?.takeIf { it.isNotBlank() && localMatchesLastSynced }
+                        val optimisticPutEtag =
                             prefs.lastEtag?.takeIf {
-                                it.isNotBlank() && localHashBeforeSync != null && prefs.lastSyncedSnapshotHash == localHashBeforeSync
+                                it.isNotBlank() && localHashBeforeSync != null && !localMatchesLastSynced
                             }
                         var snapshotReadBySync: Snapshot? = null
                         val shouldScheduleBackup = shouldBackup && cfg.remoteBackupKeep > 0
@@ -424,6 +463,7 @@ class WebDavSyncManager(
                                 },
                                 shouldWriteRemoteBackup = false,
                                 lastEtag = conditionalEtag,
+                                optimisticPutEtag = optimisticPutEtag,
                                 onUploadedPayload =
                                     if (shouldScheduleBackup) {
                                         { payload, uploadedAt ->
@@ -904,8 +944,13 @@ class WebDavSyncManager(
 
     /** Disconnects WebDAV sync without deleting local SQLite data or remote WebDAV files; wipes credentials immediately. */
     fun disconnect() {
-        debounceJob?.cancel()
-        debounceJob = null
+        synchronized(debounceLock) {
+            pendingLocalEditSync = false
+            debounceJob?.cancel()
+            debounceJob = null
+            flushJob?.cancel()
+            flushJob = null
+        }
         backupsTargetGeneration.incrementAndGet()
         synchronized(backupsRefreshLock) {
             inFlightBackupsRefresh?.cancel()
@@ -969,7 +1014,7 @@ class WebDavSyncManager(
     }
 
     companion object {
-        const val DEBOUNCE_MS = 3_000L
+        const val DEBOUNCE_MS = 15_000L
         const val FOREGROUND_RESUME_COOLDOWN_MS = 10L * 60L * 1000L
         const val FAILURE_BACKOFF_BASE_MS = 60_000L
         const val REMOTE_BACKUP_INTERVAL_MS = 24L * 60L * 60L * 1000L

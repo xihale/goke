@@ -408,6 +408,9 @@ open class GokeApp : Application() {
                     } else if (wasActive) {
                         wasActive = false
                         Telemetry.onAppBackgrounded()
+                        if (webDavSyncLazy.isInitialized) {
+                            webDavSync.flushPendingSyncIfNeeded()
+                        }
                     }
                 }
             }

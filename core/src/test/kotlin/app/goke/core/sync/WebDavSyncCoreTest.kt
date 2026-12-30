@@ -641,6 +641,238 @@ class WebDavSyncCoreTest {
     }
 
     @Test
+    fun `optimistic conditional PUT succeeds in one HTTP call with single encode and zero decode`() {
+        val config = WebDavConfig("https://dav.example.com", "u", "p", passphrase = "secret", remoteBackupKeep = 2)
+        val localSnap = sampleBundle().snapshot.put(Task(id = "task-opt-1", title = "Local Edit", updatedAt = 6000L))
+        val requests = mutableListOf<WebDavHttpRequest>()
+        var uploadedCallbackBytes: ByteArray? = null
+        var uploadedCallbackAt: Long? = null
+
+        val transport =
+            object : WebDavTransport {
+                override fun execute(request: WebDavHttpRequest): WebDavHttpResponse {
+                    requests += request
+                    return WebDavHttpResponse(204, mapOf("ETag" to "\"v2\""))
+                }
+            }
+
+        var applied = false
+        val client = WebDavClient(transport = transport, clock = { 8000L })
+        val outcome =
+            client.sync(
+                config = config,
+                localProvider = { localSnap to emptyList() },
+                onApplyRemote = { applied = true },
+                shouldWriteRemoteBackup = false,
+                optimisticPutEtag = "\"v1\"",
+                onUploadedPayload = { bytes, at ->
+                    uploadedCallbackBytes = bytes
+                    uploadedCallbackAt = at
+                },
+            )
+
+        assertEquals(1, requests.size)
+        val putReq = requests.single()
+        assertEquals("PUT", putReq.method)
+        assertEquals("\"v1\"", putReq.headers["If-Match"])
+        assertEquals("application/json; charset=utf-8", putReq.headers["Content-Type"])
+        assertFalse(applied)
+        assertEquals("\"v2\"", outcome.etag)
+        assertEquals(8000L, outcome.syncedAt)
+        assertFalse(outcome.remoteBackupCreated)
+        assertEquals(0, outcome.mergeResult.pulledCount)
+        assertEquals(localSnap.allRecords().size, outcome.mergeResult.pushedCount)
+        assertEquals(0, outcome.mergeResult.conflictCount)
+        assertEquals(localSnap, outcome.mergeResult.mergedSnapshot)
+        assertNotNull(uploadedCallbackBytes)
+        assertArrayEquals(putReq.body, uploadedCallbackBytes)
+        assertEquals(8000L, uploadedCallbackAt)
+
+        // Verify uploaded payload is encrypted and round-trips to localSnap
+        val body = putReq.body!!
+        assertTrue(SyncCrypto.isEncryptedPayload(body))
+        val decoded = SyncCrypto.decodeBundle(body, config.passphrase)
+        assertEquals(localSnap, decoded.snapshot)
+    }
+
+    @Test
+    fun `optimistic conditional PUT omitting response ETag returns null instead of stale ETag`() {
+        val config = WebDavConfig("https://dav.example.com", "u", "p")
+        val requests = mutableListOf<WebDavHttpRequest>()
+        val transport =
+            object : WebDavTransport {
+                override fun execute(request: WebDavHttpRequest): WebDavHttpResponse {
+                    requests += request
+                    return WebDavHttpResponse(204)
+                }
+            }
+        val client = WebDavClient(transport = transport, clock = { 8100L })
+        val outcome =
+            client.sync(
+                config = config,
+                localProvider = { sampleBundle().snapshot to emptyList() },
+                onApplyRemote = {},
+                optimisticPutEtag = "\"v1\"",
+            )
+
+        assertEquals(1, requests.size)
+        assertEquals("PUT", requests.single().method)
+        assertNull(outcome.etag)
+    }
+
+    @Test
+    fun `optimistic conditional PUT falls back to ensureCollection GET merge and retry PUT on 412, 404, and 409`() {
+        val config = WebDavConfig("https://dav.example.com", "u", "p", passphrase = "secret")
+        val baseSnap = sampleBundle().snapshot
+        val localSnap = baseSnap.put(Task(id = "task-local-fb", title = "Local Fallback", updatedAt = 7000L))
+        val remoteSnap = baseSnap.put(Task(id = "task-remote-fb", title = "Remote Fallback", updatedAt = 7100L))
+        val remoteBytes =
+            SyncCrypto.encodeBundle(
+                ExportBundle(exportedAt = 7100L, snapshot = remoteSnap),
+                config.passphrase,
+                iterations = 10_000,
+            )
+
+        for (conflictStatus in listOf(412, 409)) {
+            val seen = mutableListOf<WebDavHttpRequest>()
+            var putCount = 0
+            var finalUploaded: ByteArray? = null
+            val transport =
+                object : WebDavTransport {
+                    override fun execute(request: WebDavHttpRequest): WebDavHttpResponse {
+                        seen += request
+                        return when (request.method) {
+                            "PUT" -> {
+                                putCount++
+                                if (putCount == 1) {
+                                    WebDavHttpResponse(conflictStatus)
+                                } else {
+                                    finalUploaded = request.body
+                                    WebDavHttpResponse(204, mapOf("ETag" to "\"v3\""))
+                                }
+                            }
+
+                            "PROPFIND" -> {
+                                WebDavHttpResponse(207)
+                            }
+
+                            "GET" -> {
+                                WebDavHttpResponse(200, mapOf("ETag" to "\"v2\""), remoteBytes)
+                            }
+
+                            else -> {
+                                WebDavHttpResponse(200)
+                            }
+                        }
+                    }
+                }
+
+            var applied: MergeResult? = null
+            val client = WebDavClient(transport = transport, clock = { 8200L })
+            val outcome =
+                client.sync(
+                    config = config,
+                    localProvider = { localSnap to emptyList() },
+                    onApplyRemote = { applied = it },
+                    optimisticPutEtag = "\"v1\"",
+                )
+
+            assertEquals(listOf("PUT", "PROPFIND", "GET", "PUT"), seen.map { it.method })
+            assertEquals("\"v1\"", seen[0].headers["If-Match"])
+            assertNull(seen[2].headers["If-None-Match"])
+            assertEquals("\"v2\"", seen[3].headers["If-Match"])
+            assertEquals("\"v3\"", outcome.etag)
+            assertNotNull(applied)
+            val decoded = SyncCrypto.decodeBundle(finalUploaded!!, config.passphrase).snapshot
+            assertNotNull(decoded.find("task-local-fb"))
+            assertNotNull(decoded.find("task-remote-fb"))
+        }
+
+        // 404 fallback recreates missing collection and retries PUT with If-None-Match: *
+        val seen404 = mutableListOf<WebDavHttpRequest>()
+        var put404Count = 0
+        val transport404 =
+            object : WebDavTransport {
+                override fun execute(request: WebDavHttpRequest): WebDavHttpResponse {
+                    seen404 += request
+                    return when (request.method) {
+                        "PUT" -> {
+                            put404Count++
+                            if (put404Count == 1) {
+                                WebDavHttpResponse(404)
+                            } else {
+                                WebDavHttpResponse(201, mapOf("ETag" to "\"v-recreated\""))
+                            }
+                        }
+
+                        "PROPFIND" -> {
+                            WebDavHttpResponse(404)
+                        }
+
+                        "MKCOL" -> {
+                            WebDavHttpResponse(201)
+                        }
+
+                        "GET" -> {
+                            WebDavHttpResponse(404)
+                        }
+
+                        else -> {
+                            WebDavHttpResponse(200)
+                        }
+                    }
+                }
+            }
+        val client404 = WebDavClient(transport = transport404, clock = { 8300L })
+        val outcome404 =
+            client404.sync(
+                config = config,
+                localProvider = { localSnap to emptyList() },
+                onApplyRemote = {},
+                optimisticPutEtag = "\"v1\"",
+            )
+        assertEquals(listOf("PUT", "PROPFIND", "MKCOL", "GET", "PUT"), seen404.map { it.method })
+        assertEquals("\"v1\"", seen404[0].headers["If-Match"])
+        assertNull(seen404[3].headers["If-None-Match"])
+        assertEquals("*", seen404[4].headers["If-None-Match"])
+        assertEquals("\"v-recreated\"", outcome404.etag)
+    }
+
+    @Test
+    fun `optimistic conditional PUT fails immediately on non-conflict write errors without fallback`() {
+        val config = WebDavConfig("https://dav.example.com", "u", "p")
+        val cases =
+            listOf(
+                401 to WebDavErrorCode.AUTH_FAILED,
+                403 to WebDavErrorCode.FORBIDDEN,
+                429 to WebDavErrorCode.RATE_LIMITED,
+                503 to WebDavErrorCode.SERVER_ERROR,
+            )
+        for ((statusCode, expectedCode) in cases) {
+            val seenMethods = mutableListOf<String>()
+            val transport =
+                object : WebDavTransport {
+                    override fun execute(request: WebDavHttpRequest): WebDavHttpResponse {
+                        seenMethods += request.method
+                        return WebDavHttpResponse(statusCode)
+                    }
+                }
+            val client = WebDavClient(transport = transport, clock = { 8400L })
+            val err =
+                assertThrows(WebDavException::class.java) {
+                    client.sync(
+                        config = config,
+                        localProvider = { sampleBundle().snapshot to emptyList() },
+                        onApplyRemote = {},
+                        optimisticPutEtag = "\"v1\"",
+                    )
+                }
+            assertEquals(expectedCode, err.code)
+            assertEquals(listOf("PUT"), seenMethods)
+        }
+    }
+
+    @Test
     fun `encodeAttachmentBlob and decodeAttachmentBlob preserve SyncEnvelope v1 wire format and stream without DOM`() {
         val plain = ByteArray(4096) { ((it * 31) and 0xFF).toByte() }
         val passphrase = "attachment-v1-secret"
