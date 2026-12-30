@@ -34,7 +34,6 @@ data class EvalItem(
 /** 单个问卷选项（对应 `wtxm`）。 */
 data class EvalOption(
     val id: String,
-    val questionId: String,
     val order: Int,
     val label: String,
     val ratio: Int,

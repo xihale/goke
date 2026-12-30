@@ -40,7 +40,6 @@ data class MonthlyHabitTable(
 data class HabitHeatmapDay(
     val date: LocalDate,
     val intensityLevel: Int,
-    val achievedCount: Int,
     val totalAmount: Int,
     val skipped: Boolean = false,
 )
@@ -61,7 +60,6 @@ data class HabitStats(
     val totalCompletedDays: Int,
     val totalAmount: Int,
     val completionRate30d: Float,
-    val monthCompletedDays: Int,
 )
 
 /** 纯 JVM 习惯计算引擎：连胜、完成率、月度打卡表与 365 天热力图。 */
@@ -412,14 +410,11 @@ object HabitLogic {
     ): HabitStats {
         var totalCompleted = 0
         var totalAmount = 0
-        var monthCompleted = 0
-        val currentMonth = YearMonth.from(today)
         for ((date, ci) in checkInMap) {
             if (date.isAfter(today)) continue
             val st = effectiveStatus(habit, ci)
             if (st == HabitCheckInStatus.COMPLETED) {
                 totalCompleted++
-                if (YearMonth.from(date) == currentMonth) monthCompleted++
             }
             totalAmount += effectiveAmount(habit, ci)
         }
@@ -434,7 +429,6 @@ object HabitLogic {
             totalCompletedDays = totalCompleted,
             totalAmount = totalAmount,
             completionRate30d = completionRate(habit, checkInMap, windowStart, today),
-            monthCompletedDays = monthCompleted,
         )
     }
 
@@ -546,7 +540,6 @@ object HabitLogic {
                 HabitHeatmapDay(
                     date = cursor,
                     intensityLevel = level,
-                    achievedCount = achieved,
                     totalAmount = amt,
                     skipped = st == HabitCheckInStatus.SKIPPED,
                 )
@@ -622,7 +615,6 @@ object HabitLogic {
                 HabitHeatmapDay(
                     date = cursor,
                     intensityLevel = level,
-                    achievedCount = achieved,
                     totalAmount = amtSum,
                 )
             cursor = cursor.plusDays(1)
