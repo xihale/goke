@@ -68,8 +68,12 @@ abstract class RepoWidgetProvider<Prepared> : AppWidgetProvider() {
 
     override fun onDisabled(context: Context) {
         super.onDisabled(context)
+        onAllProvidersDisabled(context)
         WidgetKit.onProviderDisabled(context, this::class.java)
     }
+
+    /** 最后一个桌面小组件被移除时的子类扩展点（保持 onDisabled 生命周期由基类声明）。 */
+    internal open fun onAllProvidersDisabled(context: Context) {}
 
     internal fun refreshAll(
         ctx: Context,
