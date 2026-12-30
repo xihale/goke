@@ -3,10 +3,15 @@ repos:
     rev: v0.17.6
     hooks:
       - id: ruff-check
-        files: ^scripts/.*\.py$
+        args: [scripts]
+        files: ^(ruff\.toml|scripts/.*\.py)$
+        types: [file]
+        pass_filenames: false
       - id: ruff-format
-        args: [--check]
-        files: ^scripts/.*\.py$
+        args: [--check, scripts]
+        files: ^(ruff\.toml|scripts/.*\.py)$
+        types: [file]
+        pass_filenames: false
 
   - repo: local
     hooks:
@@ -49,14 +54,14 @@ repos:
         name: validate landing/altstore.json
         entry: python3 scripts/validate_altstore.py landing/altstore.json
         language: system
-        files: ^landing/altstore\.json$
+        files: ^(landing/altstore\.json|scripts/validate_altstore\.py)$
         pass_filenames: false
 
       - id: check-landing-images
         name: check landing/index.html images
         entry: python3 scripts/check_landing_images.py
         language: system
-        files: ^landing/index\.html$
+        files: ^(landing/index\.html|scripts/check_landing_images\.py)$
         pass_filenames: false
 
       - id: landing-js-syntax

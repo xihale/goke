@@ -64,6 +64,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -839,11 +840,24 @@ fun RemindersScreen(onBack: () -> Unit) {
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            if (showNotificationCard || showDndCard) {
+            val showPermCard = showNotificationCard || showDndCard
+            val cachedPermCardState = remember { mutableStateOf(showNotificationCard to showDndCard) }
+            SideEffect {
+                if (showPermCard) {
+                    cachedPermCardState.value = showNotificationCard to showDndCard
+                }
+            }
+            val (renderedNotificationCard, renderedDndCard) =
+                if (showPermCard) showNotificationCard to showDndCard else cachedPermCardState.value
+            AnimatedVisibility(
+                visible = showPermCard,
+                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
+            ) {
                 ReminderPermissionStatusCard(
-                    showNotificationCard = showNotificationCard,
+                    showNotificationCard = renderedNotificationCard,
                     hasEnabledReminder = hasEnabledReminder,
-                    showDndCard = showDndCard,
+                    showDndCard = renderedDndCard,
                     autoMuteEnabled = st.autoMute,
                     onOpenNotificationSettings = {
                         val transition = ReminderPermissionGate.onOpenNotificationSettings(permUiState)
@@ -2052,36 +2066,40 @@ fun AppearanceScreen(onBack: () -> Unit) {
                     )
                 }
                 item {
-                    SwitchRow(
-                        title = stringResource(R.string.theme_liquid_glass),
-                        subtitle = stringResource(R.string.theme_liquid_glass_desc),
-                        checked = st.liquidGlass,
-                        onChange = { v -> app.settings.update { it.copy(liquidGlass = v) } },
-                    )
-                }
-                if (st.liquidGlass) {
-                    item {
-                        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-                            val fgBlurState =
-                                remember(st.foregroundBlurDp) {
-                                    SliderState(
-                                        value =
-                                            st.foregroundBlurDp.coerceIn(
-                                                Settings.MIN_FOREGROUND_BLUR_DP,
-                                                Settings.MAX_FOREGROUND_BLUR_DP,
-                                            ),
-                                        trackRange = Settings.MIN_FOREGROUND_BLUR_DP..Settings.MAX_FOREGROUND_BLUR_DP,
-                                    )
+                    Column(Modifier.fillMaxWidth()) {
+                        SwitchRow(
+                            title = stringResource(R.string.theme_liquid_glass),
+                            subtitle = stringResource(R.string.theme_liquid_glass_desc),
+                            checked = st.liquidGlass,
+                            onChange = { v -> app.settings.update { it.copy(liquidGlass = v) } },
+                        )
+                        AnimatedVisibility(
+                            visible = st.liquidGlass,
+                            enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                            exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
+                        ) {
+                            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                                val fgBlurState =
+                                    remember(st.foregroundBlurDp) {
+                                        SliderState(
+                                            value =
+                                                st.foregroundBlurDp.coerceIn(
+                                                    Settings.MIN_FOREGROUND_BLUR_DP,
+                                                    Settings.MAX_FOREGROUND_BLUR_DP,
+                                                ),
+                                            trackRange = Settings.MIN_FOREGROUND_BLUR_DP..Settings.MAX_FOREGROUND_BLUR_DP,
+                                        )
+                                    }
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text(stringResource(R.string.theme_foreground_blur), style = typography.bodyMedium, color = onSurfaceVariantColor)
+                                    Text(stringResource(R.string.theme_blur_dp_value, fgBlurState.value.toInt()), style = typography.bodySmall, color = onSurfaceVariantColor)
                                 }
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text(stringResource(R.string.theme_foreground_blur), style = typography.bodyMedium, color = onSurfaceVariantColor)
-                                Text(stringResource(R.string.theme_blur_dp_value, fgBlurState.value.toInt()), style = typography.bodySmall, color = onSurfaceVariantColor)
+                                Slider(
+                                    state = fgBlurState,
+                                    onValueChange = { fgBlurState.value = it },
+                                    onValueChangeFinished = { app.settings.update { it.copy(foregroundBlurDp = fgBlurState.value) } },
+                                )
                             }
-                            Slider(
-                                state = fgBlurState,
-                                onValueChange = { fgBlurState.value = it },
-                                onValueChangeFinished = { app.settings.update { it.copy(foregroundBlurDp = fgBlurState.value) } },
-                            )
                         }
                     }
                 }

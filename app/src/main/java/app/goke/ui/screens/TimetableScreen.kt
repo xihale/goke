@@ -188,6 +188,7 @@ import app.goke.ui.components.InlineTabStrip
 import app.goke.ui.components.LiquidGlassStyle
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
+import app.goke.ui.components.MintContentSwap
 import app.goke.ui.components.MintOverflowMenu
 import app.goke.ui.components.NavClearance
 import app.goke.ui.components.NavListInset
@@ -870,120 +871,131 @@ fun TimetableScreen(renderWallpaper: Boolean = true) {
                         }
                     }
                 }
-                if (syncDiff != null) {
-                    FilledTonalButton(
-                        onClick = {
-                            highlightDiffTarget = null
-                            app.advanced.clearSyncDiffPreview()
-                        },
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-                    ) {
-                        Text(stringResource(R.string.sync_diff_done_action), maxLines = 1)
-                    }
-                } else if (actionSlots >= 7) {
-                    IconButton(onClick = { nav.openGlobalSearch() }) { Icon(Icons.Rounded.Search, stringResource(R.string.global_search_open)) }
-                    IconButton(onClick = { showSwitcherSheet = true }) { Icon(Icons.Rounded.SwapHoriz, stringResource(R.string.timetable_switcher_title)) }
-                    IconButton(onClick = { nav.push(Route.CourseEdit(null, semesterId = sem.id)) }) { Icon(Icons.Rounded.Add, stringResource(R.string.new_course)) }
-                    IconButton(onClick = { showImportSheet = true }) { Icon(Icons.Rounded.IosImport, stringResource(R.string.timetable_import_sheet_title)) }
-                    IconButton(onClick = { showExportSheet = true }) { Icon(Icons.Rounded.IosShare, stringResource(R.string.timetable_export_sheet_title)) }
-                    IconButton(
-                        onClick = {
-                            dayOverrideInitialDate = null
-                            showDayOverrideSheet = true
-                        },
-                    ) { Icon(Icons.Rounded.DateRange, stringResource(R.string.day_override_menu_title)) }
-                    IconButton(onClick = { showQuickSettingsSheet = true }) { Icon(Icons.Rounded.Tune, stringResource(R.string.timetable_quick_settings)) }
-                } else {
-                    if (actionSlots >= 2) {
-                        IconButton(onClick = { nav.openGlobalSearch() }) { Icon(Icons.Rounded.Search, stringResource(R.string.global_search_open)) }
-                    }
-                    if (actionSlots >= 3) {
-                        IconButton(onClick = { nav.push(Route.CourseEdit(null, semesterId = sem.id)) }) { Icon(Icons.Rounded.Add, stringResource(R.string.new_course)) }
-                    }
-                    if (actionSlots >= 4) {
-                        IconButton(onClick = { showQuickSettingsSheet = true }) { Icon(Icons.Rounded.Tune, stringResource(R.string.timetable_quick_settings)) }
-                    }
-                    Box {
-                        IconButton(onClick = { showMoreMenu = true }) {
-                            Icon(Icons.Rounded.MoreVert, stringResource(R.string.more_options))
-                        }
-                        MintOverflowMenu(
-                            expanded = showMoreMenu,
-                            onDismissRequest = { showMoreMenu = false },
+                MintContentSwap(
+                    targetState = syncDiff != null,
+                    animateSize = true,
+                    contentAlignment = Alignment.CenterEnd,
+                    label = "timetable-topbar-actions",
+                ) { inSyncDiff ->
+                    if (inSyncDiff) {
+                        FilledTonalButton(
+                            onClick = {
+                                highlightDiffTarget = null
+                                app.advanced.clearSyncDiffPreview()
+                            },
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
                         ) {
-                            if (canReturn && actionSlots < 1) {
-                                DropdownMenuItem(
-                                    text = { Text(backToThisWeekDesc) },
-                                    leadingIcon = { Icon(Icons.Rounded.CalendarToday, null) },
+                            Text(stringResource(R.string.sync_diff_done_action), maxLines = 1)
+                        }
+                    } else {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (actionSlots >= 7) {
+                                IconButton(onClick = { nav.openGlobalSearch() }) { Icon(Icons.Rounded.Search, stringResource(R.string.global_search_open)) }
+                                IconButton(onClick = { showSwitcherSheet = true }) { Icon(Icons.Rounded.SwapHoriz, stringResource(R.string.timetable_switcher_title)) }
+                                IconButton(onClick = { nav.push(Route.CourseEdit(null, semesterId = sem.id)) }) { Icon(Icons.Rounded.Add, stringResource(R.string.new_course)) }
+                                IconButton(onClick = { showImportSheet = true }) { Icon(Icons.Rounded.IosImport, stringResource(R.string.timetable_import_sheet_title)) }
+                                IconButton(onClick = { showExportSheet = true }) { Icon(Icons.Rounded.IosShare, stringResource(R.string.timetable_export_sheet_title)) }
+                                IconButton(
                                     onClick = {
-                                        showMoreMenu = false
-                                        returnToWeek()
+                                        dayOverrideInitialDate = null
+                                        showDayOverrideSheet = true
                                     },
-                                )
+                                ) { Icon(Icons.Rounded.DateRange, stringResource(R.string.day_override_menu_title)) }
+                                IconButton(onClick = { showQuickSettingsSheet = true }) { Icon(Icons.Rounded.Tune, stringResource(R.string.timetable_quick_settings)) }
+                            } else {
+                                if (actionSlots >= 2) {
+                                    IconButton(onClick = { nav.openGlobalSearch() }) { Icon(Icons.Rounded.Search, stringResource(R.string.global_search_open)) }
+                                }
+                                if (actionSlots >= 3) {
+                                    IconButton(onClick = { nav.push(Route.CourseEdit(null, semesterId = sem.id)) }) { Icon(Icons.Rounded.Add, stringResource(R.string.new_course)) }
+                                }
+                                if (actionSlots >= 4) {
+                                    IconButton(onClick = { showQuickSettingsSheet = true }) { Icon(Icons.Rounded.Tune, stringResource(R.string.timetable_quick_settings)) }
+                                }
+                                Box {
+                                    IconButton(onClick = { showMoreMenu = true }) {
+                                        Icon(Icons.Rounded.MoreVert, stringResource(R.string.more_options))
+                                    }
+                                    MintOverflowMenu(
+                                        expanded = showMoreMenu,
+                                        onDismissRequest = { showMoreMenu = false },
+                                    ) {
+                                        if (canReturn && actionSlots < 1) {
+                                            DropdownMenuItem(
+                                                text = { Text(backToThisWeekDesc) },
+                                                leadingIcon = { Icon(Icons.Rounded.CalendarToday, null) },
+                                                onClick = {
+                                                    showMoreMenu = false
+                                                    returnToWeek()
+                                                },
+                                            )
+                                        }
+                                        if (actionSlots < 2) {
+                                            DropdownMenuItem(
+                                                text = { Text(stringResource(R.string.global_search_open)) },
+                                                leadingIcon = { Icon(Icons.Rounded.Search, null) },
+                                                onClick = {
+                                                    showMoreMenu = false
+                                                    nav.openGlobalSearch()
+                                                },
+                                            )
+                                        }
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.timetable_switcher_title)) },
+                                            leadingIcon = { Icon(Icons.Rounded.SwapHoriz, null) },
+                                            onClick = {
+                                                showMoreMenu = false
+                                                showSwitcherSheet = true
+                                            },
+                                        )
+                                        if (actionSlots < 3) {
+                                            DropdownMenuItem(
+                                                text = { Text(stringResource(R.string.new_course)) },
+                                                leadingIcon = { Icon(Icons.Rounded.Add, null) },
+                                                onClick = {
+                                                    showMoreMenu = false
+                                                    nav.push(Route.CourseEdit(null, semesterId = sem.id))
+                                                },
+                                            )
+                                        }
+                                        if (actionSlots < 4) {
+                                            DropdownMenuItem(
+                                                text = { Text(stringResource(R.string.timetable_quick_settings)) },
+                                                leadingIcon = { Icon(Icons.Rounded.Tune, null) },
+                                                onClick = {
+                                                    showMoreMenu = false
+                                                    showQuickSettingsSheet = true
+                                                },
+                                            )
+                                        }
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.day_override_menu_title)) },
+                                            leadingIcon = { Icon(Icons.Rounded.DateRange, null) },
+                                            onClick = {
+                                                showMoreMenu = false
+                                                dayOverrideInitialDate = null
+                                                showDayOverrideSheet = true
+                                            },
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.timetable_import_sheet_title)) },
+                                            leadingIcon = { Icon(Icons.Rounded.IosImport, null) },
+                                            onClick = {
+                                                showMoreMenu = false
+                                                showImportSheet = true
+                                            },
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.timetable_export_sheet_title)) },
+                                            leadingIcon = { Icon(Icons.Rounded.IosShare, null) },
+                                            onClick = {
+                                                showMoreMenu = false
+                                                showExportSheet = true
+                                            },
+                                        )
+                                    }
+                                }
                             }
-                            if (actionSlots < 2) {
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.global_search_open)) },
-                                    leadingIcon = { Icon(Icons.Rounded.Search, null) },
-                                    onClick = {
-                                        showMoreMenu = false
-                                        nav.openGlobalSearch()
-                                    },
-                                )
-                            }
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.timetable_switcher_title)) },
-                                leadingIcon = { Icon(Icons.Rounded.SwapHoriz, null) },
-                                onClick = {
-                                    showMoreMenu = false
-                                    showSwitcherSheet = true
-                                },
-                            )
-                            if (actionSlots < 3) {
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.new_course)) },
-                                    leadingIcon = { Icon(Icons.Rounded.Add, null) },
-                                    onClick = {
-                                        showMoreMenu = false
-                                        nav.push(Route.CourseEdit(null, semesterId = sem.id))
-                                    },
-                                )
-                            }
-                            if (actionSlots < 4) {
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.timetable_quick_settings)) },
-                                    leadingIcon = { Icon(Icons.Rounded.Tune, null) },
-                                    onClick = {
-                                        showMoreMenu = false
-                                        showQuickSettingsSheet = true
-                                    },
-                                )
-                            }
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.day_override_menu_title)) },
-                                leadingIcon = { Icon(Icons.Rounded.DateRange, null) },
-                                onClick = {
-                                    showMoreMenu = false
-                                    dayOverrideInitialDate = null
-                                    showDayOverrideSheet = true
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.timetable_import_sheet_title)) },
-                                leadingIcon = { Icon(Icons.Rounded.IosImport, null) },
-                                onClick = {
-                                    showMoreMenu = false
-                                    showImportSheet = true
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.timetable_export_sheet_title)) },
-                                leadingIcon = { Icon(Icons.Rounded.IosShare, null) },
-                                onClick = {
-                                    showMoreMenu = false
-                                    showExportSheet = true
-                                },
-                            )
                         }
                     }
                 }
@@ -2001,8 +2013,20 @@ private fun PreviewBanner(
             TextButton(onClick = onDiscard) { Text(stringResource(R.string.discard)) }
             Button(onClick = onApply, enabled = !cs.isEmpty) { Text(stringResource(R.string.apply_changes)) }
         }
-        if (conflicts.isNotEmpty()) {
-            val shown = if (conflictsExpanded) conflicts else conflicts.take(3)
+        val cachedConflictsState = remember { mutableStateOf(conflicts) }
+        SideEffect {
+            if (conflicts.isNotEmpty()) {
+                cachedConflictsState.value = conflicts
+            }
+        }
+        val shownConflicts = conflicts.ifEmpty { cachedConflictsState.value }
+        AnimatedVisibility(
+            visible = conflicts.isNotEmpty(),
+            enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+            exit = shrinkVertically(MintTheme.tuckExit()) + fadeOut(MintTheme.fastEffects()),
+        ) {
+            if (shownConflicts.isEmpty()) return@AnimatedVisibility
+            val shown = if (conflictsExpanded) shownConflicts else shownConflicts.take(3)
             Column(
                 Modifier
                     .fillMaxWidth()
@@ -2019,18 +2043,18 @@ private fun PreviewBanner(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
-                        "⚠ " + stringResource(R.string.preview_conflicts_header, conflicts.size),
+                        "⚠ " + stringResource(R.string.preview_conflicts_header, shownConflicts.size),
                         color = colors.removed,
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
                     )
-                    if (conflicts.size > 3) {
+                    if (shownConflicts.size > 3) {
                         Text(
                             text =
                                 if (conflictsExpanded) {
                                     stringResource(R.string.preview_conflicts_collapse)
                                 } else {
-                                    stringResource(R.string.preview_conflicts_expand, conflicts.size)
+                                    stringResource(R.string.preview_conflicts_expand, shownConflicts.size)
                                 },
                             color = colors.removed,
                             style = MaterialTheme.typography.labelSmall,

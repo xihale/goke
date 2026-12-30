@@ -111,8 +111,30 @@ val useGitVersion =
                 short == "build"
         }
 
+val explicitVersionTag: String? = providers.gradleProperty("appVersionTag").orNull?.trim()
+
 val appVersion: Pair<String, Int> =
-    if (!useGitVersion) {
+    if (explicitVersionTag != null) {
+        val strictTagRegex = Regex("""^v([0-9]+)\.([0-9]+)\.([0-9]+)(?:-([0-9A-Za-z.-]+))?$""")
+        val match = strictTagRegex.matchEntire(explicitVersionTag)
+        if (match == null || explicitVersionTag.endsWith("-dirty", ignoreCase = true)) {
+            throw GradleException(
+                "Invalid appVersionTag '$explicitVersionTag': expected strict SemVer tag matching " +
+                    "^v[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$ without -dirty suffix.",
+            )
+        }
+        val major =
+            match.groupValues[1].toIntOrNull()
+                ?: throw GradleException("Invalid major version in appVersionTag '$explicitVersionTag'.")
+        val minor =
+            match.groupValues[2].toIntOrNull()
+                ?: throw GradleException("Invalid minor version in appVersionTag '$explicitVersionTag'.")
+        val patch =
+            match.groupValues[3].toIntOrNull()
+                ?: throw GradleException("Invalid patch version in appVersionTag '$explicitVersionTag'.")
+        val pre = match.groupValues[4].takeIf { it.isNotBlank() }
+        explicitVersionTag.removePrefix("v") to computeVersionCode(major, minor, patch, pre, 0)
+    } else if (!useGitVersion) {
         // 静态高版本号确保 debug 既命中构建缓存，又不会比历史 git-tag debug 包（如 12xxx）降级报错
         "0.0.1" to 900_000_000
     } else {
