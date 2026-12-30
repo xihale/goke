@@ -38,6 +38,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -585,13 +586,16 @@ fun CourseSheet(
                                             )
                                         }
                                     }
+                                    val cachedRelatedTodosState = remember { mutableStateOf(relatedTodos) }
+                                    SideEffect { if (relatedTodos.isNotEmpty()) cachedRelatedTodosState.value = relatedTodos }
+                                    val shownRelatedTodos = relatedTodos.ifEmpty { cachedRelatedTodosState.value }
                                     AnimatedVisibility(
                                         visible = showTodos && relatedTodos.isNotEmpty(),
                                         enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
                                         exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
                                     ) {
                                         Column(Modifier.fillMaxWidth()) {
-                                            relatedTodos.forEach { t ->
+                                            shownRelatedTodos.forEach { t ->
                                                 TodoLine(
                                                     task = t,
                                                     snap = snap,
@@ -952,6 +956,9 @@ private fun ReschedulePanel(
             onChange = { room = it },
         )
 
+        val cachedClashesState = remember { mutableStateOf(clashes) }
+        SideEffect { if (clashes.isNotEmpty()) cachedClashesState.value = clashes }
+        val shownClashes = clashes.ifEmpty { cachedClashesState.value }
         AnimatedVisibility(
             visible = clashes.isNotEmpty(),
             enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
@@ -961,7 +968,7 @@ private fun ReschedulePanel(
                 title = stringResource(R.string.conflict_title),
                 modifier = Modifier.padding(top = 10.dp),
             ) {
-                clashes.take(4).forEach { other ->
+                shownClashes.take(4).forEach { other ->
                     val clashText =
                         if (other.startPeriod == other.endPeriod) {
                             stringResource(R.string.reschedule_clash_item_single, other.course.name, other.startPeriod)

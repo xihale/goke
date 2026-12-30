@@ -30,6 +30,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -179,12 +180,15 @@ fun LanWebScreen(onBack: () -> Unit) {
                 }
             }
 
+            val cachedLastErrorState = remember { mutableStateOf(state.lastError) }
+            SideEffect { if (state.lastError != null) cachedLastErrorState.value = state.lastError }
+            val shownLastError = state.lastError ?: cachedLastErrorState.value
             AnimatedVisibility(
                 visible = state.lastError != null,
                 enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
                 exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
             ) {
-                state.lastError?.let { error ->
+                shownLastError?.let { error ->
                     MintErrorBanner(message = error)
                 }
             }
