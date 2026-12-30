@@ -78,6 +78,7 @@ import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
 import app.goke.ui.OnJxfwAuthReturn
 import app.goke.ui.Route
+import app.goke.ui.components.AnimatedErrorBanner
 import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.DiscardChangesDialog
 import app.goke.ui.components.EmptyState
@@ -1096,8 +1097,11 @@ internal fun EvaluationDetailSheet(
                                 }
                             }
 
-                            if (!error.isNullOrBlank()) {
-                                MintErrorBanner(message = error)
+                            AnimatedErrorBanner(
+                                error = error?.takeIf { it.isNotBlank() },
+                                label = "eval-form-error",
+                            ) { errMsg ->
+                                MintErrorBanner(message = errMsg)
                             }
 
                             Column(

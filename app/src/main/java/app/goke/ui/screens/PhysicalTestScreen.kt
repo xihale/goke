@@ -79,6 +79,7 @@ import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
 import app.goke.ui.Route
+import app.goke.ui.components.AnimatedErrorBanner
 import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.CopyErrorButton
 import app.goke.ui.components.EmptyState
@@ -495,49 +496,52 @@ private fun TzcsLoginPanel(
             } else {
                 state.lastErrorKind == TzcsException.Kind.PROTOCOL || state.lastErrorKind == TzcsException.Kind.OTHER
             }
-        if (!submitError.isNullOrBlank()) {
-            val mappedSubmitError = ErrorMessageMapper.mapMessage(submitError, R.string.tzcs_err_unknown)
-            val activeKind = if (localError != null) localErrorKind else state.lastErrorKind
+        val activeInlineError =
+            when {
+                !submitError.isNullOrBlank() -> {
+                    TzcsInlineErrorBannerData(
+                        message = ErrorMessageMapper.mapMessage(submitError, R.string.tzcs_err_unknown),
+                        rawSummary = submitError,
+                        stage = "login",
+                        kind = if (localError != null) localErrorKind else state.lastErrorKind,
+                        unexpected = submitUnexpected,
+                    )
+                }
+
+                !captchaError.isNullOrBlank() -> {
+                    val activeCaptchaError = captchaError!!
+                    TzcsInlineErrorBannerData(
+                        message = activeCaptchaError,
+                        rawSummary = activeCaptchaError,
+                        stage = "captcha",
+                        kind = captchaErrorKind,
+                        unexpected = captchaErrorUnexpected,
+                    )
+                }
+
+                else -> {
+                    null
+                }
+            }
+        AnimatedErrorBanner(
+            error = activeInlineError,
+            label = "tzcs-login-error",
+        ) { banner ->
             val extraContext =
-                remember(activeKind) {
+                remember(banner.stage, banner.kind) {
                     buildMap {
                         put("source", "Tzcs")
-                        put("stage", "login")
-                        activeKind?.name?.let { put("kind", it) }
+                        put("stage", banner.stage)
+                        banner.kind?.name?.let { put("kind", it) }
                     }
                 }
             MintErrorBanner(
-                message = mappedSubmitError,
+                message = banner.message,
                 trailingAction =
-                    if (submitUnexpected) {
+                    if (banner.unexpected) {
                         {
                             CopyErrorButton(
-                                errorSummary = submitError,
-                                extraContext = extraContext,
-                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                            )
-                        }
-                    } else {
-                        null
-                    },
-            )
-        } else if (!captchaError.isNullOrBlank()) {
-            val activeCaptchaError = captchaError!!
-            val extraContext =
-                remember(captchaErrorKind) {
-                    buildMap {
-                        put("source", "Tzcs")
-                        put("stage", "captcha")
-                        captchaErrorKind?.name?.let { put("kind", it) }
-                    }
-                }
-            MintErrorBanner(
-                message = activeCaptchaError,
-                trailingAction =
-                    if (captchaErrorUnexpected) {
-                        {
-                            CopyErrorButton(
-                                errorSummary = activeCaptchaError,
+                                errorSummary = banner.rawSummary,
                                 extraContext = extraContext,
                                 contentColor = MaterialTheme.colorScheme.onErrorContainer,
                             )
@@ -1993,3 +1997,11 @@ private fun gradeBadgeColors(grade: String) =
     }
 
 private fun formatTzcsDecimal(value: Double): String = DecimalFormat("0.##", DecimalFormatSymbols(Locale.US)).format(value)
+
+private data class TzcsInlineErrorBannerData(
+    val message: String,
+    val rawSummary: String,
+    val stage: String,
+    val kind: TzcsException.Kind?,
+    val unexpected: Boolean,
+)

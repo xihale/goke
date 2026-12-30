@@ -9,10 +9,12 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -2373,6 +2375,57 @@ fun MintErrorBanner(
                 }
             }
         }
+    }
+}
+
+/**
+ * 统一内联错误横幅显隐包装：
+ * - 缓存最近一次非空错误状态，避免退场折叠期间文案瞬间消失；
+ * - 入场使用 `expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects())`，
+ *   退场使用 `shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects())`；
+ * - [LocalReduceMotion] 开启时通过 `MintTheme` 令牌自动退化为 `snap()`。
+ */
+@Composable
+fun <T : Any> AnimatedErrorBanner(
+    error: T?,
+    modifier: Modifier = Modifier,
+    label: String = "animated-error-banner",
+    content: @Composable (T) -> Unit,
+) {
+    var cached by remember { mutableStateOf(error) }
+    if (error != null) {
+        cached = error
+    }
+    AnimatedVisibility(
+        visible = error != null,
+        modifier = modifier,
+        enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+        exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
+        label = label,
+    ) {
+        val current = cached ?: return@AnimatedVisibility
+        content(current)
+    }
+}
+
+/**
+ * 静态文案内联错误横幅的布尔显隐重载，复用与 [AnimatedErrorBanner] 一致的 `MintTheme` 展开与折叠动效。
+ */
+@Composable
+fun AnimatedErrorBanner(
+    visible: Boolean,
+    modifier: Modifier = Modifier,
+    label: String = "animated-error-banner",
+    content: @Composable () -> Unit,
+) {
+    AnimatedVisibility(
+        visible = visible,
+        modifier = modifier,
+        enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+        exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
+        label = label,
+    ) {
+        content()
     }
 }
 

@@ -384,13 +384,25 @@ fun HotWaterBillsScreen(onBack: () -> Unit) {
                                     showStatus = targetTab == HotWaterBillTab.ALL,
                                     localRecords = localRecords,
                                     shape = expressiveItemShape(idx, active.orders.size),
+                                    modifier =
+                                        Modifier.animateItem(
+                                            fadeInSpec = MintTheme.effects(),
+                                            placementSpec = MintTheme.spec(),
+                                            fadeOutSpec = MintTheme.fastEffects(),
+                                        ),
                                 )
                             }
                             if (active.error != null) {
                                 item(key = "load_more_error") {
                                     MintErrorBanner(
                                         message = stringResource(active.error.errorStringRes()),
-                                        modifier = Modifier.padding(top = 10.dp),
+                                        modifier =
+                                            Modifier
+                                                .animateItem(
+                                                    fadeInSpec = MintTheme.effects(),
+                                                    placementSpec = MintTheme.spec(),
+                                                    fadeOutSpec = MintTheme.fastEffects(),
+                                                ).padding(top = 10.dp),
                                         primaryActionLabel = stringResource(R.string.hotwater_bills_retry),
                                         onPrimaryAction = {
                                             if (!active.isBusy) {
@@ -418,25 +430,40 @@ fun HotWaterBillsScreen(onBack: () -> Unit) {
                                             }
                                         },
                                         enabled = !active.isBusy,
-                                        modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                                        modifier =
+                                            Modifier
+                                                .animateItem(
+                                                    fadeInSpec = MintTheme.effects(),
+                                                    placementSpec = MintTheme.spec(),
+                                                    fadeOutSpec = MintTheme.fastEffects(),
+                                                ).fillMaxWidth()
+                                                .padding(top = 10.dp),
                                     ) {
-                                        if (active.loadingMore) {
-                                            MintProgressIndicator(
-                                                modifier = Modifier.size(16.dp),
-                                                strokeWidth = 2.dp,
-                                            )
-                                            Spacer(Modifier.width(8.dp))
-                                            Text(
-                                                stringResource(R.string.hotwater_bills_loading_more),
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        } else {
-                                            Text(
-                                                stringResource(R.string.hotwater_bills_load_more),
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
+                                        MintContentSwap(
+                                            targetState = active.loadingMore,
+                                            contentAlignment = Alignment.Center,
+                                            label = "hotwater-bills-load-more",
+                                        ) { loadingMore ->
+                                            if (loadingMore) {
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    MintProgressIndicator(
+                                                        modifier = Modifier.size(16.dp),
+                                                        strokeWidth = 2.dp,
+                                                    )
+                                                    Spacer(Modifier.width(8.dp))
+                                                    Text(
+                                                        stringResource(R.string.hotwater_bills_loading_more),
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                }
+                                            } else {
+                                                Text(
+                                                    stringResource(R.string.hotwater_bills_load_more),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -459,11 +486,12 @@ private fun BillRow(
     showStatus: Boolean,
     localRecords: List<HotWaterShowerRecord>,
     shape: Shape = MaterialTheme.shapes.large,
+    modifier: Modifier = Modifier,
 ) {
     val ctx = LocalContext.current
     val scheme = MaterialTheme.colorScheme
     val metrics = HotWaterMetrics.estimateForOrder(order, localRecords)
-    MintCard(shape = shape) {
+    MintCard(modifier = modifier, shape = shape) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
