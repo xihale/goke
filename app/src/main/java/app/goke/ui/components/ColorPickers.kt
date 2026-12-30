@@ -14,7 +14,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -88,7 +87,6 @@ fun formatHexColor(argb: Int): String = String.format(Locale.US, "#%06X", RGB_MA
  * - 统一暴露 `Role.RadioButton`、`selected` 状态、`R.string.color_n` 播报标签与 `≥ 48dp` 触控热区；
  * - 可选挂载「默认」重置项（如学期标识色）、自定义取色弹窗入口与测试标签前缀。
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ColorPicker(
     selected: Int?,

@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
@@ -1063,7 +1062,6 @@ fun MintDialog(
 }
 
 /** 统一居中提醒 / 确认弹窗：28dp 圆角、surfaceContainerHigh 色阶与 [MintDialog] 一致动效和返回手势。 */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MintAlertDialog(
     onDismissRequest: () -> Unit,
