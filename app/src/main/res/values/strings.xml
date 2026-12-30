@@ -961,8 +961,6 @@
     <string name="theme_lightness">明度</string>
     <string name="theme_hex">HEX 颜色</string>
     <string name="theme_hex_invalid">格式：#RRGGBB</string>
-    <string name="theme_hex_current">当前</string>
-    <string name="theme_hex_new">新颜色</string>
     <string name="backup_keep">保留份数</string>
     <string name="backup_keep_n">保留 %1$d 份</string>
     <string name="detail_editor_clear_plan">清除安排</string>
