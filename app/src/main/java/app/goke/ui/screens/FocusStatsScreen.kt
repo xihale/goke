@@ -198,7 +198,14 @@ fun FocusStatsScreen(onBack: () -> Unit) {
                         if (summary.periodSessions == 0) {
                             item(key = "range_empty", contentType = "range_empty") {
                                 MintCard(
-                                    modifier = Modifier.fillMaxWidth().padding(top = 14.dp),
+                                    modifier =
+                                        Modifier
+                                            .animateItem(
+                                                fadeInSpec = MintTheme.effects(),
+                                                placementSpec = MintTheme.spec(),
+                                                fadeOutSpec = MintTheme.fastEffects(),
+                                            ).fillMaxWidth()
+                                            .padding(top = 14.dp),
                                 ) {
                                     Column(
                                         modifier = Modifier.fillMaxWidth(),
@@ -324,7 +331,13 @@ fun FocusStatsScreen(onBack: () -> Unit) {
                             item(key = "course_header", contentType = "section_header") {
                                 SectionLabel(
                                     text = stringResource(R.string.focus_stats_by_course),
-                                    modifier = Modifier.padding(top = 14.dp, bottom = 2.dp),
+                                    modifier =
+                                        Modifier
+                                            .animateItem(
+                                                fadeInSpec = MintTheme.effects(),
+                                                placementSpec = MintTheme.spec(),
+                                                fadeOutSpec = MintTheme.fastEffects(),
+                                            ).padding(top = 14.dp, bottom = 2.dp),
                                 )
                             }
                             val totalCourseMin = summary.periodMinutes.coerceAtLeast(1)
@@ -342,6 +355,12 @@ fun FocusStatsScreen(onBack: () -> Unit) {
                                 ExpressiveGroupItem(
                                     index = index,
                                     count = summary.courseSummaries.size,
+                                    modifier =
+                                        Modifier.animateItem(
+                                            fadeInSpec = MintTheme.effects(),
+                                            placementSpec = MintTheme.spec(),
+                                            fadeOutSpec = MintTheme.fastEffects(),
+                                        ),
                                 ) {
                                     Column(
                                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
@@ -380,7 +399,13 @@ fun FocusStatsScreen(onBack: () -> Unit) {
                             item(key = "task_header", contentType = "section_header") {
                                 SectionLabel(
                                     text = stringResource(R.string.focus_stats_by_task),
-                                    modifier = Modifier.padding(top = 14.dp, bottom = 2.dp),
+                                    modifier =
+                                        Modifier
+                                            .animateItem(
+                                                fadeInSpec = MintTheme.effects(),
+                                                placementSpec = MintTheme.spec(),
+                                                fadeOutSpec = MintTheme.fastEffects(),
+                                            ).padding(top = 14.dp, bottom = 2.dp),
                                 )
                             }
                             itemsIndexed(
@@ -398,7 +423,13 @@ fun FocusStatsScreen(onBack: () -> Unit) {
                                 ExpressiveGroupItem(
                                     index = index,
                                     count = summary.taskSummaries.size,
-                                    modifier = Modifier.testTag("focus_task_summary_${item.taskId.ifBlank { "quick" }}"),
+                                    modifier =
+                                        Modifier
+                                            .animateItem(
+                                                fadeInSpec = MintTheme.effects(),
+                                                placementSpec = MintTheme.spec(),
+                                                fadeOutSpec = MintTheme.fastEffects(),
+                                            ).testTag("focus_task_summary_${item.taskId.ifBlank { "quick" }}"),
                                 ) {
                                     Column(
                                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
@@ -451,7 +482,13 @@ fun FocusStatsScreen(onBack: () -> Unit) {
                             item(key = "timeline_header", contentType = "section_header") {
                                 SectionLabel(
                                     text = stringResource(R.string.focus_stats_timeline),
-                                    modifier = Modifier.padding(top = 14.dp, bottom = 2.dp),
+                                    modifier =
+                                        Modifier
+                                            .animateItem(
+                                                fadeInSpec = MintTheme.effects(),
+                                                placementSpec = MintTheme.spec(),
+                                                fadeOutSpec = MintTheme.fastEffects(),
+                                            ).padding(top = 14.dp, bottom = 2.dp),
                                 )
                             }
                             itemsIndexed(

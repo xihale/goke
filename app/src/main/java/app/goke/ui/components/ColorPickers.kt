@@ -1,6 +1,14 @@
 package app.goke.ui.components
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -111,6 +119,16 @@ fun ColorPicker(
             verticalArrangement = Arrangement.spacedBy(0.dp),
         ) {
             val defaultSelected = customColor == null && selected == null
+            val defaultBg by animateColorAsState(
+                targetValue = if (defaultSelected) scheme.primaryContainer else scheme.surfaceContainerHigh,
+                animationSpec = MintTheme.effects(),
+                label = "default-color-pill-bg",
+            )
+            val defaultFg by animateColorAsState(
+                targetValue = if (defaultSelected) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+                animationSpec = MintTheme.fastEffects(),
+                label = "default-color-pill-fg",
+            )
             Box(
                 Modifier
                     .heightIn(min = 48.dp)
@@ -126,14 +144,14 @@ fun ColorPicker(
                     Modifier
                         .heightIn(min = 28.dp)
                         .clip(RoundedCornerShape(999.dp))
-                        .background(if (defaultSelected) scheme.primaryContainer else scheme.surfaceContainerHigh)
+                        .background(defaultBg)
                         .padding(horizontal = 10.dp, vertical = 4.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         defaultOptionLabel,
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (defaultSelected) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+                        color = defaultFg,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -240,7 +258,11 @@ private fun PaletteColorSwatch(
                 .border(2.dp, ring, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
-            if (selected) {
+            AnimatedVisibility(
+                visible = selected,
+                enter = scaleIn(animationSpec = MintTheme.press(), initialScale = 0.6f) + fadeIn(MintTheme.fastEffects()),
+                exit = scaleOut(animationSpec = MintTheme.press(), targetScale = 0.6f) + fadeOut(MintTheme.fastEffects()),
+            ) {
                 Icon(Icons.Rounded.Check, null, tint = colors.fg(index), modifier = Modifier.size(16.dp))
             }
         }
@@ -258,14 +280,31 @@ private fun CustomColorTriggerSwatch(
     val colors = MintTheme.colors
     val scheme = MaterialTheme.colorScheme
     val customSel = customColor != null
-    val customBg = if (customSel) colors.resolveBg(selectedIndex, customColor) else scheme.surfaceContainerHigh
-    val customFg = if (customSel) colors.resolveFg(selectedIndex, customColor) else scheme.onSurfaceVariant
+    val targetCustomBg = if (customSel) colors.resolveBg(selectedIndex, customColor) else scheme.surfaceContainerHigh
+    val targetCustomFg = if (customSel) colors.resolveFg(selectedIndex, customColor) else scheme.onSurfaceVariant
+    val customBg by animateColorAsState(
+        targetValue = targetCustomBg,
+        animationSpec = MintTheme.effects(),
+        label = "custom-color-bg",
+    )
+    val customFg by animateColorAsState(
+        targetValue = targetCustomFg,
+        animationSpec = MintTheme.fastEffects(),
+        label = "custom-color-fg",
+    )
     val customRing by animateColorAsState(
-        targetValue = if (customSel) customFg else scheme.outlineVariant,
+        targetValue = if (customSel) targetCustomFg else scheme.outlineVariant,
         animationSpec = MintTheme.effects(),
         label = "custom-color-ring",
     )
+    val customBorderWidth by animateDpAsState(
+        targetValue = if (customSel) 2.dp else 1.dp,
+        animationSpec = MintTheme.press(),
+        label = "custom-color-border-width",
+    )
     val customDesc = stringResource(R.string.course_custom_color)
+    val iconFadeSpec = MintTheme.fastEffects<Float>()
+    val iconScaleSpec = MintTheme.press<Float>()
     Box(
         modifier
             .mintClickable(pressedScale = 0.96f, role = Role.Button, selected = customSel, onClick = onClick)
@@ -277,15 +316,28 @@ private fun CustomColorTriggerSwatch(
                 .size(swatchSize)
                 .clip(CircleShape)
                 .background(customBg)
-                .border(if (customSel) 2.dp else 1.dp, customRing, CircleShape),
+                .border(customBorderWidth, customRing, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(
-                if (customSel) Icons.Rounded.Check else Icons.Rounded.Palette,
-                null,
-                tint = customFg,
-                modifier = Modifier.size(16.dp),
-            )
+            AnimatedContent(
+                targetState = customSel,
+                transitionSpec = {
+                    (
+                        fadeIn(iconFadeSpec) +
+                            scaleIn(animationSpec = iconScaleSpec, initialScale = 0.7f) togetherWith
+                            fadeOut(iconFadeSpec) +
+                            scaleOut(animationSpec = iconScaleSpec, targetScale = 0.7f)
+                    ).using(null)
+                },
+                label = "custom-color-icon",
+            ) { isCustomSelected ->
+                Icon(
+                    if (isCustomSelected) Icons.Rounded.Check else Icons.Rounded.Palette,
+                    null,
+                    tint = customFg,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
         }
     }
 }
@@ -485,6 +537,16 @@ internal fun CourseCustomColorDialog(
                                 val presetBg = colors.resolveBg(fallbackColorIndex, presetArgb)
                                 val presetFg = colors.resolveFg(fallbackColorIndex, presetArgb)
                                 val hexLabel = formatHexColor(presetArgb)
+                                val presetBorderColor by animateColorAsState(
+                                    targetValue = if (presetSel) presetFg else scheme.outlineVariant,
+                                    animationSpec = MintTheme.effects(),
+                                    label = "preset-color-ring",
+                                )
+                                val presetBorderWidth by animateDpAsState(
+                                    targetValue = if (presetSel) 2.dp else 1.dp,
+                                    animationSpec = MintTheme.press(),
+                                    label = "preset-color-border-width",
+                                )
                                 Box(
                                     Modifier
                                         .weight(1f)
@@ -502,13 +564,17 @@ internal fun CourseCustomColorDialog(
                                             .clip(CircleShape)
                                             .background(presetBg)
                                             .border(
-                                                if (presetSel) 2.dp else 1.dp,
-                                                if (presetSel) presetFg else scheme.outlineVariant,
+                                                presetBorderWidth,
+                                                presetBorderColor,
                                                 CircleShape,
                                             ),
                                         contentAlignment = Alignment.Center,
                                     ) {
-                                        if (presetSel) {
+                                        androidx.compose.animation.AnimatedVisibility(
+                                            visible = presetSel,
+                                            enter = scaleIn(animationSpec = MintTheme.press(), initialScale = 0.6f) + fadeIn(MintTheme.fastEffects()),
+                                            exit = scaleOut(animationSpec = MintTheme.press(), targetScale = 0.6f) + fadeOut(MintTheme.fastEffects()),
+                                        ) {
                                             Icon(Icons.Rounded.Check, null, tint = presetFg, modifier = Modifier.size(14.dp))
                                         }
                                     }

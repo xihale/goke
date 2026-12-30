@@ -98,13 +98,26 @@ BARE_ANIMATION_SPEC_POSITIONS: dict[str, int] = {
     "animateContentSize": 0,
     "Crossfade": 2,
     "animateTo": 1,
+    "animateScrollToPage": 2,
 }
 ALPHA_IDENTIFIER_RE = re.compile(r"(?:alpha|opacity)", re.IGNORECASE)
 LABEL_ARG_RE = re.compile(r'\blabel\s*=\s*"([^"]*)"')
-ADHOC_MOTION_SPEC_RE = re.compile(r"(?<![.\w])(?:spring|tween)\s*(?:<[^>]+>\s*)?\(")
-OVERLAY_PROGRESS_ANIMATABLE_ZERO_RE = re.compile(
-    r"\b(?:val|var)\s+(?:(?:open|enter|overlay|dialog|sheet|menu|popup)Progress|progress)\s*=\s*"
-    r"remember(?:\s*\([^)]*\))?\s*\{\s*Animatable\s*\(\s*0(?:f|\.0f?)?\s*\)\s*\}",
+ADHOC_MOTION_SPEC_RE = re.compile(
+    r"(?<![.\w])(?:spring|tween|exponentialDecay)\s*(?:<[^>]+>\s*)?\("
+)
+ANIMATED_VISIBILITY_NULL_GUARD_RE = re.compile(r"([A-Za-z_][A-Za-z0-9_.]*)\s*!=\s*null\b")
+ANIMATED_VISIBILITY_NONEMPTY_GUARD_RE = re.compile(
+    r"([A-Za-z_][A-Za-z0-9_.]*)\.(?:isNotEmpty|isNotBlank)\s*\(\s*\)"
+)
+COLLECTION_READ_METHODS = (
+    "forEach|forEachIndexed|map|mapIndexed|take|first|firstOrNull|"
+    "last|lastOrNull|size|count|joinToString|filter|sortedBy|indices"
+)
+OVERLAY_ZERO_ANIMATABLE_RE = re.compile(
+    r"\b(?:val|var)\s+("
+    r"(?:open|menu|overlay|dialog|sheet|modal|popup|scrim|enter|fade|box)(?:Progress|Alpha)"
+    r"|progress|alpha"
+    r")\s*=\s*remember(?:\s*\([^)]*\))?\s*\{\s*Animatable\s*\(\s*0(?:f|\.0f?)?\s*\)\s*\}",
     re.MULTILINE,
 )
 COMPOSE_FILE_RE = re.compile(r"@Composable\b|(?<![.\w])setContent\s*[\({]")
@@ -1465,7 +1478,7 @@ def check_motion_rules(path: pathlib.Path, violations: list[tuple[str, str, int,
                         "no-adhoc-motion-spec",
                         rel,
                         i,
-                        "禁止在 Theme.kt 外内联 spring() / tween()，请复用 MintTheme 动效令牌（特殊物理效果请加 // ui-lint-ok:）",
+                        "禁止在 Theme.kt 外内联 spring() / tween() / exponentialDecay()，请复用 MintTheme 动效令牌（特殊物理效果请加 // ui-lint-ok:）",
                     )
                 )
 
@@ -1611,22 +1624,97 @@ def check_motion_rules(path: pathlib.Path, violations: list[tuple[str, str, int,
                 )
             )
 
-    # 17. no-unguarded-overlay-animatable
-    for m_anim in OVERLAY_PROGRESS_ANIMATABLE_ZERO_RE.finditer(code_text):
-        decl_line = text[: m_anim.start()].count("\n") + 1
+    # 17. no-uncached-animated-visibility-exit
+    for _name, start, call in iter_calls(text, ("AnimatedVisibility",)):
+        call_start_line = text[:start].count("\n") + 1
+        stripped = lines[call_start_line - 1].lstrip()
+        if stripped.startswith("//") or stripped.startswith("*") or stripped.startswith("import "):
+            continue
+        line_start_offset = text.rfind("\n", 0, start) + 1
+        if "//" in text[line_start_offset:start]:
+            continue
+        if has_opt_out(lines, call_start_line, KT_OPT_OUT):
+            continue
+        end_of_call = start + len(call)
+        m_trailing = re.match(r"\s*\{", text[end_of_call:])
+        if not m_trailing:
+            continue
+        b_open = end_of_call + m_trailing.end() - 1
+        b_end = find_balanced_braces(text, b_open)
+        if b_end is None:
+            continue
+        code_call = re.sub(r"//[^\n]*", "", call)
+        inner = code_call[code_call.index("(") + 1 : -1].strip()
+        args = _split_top_level_args(inner)
+        vis_expr = ""
+        for idx, arg in enumerate(args):
+            if re.match(r"^visible\s*=(?!=)", arg):
+                vis_expr = re.sub(r"^visible\s*=\s*", "", arg).strip()
+                break
+            if idx == 0 and not NAMED_ARG_PREFIX_RE.match(arg):
+                vis_expr = arg.strip()
+                break
+        if not vis_expr:
+            continue
+
+        body_code = re.sub(r"//[^\n]*", lambda m: " " * len(m.group(0)), text[b_open:b_end])
+        reported_vars: set[str] = set()
+        for var in ANIMATED_VISIBILITY_NULL_GUARD_RE.findall(vis_expr):
+            if var in reported_vars:
+                continue
+            pat = re.compile(rf"(?<![.\w]){re.escape(var)}(?:\s*\?\.|\s*!!|\s*\?:\s*return\b)")
+            m_read = pat.search(body_code)
+            if not m_read:
+                continue
+            match_line = text[: b_open + m_read.start()].count("\n") + 1
+            if not has_opt_out(lines, match_line, KT_OPT_OUT):
+                reported_vars.add(var)
+                violations.append(
+                    (
+                        "no-uncached-animated-visibility-exit",
+                        rel,
+                        match_line,
+                        f"AnimatedVisibility 退场期间直接读取可空状态 {var} 会导致首帧内容闪空，请先用 remember + SideEffect 缓存最后一次非空值再渲染（确需豁免请加 // ui-lint-ok:）",
+                    )
+                )
+
+        for var in ANIMATED_VISIBILITY_NONEMPTY_GUARD_RE.findall(vis_expr):
+            if var in reported_vars:
+                continue
+            pat = re.compile(
+                rf"(?<![.\w]){re.escape(var)}(?:\s*\.\s*(?:{COLLECTION_READ_METHODS})\b|\s*\[)"
+            )
+            m_read = pat.search(body_code)
+            if not m_read:
+                continue
+            match_line = text[: b_open + m_read.start()].count("\n") + 1
+            if not has_opt_out(lines, match_line, KT_OPT_OUT):
+                reported_vars.add(var)
+                violations.append(
+                    (
+                        "no-uncached-animated-visibility-exit",
+                        rel,
+                        match_line,
+                        f"AnimatedVisibility 退场期间直接读取集合/文本状态 {var} 会导致退场内容坍缩为空，请先用 remember + SideEffect 缓存最后一次非空快照并配合 ifEmpty/ifBlank 渲染（确需豁免请加 // ui-lint-ok:）",
+                    )
+                )
+
+    # 18. no-unguarded-zero-animatable-overlay
+    for m_anim in OVERLAY_ZERO_ANIMATABLE_RE.finditer(code_text):
+        match_line = text[: m_anim.start()].count("\n") + 1
         end_line = text[: m_anim.end()].count("\n") + 1
-        stripped = lines[decl_line - 1].lstrip()
+        stripped = lines[match_line - 1].lstrip()
         if stripped.startswith("*") or stripped.startswith("import "):
             continue
-        if not has_opt_out(lines, decl_line, KT_OPT_OUT) and not has_opt_out(
+        if not has_opt_out(lines, match_line, KT_OPT_OUT) and not has_opt_out(
             lines, end_line, KT_OPT_OUT
         ):
             violations.append(
                 (
-                    "no-unguarded-overlay-animatable",
+                    "no-unguarded-zero-animatable-overlay",
                     rel,
-                    decl_line,
-                    "浮层展示进度禁止直接初始化为 Animatable(0f)（会在 LocalReduceMotion 下首帧闪白），请改用 Animatable(if (reduce) 1f else 0f)（确需豁免请加 // ui-lint-ok:）",
+                    match_line,
+                    f"浮层进度/透明度 {m_anim.group(1)} 直接初始化为 Animatable(0f) 会在 LocalReduceMotion 下首帧闪白/闪透明，请改为根据 reduce/visible 初始化（如 Animatable(if (reduce && visible) 1f else 0f)，确需豁免请加 // ui-lint-ok:）",
                 )
             )
 

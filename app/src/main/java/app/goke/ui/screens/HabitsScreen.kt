@@ -590,6 +590,10 @@ fun HabitEntryCard(
             Spacer(Modifier.height(8.dp))
             val previewHabits = displayList.take(3)
             val scheme = MaterialTheme.colorScheme
+            val reduce = LocalReduceMotion.current
+            val enterFade = MintTheme.effects<Float>()
+            val exitFade = MintTheme.fastEffects<Float>()
+            val popSpec = MintTheme.expressivePop<Float>()
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -636,11 +640,22 @@ fun HabitEntryCard(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f),
                             )
-                            Box(
+                            AnimatedContent(
+                                targetState = achieved,
                                 modifier = Modifier.size(18.dp),
+                                transitionSpec = {
+                                    val transition =
+                                        if (reduce) {
+                                            EnterTransition.None togetherWith ExitTransition.None
+                                        } else {
+                                            (fadeIn(enterFade) + scaleIn(popSpec, initialScale = 0.8f)) togetherWith fadeOut(exitFade)
+                                        }
+                                    transition.using(null)
+                                },
                                 contentAlignment = Alignment.Center,
-                            ) {
-                                if (achieved) {
+                                label = "habit-entry-check-icon",
+                            ) { isAchieved ->
+                                if (isAchieved) {
                                     Icon(
                                         imageVector = Icons.Rounded.Check,
                                         contentDescription = null,

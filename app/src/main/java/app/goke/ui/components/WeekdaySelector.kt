@@ -1,5 +1,6 @@
 package app.goke.ui.components
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -15,6 +16,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -28,6 +30,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.goke.R
+import app.goke.ui.theme.MintTheme
 import app.goke.ui.weekdayShort
 
 /** 星期单选 7 列行（周一至周日，暴露 `Role.RadioButton` 与 `selected` 语义）。 */
@@ -124,6 +127,16 @@ private fun WeekdaySelectorContent(
                         } else {
                             Modifier
                         }
+                    val chipBg by animateColorAsState(
+                        targetValue = if (on) scheme.primary else scheme.surfaceContainerHighest,
+                        animationSpec = MintTheme.effects(),
+                        label = "weekday-chip-bg",
+                    )
+                    val chipLabelColor by animateColorAsState(
+                        targetValue = if (on) scheme.onPrimary else scheme.onSurfaceVariant,
+                        animationSpec = MintTheme.fastEffects(),
+                        label = "weekday-chip-label",
+                    )
                     Box(
                         cellModifier
                             .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
@@ -138,13 +151,13 @@ private fun WeekdaySelectorContent(
                             Modifier
                                 .sizeIn(minWidth = 44.dp, minHeight = 44.dp)
                                 .clip(CircleShape)
-                                .background(if (on) scheme.primary else scheme.surfaceContainerHighest),
+                                .background(chipBg),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
                                 ctx.weekdayShort(d),
                                 style = MaterialTheme.typography.labelLarge,
-                                color = if (on) scheme.onPrimary else scheme.onSurfaceVariant,
+                                color = chipLabelColor,
                                 fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,

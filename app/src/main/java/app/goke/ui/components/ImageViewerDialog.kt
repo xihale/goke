@@ -6,7 +6,6 @@ import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.VectorConverter
-import androidx.compose.animation.core.exponentialDecay
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
@@ -661,7 +660,7 @@ private fun ZoomableImagePage(
     val scaleAnim = remember(file) { Animatable(1f) }
     val offsetAnim = remember(file) { Animatable(Offset.Zero, Offset.VectorConverter) }
     val motionJob = remember(file) { arrayOfNulls<Job>(1) }
-    val panDecaySpec = remember { exponentialDecay<Offset>(frictionMultiplier = 1.8f) }
+    val panDecaySpec = remember { MintTheme.panDecaySpec<Offset>() }
     val minFlingVelocityPx = with(density) { 50.dp.toPx() }
     val onTapRef by rememberUpdatedState(onTap)
     val onScaleChangedRef by rememberUpdatedState(onScaleChanged)

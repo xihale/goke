@@ -62,6 +62,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -2901,28 +2902,35 @@ private fun RepairQuickSubmitSheet(
                 )
             }
 
+            val cachedFaultCategoriesState = remember { mutableStateOf(faultCategories) }
+            SideEffect { if (faultCategories.isNotEmpty()) cachedFaultCategoriesState.value = faultCategories }
+            val shownFaultCategories = faultCategories.ifEmpty { cachedFaultCategoriesState.value }
             AnimatedVisibility(
                 visible = faultQuery.isBlank() && showAllFaults && faultCategories.isNotEmpty(),
                 enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
                 exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
             ) {
-                MintCard {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        InlineTabStrip(
-                            options = faultCategories.map { it.largeName to it.largeName },
-                            selected = selectedCategoryName,
-                            onSelect = { selectedCategoryName = it },
-                            contentPadding = PaddingValues(0.dp),
-                        )
-                        val group = faultCategories.firstOrNull { it.largeName == selectedCategoryName } ?: faultCategories.first()
-                        FlatOptionGroup(
-                            options = group.items.map { it.id to it.name },
-                            selected = selectedFaultId,
-                            onSelect = { nextId ->
-                                selectedFaultId = nextId
-                                showAllFaults = false
-                            },
-                        )
+                if (shownFaultCategories.isNotEmpty()) {
+                    MintCard {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            InlineTabStrip(
+                                options = shownFaultCategories.map { it.largeName to it.largeName },
+                                selected = selectedCategoryName,
+                                onSelect = { selectedCategoryName = it },
+                                contentPadding = PaddingValues(0.dp),
+                            )
+                            val group =
+                                shownFaultCategories.firstOrNull { it.largeName == selectedCategoryName }
+                                    ?: shownFaultCategories.first()
+                            FlatOptionGroup(
+                                options = group.items.map { it.id to it.name },
+                                selected = selectedFaultId,
+                                onSelect = { nextId ->
+                                    selectedFaultId = nextId
+                                    showAllFaults = false
+                                },
+                            )
+                        }
                     }
                 }
             }

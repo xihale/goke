@@ -3,8 +3,11 @@ package app.goke.ui.screens
 import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -52,6 +55,7 @@ import app.goke.ui.LocalNav
 import app.goke.ui.Tab
 import app.goke.ui.rememberNav
 import app.goke.ui.theme.GokeTheme
+import app.goke.ui.theme.LocalReduceMotion
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -273,5 +277,56 @@ class HabitPrimitivesUiTest {
         pendingNode.performClick()
         rule.waitForIdle()
         assertEquals(pendingHabit.id, clickedHabitId)
+    }
+
+    @Test
+    fun habitEntryCardToggleSnapsCleanlyUnderReduceMotion() {
+        val today = LocalDate.of(2026, 12, 29)
+        val habit = Habit(id = "h-rm", name = "拉伸", checkInMode = HabitCheckInMode.COMPLETE_ALL)
+        val completedCheckIn =
+            HabitCheckIn(
+                id = "ci-rm",
+                habitId = habit.id,
+                date = today,
+                status = HabitCheckInStatus.COMPLETED,
+                amount = 1,
+            )
+        var achievedState by mutableStateOf(false)
+
+        rule.mainClock.autoAdvance = false
+        rule.setContent {
+            val snap =
+                Snapshot(
+                    habits = listOf(habit),
+                    habitCheckIns = if (achievedState) listOf(completedCheckIn) else emptyList(),
+                )
+            GokeTheme(settings = lightSettings) {
+                CompositionLocalProvider(LocalReduceMotion provides true) {
+                    HabitEntryCard(
+                        snap = snap,
+                        date = today,
+                        onOpenHabits = {},
+                        onOpenDetail = {},
+                        onQuickCheckIn = { achievedState = !achievedState },
+                    )
+                }
+            }
+        }
+        rule.mainClock.advanceTimeByFrame()
+
+        val checkboxRole = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Checkbox)
+        val rowNode = rule.onNode(hasText("拉伸") and checkboxRole)
+        rowNode.assert(SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.Off))
+
+        rowNode.performClick()
+        rule.mainClock.advanceTimeByFrame()
+        rule.mainClock.advanceTimeByFrame()
+        rowNode.assert(SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.On))
+        saveShot("habit_entry_card_checked")
+
+        rowNode.performClick()
+        rule.mainClock.advanceTimeByFrame()
+        rule.mainClock.advanceTimeByFrame()
+        rowNode.assert(SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.Off))
     }
 }
