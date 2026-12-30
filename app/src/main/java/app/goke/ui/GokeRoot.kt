@@ -68,6 +68,7 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalResources
@@ -80,7 +81,10 @@ import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.constrainHeight
+import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.offset
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -475,12 +479,6 @@ fun GokeRoot(
                         animationSpec = MintTheme.spec(),
                         label = "focus-pill-lift",
                     )
-                val focusPillEndPadding by
-                    animateDpAsState(
-                        targetValue = if (!onRoute) 88.dp else 16.dp,
-                        animationSpec = MintTheme.spec(),
-                        label = "focus-pill-end-padding",
-                    )
                 AnimatedVisibility(
                     visible = showFocusPill,
                     enter = fadeIn(MintTheme.effects()) + slideInVertically(MintTheme.spec()) { it / 2 },
@@ -491,19 +489,38 @@ fun GokeRoot(
                             .zIndex(3.2f)
                             .imePadding()
                             .navigationBarsPadding()
-                            .padding(start = 16.dp, end = focusPillEndPadding, bottom = focusPillAnchorBottom)
+                            .padding(start = 16.dp, bottom = focusPillAnchorBottom)
                             .graphicsLayer { translationY = -focusPillExtraLiftState.value.toPx() },
                 ) {
                     val shown = focusPillShown
                     if (shown != null) {
+                        val focusPillEndPaddingState =
+                            animateDpAsState(
+                                targetValue = if (!onRoute) 88.dp else 16.dp,
+                                animationSpec = MintTheme.spec(),
+                                label = "focus-pill-end-padding",
+                            )
                         val (active, cachedTitle) = shown
-                        FocusReturnPill(
-                            active = active,
-                            taskTitle = cachedTitle.ifBlank { stringResource(R.string.focus_title) },
-                            nowMsFlow = app.focusTimer.nowMs,
-                            onOpenTimer = { nav.push(Route.FocusTimer(active.taskId)) },
-                            onTogglePauseResume = { app.focusTimer.togglePauseResume() },
-                        )
+                        Box(
+                            modifier =
+                                Modifier.layout { measurable, constraints ->
+                                    val endPadPx = focusPillEndPaddingState.value.roundToPx().coerceAtLeast(0)
+                                    val placeable = measurable.measure(constraints.offset(horizontal = -endPadPx))
+                                    val width = constraints.constrainWidth(placeable.width + endPadPx)
+                                    val height = constraints.constrainHeight(placeable.height)
+                                    layout(width, height) {
+                                        placeable.placeRelative(0, 0)
+                                    }
+                                },
+                        ) {
+                            FocusReturnPill(
+                                active = active,
+                                taskTitle = cachedTitle.ifBlank { stringResource(R.string.focus_title) },
+                                nowMsFlow = app.focusTimer.nowMs,
+                                onOpenTimer = { nav.push(Route.FocusTimer(active.taskId)) },
+                                onTogglePauseResume = { app.focusTimer.togglePauseResume() },
+                            )
+                        }
                     }
                 }
 

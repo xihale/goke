@@ -36,6 +36,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -263,11 +267,19 @@ fun FocusStatsScreen(onBack: () -> Unit) {
                                                 } else {
                                                     0.06f
                                                 }
-                                            val animatedFraction by animateFloatAsState(
-                                                targetValue = if (chartEntered || reduceMotion) targetFraction else 0.06f,
-                                                animationSpec = barSpec,
-                                                label = "focus-trend-bar-$index",
-                                            )
+                                            val animatedFractionState =
+                                                animateFloatAsState(
+                                                    targetValue = if (chartEntered || reduceMotion) targetFraction else 0.06f,
+                                                    animationSpec = barSpec,
+                                                    label = "focus-trend-bar-$index",
+                                                )
+                                            val barColor =
+                                                if (bucket.focusedMinutes > 0) {
+                                                    scheme.primary
+                                                } else {
+                                                    scheme.surfaceContainerHighest
+                                                }
+                                            val barPath = remember { Path() }
                                             Column(
                                                 modifier = Modifier.weight(1f).fillMaxHeight(),
                                                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -300,15 +312,27 @@ fun FocusStatsScreen(onBack: () -> Unit) {
                                                         modifier =
                                                             Modifier
                                                                 .fillMaxWidth(0.62f)
-                                                                .fillMaxHeight(animatedFraction.coerceIn(0.06f, 1f))
-                                                                .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp))
-                                                                .background(
-                                                                    if (bucket.focusedMinutes > 0) {
-                                                                        scheme.primary
-                                                                    } else {
-                                                                        scheme.surfaceContainerHighest
-                                                                    },
-                                                                ),
+                                                                .fillMaxHeight()
+                                                                .drawBehind {
+                                                                    val fraction = animatedFractionState.value.coerceIn(0.06f, 1f)
+                                                                    val barHeight = size.height * fraction
+                                                                    val topY = size.height - barHeight
+                                                                    val radiusPx = 6.dp.toPx().coerceAtMost(minOf(size.width / 2f, barHeight))
+                                                                    barPath.reset()
+                                                                    barPath.addRoundRect(
+                                                                        RoundRect(
+                                                                            left = 0f,
+                                                                            top = topY,
+                                                                            right = size.width,
+                                                                            bottom = size.height,
+                                                                            topLeftCornerRadius = CornerRadius(radiusPx, radiusPx),
+                                                                            topRightCornerRadius = CornerRadius(radiusPx, radiusPx),
+                                                                            bottomRightCornerRadius = CornerRadius.Zero,
+                                                                            bottomLeftCornerRadius = CornerRadius.Zero,
+                                                                        ),
+                                                                    )
+                                                                    drawPath(path = barPath, color = barColor)
+                                                                },
                                                     )
                                                 }
                                                 Spacer(Modifier.height(6.dp))

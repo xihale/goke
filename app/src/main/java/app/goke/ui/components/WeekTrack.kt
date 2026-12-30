@@ -1361,16 +1361,18 @@ fun FlatOptionRow(
         animationSpec = MintTheme.fastEffects(),
         label = "flat-option-label",
     )
-    val washAlpha by animateFloatAsState(
-        targetValue = if (selected) 0.06f else 0f,
-        animationSpec = MintTheme.fastEffects(),
-        label = "flat-option-wash",
-    )
-    val checkProgress by animateFloatAsState(
-        targetValue = if (selected) 1f else 0f,
-        animationSpec = if (selected) MintTheme.expressivePop() else MintTheme.tuckExit(),
-        label = "flat-option-check",
-    )
+    val washAlphaState =
+        animateFloatAsState(
+            targetValue = if (selected) 0.06f else 0f,
+            animationSpec = MintTheme.fastEffects(),
+            label = "flat-option-wash",
+        )
+    val checkProgressState =
+        animateFloatAsState(
+            targetValue = if (selected) 1f else 0f,
+            animationSpec = MintTheme.fastEffects(),
+            label = "flat-option-check",
+        )
     Row(
         modifier =
             modifier
@@ -1378,6 +1380,7 @@ fun FlatOptionRow(
                 .heightIn(min = 48.dp)
                 .then(if (inGroup) Modifier else Modifier.clip(RoundedCornerShape(10.dp)))
                 .drawBehind {
+                    val washAlpha = washAlphaState.value
                     if (washAlpha > 0.002f) {
                         drawRect(scheme.primary.copy(alpha = washAlpha))
                     }
@@ -1417,22 +1420,20 @@ fun FlatOptionRow(
             modifier = Modifier.size(18.dp),
             contentAlignment = Alignment.Center,
         ) {
-            if (selected || checkProgress > 0.01f) {
-                Icon(
-                    imageVector = Icons.Rounded.Check,
-                    contentDescription = null,
-                    tint = scheme.primary,
-                    modifier =
-                        Modifier
-                            .size(18.dp)
-                            .graphicsLayer {
-                                val p = checkProgress
-                                scaleX = 0.55f + 0.45f * p
-                                scaleY = 0.55f + 0.45f * p
-                                alpha = p.coerceIn(0f, 1f)
-                            },
-                )
-            }
+            Icon(
+                imageVector = Icons.Rounded.Check,
+                contentDescription = null,
+                tint = scheme.primary,
+                modifier =
+                    Modifier
+                        .size(18.dp)
+                        .graphicsLayer {
+                            val p = checkProgressState.value
+                            scaleX = 0.55f + 0.45f * p
+                            scaleY = 0.55f + 0.45f * p
+                            alpha = p.coerceIn(0f, 1f)
+                        },
+            )
         }
     }
 }

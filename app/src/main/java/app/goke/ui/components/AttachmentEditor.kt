@@ -59,7 +59,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
@@ -74,6 +73,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -83,7 +83,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.constrain
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.core.content.FileProvider
@@ -433,26 +435,34 @@ private fun ImageAttachmentGrid(
                 }
             }
         val tileSlotsRef by rememberUpdatedState(tileSlots)
+        val gapPxRef by rememberUpdatedState(gapPx)
 
-        val totalHeightDp by animateDpAsState(
-            targetValue = with(density) { rowYs.second.toDp() },
-            animationSpec = MintTheme.layoutSettle(),
-            label = "attachment-grid-height",
-        )
+        val totalHeightDpState =
+            animateDpAsState(
+                targetValue = with(density) { rowYs.second.toDp() },
+                animationSpec = MintTheme.layoutSettle(),
+                label = "attachment-grid-height",
+            )
 
-        val guideAlpha by animateFloatAsState(
-            targetValue = if (isResizing) 1f else 0f,
-            animationSpec = MintTheme.effects(),
-            label = "attachment-guide-alpha",
-        )
+        val guideAlphaState =
+            animateFloatAsState(
+                targetValue = if (isResizing) 1f else 0f,
+                animationSpec = MintTheme.effects(),
+                label = "attachment-guide-alpha",
+            )
         val primaryColor = MaterialTheme.colorScheme.primary
 
         Box(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .height(totalHeightDp)
-                    .pointerInput(images.map { it.file }, containerWidthPx) {
+                    .layout { measurable, constraints ->
+                        val h = totalHeightDpState.value.roundToPx().coerceIn(constraints.minHeight, constraints.maxHeight)
+                        val placeable = measurable.measure(constraints.copy(minHeight = h, maxHeight = h))
+                        layout(placeable.width, h) {
+                            placeable.placeRelative(0, 0)
+                        }
+                    }.pointerInput(images.map { it.file }, containerWidthPx) {
                         detectDragGesturesAfterLongPress(
                             onDragStart = { startOffset ->
                                 val hitIdx =
@@ -468,7 +478,7 @@ private fun ImageAttachmentGrid(
                                     startCols = startC
                                     targetCols = startC
                                     activeIndex = hitIdx
-                                    rawDragWidthPx = tileWidthForColumns(containerWidthPx, startC, gapPx)
+                                    rawDragWidthPx = tileWidthForColumns(containerWidthPx, startC, gapPxRef)
                                     isResizing = true
                                 }
                             },
@@ -481,7 +491,7 @@ private fun ImageAttachmentGrid(
                                         widthPx = rawDragWidthPx,
                                         containerWidth = containerWidthPx,
                                         currentCols = targetCols,
-                                        gapPx = gapPx,
+                                        gapPx = gapPxRef,
                                     )
                                 if (nextCols != targetCols) {
                                     targetCols = nextCols
@@ -507,32 +517,32 @@ private fun ImageAttachmentGrid(
                         )
                     },
         ) {
-            if (guideAlpha > 0.01f) {
-                Canvas(
-                    modifier =
-                        Modifier
-                            .fillMaxSize()
-                            .zIndex(0f),
-                ) {
-                    val guideSlotW = tileWidthForColumns(size.width, targetCols, gapPx)
-                    val strokePx = 1.5.dp.toPx()
-                    val dashEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 9f), 0f)
-                    for (c in 0 until targetCols) {
-                        val x = c * (guideSlotW + gapPx)
-                        drawRoundRect(
-                            color = primaryColor.copy(alpha = 0.07f * guideAlpha),
-                            topLeft = Offset(x, 0f),
-                            size = Size(guideSlotW, size.height),
-                            cornerRadius = CornerRadius(cornerPx, cornerPx),
-                        )
-                        drawRoundRect(
-                            color = primaryColor.copy(alpha = 0.42f * guideAlpha),
-                            topLeft = Offset(x, 0f),
-                            size = Size(guideSlotW, size.height),
-                            cornerRadius = CornerRadius(cornerPx, cornerPx),
-                            style = Stroke(width = strokePx, pathEffect = dashEffect),
-                        )
-                    }
+            Canvas(
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .zIndex(0f),
+            ) {
+                val guideAlpha = guideAlphaState.value
+                if (guideAlpha <= 0.01f) return@Canvas
+                val guideSlotW = tileWidthForColumns(size.width, targetCols, gapPx)
+                val strokePx = 1.5.dp.toPx()
+                val dashEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 9f), 0f)
+                for (c in 0 until targetCols) {
+                    val x = c * (guideSlotW + gapPx)
+                    drawRoundRect(
+                        color = primaryColor.copy(alpha = 0.07f * guideAlpha),
+                        topLeft = Offset(x, 0f),
+                        size = Size(guideSlotW, size.height),
+                        cornerRadius = CornerRadius(cornerPx, cornerPx),
+                    )
+                    drawRoundRect(
+                        color = primaryColor.copy(alpha = 0.42f * guideAlpha),
+                        topLeft = Offset(x, 0f),
+                        size = Size(guideSlotW, size.height),
+                        cornerRadius = CornerRadius(cornerPx, cornerPx),
+                        style = Stroke(width = strokePx, pathEffect = dashEffect),
+                    )
                 }
             }
 
@@ -575,21 +585,24 @@ private fun ImageAttachmentGrid(
                         MintTheme.layoutSettleSpec<Float>(reduce)
                     }
 
-                val animX by animateFloatAsState(targetX, posSpec, label = "tile-x-$index")
-                val animY by animateFloatAsState(slotY, posSpec, label = "tile-y-$index")
-                val animW by animateFloatAsState(targetW, sizeSpec, label = "tile-w-$index")
-                val animH by animateFloatAsState(targetH, sizeSpec, label = "tile-h-$index")
-                val tileAlpha by animateFloatAsState(
-                    targetValue = if (isResizing && !isActive) 0.78f else 1f,
-                    animationSpec = MintTheme.effects(),
-                    label = "tile-alpha-$index",
-                )
-                val activeLift by animateFloatAsState(
-                    targetValue = if (isActive) 1.02f else 1f,
-                    animationSpec = MintTheme.spec(),
-                    label = "tile-lift-$index",
-                )
+                val animXState = animateFloatAsState(targetX, posSpec, label = "tile-x-$index")
+                val animYState = animateFloatAsState(slotY, posSpec, label = "tile-y-$index")
+                val animWState = animateFloatAsState(targetW, sizeSpec, label = "tile-w-$index")
+                val animHState = animateFloatAsState(targetH, sizeSpec, label = "tile-h-$index")
+                val tileAlphaState =
+                    animateFloatAsState(
+                        targetValue = if (isResizing && !isActive) 0.78f else 1f,
+                        animationSpec = MintTheme.effects(),
+                        label = "tile-alpha-$index",
+                    )
+                val activeLiftState =
+                    animateFloatAsState(
+                        targetValue = if (isActive) 1.02f else 1f,
+                        animationSpec = MintTheme.spec(),
+                        label = "tile-lift-$index",
+                    )
 
+                val currentIndex by rememberUpdatedState(index)
                 val interactionSource = remember { MutableInteractionSource() }
                 val shape = RoundedCornerShape(cornerDp)
                 val removeDesc = stringResource(R.string.remove_attachment)
@@ -597,16 +610,22 @@ private fun ImageAttachmentGrid(
                 Box(
                     modifier =
                         Modifier
-                            .offset { IntOffset(animX.roundToInt(), animY.roundToInt()) }
-                            .size(
-                                width = with(density) { animW.toDp() },
-                                height = with(density) { animH.toDp() },
-                            ).zIndex(if (isActive) 2f else 1f)
+                            .offset { IntOffset(animXState.value.roundToInt(), animYState.value.roundToInt()) }
+                            .layout { measurable, constraints ->
+                                val w = animWState.value.roundToInt().coerceAtLeast(0)
+                                val h = animHState.value.roundToInt().coerceAtLeast(0)
+                                val constrained = constraints.constrain(Constraints.fixed(w, h))
+                                val placeable = measurable.measure(constrained)
+                                layout(placeable.width, placeable.height) {
+                                    placeable.placeRelative(0, 0)
+                                }
+                            }.zIndex(if (isActive) 2f else 1f)
                             .graphicsLayer {
-                                scaleX = activeLift
-                                scaleY = activeLift
-                            }.alpha(tileAlpha)
-                            .then(
+                                val lift = activeLiftState.value
+                                scaleX = lift
+                                scaleY = lift
+                                alpha = tileAlphaState.value
+                            }.then(
                                 if (isActive) {
                                     Modifier.shadow(10.dp, shape)
                                 } else {
@@ -632,7 +651,7 @@ private fun ImageAttachmentGrid(
                                         }
                                     },
                                     onTap = {
-                                        if (!isResizingRef) onOpenRef(index)
+                                        if (!isResizingRef) onOpenRef(currentIndex)
                                     },
                                 )
                             },

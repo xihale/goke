@@ -1,15 +1,11 @@
 package app.goke.ui.screens
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -539,29 +535,19 @@ private fun MonthlyDayTile(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val targetBg =
+    val bg =
         when (cell.status) {
             HabitCheckInStatus.COMPLETED -> accent
             HabitCheckInStatus.PARTIAL -> accentBg
             HabitCheckInStatus.SKIPPED -> MaterialTheme.colorScheme.surfaceContainerHighest
             HabitCheckInStatus.UNACHIEVED, null -> MaterialTheme.colorScheme.surfaceContainerLow
         }
-    val targetFg =
+    val fg =
         when {
             cell.status == HabitCheckInStatus.COMPLETED -> MaterialTheme.colorScheme.surface
             cell.isFuture -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
             else -> MaterialTheme.colorScheme.onSurface
         }
-    val bg by animateColorAsState(
-        targetValue = targetBg,
-        animationSpec = MintTheme.effects(),
-        label = "habit-day-bg",
-    )
-    val fg by animateColorAsState(
-        targetValue = targetFg,
-        animationSpec = MintTheme.effects(),
-        label = "habit-day-fg",
-    )
     val shape = RoundedCornerShape(10.dp)
     Box(
         modifier =
@@ -586,11 +572,7 @@ private fun MonthlyDayTile(
                 color = fg,
                 fontWeight = if (isToday) FontWeight.Bold else FontWeight.Normal,
             )
-            AnimatedVisibility(
-                visible = cell.status == HabitCheckInStatus.SKIPPED,
-                enter = fadeIn(MintTheme.effects()) + expandVertically(MintTheme.spec()),
-                exit = fadeOut(MintTheme.fastEffects()) + shrinkVertically(MintTheme.tuckExit()),
-            ) {
+            if (cell.status == HabitCheckInStatus.SKIPPED) {
                 Text(
                     text = "-",
                     style = MaterialTheme.typography.labelSmall,

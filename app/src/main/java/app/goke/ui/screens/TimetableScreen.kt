@@ -85,6 +85,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.RoundRect
@@ -3105,25 +3106,26 @@ internal fun WeekGrid(
                                         other.occ.startPeriod <= o.endPeriod &&
                                         o.startPeriod <= other.occ.endPeriod
                                 }
-                        val highlightScale: Float
-                        val highlightRingAlpha: Float
+                        val isDiffHighlighted =
+                            shouldAnimateDiffHighlight(cell.kind) && isDiffHighlightedCell(cell, highlightedDiffEntry)
+                        val highlightScaleState: State<Float>?
+                        val highlightRingAlphaState: State<Float>?
                         if (shouldAnimateDiffHighlight(cell.kind)) {
-                            val isDiffHighlighted = isDiffHighlightedCell(cell, highlightedDiffEntry)
-                            highlightScale =
+                            highlightScaleState =
                                 animateFloatAsState(
                                     targetValue = if (isDiffHighlighted) 1.03f else 1f,
                                     animationSpec = MintTheme.press(),
                                     label = "diff-highlight-scale",
-                                ).value
-                            highlightRingAlpha =
+                                )
+                            highlightRingAlphaState =
                                 animateFloatAsState(
                                     targetValue = if (isDiffHighlighted) 1f else 0f,
                                     animationSpec = MintTheme.fastEffects(),
                                     label = "diff-highlight-ring",
-                                ).value
+                                )
                         } else {
-                            highlightScale = 1f
-                            highlightRingAlpha = 0f
+                            highlightScaleState = null
+                            highlightRingAlphaState = null
                         }
                         val colWPx = with(gridDensity) { colW.toPx() }
                         val rowHPx = with(gridDensity) { rowH.toPx() }
@@ -3174,30 +3176,39 @@ internal fun WeekGrid(
                                         .height(blockH)
                                         .then(
                                             when {
-                                                highlightRingAlpha > 0.01f -> {
-                                                    Modifier
-                                                        .zIndex(3f)
-                                                        .graphicsLayer {
-                                                            scaleX = highlightScale
-                                                            scaleY = highlightScale
-                                                        }.border( // ui-lint-ok: focus highlight ring
-                                                            width = 2.dp,
-                                                            color = scheme.primary.copy(alpha = highlightRingAlpha),
-                                                            shape = RoundedCornerShape(cardStyle.cornerRadiusDp.dp),
-                                                        )
-                                                }
-
-                                                inPreview && cell.kind == CellKind.NORMAL -> {
-                                                    Modifier.graphicsLayer { alpha = 0.32f }
-                                                }
-
-                                                inPreview && cell.kind != CellKind.REMOVED -> {
-                                                    Modifier.zIndex(1f)
-                                                }
-
-                                                else -> {
-                                                    Modifier
-                                                }
+                                                isDiffHighlighted -> Modifier.zIndex(3f)
+                                                inPreview && cell.kind != CellKind.NORMAL && cell.kind != CellKind.REMOVED -> Modifier.zIndex(1f)
+                                                else -> Modifier
+                                            },
+                                        ).then(
+                                            if (highlightScaleState != null && highlightRingAlphaState != null) {
+                                                val ringColor = scheme.primary
+                                                val cornerRadiusDp = cardStyle.cornerRadiusDp.dp
+                                                Modifier
+                                                    .graphicsLayer {
+                                                        val scale = highlightScaleState.value
+                                                        scaleX = scale
+                                                        scaleY = scale
+                                                    }.drawWithContent {
+                                                        drawContent()
+                                                        val ringAlpha = highlightRingAlphaState.value
+                                                        if (ringAlpha > 0.01f) {
+                                                            val strokePx = 2.dp.toPx()
+                                                            val halfStroke = strokePx / 2f
+                                                            val radiusPx = (cornerRadiusDp.toPx() - halfStroke).coerceAtLeast(0f)
+                                                            drawRoundRect(
+                                                                color = ringColor.copy(alpha = ringAlpha),
+                                                                topLeft = Offset(halfStroke, halfStroke),
+                                                                size = Size(size.width - strokePx, size.height - strokePx),
+                                                                cornerRadius = CornerRadius(radiusPx, radiusPx),
+                                                                style = Stroke(width = strokePx),
+                                                            )
+                                                        }
+                                                    }
+                                            } else if (inPreview && cell.kind == CellKind.NORMAL) {
+                                                Modifier.graphicsLayer { alpha = 0.32f }
+                                            } else {
+                                                Modifier
                                             },
                                         ),
                                 onClick = { if (reschedulePicking || slot.overlap <= 1) onClick(cell) else onSlotClick(slotEntries[ci].orEmpty()) },
