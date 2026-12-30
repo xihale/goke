@@ -6,6 +6,7 @@ import android.content.res.Resources
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.util.LruCache
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -659,7 +660,7 @@ private fun ImageAttachmentGrid(
                     ExpandedImageTile(
                         file = file,
                         name = attachment.name,
-                        maxDecodePx = if (displayCols == 1) 1280 else 720,
+                        maxDecodePx = attachmentThumbnailMaxDecodePx(displayCols),
                         attachmentRevision = attachmentRevision,
                         downloadState = downloadStates[attachment.file] ?: TileDownloadState.Idle,
                         compact = displayCols >= 3,
@@ -979,22 +980,83 @@ private data class TileRect(
     val h: Float,
 )
 
+internal const val ATTACHMENT_THUMBNAIL_MAX_DECODE_PX = 1280
+internal const val ATTACHMENT_BITMAP_CACHE_MAX_BYTES = 24 * 1024 * 1024
+
+internal fun attachmentThumbnailMaxDecodePx(
+    @Suppress("UNUSED_PARAMETER") displayCols: Int,
+): Int = ATTACHMENT_THUMBNAIL_MAX_DECODE_PX
+
+internal data class AttachmentBitmapCacheKey(
+    val path: String,
+    val lastModified: Long,
+    val maxDim: Int,
+)
+
+private data class CachedAttachmentBitmap(
+    val decoded: DecodedImage,
+    val byteCount: Int,
+)
+
+private val attachmentBitmapCache =
+    object : LruCache<AttachmentBitmapCacheKey, CachedAttachmentBitmap>(ATTACHMENT_BITMAP_CACHE_MAX_BYTES) {
+        override fun sizeOf(
+            key: AttachmentBitmapCacheKey,
+            value: CachedAttachmentBitmap,
+        ): Int = value.byteCount.coerceAtLeast(1)
+    }
+
+/** 清空附件图片内存缓存（供 `onTrimMemory` 等场景回收）。 */
+fun clearAttachmentBitmapCache() {
+    attachmentBitmapCache.evictAll()
+}
+
+internal fun putAttachmentBitmapCacheEntry(
+    key: AttachmentBitmapCacheKey,
+    decoded: DecodedImage,
+    byteCount: Int,
+    maxCacheBytes: Int = ATTACHMENT_BITMAP_CACHE_MAX_BYTES,
+): Boolean {
+    if (byteCount !in 0..maxCacheBytes) return false
+    attachmentBitmapCache.put(key, CachedAttachmentBitmap(decoded = decoded, byteCount = byteCount))
+    return true
+}
+
+internal fun computeAttachmentInSampleSize(
+    width: Int,
+    height: Int,
+    maxDim: Int,
+): Int {
+    if (maxDim <= 0 || width <= 0 || height <= 0) return 1
+    var sample = 1
+    val maxOut = maxOf(width, height)
+    while (maxOut / sample > maxDim) sample *= 2
+    return sample
+}
+
 /** 两趟解码并按 EXIF 方向校正，避免整张照片进内存或竖拍横置。 */
 internal fun decodeImageWithMeta(
     file: File,
     maxDim: Int,
 ): DecodedImage? {
     if (!file.exists()) return null
+    val key =
+        AttachmentBitmapCacheKey(
+            path = file.path,
+            lastModified = file.lastModified(),
+            maxDim = maxDim,
+        )
+    attachmentBitmapCache.get(key)?.let { return it.decoded }
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeFile(file.path, bounds)
     if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-    var sample = 1
-    val maxOut = maxOf(bounds.outWidth, bounds.outHeight)
-    while (maxOut / sample > maxDim * 2) sample *= 2
+    val sample = computeAttachmentInSampleSize(bounds.outWidth, bounds.outHeight, maxDim)
     val raw = BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample }) ?: return null
     val oriented = applyExifOrientation(file, raw)
     val ratio = oriented.width.toFloat() / oriented.height.toFloat().coerceAtLeast(1f)
-    return DecodedImage(oriented.asImageBitmap(), ratio)
+    val decoded = DecodedImage(oriented.asImageBitmap(), ratio)
+    putAttachmentBitmapCacheEntry(key, decoded, oriented.allocationByteCount)
+    return decoded
 }
 
 private fun applyExifOrientation(

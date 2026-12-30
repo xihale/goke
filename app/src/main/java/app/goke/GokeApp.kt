@@ -74,6 +74,7 @@ import app.goke.sync.PeriodicSync
 import app.goke.sync.WebDavSyncManager
 import app.goke.sync.WebDavSyncStore
 import app.goke.ui.campus.clearRepairBitmapCache
+import app.goke.ui.components.clearAttachmentBitmapCache
 import app.goke.ui.components.clearWallpaperCache
 import app.goke.ui.screens.jxfwTermLabel
 import app.goke.widget.HotWaterWidgetProvider
@@ -727,6 +728,7 @@ open class GokeApp : Application() {
         if (level >= TRIM_MEMORY_UI_HIDDEN) {
             clearWallpaperCache()
             clearRepairBitmapCache()
+            clearAttachmentBitmapCache()
         }
     }
 
