@@ -2243,5 +2243,67 @@ class CheckUiRulesFormPrimitivesGuardrailsTest(unittest.TestCase):
         self.assertEqual(screen_allowed, [])
 
 
+class CheckUiRulesAnimateScrollTest(unittest.TestCase):
+    def _check_motion(self, content: str) -> list[tuple[str, str, int, str]]:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            ui_dir = root / "app" / "src" / "main" / "java" / "app" / "goke" / "ui"
+            screen_path = ui_dir / "screens" / "SampleScreen.kt"
+            screen_path.parent.mkdir(parents=True, exist_ok=True)
+            screen_path.write_text(content, encoding="utf-8")
+
+            violations: list[tuple[str, str, int, str]] = []
+            with (
+                mock.patch.object(check_ui_rules, "ROOT", root),
+                mock.patch.object(check_ui_rules, "UI_DIR", ui_dir),
+            ):
+                check_ui_rules.check_motion_rules(screen_path, violations)
+            return violations
+
+    def test_flags_unguarded_animate_scroll_to_and_item(self) -> None:
+        violations = self._check_motion(
+            """
+            @Composable
+            fun Demo(scrollState: ScrollState, listState: LazyListState) {
+                LaunchedEffect(Unit) {
+                    scrollState.animateScrollTo(120)
+                    listState.animateScrollToItem(0)
+                }
+            }
+            """
+        )
+        self.assertEqual(
+            [v[0] for v in violations],
+            ["no-unguarded-animate-scroll", "no-unguarded-animate-scroll"],
+        )
+
+    def test_allows_guarded_animate_scroll_and_opt_out(self) -> None:
+        violations = self._check_motion(
+            """
+            @Composable
+            fun Demo(scrollState: ScrollState, listState: LazyListState) {
+                val reduce = LocalReduceMotion.current
+                LaunchedEffect(reduce) {
+                    if (reduce) {
+                        scrollState.scrollTo(120)
+                    } else {
+                        scrollState.animateScrollTo(120)
+                    }
+                    if (LocalReduceMotion.current) {
+                        listState.scrollToItem(0)
+                    } else {
+                        listState.animateScrollToItem(0)
+                    }
+                    if (reduce) listState.scrollToItem(0) else listState.animateScrollToItem(0)
+                    // ui-lint-ok: user-initiated smooth scroll demo
+                    scrollState.animateScrollTo(240)
+                    // scrollState.animateScrollTo(360)
+                }
+            }
+            """
+        )
+        self.assertEqual(violations, [])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -41,8 +41,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
@@ -264,11 +264,12 @@ private fun WebDavSyncSection() {
         Column(Modifier.fillMaxWidth()) {
             ExpressiveGroup(title = stringResource(R.string.webdav_section)) {
                 item {
-                    val chevronRotation by animateFloatAsState(
-                        targetValue = if (expanded) 180f else 0f,
-                        animationSpec = MintTheme.spec(),
-                        label = "webdav-chevron-rotation",
-                    )
+                    val chevronRotationState =
+                        animateFloatAsState(
+                            targetValue = if (expanded) 180f else 0f,
+                            animationSpec = MintTheme.spec(),
+                            label = "webdav-chevron-rotation",
+                        )
                     Row(
                         Modifier
                             .fillMaxWidth()
@@ -302,7 +303,7 @@ private fun WebDavSyncSection() {
                             imageVector = Icons.Rounded.ExpandMore,
                             contentDescription = stringResource(if (expanded) R.string.webdav_collapse_desc else R.string.webdav_expand_desc),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.rotate(chevronRotation),
+                            modifier = Modifier.graphicsLayer { rotationZ = chevronRotationState.value },
                         )
                     }
                 }

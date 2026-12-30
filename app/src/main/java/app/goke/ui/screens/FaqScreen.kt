@@ -32,7 +32,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -206,11 +206,12 @@ internal fun FaqAccordionRow(
     onToggle: () -> Unit,
     onOpenPortalCheck: (() -> Unit)? = null,
 ) {
-    val chevronRotation by animateFloatAsState(
-        targetValue = if (expanded) 0f else -90f,
-        animationSpec = MintTheme.spec(),
-        label = "faq-chevron-rotation",
-    )
+    val chevronRotationState =
+        animateFloatAsState(
+            targetValue = if (expanded) 0f else -90f,
+            animationSpec = MintTheme.spec(),
+            label = "faq-chevron-rotation",
+        )
     Column(Modifier.fillMaxWidth()) {
         Row(
             modifier =
@@ -231,7 +232,10 @@ internal fun FaqAccordionRow(
                 imageVector = Icons.Rounded.KeyboardArrowDown,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(20.dp).rotate(chevronRotation),
+                modifier =
+                    Modifier
+                        .size(20.dp)
+                        .graphicsLayer { rotationZ = chevronRotationState.value },
             )
         }
         AnimatedVisibility(

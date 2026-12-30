@@ -1370,7 +1370,7 @@ fun FlatOptionRow(
     val checkProgressState =
         animateFloatAsState(
             targetValue = if (selected) 1f else 0f,
-            animationSpec = MintTheme.fastEffects(),
+            animationSpec = if (selected) MintTheme.expressivePop() else MintTheme.tuckExit(),
             label = "flat-option-check",
         )
     Row(

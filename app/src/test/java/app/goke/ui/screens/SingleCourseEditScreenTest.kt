@@ -43,6 +43,7 @@ import app.goke.ui.LocalNav
 import app.goke.ui.Route
 import app.goke.ui.rememberNav
 import app.goke.ui.theme.GokeTheme
+import app.goke.ui.theme.LocalReduceMotion
 import app.goke.ui.weekdayShort
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -747,5 +748,54 @@ class SingleCourseEditScreenTest {
                 .associateBy { it.id }
         assertEquals(0xFF9354C9.toInt(), live.getValue(monId).customColor)
         assertEquals(0xFF9354C9.toInt(), live.getValue(thuId).customColor)
+    }
+
+    @Test
+    fun focusWeekPickerJumpsImmediatelyWhenReduceMotionEnabled() {
+        val app = ApplicationProvider.getApplicationContext<GokeApp>()
+        val courseId = Ids.next()
+        val existing =
+            Course(
+                id = courseId,
+                semesterId = "placeholder",
+                name = "操作系统",
+                teacher = "王老师",
+                room = "教3-301",
+                dayOfWeek = 2,
+                startPeriod = 1,
+                endPeriod = 2,
+                weeks = (1..16).toSet(),
+                colorIndex = 1,
+                source = Source.MANUAL,
+            )
+        seedSemester(app, courses = listOf(existing))
+
+        rule.mainClock.autoAdvance = false
+        rule.setContent {
+            val nav = rememberNav()
+            val scope = rememberCoroutineScope()
+            val actions = remember { Actions(app, scope, nav) }
+            GokeTheme(settings = lightSettings) {
+                CompositionLocalProvider(
+                    LocalApp provides app,
+                    LocalActions provides actions,
+                    LocalNav provides nav,
+                    LocalReduceMotion provides true,
+                ) {
+                    SingleCourseEditScreen(
+                        courseId = courseId,
+                        focusWeek = 3,
+                        focusWeekPicker = true,
+                        onBack = {},
+                    )
+                }
+            }
+        }
+        rule.mainClock.advanceTimeByFrame()
+        rule.mainClock.advanceTimeByFrame()
+        rule.mainClock.advanceTimeByFrame()
+
+        val oddWeeksLabel = app.getString(R.string.quick_slot_week_odd)
+        rule.onNodeWithText(oddWeeksLabel).assertIsDisplayed()
     }
 }

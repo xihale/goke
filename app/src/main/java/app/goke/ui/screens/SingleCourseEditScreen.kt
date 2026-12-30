@@ -68,6 +68,7 @@ import app.goke.ui.components.WeekdaySelector
 import app.goke.ui.components.mintClickable
 import app.goke.ui.liveSnapshot
 import app.goke.ui.settingsState
+import app.goke.ui.theme.LocalReduceMotion
 import app.goke.ui.theme.MintTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -288,13 +289,18 @@ fun SingleCourseEditScreen(
                 CourseEditPlanner.affectedWeeksForScope(snap, target, focusWeek, scope)
             }
         }
+    val reduce = LocalReduceMotion.current
     val scrollState = rememberScrollState()
     var weekPickerOffsetY by remember { mutableIntStateOf(-1) }
     var didScrollToWeekPicker by remember(courseId, focusWeek, focusWeekPicker) { mutableStateOf(false) }
-    LaunchedEffect(focusWeekPicker, canEditWeeks, weekPickerOffsetY) {
+    LaunchedEffect(focusWeekPicker, canEditWeeks, weekPickerOffsetY, reduce) {
         if (focusWeekPicker && canEditWeeks && !didScrollToWeekPicker && weekPickerOffsetY >= 0) {
             didScrollToWeekPicker = true
-            scrollState.animateScrollTo(weekPickerOffsetY)
+            if (reduce) {
+                scrollState.scrollTo(weekPickerOffsetY)
+            } else {
+                scrollState.animateScrollTo(weekPickerOffsetY)
+            }
         }
     }
     val scheme = MaterialTheme.colorScheme
