@@ -36,13 +36,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -200,16 +200,20 @@ internal fun GradesTrendCard(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            val chevronRotation by animateFloatAsState(
-                targetValue = if (expanded) 180f else 0f,
-                animationSpec = MintTheme.spec(),
-                label = "grades-trend-chevron",
-            )
+            val chevronRotationState =
+                animateFloatAsState(
+                    targetValue = if (expanded) 180f else 0f,
+                    animationSpec = MintTheme.spec(),
+                    label = "grades-trend-chevron",
+                )
             Icon(
                 imageVector = Icons.Rounded.ExpandMore,
                 contentDescription = null,
                 tint = scheme.onSurfaceVariant,
-                modifier = Modifier.size(20.dp).rotate(chevronRotation),
+                modifier =
+                    Modifier
+                        .size(20.dp)
+                        .graphicsLayer { rotationZ = chevronRotationState.value },
             )
         }
 

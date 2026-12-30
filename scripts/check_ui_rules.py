@@ -59,7 +59,8 @@ SPATIAL_TYPE_EFFECTS_RE = re.compile(
 MINT_THEME_VAR_RE = re.compile(r"\b(?:val|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*MintTheme\.")
 USING_TRANSFORM_RE = re.compile(r"(?:\.\s*using\s*\(|\busing\b)")
 REDUCE_IF_RE = re.compile(r"\bif\s*\([^)]*reduce[^)]*\)\s*\{")
-REDUCE_GUARD_IF_RE = re.compile(r"\bif\s*\([^)]*(?:LocalReduceMotion|reduce)[^)]*\)\s*\{")
+REDUCE_GUARD_IF_RE = re.compile(r"\bif\s*\([^)]*(?:LocalReduceMotion|[Rr]educe)[^)]*\)\s*\{")
+REDUCE_GUARD_INLINE_IF_RE = re.compile(r"\bif\s*\([^)]*(?:LocalReduceMotion|[Rr]educe)[^)]*\)")
 ELSE_BLOCK_RE = re.compile(r"\s*else\s*\{")
 DETERMINATE_PROGRESS_ARG_RE = re.compile(r"\bprogress\s*=")
 DETERMINATE_PROGRESS_LAMBDA_RE = re.compile(r"^(?:Circular|Linear)ProgressIndicator\s*\(\s*\{")
@@ -1690,6 +1691,45 @@ def check_motion_rules(path: pathlib.Path, violations: list[tuple[str, str, int,
                     rel,
                     match_line,
                     f"浮层进度/透明度 {m_anim.group(1)} 直接初始化为 Animatable(0f) 会在 LocalReduceMotion 下首帧闪白/闪透明，请改为根据 reduce/visible 初始化（如 Animatable(if (reduce && visible) 1f else 0f)，确需豁免请加 // ui-lint-ok:）",
+                )
+            )
+
+    # 19. no-unguarded-animate-scroll
+    for name, start, _call in iter_calls(code_text, ("animateScrollTo", "animateScrollToItem")):
+        call_start_line = text[:start].count("\n") + 1
+        stripped = lines[call_start_line - 1].lstrip()
+        if stripped.startswith("*") or stripped.startswith("import "):
+            continue
+        line_start_offset = code_text.rfind("\n", 0, start) + 1
+        prefix_on_line = code_text[line_start_offset:start]
+        if re.search(r"\bfun\s+$", prefix_on_line):
+            continue
+        in_reduce_guard = any(
+            span_start <= start < span_end for span_start, span_end in guarded_spans
+        ) or bool(REDUCE_GUARD_INLINE_IF_RE.search(prefix_on_line))
+        if not in_reduce_guard:
+            prev_line = (
+                lines[call_start_line - 2].split("//", 1)[0].strip()
+                if call_start_line >= 2
+                else ""
+            )
+            if REDUCE_GUARD_INLINE_IF_RE.search(prev_line) and not prev_line.endswith("{"):
+                in_reduce_guard = True
+            elif prev_line == "else" and call_start_line >= 3:
+                for back in range(call_start_line - 3, max(-1, call_start_line - 6), -1):
+                    cand = lines[back].split("//", 1)[0].strip()
+                    if not cand:
+                        continue
+                    if REDUCE_GUARD_INLINE_IF_RE.search(cand):
+                        in_reduce_guard = True
+                        break
+        if not in_reduce_guard and not has_opt_out(lines, call_start_line, KT_OPT_OUT):
+            violations.append(
+                (
+                    "no-unguarded-animate-scroll",
+                    rel,
+                    call_start_line,
+                    f"禁止无保护使用 {name}()，请在 LocalReduceMotion / reduce 分支内降级为 scrollTo / scrollToItem（确需豁免请加 // ui-lint-ok:）",
                 )
             )
 

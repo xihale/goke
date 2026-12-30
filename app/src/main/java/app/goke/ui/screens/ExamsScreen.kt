@@ -42,8 +42,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
@@ -709,11 +709,12 @@ private fun FinishedSectionHeader(
     val onSurfaceVariant = scheme.onSurfaceVariant
     val smallShape = MaterialTheme.shapes.small
     val stateDesc = stringResource(if (expanded) R.string.state_expanded else R.string.state_collapsed)
-    val chevronRotation by animateFloatAsState(
-        targetValue = if (expanded) 0f else -90f,
-        animationSpec = MintTheme.spec(),
-        label = "exams-finished-chevron",
-    )
+    val chevronRotationState =
+        animateFloatAsState(
+            targetValue = if (expanded) 0f else -90f,
+            animationSpec = MintTheme.spec(),
+            label = "exams-finished-chevron",
+        )
 
     Row(
         modifier
@@ -728,7 +729,10 @@ private fun FinishedSectionHeader(
         Icon(
             Icons.Rounded.ExpandMore,
             contentDescription = null,
-            modifier = Modifier.size(20.dp).rotate(chevronRotation),
+            modifier =
+                Modifier
+                    .size(20.dp)
+                    .graphicsLayer { rotationZ = chevronRotationState.value },
             tint = onSurfaceVariant,
         )
         Text(

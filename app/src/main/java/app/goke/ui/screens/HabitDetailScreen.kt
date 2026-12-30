@@ -4,13 +4,14 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -30,6 +31,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
@@ -48,12 +50,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -105,6 +110,7 @@ fun HabitDetailScreen(
     val habit = remember(snap.habits, id) { snap.habits.firstOrNull { it.id == id } }
     var currentMonth by remember(today) { mutableStateOf(YearMonth.from(today)) }
     var editingDate by remember { mutableStateOf<LocalDate?>(null) }
+    var lastEditedDate by remember(today) { mutableStateOf<LocalDate?>(null) }
 
     if (habit == null) {
         MintScreen(title = stringResource(R.string.habit_detail_title), onBack = onBack) {
@@ -224,7 +230,12 @@ fun HabitDetailScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        IconButton(onClick = { currentMonth = currentMonth.minusMonths(1) }) {
+                        IconButton(
+                            onClick = {
+                                lastEditedDate = null
+                                currentMonth = currentMonth.minusMonths(1)
+                            },
+                        ) {
                             Icon(
                                 Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
                                 contentDescription = stringResource(R.string.habit_prev_month),
@@ -275,7 +286,12 @@ fun HabitDetailScreen(
                                 )
                             }
                         }
-                        IconButton(onClick = { currentMonth = currentMonth.plusMonths(1) }) {
+                        IconButton(
+                            onClick = {
+                                lastEditedDate = null
+                                currentMonth = currentMonth.plusMonths(1)
+                            },
+                        ) {
                             Icon(
                                 Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                                 contentDescription = stringResource(R.string.habit_next_month),
@@ -348,6 +364,7 @@ fun HabitDetailScreen(
                                             MonthlyDayTile(
                                                 cell = cell,
                                                 isToday = cell.date == today,
+                                                animateChanges = cell.date == editingDate || cell.date == lastEditedDate,
                                                 accent = accent,
                                                 accentBg = accentBg,
                                                 onClick = {
@@ -468,6 +485,7 @@ fun HabitDetailScreen(
             existing = checkInMap[targetDate],
             onDismiss = { editingDate = null },
             onSave = { status, amount, note ->
+                lastEditedDate = targetDate
                 actions.commit(
                     Edits.saveHabitCheckIn(
                         s = snap,
@@ -483,6 +501,7 @@ fun HabitDetailScreen(
                 editingDate = null
             },
             onClear = {
+                lastEditedDate = targetDate
                 actions.commit(
                     Edits.clearHabitCheckIn(
                         s = snap,
@@ -530,23 +549,55 @@ private fun StatMetric(
 private fun MonthlyDayTile(
     cell: MonthlyHabitDayCell,
     isToday: Boolean,
+    animateChanges: Boolean,
     accent: Color,
     accentBg: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val bg =
+    val targetBg =
         when (cell.status) {
             HabitCheckInStatus.COMPLETED -> accent
             HabitCheckInStatus.PARTIAL -> accentBg
             HabitCheckInStatus.SKIPPED -> MaterialTheme.colorScheme.surfaceContainerHighest
             HabitCheckInStatus.UNACHIEVED, null -> MaterialTheme.colorScheme.surfaceContainerLow
         }
-    val fg =
+    val targetFg =
         when {
             cell.status == HabitCheckInStatus.COMPLETED -> MaterialTheme.colorScheme.surface
             cell.isFuture -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
             else -> MaterialTheme.colorScheme.onSurface
+        }
+    val isSkipped = cell.status == HabitCheckInStatus.SKIPPED
+    val bgState =
+        if (animateChanges) {
+            animateColorAsState(
+                targetValue = targetBg,
+                animationSpec = MintTheme.effects(),
+                label = "habit-day-bg",
+            )
+        } else {
+            null
+        }
+    val fgState =
+        if (animateChanges) {
+            animateColorAsState(
+                targetValue = targetFg,
+                animationSpec = MintTheme.effects(),
+                label = "habit-day-fg",
+            )
+        } else {
+            null
+        }
+    val skippedProgressState =
+        if (animateChanges) {
+            animateFloatAsState(
+                targetValue = if (isSkipped) 1f else 0f,
+                animationSpec = if (isSkipped) MintTheme.expressivePop() else MintTheme.tuckExit(),
+                label = "habit-day-skipped",
+            )
+        } else {
+            null
         }
     val shape = RoundedCornerShape(10.dp)
     Box(
@@ -554,8 +605,9 @@ private fun MonthlyDayTile(
             modifier
                 .heightIn(min = 48.dp)
                 .clip(shape)
-                .background(bg)
-                .then(
+                .drawBehind {
+                    drawRect(bgState?.value ?: targetBg)
+                }.then(
                     if (isToday) {
                         // ui-lint-ok: today indicator ring
                         Modifier.border(1.5.dp, accent, shape)
@@ -565,20 +617,38 @@ private fun MonthlyDayTile(
                 ).mintClickable(enabled = !cell.isFuture, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        BasicText(
+            text = cell.date.dayOfMonth.toString(),
+            style =
+                MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = if (isToday) FontWeight.Bold else FontWeight.Normal,
+                ),
+            color = { fgState?.value ?: targetFg },
+        )
+        if (skippedProgressState != null) {
             Text(
-                text = cell.date.dayOfMonth.toString(),
-                style = MaterialTheme.typography.labelMedium,
-                color = fg,
-                fontWeight = if (isToday) FontWeight.Bold else FontWeight.Normal,
+                text = "-",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier =
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 2.dp)
+                        .then(if (isSkipped) Modifier else Modifier.clearAndSetSemantics {})
+                        .graphicsLayer {
+                            val p = skippedProgressState.value
+                            alpha = p.coerceIn(0f, 1f)
+                            scaleX = 0.6f + 0.4f * p
+                            scaleY = 0.6f + 0.4f * p
+                        },
             )
-            if (cell.status == HabitCheckInStatus.SKIPPED) {
-                Text(
-                    text = "-",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+        } else if (isSkipped) {
+            Text(
+                text = "-",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 2.dp),
+            )
         }
     }
 }

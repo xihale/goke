@@ -28,6 +28,7 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -328,5 +329,73 @@ class HabitPrimitivesUiTest {
         rule.mainClock.advanceTimeByFrame()
         rule.mainClock.advanceTimeByFrame()
         rowNode.assert(SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.Off))
+    }
+
+    @Test
+    fun habitDetailMonthlyDayTileUpdatesOnSaveClearAndSwitchesMonthsCleanly() {
+        val app = ApplicationProvider.getApplicationContext<GokeApp>()
+        val habit =
+            Habit(
+                id = "h-detail-1",
+                name = "晨跑",
+                checkInMode = HabitCheckInMode.MANUAL,
+            )
+        runBlocking {
+            val snap = app.repo.snapshot.value
+            val changes =
+                buildList<Change> {
+                    snap.habits.forEach { add(Change.Remove(it)) }
+                    snap.habitCheckIns.forEach { add(Change.Remove(it)) }
+                    add(Change.Add(habit))
+                }
+            app.repo.commit(
+                ChangeSet("seed-habit-detail-${System.nanoTime()}", "seed", Source.MANUAL, System.currentTimeMillis(), changes),
+                record = false,
+            )
+        }
+
+        rule.setContent {
+            val nav = rememberNav(initialTab = Tab.TODO)
+            val scope = rememberCoroutineScope()
+            val actions = remember { Actions(app, scope, nav) }
+            GokeTheme(settings = lightSettings) {
+                CompositionLocalProvider(LocalApp provides app, LocalActions provides actions, LocalNav provides nav) {
+                    HabitDetailScreen(id = habit.id, onBack = {})
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        // Tap day 1 of the current month, mark it as SKIPPED, and save
+        rule.onNodeWithText("1").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("已跳过").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("保存").performClick()
+        rule.waitUntil(5_000) {
+            app.repo.snapshot.value.habitCheckIns.any {
+                it.deletedAt == null && it.habitId == habit.id && it.status == HabitCheckInStatus.SKIPPED
+            }
+        }
+        rule.waitForIdle()
+        rule.onNodeWithText("-").assertIsDisplayed()
+        saveShot("habit_detail_tile_skipped")
+
+        // Tap day 1 again and clear the check-in
+        rule.onNodeWithText("1").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("清除记录").performClick()
+        rule.waitUntil(5_000) {
+            app.repo.snapshot.value.habitCheckIns.none { it.deletedAt == null && it.habitId == habit.id }
+        }
+        rule.waitForIdle()
+        rule.onAllNodesWithText("-").assertCountEquals(0)
+
+        // Switch months back and forth cleanly
+        rule.onNodeWithContentDescription("上个月").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("下个月").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("1").assertIsDisplayed()
     }
 }
