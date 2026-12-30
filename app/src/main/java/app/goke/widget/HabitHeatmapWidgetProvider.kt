@@ -58,11 +58,6 @@ class HabitHeatmapWidgetProvider : RepoWidgetProvider<HabitHeatmapWidgetProvider
         }
     }
 
-    override fun onDisabled(context: Context) {
-        super.onDisabled(context)
-        WidgetBitmapCache.cleanupFiles(context, FILE_PREFIX, widgetId = null)
-    }
-
     companion object {
         private const val REQUEST_CODE_OPEN_HABITS = 760
         internal const val FILE_PREFIX = "habit_heatmap"
