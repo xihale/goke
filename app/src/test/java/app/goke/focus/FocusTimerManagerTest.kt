@@ -1323,4 +1323,93 @@ class FocusTimerManagerTest {
             )
             manager.awaitPendingWidgetRefresh()
         }
+
+    @Test
+    fun pausedTimerStopsServicePostsRegularNotificationAndDoesNotRestartOnUiActiveOrRestore() =
+        runBlocking {
+            shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+            val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.cancelAll()
+
+            val sp = app.getSharedPreferences("focus_timer_paused_demote", Context.MODE_PRIVATE)
+            sp.edit().clear().commit()
+            val store = FocusTimerStore(sp)
+            val now = AtomicLong(70_000_000L)
+            val uiActive = MutableStateFlow(true)
+            val alarms = FakeAlarmScheduler()
+            val manager =
+                FocusTimerManager(
+                    context = app,
+                    repo = app.repo,
+                    scope = newScope(),
+                    uiActive = uiActive,
+                    alarmScheduler = alarms,
+                    store = store,
+                    clock = now::get,
+                    ids = SequentialIds(),
+                )
+
+            manager.start(
+                taskId = "task-pause-mgr",
+                taskTitle = "Database Systems",
+                courseId = null,
+                courseName = null,
+                mode = FocusMode.POMODORO,
+                workMinutes = 25,
+            )
+            shadowOf(app).clearStartedServices()
+
+            // 1. Pause stops FocusTimerService and posts regular paused notification without starting FGS
+            now.addAndGet(60_000L)
+            manager.togglePauseResume()
+            assertFalse(requireNotNull(manager.state.value.active).isRunning)
+            assertNull(
+                "Pausing must not start FocusTimerService",
+                shadowOf(app).nextStartedService,
+            )
+            assertEquals(
+                "Pausing must stop FocusTimerService",
+                FocusTimerService::class.java.name,
+                shadowOf(app).nextStoppedService?.component?.className,
+            )
+            assertNotNull(
+                "Pausing must post a regular paused notification",
+                shadowOf(nm).getNotification(Notifications.NOTIFY_FOCUS_TIMER_ID),
+            )
+
+            // 2. Returning to foreground (uiActive false -> true) with paused timer must NOT start FGS
+            shadowOf(app).clearStartedServices()
+            uiActive.value = false
+            uiActive.value = true
+            assertNull(
+                "uiActive foreground return with a paused timer must not start FocusTimerService",
+                shadowOf(app).nextStartedService,
+            )
+
+            // 3. Restoring a paused timer with allowStartForegroundService = true must NOT start FGS
+            shadowOf(app).clearStartedServices()
+            val restoredManager =
+                FocusTimerManager(
+                    context = app,
+                    repo = app.repo,
+                    scope = newScope(),
+                    uiActive = MutableStateFlow(false),
+                    alarmScheduler = FakeAlarmScheduler(),
+                    store = store,
+                    clock = now::get,
+                    ids = SequentialIds(),
+                )
+            restoredManager.restore(allowStartForegroundService = true)
+            assertFalse(requireNotNull(restoredManager.state.value.active).isRunning)
+            assertNull(
+                "restore() with a paused timer must not start FocusTimerService",
+                shadowOf(app).nextStartedService,
+            )
+            assertNotNull(
+                "restore() with a paused timer must keep the regular paused notification",
+                shadowOf(nm).getNotification(Notifications.NOTIFY_FOCUS_TIMER_ID),
+            )
+            manager.awaitPendingWidgetRefresh()
+            restoredManager.awaitPendingWidgetRefresh()
+        }
 }

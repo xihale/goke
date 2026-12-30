@@ -27,6 +27,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -151,17 +154,30 @@ class FocusTimerManager(
             uiActive.collect { active ->
                 if (active) {
                     refreshNow()
-                    val timer = _state.value.active
+                    val uiState = _state.value
+                    val timer = uiState.active
                     if (timer != null) {
                         if (timer.isRunning && !timer.isFinished(clock())) {
                             ensureTicker()
                         }
-                        FocusTimerService.startOrUpdate(context)
+                        syncServiceOrRegularNotification(uiState, allowStartForegroundService = true)
                     }
                 } else {
                     stopTicker()
                 }
             }
+        }
+        scope.launch {
+            ambientAudio.playbackState
+                .map { it == FocusAmbientPlaybackState.PLAYING }
+                .distinctUntilChanged()
+                .drop(1)
+                .collect {
+                    val timer = _state.value.active
+                    if (timer != null && timer.isRunning && !timer.isFinished(clock())) {
+                        FocusTimerService.startOrUpdate(context)
+                    }
+                }
         }
     }
 
@@ -225,8 +241,9 @@ class FocusTimerManager(
         val active = cur.active ?: return
         val now = clock()
         val next = if (active.isRunning) active.pause(now) else active.resume(now)
+        val nextUi = cur.copy(active = next)
         _nowMs.value = now
-        _state.value = cur.copy(active = next)
+        _state.value = nextUi
         store.save(next, cur.taskTitle, cur.courseName)
         syncCompletionAlarm(next)
         if (next.isRunning && uiActive.value) {
@@ -235,7 +252,7 @@ class FocusTimerManager(
             stopTicker()
         }
         syncAmbientAudio(next)
-        FocusTimerService.startOrUpdate(context)
+        syncServiceOrRegularNotification(nextUi, allowStartForegroundService = true)
         refreshFocusWidgets()
     }
 
@@ -418,9 +435,7 @@ class FocusTimerManager(
             stopTicker()
         }
         syncAmbientAudio(active)
-        if (allowStartForegroundService) {
-            FocusTimerService.startOrUpdate(context)
-        }
+        syncServiceOrRegularNotification(hydrated, allowStartForegroundService = allowStartForegroundService)
         refreshFocusWidgets()
         return false
     }
@@ -692,6 +707,22 @@ class FocusTimerManager(
             )
         if (stopService) {
             FocusTimerService.stop(context)
+        }
+        Notifications.cancelFocusTimerNotification(context)
+    }
+
+    private fun syncServiceOrRegularNotification(
+        uiState: FocusTimerUiState,
+        allowStartForegroundService: Boolean,
+    ) {
+        val active = uiState.active ?: return
+        if (active.isRunning) {
+            if (allowStartForegroundService) {
+                FocusTimerService.startOrUpdate(context)
+            }
+        } else {
+            FocusTimerService.stop(context)
+            FocusTimerService.postRegularNotification(context, uiState)
         }
     }
 

@@ -22,6 +22,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
@@ -695,5 +696,73 @@ class FocusAmbientAudioControllerTest {
         assertFalse(failingController.isPlaying)
         assertEquals(FocusAmbientPlaybackState.IDLE_DEFERRED, failingController.playbackState.value)
         failingController.release()
+    }
+
+    @Test
+    fun ambientPlaybackStartAndStopDuringRunningSessionNotifiesFocusTimerService() {
+        val outputs = CopyOnWriteArrayList<FakeAudioOutput>()
+        val controller =
+            FocusAmbientAudioController(
+                context = app,
+                scope = newScope(),
+                initialConfig = FocusAmbientConfig(FocusAmbientSound.OFF, 0.5f, muteOnBreak = true),
+                dispatcher = Dispatchers.Default,
+                outputFactory =
+                    AmbientAudioOutputFactory { sampleRate, bufferSizeInBytes ->
+                        FakeAudioOutput(sampleRate, bufferSizeInBytes).also { outputs += it }
+                    },
+                synthesizerFactory = { AmbientNoiseSynthesizer(random = Random(2025)) },
+                fadeDurationMs = 15,
+            )
+        val now = AtomicLong(100_000L)
+        val manager =
+            FocusTimerManager(
+                context = app,
+                repo = app.repo,
+                scope = newScope(),
+                uiActive = MutableStateFlow(false),
+                alarmScheduler =
+                    object : FocusAlarmScheduler {
+                        override fun schedule(triggerAtMs: Long) = Unit
+
+                        override fun cancel() = Unit
+                    },
+                clock = now::get,
+                ambientAudio = controller,
+            )
+
+        manager.start(
+            taskId = "t-fgs-ambient",
+            taskTitle = "Ambient FGS sync",
+            courseId = null,
+            courseName = null,
+            mode = FocusMode.POMODORO,
+            workMinutes = 25,
+        )
+        shadowOf(app).clearStartedServices()
+
+        // Turn ambient sound ON mid-session -> notifies FocusTimerService.startOrUpdate
+        controller.updateConfig(FocusAmbientConfig(FocusAmbientSound.SOFT_RAIN, 0.6f, muteOnBreak = true))
+        waitUntil {
+            controller.isPlaying &&
+                shadowOf(app).peekNextStartedService()?.action == FocusTimerService.ACTION_START_OR_UPDATE
+        }
+        val onIntent = shadowOf(app).nextStartedService
+        assertEquals(FocusTimerService::class.java.name, onIntent?.component?.className)
+        assertEquals(FocusTimerService.ACTION_START_OR_UPDATE, onIntent?.action)
+
+        shadowOf(app).clearStartedServices()
+
+        // Turn ambient sound OFF mid-session -> notifies FocusTimerService.startOrUpdate to narrow FGS type
+        controller.updateConfig(FocusAmbientConfig(FocusAmbientSound.OFF, 0.6f, muteOnBreak = true))
+        waitUntil {
+            !controller.isPlaying &&
+                shadowOf(app).peekNextStartedService()?.action == FocusTimerService.ACTION_START_OR_UPDATE
+        }
+        val offIntent = shadowOf(app).nextStartedService
+        assertEquals(FocusTimerService::class.java.name, offIntent?.component?.className)
+        assertEquals(FocusTimerService.ACTION_START_OR_UPDATE, offIntent?.action)
+
+        controller.release()
     }
 }

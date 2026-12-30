@@ -248,6 +248,8 @@ open class GokeApp : Application() {
         }
     val focusAmbientAudio: FocusAmbientAudioController get() = focusAmbientAudioLazy.value
 
+    internal fun isFocusAmbientAudioInitialized(): Boolean = focusAmbientAudioLazy.isInitialized()
+
     private val focusTimerLazy =
         lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
             FocusTimerManager(
@@ -713,10 +715,7 @@ open class GokeApp : Application() {
         updateChecker.clearStalePendingUpdate(cacheDir)
         val sp = getSharedPreferences(PeriodicSync.GUARD_PREFS_NAME, Context.MODE_PRIVATE)
         val versionCode = BuildConfig.VERSION_CODE
-        if (sp.getInt(KEY_CHANNELS_VERSION_CODE, -1) != versionCode) {
-            Notifications.ensureChannels(this)
-            sp.edit { putInt(KEY_CHANNELS_VERSION_CODE, versionCode) }
-        }
+        Notifications.ensureChannels(this)
         if (sp.getInt(KEY_SHORTCUTS_VERSION_CODE, -1) != versionCode) {
             DeepLinks.publishShortcuts(this)
             sp.edit { putInt(KEY_SHORTCUTS_VERSION_CODE, versionCode) }

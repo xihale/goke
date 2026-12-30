@@ -247,6 +247,9 @@ class FocusAmbientAudioController(
             }
         }
 
+    internal val currentConfig: FocusAmbientConfig
+        get() = config
+
     internal val isPlaying: Boolean
         get() = synchronized(lock) { desiredPlaying && (activeOutput != null || setupJob?.isActive == true) }
 
