@@ -68,7 +68,6 @@ data class PreviewConflict(
     val startPeriod: Int,
     val endPeriod: Int,
     val incomingCourseId: String,
-    val incomingName: String,
     val existingName: String,
 )
 
@@ -388,7 +387,6 @@ object TimetableDiff {
                                 startPeriod = maxOf(io.startPeriod, eo.startPeriod),
                                 endPeriod = minOf(io.endPeriod, eo.endPeriod),
                                 incomingCourseId = io.course.id,
-                                incomingName = io.course.name,
                                 existingName = eo.course.name,
                             )
                     }

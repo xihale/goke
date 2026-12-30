@@ -555,7 +555,7 @@ class WidgetsScreenRecompositionTest {
                 YearlyHabitHeatmap(
                     startDate = date.minusDays(6),
                     endDate = date,
-                    days = listOf(HabitHeatmapDay(date = date, intensityLevel = 3, achievedCount = 1, totalAmount = 1)),
+                    days = listOf(HabitHeatmapDay(date = date, intensityLevel = 3, totalAmount = 1)),
                     activeDays = activeDays,
                     totalCompleted = totalCompleted,
                 ),

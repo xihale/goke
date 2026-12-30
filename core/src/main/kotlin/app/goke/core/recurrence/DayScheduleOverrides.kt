@@ -23,7 +23,6 @@ data class DayOverrideConflict(
 data class DayOverridePreview(
     val validationError: DayOverrideValidationError?,
     val affectedOccurrences: List<CourseOccurrence>,
-    val targetExistingOccurrences: List<CourseOccurrence>,
     val conflicts: List<DayOverrideConflict>,
     val skippedByExceptionCount: Int,
     val excludedExamOrShiftCount: Int,
@@ -159,7 +158,6 @@ object DayScheduleOverrides {
             return DayOverridePreview(
                 validationError = validationError,
                 affectedOccurrences = sortedAffected,
-                targetExistingOccurrences = emptyList(),
                 conflicts = emptyList(),
                 skippedByExceptionCount = skippedByException,
                 excludedExamOrShiftCount = excludedExamOrShift,
@@ -199,7 +197,6 @@ object DayScheduleOverrides {
         return DayOverridePreview(
             validationError = validationError,
             affectedOccurrences = sortedAffected,
-            targetExistingOccurrences = targetExisting,
             conflicts = conflicts,
             skippedByExceptionCount = skippedByException,
             excludedExamOrShiftCount = excludedExamOrShift,

@@ -294,7 +294,7 @@ class EvaluationScreenTest {
                                         title = "教学清晰",
                                         type = "1",
                                         weight = 100.0,
-                                        options = listOf(EvalOption("o1", "q1", 1, "完全做到", 100)),
+                                        options = listOf(EvalOption("o1", 1, "完全做到", 100)),
                                     ),
                                 ),
                         ),

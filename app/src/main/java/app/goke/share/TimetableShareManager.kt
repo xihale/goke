@@ -15,7 +15,6 @@ data class TimetableShareUiState(
     val defaultServerUrl: String = "",
     val displayName: String = "",
     val manualStudentId: String = "",
-    val jxfwStudentId: String? = null,
     val code: String? = null,
     val shareUrl: String? = null,
     val boundStudentId: String? = null,
@@ -50,17 +49,12 @@ class TimetableShareManager(
         busy: Boolean,
         lastError: String?,
     ): TimetableShareUiState {
-        val jxfwUser =
-            jxfw.state.value.username
-                ?.trim()
-                ?.takeIf { it.isNotEmpty() }
         val defaultUrl = defaultServerUrlProvider()?.trim().orEmpty()
         return TimetableShareUiState(
             serverUrl = store.serverUrl,
             defaultServerUrl = defaultUrl,
             displayName = store.displayName,
             manualStudentId = store.manualStudentId,
-            jxfwStudentId = jxfwUser,
             code = store.code,
             shareUrl = store.shareUrl,
             boundStudentId = store.boundStudentId,

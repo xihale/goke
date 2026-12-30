@@ -112,7 +112,6 @@ data class HotWaterState(
     val arrearsYuan: Double = 0.0,
     val canUseAmount: Int = 0,
     val lastCheckAt: Long = 0L,
-    val lastActionAt: Long = 0L,
     val busy: Boolean = false,
 )
 

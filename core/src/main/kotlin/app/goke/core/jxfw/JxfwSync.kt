@@ -21,7 +21,6 @@ data class JxfwPlan(
     val changeSet: ChangeSet,
     val courseCount: Int = 0,
     val examCount: Int = 0,
-    val exceptionCount: Int = 0,
     val extraCount: Int = 0,
     val skippedReason: String? = null,
     val targetSemesterId: String? = null,

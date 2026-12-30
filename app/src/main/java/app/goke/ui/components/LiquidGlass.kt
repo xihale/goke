@@ -81,7 +81,6 @@ enum class LiquidGlassStyle {
 
 @Immutable
 data class LiquidGlassSpec(
-    val blurRadius: Dp,
     val lightTintAlpha: Float,
     val darkTintAlpha: Float,
 )
@@ -90,7 +89,6 @@ fun liquidGlassSpec(style: LiquidGlassStyle): LiquidGlassSpec =
     when (style) {
         LiquidGlassStyle.Regular -> {
             LiquidGlassSpec(
-                blurRadius = 22.dp,
                 lightTintAlpha = 0.62f,
                 darkTintAlpha = 0.58f,
             )
@@ -98,7 +96,6 @@ fun liquidGlassSpec(style: LiquidGlassStyle): LiquidGlassSpec =
 
         LiquidGlassStyle.Clear -> {
             LiquidGlassSpec(
-                blurRadius = 16.dp,
                 lightTintAlpha = 0.52f,
                 darkTintAlpha = 0.48f,
             )
@@ -106,7 +103,6 @@ fun liquidGlassSpec(style: LiquidGlassStyle): LiquidGlassSpec =
 
         LiquidGlassStyle.Sheet -> {
             LiquidGlassSpec(
-                blurRadius = 26.dp,
                 lightTintAlpha = 0.82f,
                 darkTintAlpha = 0.80f,
             )
@@ -114,7 +110,6 @@ fun liquidGlassSpec(style: LiquidGlassStyle): LiquidGlassSpec =
 
         LiquidGlassStyle.Tinted -> {
             LiquidGlassSpec(
-                blurRadius = 16.dp,
                 lightTintAlpha = 0.78f,
                 darkTintAlpha = 0.76f,
             )

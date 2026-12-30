@@ -136,7 +136,6 @@ data class AttachmentSyncSummary(
     val uploaded: Int = 0,
     val downloaded: Int = 0,
     val deletedRemote: Int = 0,
-    val skippedOversized: Int = 0,
     val failedTransfers: Int = 0,
     val lastError: Throwable? = null,
     val missingRemote: Set<String> = emptySet(),
@@ -952,7 +951,6 @@ class WebDavClient(
         var uploaded = 0
         var downloaded = 0
         var deletedRemote = 0
-        var skippedOversized = 0
         var failedTransfers = 0
         var lastError: Throwable? = null
 
@@ -1015,11 +1013,7 @@ class WebDavClient(
                 }
             for (outcome in uploadOutcomes) {
                 when (outcome) {
-                    UploadItemOutcome.Skipped -> {}
-
-                    UploadItemOutcome.Oversized -> {
-                        skippedOversized++
-                    }
+                    UploadItemOutcome.Skipped, UploadItemOutcome.Oversized -> {}
 
                     UploadItemOutcome.Uploaded -> {
                         uploaded++
@@ -1101,7 +1095,6 @@ class WebDavClient(
             uploaded = uploaded,
             downloaded = downloaded,
             deletedRemote = deletedRemote,
-            skippedOversized = skippedOversized,
             failedTransfers = failedTransfers,
             lastError = lastError,
             missingRemote = missingRemote,
