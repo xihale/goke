@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -137,6 +138,7 @@ import app.goke.ui.components.HoldDragOption
 import app.goke.ui.components.InlineTabItem
 import app.goke.ui.components.JxfwCaptchaRecoveryHost
 import app.goke.ui.components.JxfwErrorBanner
+import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintContentSwap
@@ -147,6 +149,7 @@ import app.goke.ui.components.MintSearchBar
 import app.goke.ui.components.SectionLabel
 import app.goke.ui.components.SegmentedPill
 import app.goke.ui.components.Tag
+import app.goke.ui.components.TonalField
 import app.goke.ui.components.expressiveItemShape
 import app.goke.ui.components.mintClickable
 import app.goke.ui.components.rememberJxfwCaptchaRecovery
@@ -156,6 +159,7 @@ import app.goke.ui.icons.Schedule
 import app.goke.ui.icons.School
 import app.goke.ui.theme.LocalThemeScope
 import app.goke.ui.theme.MintTheme
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
@@ -200,9 +204,13 @@ fun CourseSelectionScreen(onBack: () -> Unit) {
 
     val jxfwState by app.jxfw.state.collectAsStateWithLifecycle()
     val xkState by app.jxfw.xkState.collectAsStateWithLifecycle()
+    var cookieSessionActive by remember { mutableStateOf(app.jxfw.exportSessionCookieHeader() != null) }
+    var showCookieSheet by remember { mutableStateOf(false) }
+    var cookieBusy by remember { mutableStateOf(false) }
+    val effectiveLoggedIn = jxfwState.loggedIn || cookieSessionActive
 
-    LaunchedEffect(jxfwState.loggedIn) {
-        if (jxfwState.loggedIn && xkState.window == null && !xkState.loading) {
+    LaunchedEffect(effectiveLoggedIn) {
+        if (effectiveLoggedIn && xkState.window == null && !xkState.loading) {
             app.jxfw.loadCourseSelection()
         }
     }
@@ -233,8 +241,10 @@ fun CourseSelectionScreen(onBack: () -> Unit) {
     }
 
     CourseSelectionContent(
-        loggedIn = jxfwState.loggedIn,
+        loggedIn = effectiveLoggedIn,
         xkState = xkState,
+        supportsCookieSession = app.jxfw.supportsCookieSession,
+        onOpenCookieSheet = { showCookieSheet = true },
         onBack = onBack,
         onOpenJxfw = { nav.push(Route.Jxfw(returnToCaller = true)) },
         onRefresh = onRefresh,
@@ -300,6 +310,53 @@ fun CourseSelectionScreen(onBack: () -> Unit) {
                     }
             }
         },
+        onSwap = { dropItem, enrollItem ->
+            scope.launch {
+                app.jxfw
+                    .dropCourse(dropItem)
+                    .onSuccess { dropRes ->
+                        when (dropRes) {
+                            is XkActionResult.Success -> {
+                                delay(1_050L)
+                                app.jxfw
+                                    .enrollCourse(enrollItem)
+                                    .onSuccess { enrollRes ->
+                                        when (enrollRes) {
+                                            is XkActionResult.Success -> {
+                                                actions.feedback(FeedbackEvent.SUCCESS)
+                                                actions.toast(resources.getString(R.string.xk_swap_success, enrollItem.displayName))
+                                            }
+
+                                            is XkActionResult.Failure -> {
+                                                actions.toast(
+                                                    resources.getString(
+                                                        R.string.xk_swap_dropped_only,
+                                                        dropItem.displayName,
+                                                        formatXkFailure(ctx, enrollRes.kind, enrollRes.reason),
+                                                    ),
+                                                )
+                                            }
+                                        }
+                                    }.onFailure { err ->
+                                        actions.toast(
+                                            resources.getString(
+                                                R.string.xk_swap_dropped_only,
+                                                dropItem.displayName,
+                                                ErrorMessageMapper.mapJxfwMessage(ctx, err, R.string.xk_err_other_default),
+                                            ),
+                                        )
+                                    }
+                            }
+
+                            is XkActionResult.Failure -> {
+                                actions.toast(formatXkFailure(ctx, dropRes.kind, dropRes.reason))
+                            }
+                        }
+                    }.onFailure { err ->
+                        actions.toast(ErrorMessageMapper.mapJxfwMessage(ctx, err, R.string.xk_err_other_default))
+                    }
+            }
+        },
         onPortalSelfCheck = {
             app.portalChecker.requestAutoCheckOnNextOpen()
             nav.push(Route.Reliability)
@@ -324,6 +381,47 @@ fun CourseSelectionScreen(onBack: () -> Unit) {
     )
 
     JxfwCaptchaRecoveryHost(captchaRecovery)
+
+    if (showCookieSheet) {
+        XkCookieSessionSheet(
+            busy = cookieBusy,
+            exportedCookie = remember(showCookieSheet, effectiveLoggedIn, xkState.window) { app.jxfw.exportSessionCookieHeader() },
+            portalHost = app.jxfw.portalHost,
+            onDismiss = { if (!cookieBusy) showCookieSheet = false },
+            onLoginWithCookie = { rawCookie ->
+                val trimmed = rawCookie.trim()
+                if (trimmed.isEmpty()) {
+                    actions.toast(resources.getString(R.string.xk_cookie_login_empty))
+                    return@XkCookieSessionSheet
+                }
+                cookieBusy = true
+                scope.launch {
+                    app.jxfw
+                        .loginWithCookieHeader(trimmed)
+                        .onSuccess { names ->
+                            cookieSessionActive = true
+                            cookieBusy = false
+                            showCookieSheet = false
+                            actions.feedback(FeedbackEvent.SUCCESS)
+                            actions.toast(
+                                resources.getString(
+                                    R.string.xk_cookie_login_success,
+                                    names.joinToString(", ").ifBlank { "OK" },
+                                ),
+                            )
+                            app.jxfw.loadCourseSelection(
+                                searchKey = xkState.searchKey.ifBlank { "kcmc" },
+                                searchValue = xkState.searchValue,
+                                page = 1,
+                            )
+                        }.onFailure { err ->
+                            cookieBusy = false
+                            actions.toast(ErrorMessageMapper.mapJxfwMessage(ctx, err, R.string.xk_err_other_default))
+                        }
+                }
+            },
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -339,8 +437,11 @@ internal fun CourseSelectionContent(
     onLoadDetail: suspend (XkCourseItem) -> Result<XkCourseDetail>,
     onEnroll: (XkCourseItem) -> Unit,
     onDrop: (XkCourseItem) -> Unit,
+    onSwap: (XkCourseItem, XkCourseItem) -> Unit = { _, _ -> },
     onStartCaptcha: (() -> Unit)? = null,
     onPortalSelfCheck: (() -> Unit)? = null,
+    supportsCookieSession: Boolean = false,
+    onOpenCookieSheet: () -> Unit = {},
     onAddToWishlist: (XkCourseItem, Int) -> Unit = { _, _ -> },
     onRemoveFromWishlist: (String, String) -> Unit = { _, _ -> },
     onSetWishlistPriority: (String, Int) -> Unit = { _, _ -> },
@@ -355,6 +456,8 @@ internal fun CourseSelectionContent(
     var onlyNoConflict by rememberSaveable { mutableStateOf(false) }
     var selectedItem by remember { mutableStateOf<XkCourseItem?>(null) }
     var confirmRequest by remember { mutableStateOf<XkConfirmRequest?>(null) }
+    var pendingSwap by remember { mutableStateOf<Pair<XkCourseItem, XkCourseItem>?>(null) }
+    var pendingDrop by remember { mutableStateOf<Pair<XkCourseItem, Int>?>(null) }
     var showClearWishlistConfirm by remember { mutableStateOf(false) }
     var autoFetchSession by remember { mutableStateOf<XkAutoFetchSession?>(null) }
     var autoAttemptedContext by remember { mutableStateOf<XkAutoFetchContext?>(null) }
@@ -509,8 +612,19 @@ internal fun CourseSelectionContent(
     val availableKeys = remember(visibleAvailable) { buildCourseItemKeys("avail", visibleAvailable) }
     val enrolledKeys = remember(xkState.enrolled) { buildCourseItemKeys("enrolled", xkState.enrolled) }
 
+    val requestEnroll: (XkCourseItem) -> Unit = { target ->
+        val w = xkState.window
+        val maxCourses = w?.maxCourses
+        val quotaFull = maxCourses != null && maxCourses > 0 && xkState.enrolled.size >= maxCourses
+        val notAlreadyEnrolled = xkState.enrolled.none { it.kcrwdm == target.kcrwdm }
+        if (w?.canDrop == true && quotaFull && notAlreadyEnrolled && xkState.enrolled.isNotEmpty()) {
+            pendingSwap = xkState.enrolled.first() to target
+        } else {
+            confirmRequest = XkConfirmRequest(target, XkConfirmMode.ENROLL)
+        }
+    }
     val onCardClick = remember { { item: XkCourseItem -> selectedItem = item } }
-    val onCardDropClick = remember { { item: XkCourseItem -> confirmRequest = XkConfirmRequest(item, XkConfirmMode.DROP) } }
+    val onCardDropClick = remember { { item: XkCourseItem -> pendingDrop = item to 1 } }
     val onCardSelectWishlistTier =
         remember(onAddToWishlist, onRemoveFromWishlist) {
             { item: XkCourseItem, tier: Int ->
@@ -592,6 +706,14 @@ internal fun CourseSelectionContent(
         title = stringResource(R.string.xk_title),
         onBack = onBack,
         actions = {
+            if (supportsCookieSession) {
+                XkCompactPillButton(
+                    text = stringResource(R.string.xk_cookie_action),
+                    onClick = onOpenCookieSheet,
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                )
+            }
             Tag(
                 text = stringResource(R.string.xk_exp_badge),
                 bg = MaterialTheme.colorScheme.tertiaryContainer,
@@ -920,7 +1042,7 @@ internal fun CourseSelectionContent(
                                                 xkState.available.find { it.kcrwdm == entry.kcrwdm }
                                                     ?: xkState.enrolled.find { it.kcrwdm == entry.kcrwdm }
                                                     ?: entry.toFallbackCourseItem()
-                                            confirmRequest = XkConfirmRequest(target, XkConfirmMode.ENROLL)
+                                            requestEnroll(target)
                                         },
                                         onOpenItem = { entry ->
                                             selectedItem =
@@ -1001,11 +1123,11 @@ internal fun CourseSelectionContent(
             onRemoveFromWishlist = { onRemoveFromWishlist(item.kcrwdm, item.parsedTitle.shortTitle) },
             onEnrollClick = {
                 selectedItem = null
-                confirmRequest = XkConfirmRequest(item, XkConfirmMode.ENROLL)
+                requestEnroll(item)
             },
             onDropClick = {
                 selectedItem = null
-                confirmRequest = XkConfirmRequest(item, XkConfirmMode.DROP)
+                pendingDrop = item to 1
             },
         )
     }
@@ -1067,6 +1189,65 @@ internal fun CourseSelectionContent(
             onDismiss = { confirmRequest = null },
         )
     }
+
+    pendingSwap?.let { (dropItem, enrollItem) ->
+        val limit = xkState.window?.maxCourses ?: xkState.enrolled.size
+        ConfirmDialog(
+            title = stringResource(R.string.xk_confirm_swap_title),
+            text =
+                stringResource(
+                    R.string.xk_confirm_swap_body,
+                    limit,
+                    dropItem.displayName,
+                    enrollItem.displayName,
+                ),
+            confirm = stringResource(R.string.xk_action_swap),
+            danger = true,
+            onConfirm = { onSwap(dropItem, enrollItem) },
+            onDismiss = { pendingSwap = null },
+        )
+    }
+
+    pendingDrop?.let { (item, step) ->
+        val title = stringResource(R.string.xk_confirm_drop_step_title, step)
+        val body =
+            when (step) {
+                1 -> stringResource(R.string.xk_confirm_drop_step1_body, item.displayName)
+                2 -> stringResource(R.string.xk_confirm_drop_step2_body, item.displayName)
+                else -> stringResource(R.string.xk_confirm_drop_step3_body)
+            }
+        val confirmLabel =
+            if (step < 3) {
+                stringResource(R.string.xk_confirm_drop_step_next, step)
+            } else {
+                stringResource(R.string.xk_confirm_drop_step_final)
+            }
+        MintAlertDialog(
+            onDismissRequest = { pendingDrop = null },
+            title = { Text(title) },
+            text = { Text(body) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (step < 3) {
+                            pendingDrop = item to (step + 1)
+                        } else {
+                            pendingDrop = null
+                            onDrop(item)
+                        }
+                    },
+                ) {
+                    Text(confirmLabel, color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDrop = null }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+            shape = RoundedCornerShape(28.dp),
+        )
+    }
 }
 
 private data class ConfirmMeta(
@@ -1075,6 +1256,213 @@ private data class ConfirmMeta(
     val confirm: String,
     val danger: Boolean,
 )
+
+/** 卡片与顶栏共用的紧凑胶囊按钮：视觉高度统一为 32.dp，外层保留 48.dp 可触控区域。 */
+@Composable
+private fun XkCompactPillButton(
+    text: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    busy: Boolean = false,
+    containerColor: Color = MaterialTheme.colorScheme.secondaryContainer,
+    contentColor: Color = MaterialTheme.colorScheme.onSecondaryContainer,
+) {
+    val alpha = if (enabled) 1f else 0.45f
+    Box(
+        modifier =
+            Modifier
+                .heightIn(min = 48.dp)
+                .widthIn(min = 48.dp)
+                .clip(CircleShape)
+                .mintClickable(enabled = enabled && !busy, pressedScale = 0.94f, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = containerColor.copy(alpha = containerColor.alpha * alpha),
+            modifier = Modifier.height(32.dp),
+        ) {
+            Box(
+                modifier = Modifier.padding(horizontal = 14.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (busy) {
+                    MintProgressIndicator(
+                        modifier = Modifier.size(14.dp),
+                        strokeWidth = 2.dp,
+                        color = contentColor,
+                    )
+                } else {
+                    Text(
+                        text = text,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = contentColor.copy(alpha = contentColor.alpha * alpha),
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun XkCookieSessionSheet(
+    busy: Boolean,
+    exportedCookie: String?,
+    portalHost: String,
+    onDismiss: () -> Unit,
+    onLoginWithCookie: (String) -> Unit,
+) {
+    val ctx = LocalContext.current
+    val resources = LocalResources.current
+    val scheme = MaterialTheme.colorScheme
+    var cookieInput by remember { mutableStateOf("") }
+
+    MintBottomSheet(
+        onDismissRequest = onDismiss,
+    ) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.xk_cookie_sheet_title),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = scheme.surfaceContainerLow,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.xk_cookie_import_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = stringResource(R.string.xk_cookie_import_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                    )
+                    TonalField(
+                        label = stringResource(R.string.xk_cookie_input_label),
+                        value = cookieInput,
+                        onChange = { cookieInput = it },
+                        singleLine = false,
+                        minLines = 2,
+                        maxLines = 4,
+                        enabled = !busy,
+                        placeholder = stringResource(R.string.xk_cookie_input_placeholder),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Button(
+                        onClick = { onLoginWithCookie(cookieInput) },
+                        enabled = !busy && cookieInput.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    ) {
+                        if (busy) {
+                            MintProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = scheme.onPrimary,
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(stringResource(R.string.xk_cookie_login_loading))
+                        } else {
+                            Text(stringResource(R.string.xk_cookie_login_action))
+                        }
+                    }
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = scheme.surfaceContainerLow,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.xk_cookie_export_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text =
+                            if (exportedCookie != null) {
+                                stringResource(R.string.xk_cookie_export_hint)
+                            } else {
+                                stringResource(R.string.xk_cookie_export_empty)
+                            },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        FilledTonalButton(
+                            onClick = {
+                                val value = exportedCookie ?: return@FilledTonalButton
+                                val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                val clip = android.content.ClipData.newPlainText("goke-xk-cookie", value)
+                                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                                    clip.description.extras =
+                                        android.os.PersistableBundle().apply {
+                                            putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true)
+                                        }
+                                }
+                                cm.setPrimaryClip(clip)
+                                android.widget.Toast
+                                    .makeText(ctx, resources.getString(R.string.xk_cookie_copied), android.widget.Toast.LENGTH_SHORT)
+                                    .show()
+                            },
+                            enabled = exportedCookie != null,
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        ) {
+                            Text(stringResource(R.string.xk_cookie_copy_action), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        FilledTonalButton(
+                            onClick = {
+                                runCatching {
+                                    val targetUrl = portalHost.ifBlank { "https://jxfw.gdut.edu.cn" }
+                                    val url = if (targetUrl.startsWith("http")) targetUrl else "https://$targetUrl"
+                                    ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+                                }.onFailure {
+                                    android.widget.Toast
+                                        .makeText(ctx, resources.getString(R.string.xk_cookie_browser_failed), android.widget.Toast.LENGTH_SHORT)
+                                        .show()
+                                }
+                            },
+                            colors =
+                                ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = scheme.surfaceContainerHighest,
+                                    contentColor = scheme.onSurface,
+                                ),
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        ) {
+                            Text(stringResource(R.string.xk_cookie_open_browser), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 
 @Composable
 private fun XkExpDisclaimerBanner() {
@@ -1611,26 +1999,14 @@ private fun XkCourseCard(
                             bg = scheme.primaryContainer,
                             fg = scheme.onPrimaryContainer,
                         )
-                        FilledTonalButton(
+                        XkCompactPillButton(
+                            text = stringResource(if (canDrop) R.string.xk_action_drop else R.string.xk_cannot_drop),
                             onClick = { onDropClick(item) },
                             enabled = canDrop && !actionsDisabled,
-                            modifier = Modifier.heightIn(min = 48.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                            colors =
-                                ButtonDefaults.filledTonalButtonColors(
-                                    containerColor = scheme.errorContainer,
-                                    contentColor = scheme.error,
-                                ),
-                        ) {
-                            if (busy) {
-                                MintProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
-                            } else {
-                                Text(
-                                    stringResource(if (canDrop) R.string.xk_action_drop else R.string.xk_cannot_drop),
-                                    style = MaterialTheme.typography.labelMedium,
-                                )
-                            }
-                        }
+                            busy = busy,
+                            containerColor = scheme.errorContainer,
+                            contentColor = scheme.error,
+                        )
                     }
                 } else {
                     Spacer(Modifier.width(8.dp))
@@ -1730,7 +2106,7 @@ private fun XkCourseCard(
                                     Box(
                                         modifier =
                                             Modifier
-                                                .size(30.dp)
+                                                .size(32.dp)
                                                 .clip(CircleShape)
                                                 .background(bg),
                                         contentAlignment = Alignment.Center,
@@ -2452,21 +2828,14 @@ private fun XkWishlistItemCard(
                             fg = scheme.onPrimaryContainer,
                         )
                     } else if (windowOpen) {
-                        FilledTonalButton(
+                        XkCompactPillButton(
+                            text = stringResource(R.string.xk_action_enroll),
                             onClick = onEnroll,
                             enabled = !actionsDisabled,
-                            modifier = Modifier.heightIn(min = 48.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                        ) {
-                            if (busy) {
-                                MintProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
-                            } else {
-                                Text(
-                                    stringResource(R.string.xk_action_enroll),
-                                    style = MaterialTheme.typography.labelMedium,
-                                )
-                            }
-                        }
+                            busy = busy,
+                            containerColor = scheme.secondaryContainer,
+                            contentColor = scheme.onSecondaryContainer,
+                        )
                     }
                     IconButton(
                         onClick = onRemove,

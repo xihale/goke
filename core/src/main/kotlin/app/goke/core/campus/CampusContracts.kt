@@ -282,6 +282,21 @@ interface JxfwAdapter {
 
     fun clearXkWishlist()
 
+    /** 是否支持独立的浏览器 Cookie 会话导入与导出。 */
+    val supportsCookieSession: Boolean get() = false
+
+    /**
+     * 使用用户从浏览器复制的 `Cookie` 请求头直接接管教务选课会话（不顶掉浏览器会话）。
+     * 成功返回注入的 Cookie 名称列表（绝不包含 Cookie 值）。
+     */
+    suspend fun loginWithCookieHeader(rawCookieHeader: String): Result<List<String>> = Result.failure(UnsupportedOperationException("Cookie session is not supported"))
+
+    /**
+     * 导出当前内存教务会话的 `Cookie` 请求头（格式 `k1=v1; k2=v2`），用于引导用户在浏览器复刻会话。
+     * 无活跃会话或不支持时返回 `null`。
+     */
+    fun exportSessionCookieHeader(): String? = null
+
     /**
      * 准备登录会话并按需返回滑块拼图验证码挑战。
      *

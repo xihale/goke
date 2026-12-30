@@ -1847,6 +1847,34 @@
     <string name="xk_confirm_enroll_conflict_body">「%1$s」与现有课表存在时间冲突，仍要继续选课吗？\n\n%2$s</string>
     <string name="xk_confirm_drop_title">确认退选</string>
     <string name="xk_confirm_drop_body">确定退选「%1$s」吗？退选后名额将立即释放。</string>
+    <string name="xk_confirm_drop_step_title">确认退选（%1$d/3）</string>
+    <string name="xk_confirm_drop_step1_body">确定要退掉「%1$s」吗？退课后名额立即释放，可能无法再抢回。</string>
+    <string name="xk_confirm_drop_step2_body">再次确认：真的要退掉「%1$s」？如果只是想换课，建议在目标课程上点选课触发改选。</string>
+    <string name="xk_confirm_drop_step3_body">最后确认：点击后将立即向教务系统提交退课请求。</string>
+    <string name="xk_confirm_drop_step_next">继续 (%1$d/3)</string>
+    <string name="xk_confirm_drop_step_final">确认退选</string>
+    <string name="xk_confirm_swap_title">名额已满 · 改选</string>
+    <string name="xk_confirm_swap_body">当前已选满 %1$d 门（%2$s）。\n是否退掉它并改选「%3$s」？</string>
+    <string name="xk_action_swap">退旧选新</string>
+    <string name="xk_swap_success">改选成功：%1$s</string>
+    <string name="xk_swap_dropped_only">已退掉「%1$s」，但新课未选上：%2$s</string>
+    <string name="xk_cookie_action">Cookie</string>
+    <string name="xk_cookie_sheet_title">浏览器 Cookie 会话</string>
+    <string name="xk_cookie_import_title">导入浏览器 Cookie 登录</string>
+    <string name="xk_cookie_import_hint">从浏览器开发者工具复制教务请求的 Cookie（如 JSESSIONID=...），可与浏览器共用同一会话而不被顶掉。</string>
+    <string name="xk_cookie_input_label">Cookie 内容</string>
+    <string name="xk_cookie_input_placeholder">JSESSIONID=...; ...</string>
+    <string name="xk_cookie_login_action">用 Cookie 登录</string>
+    <string name="xk_cookie_login_loading">验证中…</string>
+    <string name="xk_cookie_login_success">已连接 Cookie 会话（%1$s）</string>
+    <string name="xk_cookie_login_empty">请先粘贴 Cookie 内容</string>
+    <string name="xk_cookie_export_title">导出当前 Cookie 到浏览器</string>
+    <string name="xk_cookie_export_hint">在浏览器打开教务页 → 按 F12 打开开发者工具 → Application / Cookies 或在控制台逐条写入，即可在浏览器复用当前会话。切勿将 Cookie 分享给他人。</string>
+    <string name="xk_cookie_export_empty">暂无活跃的教务会话，请先登录后再导出。</string>
+    <string name="xk_cookie_copy_action">复制当前 Cookie</string>
+    <string name="xk_cookie_copied">已复制 Cookie（敏感内容，请勿外传）</string>
+    <string name="xk_cookie_open_browser">打开教务网页</string>
+    <string name="xk_cookie_browser_failed">无法打开浏览器</string>
     <string name="xk_enroll_success">选课成功：%1$s</string>
     <string name="xk_drop_success">已退选：%1$s</string>
     <string name="xk_err_full">名额已满，无法选课</string>
