@@ -69,7 +69,7 @@ fun MonthPager(
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val reduce = reduceMotion()
-    val pagerSpec = MintTheme.layoutSettleSpec(reduce)
+    val pagerSpec = MintTheme.layoutSettleSpec<Float>(reduce)
     val anchor = remember { initial }
     val pager = rememberPagerState(initialPage = PAGE_CENTER) { PAGE_CENTER * 2 }
 
