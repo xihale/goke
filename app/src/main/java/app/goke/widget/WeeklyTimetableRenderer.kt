@@ -35,6 +35,8 @@ import app.goke.ui.theme.MintColors
 import app.goke.ui.theme.resolveColorScheme
 import app.goke.ui.weekdayShort
 import java.io.File
+import java.nio.ByteBuffer
+import java.security.MessageDigest
 import java.time.LocalDate
 import java.time.LocalDateTime
 import kotlin.math.roundToInt
@@ -53,6 +55,8 @@ internal object WeeklyTimetableRenderer {
     internal const val MAX_BITMAP_DIM_PX = 1600
     internal const val MAX_BITMAP_PIXELS = 2_000_000
     internal const val HEADER_RESERVE_DP = 38f
+    private const val PROGRESS_QUANTIZATION_STEPS = 20
+    private const val VISUAL_HASH_BYTES = 8
 
     enum class LayoutMode {
         COMPACT_MINIMAP,
@@ -81,6 +85,24 @@ internal object WeeklyTimetableRenderer {
         val lane: Int,
         val laneCount: Int,
         val rect: RectF,
+    )
+
+    internal data class RenderPlan(
+        val mode: LayoutMode,
+        val cardStyle: TimetableCardStyle,
+        val bmpW: Int,
+        val bmpH: Int,
+        val pxPerDp: Float,
+        val palette: RenderPalette,
+        val colorScheme: ColorScheme?,
+        val semester: Semester?,
+        val today: LocalDate,
+        val displayedWeek: Int?,
+        val dateRangeText: String?,
+        val visibleDays: List<Int>,
+        val visibleOccs: List<CourseOccurrence>,
+        val periodRows: List<TimetableImage.PeriodRow>,
+        val visualStateHash: String,
     )
 
     internal data class RenderResult(
@@ -252,17 +274,69 @@ internal object WeeklyTimetableRenderer {
         }
     }
 
-    fun render(
+    private class HashWriter {
+        private val md = MessageDigest.getInstance("SHA-256")
+        private val buf = ByteBuffer.allocate(8)
+
+        fun putInt(value: Int) {
+            buf.clear()
+            buf.putInt(value)
+            md.update(buf.array(), 0, 4)
+        }
+
+        fun putLong(value: Long) {
+            buf.clear()
+            buf.putLong(value)
+            md.update(buf.array(), 0, 8)
+        }
+
+        fun putFloat(value: Float) {
+            putInt(if (value == 0f) 0 else java.lang.Float.floatToIntBits(value))
+        }
+
+        fun putBoolean(value: Boolean) {
+            md.update(if (value) 1.toByte() else 0.toByte())
+        }
+
+        fun putString(value: String?) {
+            if (value == null) {
+                putInt(-1)
+            } else {
+                val bytes = value.toByteArray(Charsets.UTF_8)
+                putInt(bytes.size)
+                md.update(bytes)
+            }
+        }
+
+        fun digestHex(byteCount: Int = VISUAL_HASH_BYTES): String {
+            val digest = md.digest()
+            val len = byteCount.coerceIn(1, digest.size)
+            val sb = StringBuilder(len * 2)
+            for (i in 0 until len) {
+                val b = digest[i].toInt() and 0xFF
+                sb.append(HEX_DIGITS[b ushr 4])
+                sb.append(HEX_DIGITS[b and 0x0F])
+            }
+            return sb.toString()
+        }
+
+        companion object {
+            private const val HEX_DIGITS = "0123456789abcdef"
+        }
+    }
+
+    internal fun prepare(
         ctx: Context,
         snap: Snapshot?,
         settings: Settings,
         size: WidgetKit.SizeClass,
         now: LocalDateTime = LocalDateTime.now(),
         weekOffset: Int = 0,
-    ): RenderResult {
+    ): RenderPlan {
         val mode = resolveLayoutMode(size)
         val cardStyle = settings.timetableCardStyle.normalized()
-        val (bmpW, bmpH) = computeBitmapSize(size.widthDp, size.heightDp, ctx.resources.displayMetrics.density)
+        val density = ctx.resources.displayMetrics.density
+        val (bmpW, bmpH) = computeBitmapSize(size.widthDp, size.heightDp, density)
         val effectiveWDp = (if (size.widthDp > 0) size.widthDp else DEFAULT_WIDTH_DP).toFloat()
         val effectiveHDp = (if (size.heightDp > 0) size.heightDp else DEFAULT_HEIGHT_DP).toFloat()
         val pxPerDp = minOf(bmpW / effectiveWDp, bmpH / effectiveHDp).coerceAtLeast(0.6f)
@@ -270,12 +344,164 @@ internal object WeeklyTimetableRenderer {
         // 桌面小组件统一不绘制课表背景图，保持原生简洁质感与系统动态取色
         val (palette, colorScheme) = resolvePaletteWithScheme(ctx, settings, hasWallpaper = false)
 
-        val bmp = createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
+        val live = snap?.live()
+        val sem = live?.currentSemester
+        val today = now.toLocalDate()
+        val displayedWeek: Int?
+        val dateRangeText: String?
+        val visibleDays: List<Int>
+        val visibleOccs: List<CourseOccurrence>
+        val periodRows: List<TimetableImage.PeriodRow>
+        if (sem == null) {
+            displayedWeek = null
+            dateRangeText = null
+            visibleDays = emptyList()
+            visibleOccs = emptyList()
+            periodRows = emptyList()
+        } else {
+            val week = resolveDisplayedWeek(sem, today, weekOffset)
+            displayedWeek = week
+            dateRangeText = formatDateRange(sem, week, settings.weekStartsMonday)
+            val weekOccs = CourseExpander.occurrencesInWeek(sem, live.courses, live.exceptions, week)
+            visibleDays = resolveVisibleDays(mode, settings, weekOccs)
+            val visibleDaySet = visibleDays.toSet()
+            visibleOccs = weekOccs.filter { it.date.dayOfWeek.value in visibleDaySet }
+            periodRows = TimetableImage.resolvePeriodRows(sem.periods, visibleOccs)
+        }
+
+        val hasher = HashWriter()
+        hasher.putInt(mode.ordinal)
+        hasher.putInt(size.widthDp)
+        hasher.putInt(size.heightDp)
+        hasher.putBoolean(size.compactWidth)
+        hasher.putBoolean(size.compactHeight)
+        hasher.putBoolean(size.isTall)
+        hasher.putInt(bmpW)
+        hasher.putInt(bmpH)
+        hasher.putFloat(density)
+        hasher.putString(
+            ctx.resources.configuration.locales
+                .toLanguageTags(),
+        )
+
+        // Palette & relevant theme/layout settings
+        hasher.putInt(palette.paperBg)
+        hasher.putInt(palette.primaryInk)
+        hasher.putInt(palette.secondaryInk)
+        hasher.putInt(palette.accentBg)
+        hasher.putInt(palette.onAccent)
+        hasher.putInt(palette.todayColTint)
+        hasher.putInt(palette.dividerColor)
+        hasher.putInt(palette.gridLineColor)
+        hasher.putInt(palette.headerAccent)
+        hasher.putBoolean(palette.dark)
+        hasher.putBoolean(settings.themeScopeWidgets)
+        hasher.putInt(settings.courseColorMode.ordinal)
+        hasher.putInt(settings.themeSource.ordinal)
+        hasher.putInt(settings.seedColor)
+        hasher.putInt(settings.paletteStyle.ordinal)
+        hasher.putInt(settings.contrastLevel.ordinal)
+        hasher.putBoolean(settings.amoledBlack)
+        hasher.putBoolean(settings.showWeekend)
+        hasher.putBoolean(settings.weekStartsMonday)
+        hasher.putBoolean(cardStyle.showGridLines)
+        hasher.putFloat(cardStyle.cardOpacity)
+        hasher.putFloat(cardStyle.cornerRadiusDp)
+        hasher.putFloat(cardStyle.borderWidthDp)
+        hasher.putBoolean(cardStyle.showRoom)
+        hasher.putFloat(cardStyle.fontScale)
+
+        // Calendar & visible course state
+        hasher.putBoolean(sem != null)
+        if (sem != null) {
+            hasher.putLong(sem.week1Monday.toEpochDay())
+            hasher.putInt(displayedWeek ?: -1)
+            hasher.putString(dateRangeText)
+            hasher.putLong(today.toEpochDay())
+            hasher.putInt(visibleDays.size)
+            for (dow in visibleDays) {
+                hasher.putInt(dow)
+            }
+            hasher.putInt(periodRows.size)
+            for (row in periodRows) {
+                hasher.putInt(row.index)
+                hasher.putString(row.startLabel)
+                hasher.putString(row.endLabel)
+            }
+            hasher.putInt(visibleOccs.size)
+            for (occ in visibleOccs) {
+                val phase = WidgetKit.timePhase(occ.start, occ.end, now)
+                val quantizedProgress =
+                    if (phase == WidgetKit.TimePhase.ONGOING) {
+                        (WidgetKit.timeProgress(occ.start, occ.end, now) * PROGRESS_QUANTIZATION_STEPS)
+                            .roundToInt()
+                            .coerceIn(0, PROGRESS_QUANTIZATION_STEPS)
+                    } else {
+                        -1
+                    }
+                hasher.putString(occ.course.id)
+                hasher.putString(occ.course.name)
+                hasher.putString(occ.room)
+                hasher.putLong(occ.date.toEpochDay())
+                hasher.putInt(occ.startPeriod)
+                hasher.putInt(occ.endPeriod)
+                hasher.putInt(occ.start.toLocalTime().toSecondOfDay())
+                hasher.putInt(occ.end.toLocalTime().toSecondOfDay())
+                hasher.putInt(occ.course.colorIndex)
+                hasher.putInt(occ.course.customColor ?: Int.MIN_VALUE)
+                hasher.putBoolean(occ.course.isExam)
+                hasher.putInt(phase.ordinal)
+                hasher.putInt(quantizedProgress)
+            }
+        }
+
+        return RenderPlan(
+            mode = mode,
+            cardStyle = cardStyle,
+            bmpW = bmpW,
+            bmpH = bmpH,
+            pxPerDp = pxPerDp,
+            palette = palette,
+            colorScheme = colorScheme,
+            semester = sem,
+            today = today,
+            displayedWeek = displayedWeek,
+            dateRangeText = dateRangeText,
+            visibleDays = visibleDays,
+            visibleOccs = visibleOccs,
+            periodRows = periodRows,
+            visualStateHash = hasher.digestHex(),
+        )
+    }
+
+    fun render(
+        ctx: Context,
+        snap: Snapshot?,
+        settings: Settings,
+        size: WidgetKit.SizeClass,
+        now: LocalDateTime = LocalDateTime.now(),
+        weekOffset: Int = 0,
+    ): RenderResult = render(ctx, prepare(ctx, snap, settings, size, now, weekOffset), now, settings)
+
+    internal fun render(
+        ctx: Context,
+        plan: RenderPlan,
+        now: LocalDateTime,
+        settings: Settings,
+    ): RenderResult {
+        val mode = plan.mode
+        val cardStyle = plan.cardStyle
+        val bmpW = plan.bmpW
+        val bmpH = plan.bmpH
+        val pxPerDp = plan.pxPerDp
+        val palette = plan.palette
+        val colorScheme = plan.colorScheme
+
+        val bmp = createBitmap(bmpW, bmpH, Bitmap.Config.RGB_565)
         val canvas = Canvas(bmp)
         drawBackground(canvas, bmpW, bmpH, palette, cardStyle, wallpaperFile = null)
 
-        val live = snap?.live()
-        val sem = live?.currentSemester
+        val sem = plan.semester
         if (sem == null) {
             drawEmptyMessage(
                 canvas = canvas,
@@ -297,15 +523,13 @@ internal object WeeklyTimetableRenderer {
             )
         }
 
-        val today = now.toLocalDate()
-        val displayedWeek = resolveDisplayedWeek(sem, today, weekOffset)
-        val dateRangeText = formatDateRange(sem, displayedWeek, settings.weekStartsMonday)
+        val today = plan.today
+        val displayedWeek = plan.displayedWeek!!
+        val dateRangeText = plan.dateRangeText
         val cal = SemesterCalendar(sem)
-        val weekOccs = CourseExpander.occurrencesInWeek(sem, live.courses, live.exceptions, displayedWeek)
-        val visibleDays = resolveVisibleDays(mode, settings, weekOccs)
-        val visibleDaySet = visibleDays.toSet()
-        val visibleOccs = weekOccs.filter { it.date.dayOfWeek.value in visibleDaySet }
-        val periodRows = TimetableImage.resolvePeriodRows(sem.periods, visibleOccs)
+        val visibleDays = plan.visibleDays
+        val visibleOccs = plan.visibleOccs
+        val periodRows = plan.periodRows
 
         val padH = (if (mode == LayoutMode.COMPACT_MINIMAP) 8f else 10f) * pxPerDp
         val padBottom = (if (mode == LayoutMode.COMPACT_MINIMAP) 8f else 8f) * pxPerDp
