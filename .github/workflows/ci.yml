@@ -27,6 +27,7 @@ jobs:
       actions: read
     outputs:
       android: ${{ steps.scope.outputs.android }}
+      static_checks: ${{ steps.scope.outputs.static_checks }}
       landing: ${{ steps.scope.outputs.landing }}
       python: ${{ steps.scope.outputs.python }}
     steps:
@@ -46,6 +47,7 @@ jobs:
           emit_all() {
             {
               echo "android=$1"
+              echo "static_checks=$1"
               echo "landing=$1"
               echo "python=$1"
             } >> "$GITHUB_OUTPUT"
@@ -136,6 +138,7 @@ jobs:
             exit 0
           fi
           ANDROID=false
+          STATIC_CHECKS=false
           LANDING=false
           PYTHON=false
           while IFS= read -r file; do
@@ -151,27 +154,35 @@ jobs:
                 ;;
             esac
             case "$file" in
-              scripts/check_adapters_*.py|scripts/test_check_*.py)
-                ANDROID=true
+              app/*|core/*|benchmark/*|.adapters-ref|scripts/*|.github/rulesets/*|.github/environments/*|.github/workflows/*)
+                STATIC_CHECKS=true
                 ;;
-              *.md|docs/*|landing/*|LICENSE*|ruff.toml|.pre-commit-config.yaml|scripts/validate_altstore.py|scripts/check_landing_images.py|scripts/test_lanweb_*.py|scripts/sync_ios_version.py|scripts/generate_altstore_source.py)
+            esac
+            case "$file" in
+              .github/workflows/ci.yml)
+                ANDROID=true
+                STATIC_CHECKS=true
+                ;;
+              *.md|docs/*|landing/*|LICENSE*|ruff.toml|.pre-commit-config.yaml|scripts/*|.github/rulesets/*|.github/environments/*|.github/dependabot.yml|.github/workflows/*)
                 ;;
               *)
                 ANDROID=true
+                STATIC_CHECKS=true
                 ;;
             esac
           done <<< "$CHANGED_FILES"
 
-          echo "Scopes: android=${ANDROID} landing=${LANDING} python=${PYTHON}"
+          echo "Scopes: android=${ANDROID} static_checks=${STATIC_CHECKS} landing=${LANDING} python=${PYTHON}"
           {
             echo "android=${ANDROID}"
+            echo "static_checks=${STATIC_CHECKS}"
             echo "landing=${LANDING}"
             echo "python=${PYTHON}"
           } >> "$GITHUB_OUTPUT"
 
   static-checks:
     needs: changes
-    if: needs.changes.outputs.android == 'true'
+    if: needs.changes.outputs.static_checks == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
