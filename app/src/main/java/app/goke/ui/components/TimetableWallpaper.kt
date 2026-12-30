@@ -25,6 +25,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.createBitmap
 import androidx.core.graphics.scale
 import androidx.exifinterface.media.ExifInterface
 import app.goke.data.TimetableCardStyle
@@ -466,7 +467,7 @@ internal fun createPreBlurredWallpaperBitmap(
             boxBlurHorizontal(srcPixels, dstPixels, dstW, dstH, radius)
             boxBlurVertical(dstPixels, srcPixels, dstW, dstH, radius)
         }
-        val output = Bitmap.createBitmap(dstW, dstH, Bitmap.Config.ARGB_8888)
+        val output = createBitmap(dstW, dstH)
         output.setPixels(srcPixels, 0, dstW, 0, 0, dstW, dstH)
         return output
     } finally {
