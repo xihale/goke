@@ -1851,47 +1851,49 @@ fun ImportScreen(
                                     parseDone = true
                                 }
 
+                                val currentParsedImport = parsedImport
                                 val timetableParseStage =
                                     when {
-                                        !parseDone -> ImportParseStage.LOADING
-                                        parsedImport == null -> ImportParseStage.ERROR
-                                        else -> ImportParseStage.READY
+                                        !parseDone -> TimetableParseStage.Loading
+                                        currentParsedImport == null -> TimetableParseStage.Error(parseError, parseWarnings)
+                                        else -> TimetableParseStage.Ready(currentParsedImport, parseWarnings)
                                     }
                                 MintContentSwap(
                                     targetState = timetableParseStage,
                                     modifier = Modifier.fillMaxWidth(),
                                     animateSize = true,
                                     label = "import-timetable-parse",
+                                    contentKey = { it::class },
                                 ) { stage ->
                                     Column(
                                         modifier = Modifier.fillMaxWidth(),
                                         verticalArrangement = Arrangement.spacedBy(12.dp),
                                     ) {
                                         when (stage) {
-                                            ImportParseStage.LOADING -> {
+                                            TimetableParseStage.Loading -> {
                                                 Row(Modifier.fillMaxWidth().padding(24.dp), horizontalArrangement = Arrangement.Center) {
                                                     MintProgressIndicator()
                                                 }
                                             }
 
-                                            ImportParseStage.ERROR -> {
+                                            is TimetableParseStage.Error -> {
                                                 MintErrorBanner(
-                                                    message = parseError ?: stringResource(R.string.import_failed),
+                                                    message = stage.message ?: stringResource(R.string.import_failed),
                                                 )
-                                                ImportWarningsList(skipped = emptyList(), warnings = parseWarnings)
+                                                ImportWarningsList(skipped = emptyList(), warnings = stage.warnings)
                                                 FilledTonalButton(
                                                     onClick = { picker.launch(pickerMimes) },
                                                     modifier = Modifier.fillMaxWidth(),
                                                 ) { Text(stringResource(R.string.import_pick_again)) }
                                             }
 
-                                            ImportParseStage.READY -> {
-                                                val imported = parsedImport ?: return@Column
+                                            is TimetableParseStage.Ready -> {
+                                                val imported = stage.imported
                                                 val label = imported.displayName.ifBlank { imported.semesterName.ifBlank { defaultRefName } }
                                                 val cardTitle = fileName.ifBlank { label }
                                                 TimetableImportPlanSection(
                                                     imported = imported,
-                                                    warnings = parseWarnings,
+                                                    warnings = stage.warnings,
                                                     cardTitle = cardTitle,
                                                     subtitleRes = R.string.import_kind_timetable_json,
                                                     opDescription = resources.getString(R.string.import_op_desc, cardTitle),
@@ -1943,30 +1945,32 @@ fun ImportScreen(
                                         }
                                     parseDone = true
                                 }
+                                val currentParsedShift = parsed
                                 val shiftParseStage =
                                     when {
-                                        !parseDone -> ImportParseStage.LOADING
-                                        parsed == null -> ImportParseStage.ERROR
-                                        else -> ImportParseStage.READY
+                                        !parseDone -> ShiftParseStage.Loading
+                                        currentParsedShift == null -> ShiftParseStage.Error
+                                        else -> ShiftParseStage.Ready(currentParsedShift)
                                     }
                                 MintContentSwap(
                                     targetState = shiftParseStage,
                                     modifier = Modifier.fillMaxWidth(),
                                     animateSize = true,
                                     label = "import-shift-parse",
+                                    contentKey = { it::class },
                                 ) { stage ->
                                     Column(
                                         modifier = Modifier.fillMaxWidth(),
                                         verticalArrangement = Arrangement.spacedBy(12.dp),
                                     ) {
                                         when (stage) {
-                                            ImportParseStage.LOADING -> {
+                                            ShiftParseStage.Loading -> {
                                                 Row(Modifier.fillMaxWidth().padding(24.dp), horizontalArrangement = Arrangement.Center) {
                                                     MintProgressIndicator()
                                                 }
                                             }
 
-                                            ImportParseStage.ERROR -> {
+                                            ShiftParseStage.Error -> {
                                                 MintErrorBanner(message = stringResource(R.string.shift_parse_failed))
                                                 FilledTonalButton(
                                                     onClick = { picker.launch(pickerMimes) },
@@ -1974,8 +1978,8 @@ fun ImportScreen(
                                                 ) { Text(stringResource(R.string.import_pick_again)) }
                                             }
 
-                                            ImportParseStage.READY -> {
-                                                val schedule = parsed ?: return@Column
+                                            is ShiftParseStage.Ready -> {
+                                                val schedule = stage.schedule
                                                 val initialMatch =
                                                     remember(schedule, settings.shiftPersonName, shareState.displayName) {
                                                         ShiftCsvImporter.matchPerson(schedule.people, settings.shiftPersonName, shareState.displayName)
@@ -2319,56 +2323,63 @@ fun ImportScreen(
                                     )
                                 }
                             }
-                            val p = plan
+                            val planBodyStage =
+                                plan?.let { ImportPlanBodyStage.Ready(plan = it, finalCs = finalCs) }
+                                    ?: ImportPlanBodyStage.Loading
                             MintContentSwap(
-                                targetState = p != null,
+                                targetState = planBodyStage,
                                 modifier = Modifier.fillMaxWidth(),
                                 animateSize = true,
                                 label = "import-plan-body",
-                            ) { hasPlan ->
-                                if (!hasPlan) {
-                                    MintLinearProgressIndicator(Modifier.fillMaxWidth())
-                                } else {
-                                    val activePlan = p ?: return@MintContentSwap
-                                    Column(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                                    ) {
-                                        AnimatedErrorBanner(
-                                            error = activePlan.errors.takeIf { it.isNotEmpty() }?.joinToString("\n"),
-                                            label = "import-plan-errors",
-                                        ) { errMsg ->
-                                            MintErrorBanner(message = errMsg)
-                                        }
-                                        if (activePlan.maxWeek > effectiveSem.totalWeeks) Text(stringResource(R.string.import_weeks_exceed, activePlan.maxWeek, effectiveSem.totalWeeks), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                                        ImportWarningsList(skipped = activePlan.skipped, warnings = activePlan.warnings)
+                                contentKey = { it::class },
+                            ) { stage ->
+                                when (stage) {
+                                    ImportPlanBodyStage.Loading -> {
+                                        MintLinearProgressIndicator(Modifier.fillMaxWidth())
+                                    }
 
-                                        val cs = finalCs
-                                        val isRefDestination = effectiveMode == ImportTargetMode.NEW_REFERENCE
-                                        if (cs != null) {
-                                            val targetTab = if (isTimetableImport) Tab.TIMETABLE else Tab.CALENDAR
-                                            val targetSemesterId =
-                                                if (isTimetableImport) {
-                                                    resolveImportTargetSemesterId(
-                                                        mode = effectiveMode,
-                                                        selectedExistingSemesterId = selectedExistingSem?.id,
-                                                        newSemesterId = newSemId,
-                                                    )
-                                                } else {
-                                                    null
-                                                }
-                                            ImportCommitActions(
-                                                cs = cs,
-                                                snap = snap,
-                                                committed = committed,
-                                                onCommitted = { committed = true },
-                                                canPreview = isTimetableImport && !isRefDestination,
-                                                isRefDestination = isRefDestination,
-                                                isTimetableImport = isTimetableImport,
-                                                targetTab = targetTab,
-                                                targetSemesterId = targetSemesterId,
-                                                showChangeList = !isTimetableImport || isRefDestination,
-                                            )
+                                    is ImportPlanBodyStage.Ready -> {
+                                        val activePlan = stage.plan
+                                        Column(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                                        ) {
+                                            AnimatedErrorBanner(
+                                                error = activePlan.errors.takeIf { it.isNotEmpty() }?.joinToString("\n"),
+                                                label = "import-plan-errors",
+                                            ) { errMsg ->
+                                                MintErrorBanner(message = errMsg)
+                                            }
+                                            if (activePlan.maxWeek > effectiveSem.totalWeeks) Text(stringResource(R.string.import_weeks_exceed, activePlan.maxWeek, effectiveSem.totalWeeks), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                                            ImportWarningsList(skipped = activePlan.skipped, warnings = activePlan.warnings)
+
+                                            val cs = stage.finalCs
+                                            val isRefDestination = effectiveMode == ImportTargetMode.NEW_REFERENCE
+                                            if (cs != null) {
+                                                val targetTab = if (isTimetableImport) Tab.TIMETABLE else Tab.CALENDAR
+                                                val targetSemesterId =
+                                                    if (isTimetableImport) {
+                                                        resolveImportTargetSemesterId(
+                                                            mode = effectiveMode,
+                                                            selectedExistingSemesterId = selectedExistingSem?.id,
+                                                            newSemesterId = newSemId,
+                                                        )
+                                                    } else {
+                                                        null
+                                                    }
+                                                ImportCommitActions(
+                                                    cs = cs,
+                                                    snap = snap,
+                                                    committed = committed,
+                                                    onCommitted = { committed = true },
+                                                    canPreview = isTimetableImport && !isRefDestination,
+                                                    isRefDestination = isRefDestination,
+                                                    isTimetableImport = isTimetableImport,
+                                                    targetTab = targetTab,
+                                                    targetSemesterId = targetSemesterId,
+                                                    showChangeList = !isTimetableImport || isRefDestination,
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -3435,8 +3446,35 @@ private fun ImportDestinationSection(
     }
 }
 
-private enum class ImportParseStage {
-    LOADING,
-    ERROR,
-    READY,
+private sealed interface TimetableParseStage {
+    data object Loading : TimetableParseStage
+
+    data class Error(
+        val message: String?,
+        val warnings: List<String>,
+    ) : TimetableParseStage
+
+    data class Ready(
+        val imported: SharedTimetableImport,
+        val warnings: List<String>,
+    ) : TimetableParseStage
+}
+
+private sealed interface ShiftParseStage {
+    data object Loading : ShiftParseStage
+
+    data object Error : ShiftParseStage
+
+    data class Ready(
+        val schedule: ParsedShiftSchedule,
+    ) : ShiftParseStage
+}
+
+private sealed interface ImportPlanBodyStage {
+    data object Loading : ImportPlanBodyStage
+
+    data class Ready(
+        val plan: PlanResult,
+        val finalCs: ChangeSet?,
+    ) : ImportPlanBodyStage
 }
