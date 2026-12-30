@@ -13,19 +13,6 @@ internal val CALENDAR_PERMISSIONS: Array<String> =
         Manifest.permission.WRITE_CALENDAR,
     )
 
-internal fun isCalendarPermissionPermanentlyDenied(
-    permissions: List<String>,
-    results: Map<String, Boolean>,
-    preRequestRationale: Map<String, Boolean>,
-    postRequestRationale: Map<String, Boolean>,
-): Boolean =
-    isPermissionPermanentlyDenied(
-        permissions = permissions,
-        results = results,
-        preRequestRationale = preRequestRationale,
-        postRequestRationale = postRequestRationale,
-    )
-
 /**
  * 共享的系统日历权限请求器：
  * - 基于 [rememberRuntimePermissionsRequester] 追踪请求前后 rationale 状态；

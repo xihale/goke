@@ -1441,8 +1441,4 @@ object WidgetKit {
             overlayIntent(ctx, requestCode, WidgetOverlayActivity.listIntent(ctx, kind, widgetId)),
         )
     }
-
-    fun refreshAllWidgets(app: GokeApp) {
-        refreshActiveTimeAwareWidgets(app, app.repo.snapshot.value, app.settings.value)
-    }
 }

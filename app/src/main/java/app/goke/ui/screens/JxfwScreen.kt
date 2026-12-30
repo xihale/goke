@@ -166,11 +166,6 @@ fun JxfwScreen(
     }
 }
 
-internal fun isUnexpectedJxfwError(kind: JxfwException.Kind?): Boolean =
-    kind == null ||
-        kind == JxfwException.Kind.PROTOCOL ||
-        kind == JxfwException.Kind.OTHER
-
 @Composable
 internal fun jxfwErrorText(
     kind: JxfwException.Kind?,

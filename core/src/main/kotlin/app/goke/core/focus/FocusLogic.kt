@@ -71,11 +71,6 @@ data class FocusTimerState(
                 FocusPhase.LONG_BREAK -> longBreakMinutes.coerceIn(MIN_BREAK_MINUTES, MAX_BREAK_MINUTES) * 60_000L
             }
 
-    fun nextBreakPhaseAfterWork(): FocusPhase {
-        val nextCompleted = normalizedCompletedInCycle + 1
-        return if (nextCompleted >= normalizedLongBreakInterval) FocusPhase.LONG_BREAK else FocusPhase.BREAK
-    }
-
     fun nextPhaseState(nowMs: Long): FocusTimerState =
         when (phase) {
             FocusPhase.WORK -> {
