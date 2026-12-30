@@ -1455,6 +1455,8 @@ fun FloatingNavBar(
                     },
         )
 
+        val itemInteractions = remember(items.size) { List(items.size) { MutableInteractionSource() } }
+
         // 底层未选中内容：使用 ClipOp.Difference 排除透镜覆盖区域
         Row(
             Modifier
@@ -1466,12 +1468,13 @@ fun FloatingNavBar(
                     }
                 }.padding(horizontal = 4.dp),
         ) {
-            items.forEach { item ->
+            items.forEachIndexed { index, item ->
                 NavBarItemView(
                     item = item,
                     selected = item.tab == tab,
                     fg = inactiveColor,
                     includeSemantics = true,
+                    interactionSource = itemInteractions[index],
                     onTab = onTab,
                 )
             }
@@ -1489,12 +1492,13 @@ fun FloatingNavBar(
                     }
                 }.padding(horizontal = 4.dp),
         ) {
-            items.forEach { item ->
+            items.forEachIndexed { index, item ->
                 NavBarItemView(
                     item = item,
                     selected = item.tab == tab,
                     fg = activeColor,
                     includeSemantics = false,
+                    interactionSource = itemInteractions[index],
                     onTab = onTab,
                 )
             }
@@ -1508,9 +1512,9 @@ private fun RowScope.NavBarItemView(
     selected: Boolean,
     fg: Color,
     includeSemantics: Boolean,
+    interactionSource: MutableInteractionSource,
     onTab: (Tab) -> Unit,
 ) {
-    val interaction = remember { MutableInteractionSource() }
     Column(
         Modifier
             .weight(1f)
@@ -1520,7 +1524,7 @@ private fun RowScope.NavBarItemView(
                 if (includeSemantics) {
                     Modifier.selectable(
                         selected = selected,
-                        interactionSource = interaction,
+                        interactionSource = interactionSource,
                         // 按下不做高亮：选中态由滑动的哑光透镜表达；也不振动——
                         // 标签点击切换是导航，不是手势，只有横向拖拽跨格才给轻刻度触觉
                         indication = null,
@@ -1539,7 +1543,7 @@ private fun RowScope.NavBarItemView(
                 item.icon,
                 null,
                 tint = fg,
-                modifier = Modifier.mintPressScale(interaction, 0.96f).size(24.dp),
+                modifier = Modifier.mintPressScale(interactionSource, 0.96f).size(24.dp),
             )
         }
         Spacer(Modifier.height(2.dp))
