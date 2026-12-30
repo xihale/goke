@@ -2,6 +2,7 @@ package app.goke.ui.screens
 
 import android.content.Context
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
@@ -43,7 +44,6 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
@@ -126,6 +126,7 @@ import app.goke.ui.LocalNav
 import app.goke.ui.LocalRecompositionCounter
 import app.goke.ui.OnJxfwAuthReturn
 import app.goke.ui.Route
+import app.goke.ui.components.AnimatedErrorBanner
 import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.ConflictCard
 import app.goke.ui.components.EmptyState
@@ -649,11 +650,22 @@ internal fun CourseSelectionContent(
                         item(key = "debug-banner") {
                             DebugHooks.CourseSelectionDebugBanner(onRefresh = onRefreshAll)
                         }
-                        if (xkState.lastError != null) {
-                            item(key = "error") {
+                        item(key = "error") {
+                            AnimatedErrorBanner(
+                                error = xkState.lastError?.let { xkState.lastErrorKind to it },
+                                modifier =
+                                    Modifier.animateItem(
+                                        fadeInSpec = MintTheme.effects(),
+                                        placementSpec = MintTheme.spec(),
+                                        fadeOutSpec = MintTheme.fastEffects(),
+                                    ),
+                                label = "xk-error-banner",
+                            ) { (kind, raw) ->
                                 Box(Modifier.padding(bottom = 8.dp)) {
                                     XkErrorBanner(
-                                        xkState = xkState,
+                                        kind = kind,
+                                        raw = raw,
+                                        loading = xkState.loading,
                                         onRetry = onRefreshAll,
                                         onOpenJxfw = onOpenJxfw,
                                         onStartCaptcha = onStartCaptcha,
@@ -739,13 +751,26 @@ internal fun CourseSelectionContent(
                                         item(key = "available-loading-more", contentType = "loading-more") {
                                             XkInlineLoadingMoreIndicator(
                                                 filtered = hasActiveFilters,
-                                                modifier = Modifier.padding(top = 12.dp),
+                                                modifier =
+                                                    Modifier
+                                                        .animateItem(
+                                                            fadeInSpec = MintTheme.effects(),
+                                                            placementSpec = MintTheme.spec(),
+                                                            fadeOutSpec = MintTheme.fastEffects(),
+                                                        ).padding(top = 12.dp),
                                             )
                                         }
                                     } else if (!xkState.loading) {
                                         item(key = "available-empty", contentType = "empty-state") {
                                             val isFilteredEmpty = hasActiveFilters && xkState.available.isNotEmpty()
                                             val displayTotal = maxOf(xkState.availableTotal, xkState.available.size)
+                                            val emptyModifier =
+                                                Modifier
+                                                    .animateItem(
+                                                        fadeInSpec = MintTheme.effects(),
+                                                        placementSpec = MintTheme.spec(),
+                                                        fadeOutSpec = MintTheme.fastEffects(),
+                                                    ).padding(top = 12.dp)
                                             when {
                                                 isFilteredEmpty && xkState.hasMore -> {
                                                     EmptyState(
@@ -761,7 +786,7 @@ internal fun CourseSelectionContent(
                                                         onAction = triggerLoadMore,
                                                         secondaryLabel = stringResource(R.string.xk_clear_filters),
                                                         onSecondary = onClearFilters,
-                                                        modifier = Modifier.padding(top = 12.dp),
+                                                        modifier = emptyModifier,
                                                     )
                                                 }
 
@@ -777,7 +802,7 @@ internal fun CourseSelectionContent(
                                                         icon = Icons.Rounded.Checklist,
                                                         actionLabel = stringResource(R.string.xk_clear_filters),
                                                         onAction = onClearFilters,
-                                                        modifier = Modifier.padding(top = 12.dp),
+                                                        modifier = emptyModifier,
                                                     )
                                                 }
 
@@ -795,7 +820,7 @@ internal fun CourseSelectionContent(
                                                                 null
                                                             },
                                                         onSecondary = if (hasActiveFilters) onClearFilters else null,
-                                                        modifier = Modifier.padding(top = 12.dp),
+                                                        modifier = emptyModifier,
                                                     )
                                                 }
 
@@ -804,7 +829,7 @@ internal fun CourseSelectionContent(
                                                         title = stringResource(R.string.xk_empty_available_title),
                                                         hint = stringResource(R.string.xk_empty_available_hint),
                                                         icon = Icons.Rounded.Checklist,
-                                                        modifier = Modifier.padding(top = 12.dp),
+                                                        modifier = emptyModifier,
                                                     )
                                                 }
                                             }
@@ -840,7 +865,14 @@ internal fun CourseSelectionContent(
                                     if (xkState.hasMore) {
                                         item(key = "load-more", contentType = "load-more") {
                                             Box(
-                                                modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp),
+                                                modifier =
+                                                    Modifier
+                                                        .animateItem(
+                                                            fadeInSpec = MintTheme.effects(),
+                                                            placementSpec = MintTheme.spec(),
+                                                            fadeOutSpec = MintTheme.fastEffects(),
+                                                        ).fillMaxWidth()
+                                                        .padding(top = 8.dp, bottom = 4.dp),
                                                 contentAlignment = Alignment.Center,
                                             ) {
                                                 FilledTonalButton(
@@ -848,12 +880,20 @@ internal fun CourseSelectionContent(
                                                     enabled = !isFetchingMore && !xkState.loading,
                                                     modifier = Modifier.heightIn(min = 48.dp),
                                                 ) {
-                                                    if (isFetchingMore) {
-                                                        MintProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                                                        Spacer(Modifier.width(8.dp))
-                                                        Text(stringResource(R.string.xk_loading_more))
-                                                    } else {
-                                                        Text(stringResource(R.string.xk_load_more))
+                                                    MintContentSwap(
+                                                        targetState = isFetchingMore,
+                                                        contentAlignment = Alignment.Center,
+                                                        label = "xk-load-more-label",
+                                                    ) { fetching ->
+                                                        if (fetching) {
+                                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                                MintProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                                                                Spacer(Modifier.width(8.dp))
+                                                                Text(stringResource(R.string.xk_loading_more))
+                                                            }
+                                                        } else {
+                                                            Text(stringResource(R.string.xk_load_more))
+                                                        }
                                                     }
                                                 }
                                             }
@@ -1050,18 +1090,20 @@ private fun XkExpDisclaimerBanner() {
 
 @Composable
 private fun XkErrorBanner(
-    xkState: JxfwCourseSelectionState,
+    kind: JxfwException.Kind?,
+    raw: String?,
+    loading: Boolean,
     onRetry: () -> Unit,
     onOpenJxfw: () -> Unit,
     onStartCaptcha: (() -> Unit)? = null,
     onPortalSelfCheck: (() -> Unit)? = null,
 ) {
     JxfwErrorBanner(
-        kind = xkState.lastErrorKind,
-        raw = xkState.lastError,
+        kind = kind,
+        raw = raw,
         source = "CourseSelection",
         onRetry = onRetry,
-        retryEnabled = !xkState.loading,
+        retryEnabled = !loading,
         onOpenJxfw = onOpenJxfw,
         reloginLabel = stringResource(R.string.xk_relogin_jxfw),
         onStartCaptcha = onStartCaptcha,
@@ -1123,14 +1165,24 @@ private fun XkClosedWindowCard(window: XkWindowStatus) {
                         style = MaterialTheme.typography.labelMedium,
                         color = scheme.primary,
                     )
+                    val chevronRotation by animateFloatAsState(
+                        targetValue = if (plansExpanded) 180f else 0f,
+                        animationSpec = MintTheme.spec(),
+                        label = "xk-closed-window-chevron",
+                    )
                     Icon(
-                        if (plansExpanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                        Icons.Rounded.KeyboardArrowDown,
                         contentDescription = null,
                         tint = scheme.primary,
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(18.dp).graphicsLayer { rotationZ = chevronRotation },
                     )
                 }
-                if (plansExpanded) {
+                AnimatedVisibility(
+                    visible = plansExpanded,
+                    enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                    exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
+                    label = "xk-open-plans",
+                ) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         window.openPlans.forEach { plan ->
                             XkOpenPlanCard(plan = plan)
@@ -1921,41 +1973,66 @@ private fun XkCourseDetailSheet(
                 }
             }
 
-            if (loading) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    MintProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                    Text(
-                        stringResource(R.string.xk_detail_loading),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = scheme.onSurfaceVariant,
-                    )
+            val detailStage =
+                when {
+                    loading -> XkDetailBodyStage.LOADING
+                    detailError != null -> XkDetailBodyStage.ERROR
+                    else -> XkDetailBodyStage.SYLLABUS
                 }
-            } else if (detailError != null) {
-                val err = detailError
-                JxfwErrorBanner(
-                    kind = (err as? JxfwException)?.kind,
-                    raw = err?.message, // ui-lint-ok: 交由 JxfwErrorBanner 经 ErrorMessageMapper 映射并用于诊断复制
-                    source = "CourseSelectionDetail",
-                    onRetry = { retryTick += 1 },
-                    retryEnabled = !loading,
-                    onOpenJxfw = onOpenJxfw,
-                    reloginLabel = stringResource(R.string.xk_relogin_jxfw),
-                    onStartCaptcha = onStartCaptcha,
-                    onPortalSelfCheck = onPortalSelfCheck,
-                )
-            } else {
-                val zh = remember(detail?.zhSyllabus) { cleanSyllabusText(detail?.zhSyllabus) }
-                val en = remember(detail?.enSyllabus) { cleanSyllabusText(detail?.enSyllabus) }
-                if (zh.isNotBlank()) {
-                    SectionLabel(stringResource(R.string.xk_detail_syllabus_zh))
-                    Text(zh, style = MaterialTheme.typography.bodyMedium)
-                }
-                if (en.isNotBlank()) {
-                    SectionLabel(stringResource(R.string.xk_detail_syllabus_en))
-                    Text(en, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
+            MintContentSwap(
+                targetState = detailStage,
+                modifier = Modifier.fillMaxWidth(),
+                animateSize = true,
+                label = "xk-detail-body",
+            ) { stage ->
+                when (stage) {
+                    XkDetailBodyStage.LOADING -> {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            MintProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Text(
+                                stringResource(R.string.xk_detail_loading),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+
+                    XkDetailBodyStage.ERROR -> {
+                        val err = detailError
+                        JxfwErrorBanner(
+                            kind = (err as? JxfwException)?.kind,
+                            raw = err?.message, // ui-lint-ok: 交由 JxfwErrorBanner 经 ErrorMessageMapper 映射并用于诊断复制
+                            source = "CourseSelectionDetail",
+                            onRetry = { retryTick += 1 },
+                            retryEnabled = !loading,
+                            onOpenJxfw = onOpenJxfw,
+                            reloginLabel = stringResource(R.string.xk_relogin_jxfw),
+                            onStartCaptcha = onStartCaptcha,
+                            onPortalSelfCheck = onPortalSelfCheck,
+                        )
+                    }
+
+                    XkDetailBodyStage.SYLLABUS -> {
+                        val zh = remember(detail?.zhSyllabus) { cleanSyllabusText(detail?.zhSyllabus) }
+                        val en = remember(detail?.enSyllabus) { cleanSyllabusText(detail?.enSyllabus) }
+                        if (zh.isNotBlank() || en.isNotBlank()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                if (zh.isNotBlank()) {
+                                    SectionLabel(stringResource(R.string.xk_detail_syllabus_zh))
+                                    Text(zh, style = MaterialTheme.typography.bodyMedium)
+                                }
+                                if (en.isNotBlank()) {
+                                    SectionLabel(stringResource(R.string.xk_detail_syllabus_en))
+                                    Text(en, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
+                                }
+                            }
+                        } else {
+                            Spacer(Modifier.fillMaxWidth())
+                        }
+                    }
                 }
             }
 
@@ -2149,12 +2226,17 @@ private fun XkWishlistTabContent(
             grouped.forEach { (priority, tierItems) ->
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     val headerHighlighted = draggingId != null && hoveredTier == priority
+                    val headerBg by animateColorAsState(
+                        targetValue = if (headerHighlighted) scheme.primaryContainer.copy(alpha = 0.5f) else Color.Transparent,
+                        animationSpec = MintTheme.fastEffects(),
+                        label = "xk-wishlist-tier-bg",
+                    )
                     Box(
                         modifier =
                             Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(if (headerHighlighted) scheme.primaryContainer.copy(alpha = 0.5f) else Color.Transparent)
+                                .background(headerBg)
                                 .onGloballyPositioned { coords ->
                                     val pos = coords.positionInRoot()
                                     tierHeaderBounds[priority] =
@@ -2226,7 +2308,22 @@ private fun XkWishlistTabContent(
                 }
             }
 
-            if (draggingId != null) {
+            AnimatedVisibility(
+                visible = draggingId != null,
+                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
+                label = "xk-wishlist-drop-zone",
+            ) {
+                val dropContainerColor by animateColorAsState(
+                    targetValue = if (hoverNewTier) scheme.primaryContainer else scheme.surfaceContainerLow,
+                    animationSpec = MintTheme.fastEffects(),
+                    label = "xk-wishlist-drop-bg",
+                )
+                val dropContentColor by animateColorAsState(
+                    targetValue = if (hoverNewTier) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+                    animationSpec = MintTheme.fastEffects(),
+                    label = "xk-wishlist-drop-fg",
+                )
                 Surface(
                     modifier =
                         Modifier
@@ -2238,7 +2335,7 @@ private fun XkWishlistTabContent(
                                     Rect(pos.x, pos.y, pos.x + coords.size.width, pos.y + coords.size.height)
                             },
                     shape = RoundedCornerShape(14.dp),
-                    color = if (hoverNewTier) scheme.primaryContainer else scheme.surfaceContainerLow,
+                    color = dropContainerColor,
                 ) {
                     Row(
                         modifier = Modifier.padding(vertical = 14.dp, horizontal = 16.dp),
@@ -2248,18 +2345,25 @@ private fun XkWishlistTabContent(
                         Icon(
                             Icons.Rounded.Add,
                             contentDescription = null,
-                            tint = if (hoverNewTier) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+                            tint = dropContentColor,
                             modifier = Modifier.size(18.dp),
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
                             stringResource(R.string.xk_wishlist_drop_new_tier),
                             style = MaterialTheme.typography.labelMedium,
-                            color = if (hoverNewTier) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+                            color = dropContentColor,
                         )
                     }
                 }
-            } else {
+            }
+
+            AnimatedVisibility(
+                visible = draggingId == null,
+                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
+                label = "xk-wishlist-clear-button",
+            ) {
                 Box(
                     modifier = Modifier.fillMaxWidth(),
                     contentAlignment = Alignment.Center,
@@ -2840,6 +2944,12 @@ private fun formatPeriods(periods: List<Int>): String {
 private fun formatNumber(value: Double): String {
     val fmt = DecimalFormat("0.##", DecimalFormatSymbols(Locale.ROOT))
     return fmt.format(value)
+}
+
+private enum class XkDetailBodyStage {
+    LOADING,
+    ERROR,
+    SYLLABUS,
 }
 
 internal fun formatXkFailure(

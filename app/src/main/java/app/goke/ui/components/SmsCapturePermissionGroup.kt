@@ -6,6 +6,11 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -77,57 +82,82 @@ fun SmsCapturePermissionGroup(
         }
     }
 
-    ExpressiveGroup(modifier = modifier) {
-        item {
+    val showSmsRow = hasTelephony
+    val showRestrictedCard = !granted || (showSmsRow && !smsGranted)
+    val totalCount =
+        if (!enabled) {
+            1
+        } else {
+            2 + (if (showSmsRow) 1 else 0) + (if (showRestrictedCard) 1 else 0)
+        }
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        ExpressiveGroupItem(index = 0, count = totalCount) {
             SwitchRow(title, subtitle, enabled) { v ->
                 onEnabledChange(v)
                 if (v && !granted) openListenerSettings()
             }
         }
-        if (enabled) {
-            item {
-                ValueRow(
-                    stringResource(R.string.parcel_enable_desc),
-                    stringResource(if (granted) R.string.settings_perm_allowed else R.string.parcel_grant),
-                    valueColor = if (granted) MintTheme.colors.success else MaterialTheme.colorScheme.primary,
-                    onClick = { if (!granted) openListenerSettings() },
-                )
-            }
-            val showSmsRow = hasTelephony
-            if (showSmsRow) {
-                item {
+        AnimatedVisibility(
+            visible = enabled,
+            enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+            exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
+            label = "sms-capture-subrows",
+        ) {
+            val subCount = maxOf(totalCount, 2)
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                ExpressiveGroupItem(index = 1, count = subCount) {
                     ValueRow(
-                        stringResource(R.string.parcel_sms_perm),
-                        stringResource(if (smsGranted) R.string.settings_perm_allowed else R.string.parcel_grant),
-                        valueColor = if (smsGranted) MintTheme.colors.success else MaterialTheme.colorScheme.primary,
-                        onClick = {
-                            if (!smsGranted) {
-                                askSms.launch(arrayOf(Manifest.permission.RECEIVE_SMS, Manifest.permission.READ_SMS))
-                            } else {
-                                openAppDetails()
-                            }
-                        },
+                        stringResource(R.string.parcel_enable_desc),
+                        stringResource(if (granted) R.string.settings_perm_allowed else R.string.parcel_grant),
+                        valueColor = if (granted) MintTheme.colors.success else MaterialTheme.colorScheme.primary,
+                        onClick = { if (!granted) openListenerSettings() },
                     )
                 }
-            }
-            val showRestrictedCard = !granted || (showSmsRow && !smsGranted)
-            if (showRestrictedCard) {
-                item {
-                    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 6.dp)) {
-                        Text(
-                            stringResource(
-                                if (redactedDetected && hasTelephony && !smsGranted) {
-                                    R.string.parcel_redacted_sms_hint
+                if (showSmsRow) {
+                    ExpressiveGroupItem(index = 2, count = subCount) {
+                        ValueRow(
+                            stringResource(R.string.parcel_sms_perm),
+                            stringResource(if (smsGranted) R.string.settings_perm_allowed else R.string.parcel_grant),
+                            valueColor = if (smsGranted) MintTheme.colors.success else MaterialTheme.colorScheme.primary,
+                            onClick = {
+                                if (!smsGranted) {
+                                    askSms.launch(arrayOf(Manifest.permission.RECEIVE_SMS, Manifest.permission.READ_SMS))
                                 } else {
-                                    R.string.parcel_restricted_settings_hint
-                                },
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    openAppDetails()
+                                }
+                            },
                         )
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                            TextButton(onClick = { openAppDetails() }) {
-                                Text(stringResource(R.string.parcel_open_app_details))
+                    }
+                }
+                AnimatedVisibility(
+                    visible = showRestrictedCard,
+                    enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                    exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
+                    label = "sms-capture-restricted-card",
+                ) {
+                    ExpressiveGroupItem(index = subCount - 1, count = subCount) {
+                        Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 6.dp)) {
+                            Text(
+                                stringResource(
+                                    if (redactedDetected && hasTelephony && !smsGranted) {
+                                        R.string.parcel_redacted_sms_hint
+                                    } else {
+                                        R.string.parcel_restricted_settings_hint
+                                    },
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                TextButton(onClick = { openAppDetails() }) {
+                                    Text(stringResource(R.string.parcel_open_app_details))
+                                }
                             }
                         }
                     }

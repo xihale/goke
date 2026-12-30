@@ -141,6 +141,7 @@ import app.goke.ui.components.JxfwErrorBanner
 import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
+import app.goke.ui.components.MintContentSwap
 import app.goke.ui.components.MintLinearProgressIndicator
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.MintSearchBar
@@ -1578,191 +1579,233 @@ internal fun ClassroomBuildingPickerSheet(
                 clearContentDescription = stringResource(R.string.settings_search_clear_cd),
             )
 
-            if (query.isBlank()) {
-                if (topHotspots.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            stringResource(R.string.classroom_picker_hotspots),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = scheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 2.dp),
-                        )
-                        InlineTabStrip(
-                            options = topHotspots.map { (_, building) -> building.code to building.name },
-                            selected = activeBuildingCode,
-                            onSelect = { code ->
-                                topHotspots.firstOrNull { (_, b) -> b.code == code }?.second?.let(onSelect)
-                            },
-                            contentPadding = PaddingValues(horizontal = 2.dp),
-                        )
-                    }
+            val pickerMode =
+                when {
+                    query.isBlank() -> BuildingPickerViewMode.BROWSE
+                    searchResults.isEmpty() -> BuildingPickerViewMode.SEARCH_EMPTY
+                    else -> BuildingPickerViewMode.SEARCH_RESULTS
                 }
-
-                // Breadcrumb step navigation: 校区 > 区域 > 楼栋
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(top = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    if (campuses.size > 1) {
-                        val campusLabel = pickedCampus ?: stringResource(R.string.classroom_picker_step_campus)
-                        InlineTabItem(
-                            label = campusLabel,
-                            selected = step == BuildingPickerStep.CAMPUS,
-                            onClick = { step = BuildingPickerStep.CAMPUS },
-                        )
-                        Icon(
-                            Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                            contentDescription = null,
-                            tint = scheme.onSurfaceVariant.copy(alpha = 0.6f),
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
-
-                    if (categoriesInCampus.size > 1) {
-                        val catLabel = pickedCategory?.label() ?: stringResource(R.string.classroom_picker_step_category)
-                        InlineTabItem(
-                            label = catLabel,
-                            selected = step == BuildingPickerStep.CATEGORY,
-                            onClick = { step = BuildingPickerStep.CATEGORY },
-                        )
-                        if (step == BuildingPickerStep.BUILDING) {
-                            Icon(
-                                Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                                contentDescription = null,
-                                tint = scheme.onSurfaceVariant.copy(alpha = 0.6f),
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
-                    }
-
-                    if (step == BuildingPickerStep.BUILDING) {
-                        InlineTabItem(
-                            label = stepTitle,
-                            selected = true,
-                            onClick = {},
-                        )
-                    }
-                }
-
-                AnimatedContent(
-                    targetState = Triple(step, pickedCampus, pickedCategory),
-                    transitionSpec = {
-                        val transition =
-                            if (reduce) {
-                                fadeIn(fadeSpec) togetherWith fadeOut(fadeSpec)
-                            } else if (targetState.first.ordinal >= initialState.first.ordinal) {
-                                (slideInHorizontally(slideSpec) { it / 5 } + fadeIn(fadeSpec)) togetherWith
-                                    (slideOutHorizontally(slideSpec) { -it / 5 } + fadeOut(fadeSpec))
-                            } else {
-                                (slideInHorizontally(slideSpec) { -it / 5 } + fadeIn(fadeSpec)) togetherWith
-                                    (slideOutHorizontally(slideSpec) { it / 5 } + fadeOut(fadeSpec))
-                            }
-                        transition.using(null)
-                    },
-                    label = "classroom-picker-step",
-                ) { (curStep, curCampus, _) ->
-                    LazyColumn(
-                        modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                        contentPadding = PaddingValues(vertical = 2.dp),
-                    ) {
-                        when (curStep) {
-                            BuildingPickerStep.CAMPUS -> {
-                                item(key = "campus-group") {
-                                    ExpressiveGroup {
-                                        campuses.forEach { campus ->
-                                            item {
-                                                val cats = ClassroomPickerLogic.categoriesForCampus(allBuildings, campus)
-                                                val totalCount = cats.sumOf { it.second.size }
-                                                val isCurrent = campus == curCampus
-                                                BuildingPickerStepRow(
-                                                    title = campus,
-                                                    countText =
-                                                        stringResource(
-                                                            R.string.classroom_picker_count_categories,
-                                                            cats.size,
-                                                            totalCount,
-                                                        ),
-                                                    isCurrent = isCurrent,
-                                                    onClick = {
-                                                        pickedCampus = campus
-                                                        if (cats.size == 1) {
-                                                            pickedCategory = cats.first().first
-                                                            step = BuildingPickerStep.BUILDING
-                                                        } else {
-                                                            pickedCategory = null
-                                                            step = BuildingPickerStep.CATEGORY
-                                                        }
-                                                    },
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            BuildingPickerStep.CATEGORY -> {
-                                item(key = "category-group") {
-                                    ExpressiveGroup {
-                                        categoriesInCampus.forEach { (cat, list) ->
-                                            item {
-                                                val isCurrent = cat == pickedCategory
-                                                BuildingPickerStepRow(
-                                                    title = cat.label(),
-                                                    countText = stringResource(R.string.classroom_picker_count_buildings, list.size),
-                                                    isCurrent = isCurrent,
-                                                    onClick = {
-                                                        pickedCategory = cat
-                                                        step = BuildingPickerStep.BUILDING
-                                                    },
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            BuildingPickerStep.BUILDING -> {
-                                items(buildingsInStep, key = { it.code }) { b ->
-                                    FlatOptionRow(
-                                        label = b.name,
-                                        selected = b.code == activeBuildingCode,
-                                        onClick = { onSelect(b) },
+            MintContentSwap(
+                targetState = pickerMode,
+                modifier = Modifier.fillMaxWidth(),
+                animateSize = true,
+                label = "classroom-picker-mode",
+            ) { mode ->
+                when (mode) {
+                    BuildingPickerViewMode.BROWSE -> {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            if (topHotspots.isNotEmpty()) {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        stringResource(R.string.classroom_picker_hotspots),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = scheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 2.dp),
+                                    )
+                                    InlineTabStrip(
+                                        options = topHotspots.map { (_, building) -> building.code to building.name },
+                                        selected = activeBuildingCode,
+                                        onSelect = { code ->
+                                            topHotspots.firstOrNull { (_, b) -> b.code == code }?.second?.let(onSelect)
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 2.dp),
                                     )
                                 }
                             }
+
+                            // Breadcrumb step navigation: 校区 > 区域 > 楼栋
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(top = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                if (campuses.size > 1) {
+                                    val campusLabel = pickedCampus ?: stringResource(R.string.classroom_picker_step_campus)
+                                    InlineTabItem(
+                                        label = campusLabel,
+                                        selected = step == BuildingPickerStep.CAMPUS,
+                                        onClick = { step = BuildingPickerStep.CAMPUS },
+                                    )
+                                    Icon(
+                                        Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                        contentDescription = null,
+                                        tint = scheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+
+                                if (categoriesInCampus.size > 1) {
+                                    val catLabel = pickedCategory?.label() ?: stringResource(R.string.classroom_picker_step_category)
+                                    InlineTabItem(
+                                        label = catLabel,
+                                        selected = step == BuildingPickerStep.CATEGORY,
+                                        onClick = { step = BuildingPickerStep.CATEGORY },
+                                    )
+                                    if (step == BuildingPickerStep.BUILDING) {
+                                        Icon(
+                                            Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                            contentDescription = null,
+                                            tint = scheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    }
+                                }
+
+                                if (step == BuildingPickerStep.BUILDING) {
+                                    InlineTabItem(
+                                        label = stepTitle,
+                                        selected = true,
+                                        onClick = {},
+                                    )
+                                }
+                            }
+
+                            AnimatedContent(
+                                targetState = Triple(step, pickedCampus, pickedCategory),
+                                transitionSpec = {
+                                    val transition =
+                                        if (reduce) {
+                                            fadeIn(fadeSpec) togetherWith fadeOut(fadeSpec)
+                                        } else if (targetState.first.ordinal >= initialState.first.ordinal) {
+                                            (slideInHorizontally(slideSpec) { it / 5 } + fadeIn(fadeSpec)) togetherWith
+                                                (slideOutHorizontally(slideSpec) { -it / 5 } + fadeOut(fadeSpec))
+                                        } else {
+                                            (slideInHorizontally(slideSpec) { -it / 5 } + fadeIn(fadeSpec)) togetherWith
+                                                (slideOutHorizontally(slideSpec) { it / 5 } + fadeOut(fadeSpec))
+                                        }
+                                    transition.using(null)
+                                },
+                                label = "classroom-picker-step",
+                            ) { (curStep, curCampus, _) ->
+                                LazyColumn(
+                                    modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    contentPadding = PaddingValues(vertical = 2.dp),
+                                ) {
+                                    when (curStep) {
+                                        BuildingPickerStep.CAMPUS -> {
+                                            item(key = "campus-group") {
+                                                ExpressiveGroup {
+                                                    campuses.forEach { campus ->
+                                                        item {
+                                                            val cats = ClassroomPickerLogic.categoriesForCampus(allBuildings, campus)
+                                                            val totalCount = cats.sumOf { it.second.size }
+                                                            val isCurrent = campus == curCampus
+                                                            BuildingPickerStepRow(
+                                                                title = campus,
+                                                                countText =
+                                                                    stringResource(
+                                                                        R.string.classroom_picker_count_categories,
+                                                                        cats.size,
+                                                                        totalCount,
+                                                                    ),
+                                                                isCurrent = isCurrent,
+                                                                onClick = {
+                                                                    pickedCampus = campus
+                                                                    if (cats.size == 1) {
+                                                                        pickedCategory = cats.first().first
+                                                                        step = BuildingPickerStep.BUILDING
+                                                                    } else {
+                                                                        pickedCategory = null
+                                                                        step = BuildingPickerStep.CATEGORY
+                                                                    }
+                                                                },
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        BuildingPickerStep.CATEGORY -> {
+                                            item(key = "category-group") {
+                                                ExpressiveGroup {
+                                                    categoriesInCampus.forEach { (cat, list) ->
+                                                        item {
+                                                            val isCurrent = cat == pickedCategory
+                                                            BuildingPickerStepRow(
+                                                                title = cat.label(),
+                                                                countText = stringResource(R.string.classroom_picker_count_buildings, list.size),
+                                                                isCurrent = isCurrent,
+                                                                onClick = {
+                                                                    pickedCategory = cat
+                                                                    step = BuildingPickerStep.BUILDING
+                                                                },
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        BuildingPickerStep.BUILDING -> {
+                                            items(buildingsInStep, key = { it.code }) { b ->
+                                                FlatOptionRow(
+                                                    label = b.name,
+                                                    selected = b.code == activeBuildingCode,
+                                                    onClick = { onSelect(b) },
+                                                    modifier =
+                                                        Modifier.animateItem(
+                                                            fadeInSpec = MintTheme.effects(),
+                                                            placementSpec = MintTheme.spec(),
+                                                            fadeOutSpec = MintTheme.fastEffects(),
+                                                        ),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
-                }
-            } else if (searchResults.isEmpty()) {
-                Text(
-                    stringResource(R.string.classroom_building_search_empty),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = scheme.onSurfaceVariant,
-                    modifier = Modifier.padding(vertical = 20.dp),
-                )
-            } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                    contentPadding = PaddingValues(vertical = 4.dp),
-                ) {
-                    items(searchResults, key = { it.code }) { b ->
-                        FlatOptionRow(
-                            label = b.name,
-                            detail = b.campusName,
-                            selected = b.code == activeBuildingCode,
-                            onClick = { onSelect(b) },
+
+                    BuildingPickerViewMode.SEARCH_EMPTY -> {
+                        Text(
+                            stringResource(R.string.classroom_building_search_empty),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = scheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 20.dp),
                         )
+                    }
+
+                    BuildingPickerViewMode.SEARCH_RESULTS -> {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                            contentPadding = PaddingValues(vertical = 4.dp),
+                        ) {
+                            items(searchResults, key = { it.code }) { b ->
+                                FlatOptionRow(
+                                    label = b.name,
+                                    detail = b.campusName,
+                                    selected = b.code == activeBuildingCode,
+                                    onClick = { onSelect(b) },
+                                    modifier =
+                                        Modifier.animateItem(
+                                            fadeInSpec = MintTheme.effects(),
+                                            placementSpec = MintTheme.spec(),
+                                            fadeOutSpec = MintTheme.fastEffects(),
+                                        ),
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
     }
+}
+
+private enum class BuildingPickerViewMode {
+    BROWSE,
+    SEARCH_EMPTY,
+    SEARCH_RESULTS,
 }
 
 @Composable

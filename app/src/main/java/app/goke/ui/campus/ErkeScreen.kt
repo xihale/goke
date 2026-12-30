@@ -78,6 +78,7 @@ import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
 import app.goke.ui.OnJxfwAuthReturn
 import app.goke.ui.Route
+import app.goke.ui.components.AnimatedErrorBanner
 import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.CopyErrorButton
 import app.goke.ui.components.EmptyState
@@ -594,8 +595,11 @@ fun ErkeScreen(onBack: () -> Unit) {
                         )
                     }
                 }
-                erkeState.message?.takeIf { it.isNotBlank() }?.let { err ->
-                    item(key = "error_banner") {
+                item(key = "error_banner") {
+                    AnimatedErrorBanner(
+                        error = erkeState.message?.takeIf { it.isNotBlank() },
+                        label = "erke-error-banner",
+                    ) { err ->
                         val mappedMessage = ErrorMessageMapper.mapMessage(err)
                         val needsRelogin = ErrorMessageMapper.suggestsRelogin(err)
                         val suggestsSelfCheck = ErrorMessageMapper.suggestsPortalSelfCheck(err)
