@@ -4,6 +4,7 @@ import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import androidx.core.content.pm.ShortcutManagerCompat
@@ -283,13 +284,44 @@ class FocusEntryPointsTest {
         }
 
     @Test
+    fun addTaskTileServiceOnTileAddedRequestsListeningState() {
+        val tileService = Robolectric.buildService(AddTaskTileService::class.java).create().get()
+
+        tileService.onTileAdded()
+
+        assertEquals(
+            listOf(ComponentName(app, AddTaskTileService::class.java)),
+            CapturingTileServiceShadow.requestedComponents,
+        )
+    }
+
+    @Test
+    fun focusTileServiceOnTileAddedRequestsListeningState() {
+        val tileService = Robolectric.buildService(FocusTileService::class.java).create().get()
+
+        tileService.onTileAdded()
+
+        assertEquals(
+            listOf(ComponentName(app, FocusTileService::class.java)),
+            CapturingTileServiceShadow.requestedComponents,
+        )
+    }
+
+    @Test
     fun manifestDeclaresFocusTileServiceWithQsTileFilterAndPermission() {
         val intent = Intent(TileService.ACTION_QS_TILE).setPackage(app.packageName)
-        val services = app.packageManager.queryIntentServices(intent, 0)
+        val services = app.packageManager.queryIntentServices(intent, PackageManager.GET_META_DATA)
+        val addTaskService = services.firstOrNull { it.serviceInfo.name == AddTaskTileService::class.java.name }
         val focusService = services.firstOrNull { it.serviceInfo.name == FocusTileService::class.java.name }
+
+        assertNotNull(addTaskService)
+        assertEquals(android.Manifest.permission.BIND_QUICK_SETTINGS_TILE, addTaskService!!.serviceInfo.permission)
+        assertTrue(addTaskService.serviceInfo.exported)
+        assertTrue(addTaskService.serviceInfo.metaData?.getBoolean(TileService.META_DATA_ACTIVE_TILE) == true)
 
         assertNotNull(focusService)
         assertEquals(android.Manifest.permission.BIND_QUICK_SETTINGS_TILE, focusService!!.serviceInfo.permission)
         assertTrue(focusService.serviceInfo.exported)
+        assertTrue(focusService.serviceInfo.metaData?.getBoolean(TileService.META_DATA_ACTIVE_TILE) == true)
     }
 }
