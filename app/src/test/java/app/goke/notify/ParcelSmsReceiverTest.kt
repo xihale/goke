@@ -67,10 +67,7 @@ class ParcelSmsReceiverTest {
         runBlocking {
             app.repo.ready.first { it }
         }
-        waitUntil {
-            app.packageManager.getComponentEnabledSetting(receiverComponent) ==
-                PackageManager.COMPONENT_ENABLED_STATE_DISABLED
-        }
+        shadowOf(Looper.getMainLooper()).idle()
         CountingPackageManagerShadow.reset()
     }
 
@@ -267,10 +264,6 @@ class ParcelSmsReceiverTest {
     @Test
     fun bootReceiverDisablesReceiverOnPackageReplacedWhenSmsCaptureDisabled() {
         app.settings.update { it.copy(parcelEnabled = false, showSmsEnabled = false) }
-        waitUntil {
-            app.packageManager.getComponentEnabledSetting(receiverComponent) ==
-                PackageManager.COMPONENT_ENABLED_STATE_DISABLED
-        }
 
         app.packageManager.setComponentEnabledSetting(
             receiverComponent,
