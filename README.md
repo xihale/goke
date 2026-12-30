@@ -46,7 +46,7 @@
 
 GitHub Actions 需在受保护的 GitHub Environments 中配置以下 Secrets（不再作为 Repository Secret 暴露；缺一不可，构建脚本不会回退 Debug 签名，缺失私有适配器时工作流也会直接中止）：
 
-- **`adapters-ci` Environment Secret（仅 `release.yml` 的 `verify`、`adapters-verify.yml` 的 `verify-adapters` 与 `adapters-sync.yml` 的 `verify-sync` 绑定；环境策略限制为仅允许 `main` 分支与 `v*` 标签，无人工审批与等待计时，规则定义见 `.github/environments/adapters-ci.json`）**：
+- **`adapters-ci` Environment Secret（仅 `release.yml` 的 `verify`、`adapters-verify.yml` 的 `verify-adapters`、`adapters-sync.yml` 的 `verify-sync` 与 `release-environment-audit.yml` 的 `audit-adapters-secret` 绑定；环境策略限制为仅允许 `main` 分支与 `v*` 标签，无人工审批与等待计时，规则定义见 `.github/environments/adapters-ci.json`）**：
   - `ADAPTERS_SSH_KEY`：私有 `adapters` 仓库只读 Deploy Key 私钥（与签名及 PostHog 凭据完全隔离）
 - **`release` Environment Secrets（仅 `release.yml` 的 `build` 与 `publish` 绑定；环境策略限制为仅允许 `main` 分支与 `v*` 标签，规则定义见 `.github/environments/release.json`。因 GitHub Actions 每个 Job 只能绑定一个 Environment，`build` 所需的 `ADAPTERS_SSH_KEY` 也须同时配置在 `release` 环境中）**：
 
@@ -71,12 +71,12 @@ python3 -m unittest discover -s scripts -p "test_check_*.py" -v
 
 维护者首次在 `xihale/goke` 上初始化或修复 GitHub Environments 时，执行以下一次性配置步骤：
 
-1. 使用具备 `Environments: Read and write` / `Administration: Read and write` 权限的 Token 应用受保护环境策略（同步 `.github/environments/release.json` 与 `.github/environments/adapters-ci.json`）：
+1. 应用受保护环境策略（同步 `.github/environments/release.json` 与 `.github/environments/adapters-ci.json`）：可在 GitHub Actions 中触发 `Release Environment Audit` 工作流的 `workflow_dispatch` 并勾选 `apply=true`（或运行 `gh workflow run release-environment-audit.yml -f apply=true`，需配置具 `Environments: Read and write` 权限的 `RELEASE_ENVIRONMENT_ADMIN_TOKEN`），或在本地执行：
    ```bash
    GH_TOKEN=<maintainer-token> python3 scripts/check_release_environment.py --repo xihale/goke --apply
    ```
 2. 在 GitHub 仓库 `Settings -> Environments -> adapters-ci` 中配置只读 Deploy Key `ADAPTERS_SSH_KEY`，并确认 `Settings -> Environments -> release` 中同样已配置 `ADAPTERS_SSH_KEY`（供 `release.yml` 的 `build` 使用）。
-3. 运行 `python3 scripts/check_release_environment.py --repo xihale/goke` 校验远端策略一致，并在 `main` 上手动触发一次 `adapters-verify.yml` 验证通过。
+3. 确认 `Release Environment Audit` 工作流（含环境策略巡检 `audit-release-environment` 与不泄露密钥值的 `audit-adapters-secret` 存在性校验；或在本地运行 `python3 scripts/check_release_environment.py --repo xihale/goke`）通过，并在 `main` 上手动触发一次 `adapters-verify.yml` 验证通过。
 
 本地构建 `./gradlew :app:assembleRelease` 时，可在仓库根目录放置未入库的 `keystore.properties`，或设置环境变量 `SIGNING_KEYSTORE_FILE`、`SIGNING_KEYSTORE_PASSWORD`、`SIGNING_KEY_ALIAS`、`SIGNING_KEY_PASSWORD`。
 

@@ -56,3 +56,27 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/check_release_environment.py --repo "${GITHUB_REPOSITORY}"
+
+  audit-adapters-secret:
+    needs: apply-release-environment
+    if: always() && (needs.apply-release-environment.result == 'success' || needs.apply-release-environment.result == 'skipped')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: adapters-ci
+    permissions:
+      contents: read
+    steps:
+      - name: Verify ADAPTERS_SSH_KEY presence in adapters-ci environment
+        env:
+          ADAPTERS_SSH_KEY: ${{ secrets.ADAPTERS_SSH_KEY }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [ -n "${ADAPTERS_SSH_KEY:-}" ]; then
+            echo "ADAPTERS_SSH_KEY is configured in the adapters-ci environment for ${REPOSITORY:-unknown}."
+          elif [ "${REPOSITORY:-}" = "xihale/goke" ]; then
+            echo "::error::ADAPTERS_SSH_KEY is missing in the adapters-ci environment for xihale/goke. Provision the read-only xihale/goke-adapters deploy key in Settings -> Environments -> adapters-ci (and confirm it is also present in Settings -> Environments -> release), then re-run Release Environment Audit."
+            exit 1
+          else
+            echo "ADAPTERS_SSH_KEY is unavailable on fork (${REPOSITORY:-unknown}); skipping adapters-ci secret presence check."
+          fi
