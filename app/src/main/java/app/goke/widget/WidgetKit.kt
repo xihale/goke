@@ -67,7 +67,7 @@ import java.time.ZoneId
 import kotlin.math.roundToInt
 
 /** 小组件共用配色、周次文案、进度阶段与多尺寸自适应判断。 */
-internal object WidgetKit {
+object WidgetKit {
     /** 一格超窄宽阈值（dp）：小于此值时按 1 列极限紧凑布局（收紧边距、隐藏次要操作）。 */
     const val ULTRA_COMPACT_WIDTH_DP = 105
 
@@ -1392,7 +1392,7 @@ internal object WidgetKit {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
 
-    fun bindMoreButton(
+    internal fun bindMoreButton(
         ctx: Context,
         views: RemoteViews,
         viewId: Int,
