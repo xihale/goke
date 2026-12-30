@@ -484,6 +484,7 @@ fun <T> SegmentedPill(
     val scope = rememberCoroutineScope()
     val currentOnSelect by rememberUpdatedState(onSelect)
     val currentSelected by rememberUpdatedState(selectedIndex)
+    val currentOptions by rememberUpdatedState(options)
 
     val liquidSpec =
         remember(reduce) {
@@ -584,33 +585,35 @@ fun <T> SegmentedPill(
                             hasVelocitySample = true
                         }
                         velocityTracker.addPointerInputChange(change)
-                        val slotW = (trackWidthPx / options.size).coerceAtLeast(1f)
+                        val opts = currentOptions
+                        val slotW = (trackWidthPx / opts.size).coerceAtLeast(1f)
                         totalDragPx += dragAmount
                         val raw = dragStartIndex + totalDragPx / slotW
-                        val banded = liquidRubberBand(raw, maxIndex)
+                        val banded = liquidRubberBand(raw, (opts.size - 1).coerceAtLeast(0).toFloat())
                         latestDragIndex = banded
                         scope.launch { travel.snapTo(banded) }
-                        val nearest = banded.roundToInt().coerceIn(0, options.lastIndex)
+                        val nearest = banded.roundToInt().coerceIn(0, opts.lastIndex)
                         if (nearest != lastHapticSlot) {
                             lastHapticSlot = nearest
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         }
                     },
                     onDragEnd = {
-                        val slotW = (trackWidthPx / options.size).coerceAtLeast(1f)
+                        val opts = currentOptions
+                        val slotW = (trackWidthPx / opts.size).coerceAtLeast(1f)
                         val release =
                             resolvePillDragRelease(
                                 currentIndex = latestDragIndex,
                                 velocityPxPerSec = velocityTracker.calculateVelocity().x,
                                 slotWidthPx = slotW,
-                                lastIndex = options.lastIndex,
+                                lastIndex = opts.lastIndex,
                                 reduceMotion = reduce,
                             )
                         pendingInitialVelocity[0] = release.initialSlotVelocity
                         isDragging = false
                         settleNonce++
                         if (release.targetIndex != currentSelected) {
-                            currentOnSelect(options[release.targetIndex].first)
+                            currentOnSelect(opts[release.targetIndex].first)
                         }
                     },
                     onDragCancel = {

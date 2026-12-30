@@ -1925,6 +1925,8 @@ private fun WheelColumn(
     onSelect: (Int) -> Unit,
 ) {
     val selectedCoerced = selected.coerceIn(0, count - 1)
+    val currentSelected by rememberUpdatedState(selectedCoerced)
+    val currentOnSelect by rememberUpdatedState(onSelect)
     val anchor = WHEEL_LOOPS / 2 * count + selectedCoerced
     val state = rememberLazyListState(initialFirstVisibleItemIndex = anchor)
     val haptics = LocalHapticFeedback.current
@@ -1939,7 +1941,7 @@ private fun WheelColumn(
             .filter { (scrolling, _) -> !scrolling }
             .collect { (_, idx) ->
                 val value = idx?.let { it % count }
-                if (value != null && value != selectedCoerced) onSelect(value)
+                if (value != null && value != currentSelected) currentOnSelect(value)
             }
     }
     LaunchedEffect(selectedCoerced) {
