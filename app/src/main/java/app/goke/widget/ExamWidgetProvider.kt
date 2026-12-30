@@ -1,9 +1,6 @@
 package app.goke.widget
 
-import android.appwidget.AppWidgetManager
-import android.appwidget.AppWidgetProvider
 import android.content.Context
-import android.os.Bundle
 import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
@@ -24,52 +21,28 @@ import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
 /** 「考试倒计时」响应式桌面小组件：展示下场考试倒计时、时间、考场与座位号，宽卡片同时展示后续两场待考。 */
-class ExamWidgetProvider : AppWidgetProvider() {
-    override fun onUpdate(
-        context: Context,
-        manager: AppWidgetManager,
-        appWidgetIds: IntArray,
-    ) {
-        WidgetKit.onUpdateAfterRepoReady(
-            receiver = this,
-            ctx = context,
-            manager = manager,
-            appWidgetIds = appWidgetIds,
-            prepare = { appCtx, snap, st, now ->
-                val grades = readCachedGrades(appCtx)
-                grades to pickState(appCtx, snap, st, now, grades)
-            },
-            build = { appCtx, _, snap, st, now, size, (grades, state) ->
-                build(appCtx, snap, st, now = now, size = size, grades = grades, precomputedState = state)
-            },
-        )
+class ExamWidgetProvider : RepoWidgetProvider<Pair<List<JxfwGrade>, ExamScheduleState>>() {
+    override fun prepare(
+        appCtx: Context,
+        snap: Snapshot,
+        st: Settings,
+        now: LocalDateTime,
+    ): Pair<List<JxfwGrade>, ExamScheduleState> {
+        val grades = readCachedGrades(appCtx)
+        return grades to pickState(appCtx, snap, st, now, grades)
     }
 
-    override fun onAppWidgetOptionsChanged(
-        context: Context,
-        appWidgetManager: AppWidgetManager,
+    override fun buildWidget(
+        appCtx: Context,
         appWidgetId: Int,
-        newOptions: Bundle,
-    ) {
-        WidgetKit.onOptionsChangedAfterRepoReady(
-            receiver = this,
-            ctx = context,
-            manager = appWidgetManager,
-            appWidgetId = appWidgetId,
-            newOptions = newOptions,
-            prepare = { appCtx, snap, st, now ->
-                val grades = readCachedGrades(appCtx)
-                grades to pickState(appCtx, snap, st, now, grades)
-            },
-            build = { appCtx, snap, st, now, size, (grades, state) ->
-                build(appCtx, snap, st, now = now, size = size, grades = grades, precomputedState = state)
-            },
-        )
-    }
-
-    override fun onDisabled(context: Context) {
-        super.onDisabled(context)
-        WidgetKit.onProviderDisabled(context, ExamWidgetProvider::class.java)
+        snap: Snapshot,
+        st: Settings,
+        now: LocalDateTime,
+        size: WidgetKit.SizeClass,
+        prepared: Pair<List<JxfwGrade>, ExamScheduleState>,
+    ): RemoteViews {
+        val (grades, state) = prepared
+        return build(appCtx, snap, st, now = now, size = size, grades = grades, precomputedState = state)
     }
 
     companion object {
@@ -89,20 +62,7 @@ class ExamWidgetProvider : AppWidgetProvider() {
             st: Settings,
             rescheduleTick: Boolean = true,
         ) {
-            WidgetKit.refreshAllRepoWidgets(
-                ctx = ctx,
-                providerClass = ExamWidgetProvider::class.java,
-                snap = snap,
-                st = st,
-                rescheduleTick = rescheduleTick,
-                prepare = { now ->
-                    val grades = readCachedGrades(ctx)
-                    grades to pickState(ctx, snap, st, now, grades)
-                },
-                build = { _, now, size, (grades, state) ->
-                    build(ctx, snap, st, now = now, size = size, grades = grades, precomputedState = state)
-                },
-            )
+            ExamWidgetProvider().refreshAll(ctx, snap, st, rescheduleTick)
         }
 
         internal fun pickState(

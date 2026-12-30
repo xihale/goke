@@ -2,10 +2,8 @@ package app.goke.widget
 
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
-import android.appwidget.AppWidgetProvider
 import android.content.Context
 import android.content.Intent
-import android.os.Bundle
 import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
@@ -27,63 +25,33 @@ import java.time.format.DateTimeFormatter
 import kotlin.math.abs
 
 /** 「里程碑倒数」可配置桌面小组件：每个小组件实例可固定任意倒数日/考试，或自动追踪最近里程碑。 */
-class CountdownWidgetProvider : AppWidgetProvider() {
-    override fun onUpdate(
-        context: Context,
-        manager: AppWidgetManager,
-        appWidgetIds: IntArray,
-    ) {
-        WidgetKit.onUpdateAfterRepoReady(
-            receiver = this,
-            ctx = context,
-            manager = manager,
-            appWidgetIds = appWidgetIds,
-            prepare = { _, snap, _, now ->
-                pickState(snap, now.toLocalDate())
-            },
-            build = { appCtx, appWidgetId, snap, st, now, size, state ->
-                val pinnedEventId = CountdownWidgetPrefs.getEventId(appCtx, appWidgetId)
-                build(
-                    ctx = appCtx,
-                    snap = snap,
-                    st = st,
-                    now = now,
-                    size = size,
-                    selectedEventId = pinnedEventId,
-                    precomputedState = state,
-                    appWidgetId = appWidgetId,
-                )
-            },
-        )
-    }
+class CountdownWidgetProvider : RepoWidgetProvider<CountdownScheduleState>() {
+    override fun prepare(
+        appCtx: Context,
+        snap: Snapshot,
+        st: Settings,
+        now: LocalDateTime,
+    ): CountdownScheduleState = pickState(snap, now.toLocalDate())
 
-    override fun onAppWidgetOptionsChanged(
-        context: Context,
-        appWidgetManager: AppWidgetManager,
+    override fun buildWidget(
+        appCtx: Context,
         appWidgetId: Int,
-        newOptions: Bundle,
-    ) {
-        WidgetKit.onOptionsChangedAfterRepoReady(
-            receiver = this,
-            ctx = context,
-            manager = appWidgetManager,
+        snap: Snapshot,
+        st: Settings,
+        now: LocalDateTime,
+        size: WidgetKit.SizeClass,
+        prepared: CountdownScheduleState,
+    ): RemoteViews {
+        val pinnedEventId = CountdownWidgetPrefs.getEventId(appCtx, appWidgetId)
+        return build(
+            ctx = appCtx,
+            snap = snap,
+            st = st,
+            now = now,
+            size = size,
+            selectedEventId = pinnedEventId,
+            precomputedState = prepared,
             appWidgetId = appWidgetId,
-            newOptions = newOptions,
-            prepare = { appCtx, snap, _, now ->
-                pickState(snap, now.toLocalDate()) to CountdownWidgetPrefs.getEventId(appCtx, appWidgetId)
-            },
-            build = { appCtx, snap, st, now, size, (state, pinnedEventId) ->
-                build(
-                    ctx = appCtx,
-                    snap = snap,
-                    st = st,
-                    now = now,
-                    size = size,
-                    selectedEventId = pinnedEventId,
-                    precomputedState = state,
-                    appWidgetId = appWidgetId,
-                )
-            },
         )
     }
 
@@ -93,11 +61,6 @@ class CountdownWidgetProvider : AppWidgetProvider() {
     ) {
         super.onDeleted(context, appWidgetIds)
         CountdownWidgetPrefs.deleteAll(context, appWidgetIds)
-    }
-
-    override fun onDisabled(context: Context) {
-        super.onDisabled(context)
-        WidgetKit.onProviderDisabled(context, CountdownWidgetProvider::class.java)
     }
 
     companion object {
@@ -113,29 +76,7 @@ class CountdownWidgetProvider : AppWidgetProvider() {
             st: Settings,
             rescheduleTick: Boolean = true,
         ) {
-            WidgetKit.refreshAllRepoWidgets(
-                ctx = ctx,
-                providerClass = CountdownWidgetProvider::class.java,
-                snap = snap,
-                st = st,
-                rescheduleTick = rescheduleTick,
-                prepare = { now ->
-                    pickState(snap, now.toLocalDate())
-                },
-                build = { appWidgetId, now, size, state ->
-                    val pinnedEventId = CountdownWidgetPrefs.getEventId(ctx, appWidgetId)
-                    build(
-                        ctx = ctx,
-                        snap = snap,
-                        st = st,
-                        now = now,
-                        size = size,
-                        selectedEventId = pinnedEventId,
-                        precomputedState = state,
-                        appWidgetId = appWidgetId,
-                    )
-                },
-            )
+            CountdownWidgetProvider().refreshAll(ctx, snap, st, rescheduleTick)
         }
 
         fun refreshWidgetAsync(

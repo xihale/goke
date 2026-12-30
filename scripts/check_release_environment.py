@@ -11,6 +11,10 @@ Compares live GitHub Environments API state against .github/environments/release
 - .github/workflows/adapters-sync.yml binds ``verify-sync`` to ``environment: adapters-ci`` while
   keeping ``open-sync-pr`` unbound, and never triggers on ``pull_request`` or
   ``pull_request_target``.
+- .github/workflows/release-environment-audit.yml binds ``audit-adapters-secret`` to
+  ``environment: adapters-ci`` (isolated from release-only and admin secrets), keeps
+  ``apply-release-environment`` and ``audit-release-environment`` unbound, and never triggers on
+  ``pull_request`` or ``pull_request_target``.
 """
 
 from __future__ import annotations
@@ -34,6 +38,7 @@ DEFAULT_SPEC_PATHS = (DEFAULT_SPEC_PATH, DEFAULT_ADAPTERS_CI_SPEC_PATH)
 DEFAULT_WORKFLOW_PATH = ROOT / ".github" / "workflows" / "release.yml"
 DEFAULT_ADAPTERS_VERIFY_WORKFLOW_PATH = ROOT / ".github" / "workflows" / "adapters-verify.yml"
 DEFAULT_ADAPTERS_SYNC_WORKFLOW_PATH = ROOT / ".github" / "workflows" / "adapters-sync.yml"
+DEFAULT_AUDIT_WORKFLOW_PATH = ROOT / ".github" / "workflows" / "release-environment-audit.yml"
 DEFAULT_API_URL = "https://api.github.com"
 GITHUB_API_VERSION = "2022-11-28"
 ALLOWED_ENVIRONMENT_NAMES = frozenset({"release", "adapters-ci"})
@@ -45,6 +50,12 @@ GIT_REMOTE_RE = re.compile(
 )
 RELEASE_ONLY_SECRET_RE = re.compile(r"secrets\.(?:SIGNING_KEYSTORE_[A-Z0-9_]+|POSTHOG_[A-Z0-9_]+)")
 ADAPTERS_SSH_SECRET_RE = re.compile(r"secrets\.ADAPTERS_SSH_KEY\b")
+ADMIN_SECRET_RE = re.compile(
+    r"secrets\.(?:RELEASE_ENVIRONMENT_ADMIN_TOKEN|BRANCH_PROTECTION_ADMIN_TOKEN)\b"
+)
+ADAPTERS_SSH_PRINT_RE = re.compile(
+    r"(?:echo|printf)\b[^\n]*(?:\$\{?ADAPTERS_SSH_KEY\b|secrets\.ADAPTERS_SSH_KEY\b)"
+)
 
 
 class EnvironmentAuditError(RuntimeError):
@@ -436,6 +447,100 @@ def validate_adapters_sync_workflow(
     return issues
 
 
+def validate_release_environment_audit_workflow(
+    workflow_text: str,
+    *,
+    source: str = ".github/workflows/release-environment-audit.yml",
+) -> list[str]:
+    """Verify release-environment-audit.yml isolates apply/audit jobs and checks adapters-ci secret."""
+    issues: list[str] = []
+
+    if _has_pr_trigger(workflow_text):
+        issues.append(
+            f"{source}: release-environment-audit workflow must not trigger on pull_request or "
+            "pull_request_target."
+        )
+
+    jobs = _extract_jobs(workflow_text)
+    if not jobs:
+        return [f"{source}: no jobs found in workflow."]
+
+    for unbound_job in ("apply-release-environment", "audit-release-environment"):
+        if unbound_job not in jobs:
+            issues.append(f"{source}: missing {unbound_job!r} job.")
+            continue
+        job_lines = jobs[unbound_job]
+        job_env = _extract_job_environment(job_lines)
+        if job_env is not None:
+            issues.append(
+                f"{source}: job {unbound_job!r} must stay unbound (outside 'adapters-ci' and "
+                f"'release'), got {job_env!r}."
+            )
+        job_body = "\n".join(_strip_yaml_comment(line) for line in job_lines)
+        leaked = sorted(set(RELEASE_ONLY_SECRET_RE.findall(job_body)))
+        if leaked:
+            issues.append(
+                f"{source}: job {unbound_job!r} must not reference release-only secrets: "
+                f"{', '.join(leaked)}."
+            )
+        if ADAPTERS_SSH_SECRET_RE.search(job_body):
+            issues.append(
+                f"{source}: job {unbound_job!r} must not reference secrets.ADAPTERS_SSH_KEY."
+            )
+        if unbound_job == "audit-release-environment":
+            admin_leaked = sorted(set(ADMIN_SECRET_RE.findall(job_body)))
+            if admin_leaked:
+                issues.append(
+                    f"{source}: job {unbound_job!r} must not reference admin secrets: "
+                    f"{', '.join(admin_leaked)}."
+                )
+
+    if "audit-adapters-secret" not in jobs:
+        issues.append(f"{source}: missing 'audit-adapters-secret' job.")
+    else:
+        secret_lines = jobs["audit-adapters-secret"]
+        secret_env = _extract_job_environment(secret_lines)
+        if secret_env == "release":
+            issues.append(
+                f"{source}: job 'audit-adapters-secret' must not bind 'environment: release' "
+                "(secret presence check must stay isolated from signing and PostHog secrets)."
+            )
+        elif secret_env != "adapters-ci":
+            issues.append(
+                f"{source}: job 'audit-adapters-secret' must bind 'environment: adapters-ci', "
+                f"got {secret_env!r}."
+            )
+        secret_body = "\n".join(_strip_yaml_comment(line) for line in secret_lines)
+        leaked = sorted(set(RELEASE_ONLY_SECRET_RE.findall(secret_body)))
+        if leaked:
+            issues.append(
+                f"{source}: job 'audit-adapters-secret' must not reference release-only secrets: "
+                f"{', '.join(leaked)}."
+            )
+        admin_leaked = sorted(set(ADMIN_SECRET_RE.findall(secret_body)))
+        if admin_leaked:
+            issues.append(
+                f"{source}: job 'audit-adapters-secret' must not reference admin secrets: "
+                f"{', '.join(admin_leaked)}."
+            )
+        if not ADAPTERS_SSH_SECRET_RE.search(secret_body):
+            issues.append(
+                f"{source}: job 'audit-adapters-secret' must verify secrets.ADAPTERS_SSH_KEY "
+                "presence."
+            )
+        if ADAPTERS_SSH_PRINT_RE.search(secret_body):
+            issues.append(
+                f"{source}: job 'audit-adapters-secret' must not print or echo ADAPTERS_SSH_KEY."
+            )
+        if "xihale/goke" not in secret_body:
+            issues.append(
+                f"{source}: job 'audit-adapters-secret' must scope failure to 'xihale/goke' "
+                "so forks continue to pass cleanly."
+            )
+
+    return issues
+
+
 def _read_workflow(path: Path, *, label: str) -> str:
     if not path.is_file():
         raise EnvironmentAuditError(f"Missing {label} workflow at {path}.")
@@ -456,8 +561,9 @@ def load_and_validate_workflows(
     release_workflow: Path = DEFAULT_WORKFLOW_PATH,
     adapters_verify_workflow: Path = DEFAULT_ADAPTERS_VERIFY_WORKFLOW_PATH,
     adapters_sync_workflow: Path = DEFAULT_ADAPTERS_SYNC_WORKFLOW_PATH,
+    audit_workflow: Path = DEFAULT_AUDIT_WORKFLOW_PATH,
 ) -> list[str]:
-    """Read and validate release.yml, adapters-verify.yml, and adapters-sync.yml."""
+    """Read and validate release, adapters-verify, adapters-sync, and audit workflows."""
     issues: list[str] = []
     issues.extend(load_and_validate_workflow(release_workflow))
     issues.extend(
@@ -470,6 +576,12 @@ def load_and_validate_workflows(
         validate_adapters_sync_workflow(
             _read_workflow(adapters_sync_workflow, label="adapters-sync"),
             source=str(adapters_sync_workflow),
+        )
+    )
+    issues.extend(
+        validate_release_environment_audit_workflow(
+            _read_workflow(audit_workflow, label="release-environment-audit"),
+            source=str(audit_workflow),
         )
     )
     return issues
@@ -853,6 +965,26 @@ def build_remediation_command(
     )
 
 
+def build_remediation_guidance(
+    repo: str,
+    spec_paths: Path | list[Path] | tuple[Path, ...],
+) -> list[str]:
+    """Format actionable remediation steps for missing environment policies and secrets."""
+    cli_command = build_remediation_command(repo, spec_paths)
+    return [
+        (
+            "Remediation (policies): run workflow 'Release Environment Audit' with apply=true "
+            "(gh workflow run release-environment-audit.yml -f apply=true), or run locally: "
+            f"{cli_command}"
+        ),
+        (
+            f"Remediation (secrets): ensure the read-only ADAPTERS_SSH_KEY deploy key is "
+            f"configured in {repo} Settings -> Environments -> adapters-ci and "
+            "Settings -> Environments -> release."
+        ),
+    ]
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=(
@@ -901,6 +1033,15 @@ def main(argv: list[str] | None = None) -> int:
         ),
     )
     parser.add_argument(
+        "--audit-workflow",
+        type=Path,
+        default=DEFAULT_AUDIT_WORKFLOW_PATH,
+        help=(
+            "Path to the release-environment-audit workflow YAML "
+            "(default: .github/workflows/release-environment-audit.yml)."
+        ),
+    )
+    parser.add_argument(
         "--api-url",
         default=os.environ.get("GITHUB_API_URL", DEFAULT_API_URL),
         help="GitHub REST API base URL (default: GITHUB_API_URL or https://api.github.com).",
@@ -941,6 +1082,7 @@ def main(argv: list[str] | None = None) -> int:
             release_workflow=args.workflow,
             adapters_verify_workflow=args.adapters_verify_workflow,
             adapters_sync_workflow=args.adapters_sync_workflow,
+            audit_workflow=args.audit_workflow,
         )
     except EnvironmentAuditError as exc:
         print(f"::error::{exc}", file=sys.stderr)
@@ -1025,8 +1167,8 @@ def main(argv: list[str] | None = None) -> int:
         remediation_paths = (
             spec_paths if len(failed_spec_paths) == len(spec_paths) else failed_spec_paths
         )
-        remediation = build_remediation_command(repo, remediation_paths)
-        print(f"Remediation: {remediation}", file=sys.stderr)
+        for line in build_remediation_guidance(repo, remediation_paths):
+            print(line, file=sys.stderr)
         return 1
 
     print(

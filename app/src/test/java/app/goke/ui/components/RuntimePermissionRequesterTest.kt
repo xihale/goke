@@ -21,7 +21,11 @@ import app.goke.GokeApp
 import app.goke.R
 import app.goke.SmokeTestApp
 import app.goke.data.Settings
+import app.goke.ui.Actions
+import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
+import app.goke.ui.LocalNav
+import app.goke.ui.rememberNav
 import app.goke.ui.screens.ImportShareScreen
 import app.goke.ui.theme.GokeTheme
 import org.junit.Assert.assertEquals
@@ -163,8 +167,12 @@ class RuntimePermissionRequesterTest {
         Shadows.shadowOf(app).clearNextStartedActivities()
 
         rule.setContent {
+            val nav = rememberNav()
+            val actions = Actions(app, app.scope, nav)
             CompositionLocalProvider(
                 LocalApp provides app,
+                LocalNav provides nav,
+                LocalActions provides actions,
                 LocalContext provides app,
                 LocalActivityResultRegistryOwner provides rule.activity,
             ) {

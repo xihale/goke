@@ -3,17 +3,24 @@ package app.goke.ui.components
 import android.graphics.RenderEffect
 import android.graphics.Shader
 import android.os.Build
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -35,10 +42,15 @@ import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -48,6 +60,8 @@ import app.goke.ui.theme.LocalGlobalWallpaperCardOpacity
 import app.goke.ui.theme.LocalLiquidGlassEnabled
 import app.goke.ui.theme.LocalPowerSaveMode
 import app.goke.ui.theme.LocalReduceMotion
+import app.goke.ui.theme.MintTheme
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 import kotlin.math.tanh
 
@@ -632,6 +646,187 @@ internal fun resolvePillDragRelease(
         initialSlotVelocity = clampedVelocity,
     )
 }
+
+/**
+ * 滑动胶囊共用拖拽与弹簧回弹状态持有者（供 [SegmentedPill] 与 [FloatingNavBar] 共享）。
+ */
+@Stable
+internal class LiquidPillDragState(
+    initialSelectedIndex: Int,
+    initialHasInitialized: Boolean,
+) {
+    val travel: Animatable<Float, AnimationVector1D> = Animatable(initialSelectedIndex.toFloat())
+    val dragLift: Animatable<Float, AnimationVector1D> = Animatable(0f)
+    var isDragging by mutableStateOf(false)
+    var settleNonce by mutableIntStateOf(0)
+    var pendingInitialVelocity: Float = 0f
+    var lastHapticSlot: Int = initialSelectedIndex
+    var hasInitialized: Boolean = initialHasInitialized
+    var currentSelectedIndex: Int = initialSelectedIndex
+}
+
+/**
+ * 记忆并驱动滑动胶囊的弹簧回弹、禁用态重置与拖拽抬升动画。
+ *
+ * - 当 [rawSelectedIndex] 初始为负（未命中选项）时，[LiquidPillDragState.hasInitialized] 为 false，
+ *   待首次出现有效索引时直接吸附至目标槽位；
+ * - [liftActive] 可自定义抬升触发条件（如底栏在拖拽或滑动过程中保持抬升），默认仅跟随拖拽状态。
+ */
+@Composable
+internal fun rememberLiquidPillDragState(
+    rawSelectedIndex: Int,
+    enabled: Boolean = true,
+    reduceMotion: Boolean = LocalReduceMotion.current,
+    liftActive: (LiquidPillDragState.() -> Boolean)? = null,
+): LiquidPillDragState {
+    val selectedIndex = rawSelectedIndex.coerceAtLeast(0)
+    val state =
+        remember {
+            LiquidPillDragState(
+                initialSelectedIndex = selectedIndex,
+                initialHasInitialized = rawSelectedIndex >= 0,
+            )
+        }
+    SideEffect {
+        state.currentSelectedIndex = selectedIndex
+    }
+
+    val liquidSpec =
+        remember(reduceMotion) {
+            MintTheme.liquidGlideSpec<Float>(reduceMotion, visibilityThreshold = 0.001f)
+        }
+    val liftSpec =
+        remember(reduceMotion) {
+            MintTheme.liquidGlideSpec<Float>(reduceMotion, visibilityThreshold = 0.005f)
+        }
+
+    val currentLiftActive by rememberUpdatedState(liftActive)
+    val effectiveLiftActive by
+        remember(state, reduceMotion) {
+            derivedStateOf {
+                if (reduceMotion) {
+                    false
+                } else {
+                    currentLiftActive?.invoke(state) ?: state.isDragging
+                }
+            }
+        }
+
+    LaunchedEffect(rawSelectedIndex, reduceMotion, state.isDragging, state.settleNonce) {
+        if (state.isDragging) return@LaunchedEffect
+        val initialVelocity = state.pendingInitialVelocity
+        state.pendingInitialVelocity = 0f
+        if (rawSelectedIndex >= 0) {
+            val target = rawSelectedIndex.toFloat()
+            if (!state.hasInitialized || reduceMotion) {
+                state.travel.snapTo(target)
+                state.hasInitialized = true
+            } else if (state.travel.value != target || initialVelocity != 0f) {
+                state.travel.animateTo(
+                    targetValue = target,
+                    animationSpec = liquidSpec,
+                    initialVelocity = initialVelocity,
+                )
+            }
+        }
+    }
+    LaunchedEffect(enabled) {
+        if (!enabled) {
+            state.pendingInitialVelocity = 0f
+            state.isDragging = false
+        }
+    }
+    LaunchedEffect(effectiveLiftActive, reduceMotion) {
+        val target = if (effectiveLiftActive && !reduceMotion) 1f else 0f
+        if (reduceMotion) {
+            state.dragLift.snapTo(target)
+        } else {
+            state.dragLift.animateTo(target, liftSpec)
+        }
+    }
+
+    return state
+}
+
+/**
+ * 滑动胶囊共用水平拖拽手势修饰符：封装速度追踪、边界橡皮筋阻尼、跨槽位刻度触觉与松手惯性投影。
+ */
+internal fun Modifier.liquidPillDragGesture(
+    state: LiquidPillDragState,
+    slotCount: Int,
+    enabled: Boolean = true,
+    reduceMotion: Boolean,
+    slotWidthPx: () -> Float,
+    onSelectIndex: (Int) -> Unit,
+): Modifier =
+    composed {
+        val haptic = LocalHapticFeedback.current
+        val scope = rememberCoroutineScope()
+        val currentSlotWidthPx by rememberUpdatedState(slotWidthPx)
+        val currentOnSelectIndex by rememberUpdatedState(onSelectIndex)
+        val maxIndex = (slotCount - 1).coerceAtLeast(0).toFloat()
+        val lastIndex = (slotCount - 1).coerceAtLeast(0)
+
+        this.pointerInput(state, slotCount, reduceMotion, enabled) {
+            if (!enabled || slotCount <= 1) return@pointerInput
+            val velocityTracker = VelocityTracker()
+            var hasVelocitySample = false
+            var dragStartIndex = 0f
+            var latestDragIndex = 0f
+            var totalDragPx = 0f
+            detectHorizontalDragGestures(
+                onDragStart = {
+                    velocityTracker.resetTracking()
+                    hasVelocitySample = false
+                    state.pendingInitialVelocity = 0f
+                    state.isDragging = true
+                    dragStartIndex = state.travel.value
+                    latestDragIndex = dragStartIndex
+                    totalDragPx = 0f
+                    state.lastHapticSlot = state.currentSelectedIndex
+                },
+                onHorizontalDrag = { change, dragAmount ->
+                    change.consume()
+                    if (!hasVelocitySample) {
+                        velocityTracker.addPosition(change.previousUptimeMillis, change.previousPosition)
+                        hasVelocitySample = true
+                    }
+                    velocityTracker.addPointerInputChange(change)
+                    val slotW = currentSlotWidthPx().coerceAtLeast(1f)
+                    totalDragPx += dragAmount
+                    val raw = dragStartIndex + totalDragPx / slotW
+                    val banded = liquidRubberBand(raw, maxIndex, reduceMotion = reduceMotion)
+                    latestDragIndex = banded
+                    scope.launch { state.travel.snapTo(banded) }
+                    val nearest = banded.roundToInt().coerceIn(0, lastIndex)
+                    if (nearest != state.lastHapticSlot) {
+                        state.lastHapticSlot = nearest
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                },
+                onDragEnd = {
+                    val slotW = currentSlotWidthPx().coerceAtLeast(1f)
+                    val release =
+                        resolvePillDragRelease(
+                            currentIndex = latestDragIndex,
+                            velocityPxPerSec = velocityTracker.calculateVelocity().x,
+                            slotWidthPx = slotW,
+                            lastIndex = lastIndex,
+                            reduceMotion = reduceMotion,
+                        )
+                    state.pendingInitialVelocity = release.initialSlotVelocity
+                    state.isDragging = false
+                    state.settleNonce++
+                    currentOnSelectIndex(release.targetIndex)
+                },
+                onDragCancel = {
+                    state.pendingInitialVelocity = 0f
+                    state.isDragging = false
+                    state.settleNonce++
+                },
+            )
+        }
+    }
 
 /**
  * 绘制扁平哑光滑动胶囊滑块（参考 mini-bangumi `ZenFloatingBottomBar`）：
