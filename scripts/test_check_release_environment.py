@@ -143,12 +143,62 @@ class CheckReleaseEnvironmentSpecAndWorkflowTest(unittest.TestCase):
     def test_workflow_rejects_missing_release_environment_on_build(self) -> None:
         workflow_text = cre.DEFAULT_WORKFLOW_PATH.read_text(encoding="utf-8")
         mutated = workflow_text.replace(
-            "  build:\n    needs: resolve-adapters\n    runs-on: ubuntu-latest\n    timeout-minutes: 20\n    environment: release\n",
-            "  build:\n    needs: resolve-adapters\n    runs-on: ubuntu-latest\n    timeout-minutes: 20\n",
+            "  build:\n    needs: [resolve-adapters, verify]\n    runs-on: ubuntu-latest\n    timeout-minutes: 20\n    environment: release\n",
+            "  build:\n    needs: [resolve-adapters, verify]\n    runs-on: ubuntu-latest\n    timeout-minutes: 20\n",
             1,
         )
+        self.assertNotEqual(mutated, workflow_text)
         issues = cre.validate_release_workflow(mutated)
-        self.assertTrue(any("job 'build'" in issue for issue in issues))
+        self.assertTrue(
+            any("job 'build'" in issue and "environment: release" in issue for issue in issues)
+        )
+
+    def test_workflow_rejects_build_running_in_parallel_with_verify(self) -> None:
+        workflow_text = cre.DEFAULT_WORKFLOW_PATH.read_text(encoding="utf-8")
+        mutated = workflow_text.replace(
+            "  build:\n    needs: [resolve-adapters, verify]\n",
+            "  build:\n    needs: resolve-adapters\n",
+            1,
+        )
+        self.assertNotEqual(mutated, workflow_text)
+        issues = cre.validate_release_workflow(mutated)
+        self.assertTrue(any("job 'build'" in issue and "verify" in issue for issue in issues))
+
+    def test_workflow_accepts_build_block_list_needs_with_verify(self) -> None:
+        workflow_text = cre.DEFAULT_WORKFLOW_PATH.read_text(encoding="utf-8")
+        mutated = workflow_text.replace(
+            "  build:\n    needs: [resolve-adapters, verify]\n",
+            "  build:\n    needs:\n      - resolve-adapters\n      - verify\n",
+            1,
+        )
+        self.assertNotEqual(mutated, workflow_text)
+        self.assertEqual(cre.validate_release_workflow(mutated), [])
+
+    def test_workflow_rejects_verify_gradle_cache_writes(self) -> None:
+        workflow_text = cre.DEFAULT_WORKFLOW_PATH.read_text(encoding="utf-8")
+        mutated = workflow_text.replace(
+            "        with:\n          cache-read-only: true\n          cache-cleanup: on-success\n",
+            "        with:\n          cache-read-only: false\n          cache-cleanup: on-success\n",
+            1,
+        )
+        self.assertNotEqual(mutated, workflow_text)
+        issues = cre.validate_release_workflow(mutated)
+        self.assertTrue(
+            any("job 'verify'" in issue and "cache-read-only: true" in issue for issue in issues)
+        )
+
+    def test_workflow_rejects_verify_missing_gradle_cache_read_only(self) -> None:
+        workflow_text = cre.DEFAULT_WORKFLOW_PATH.read_text(encoding="utf-8")
+        mutated = workflow_text.replace(
+            "        with:\n          cache-read-only: true\n          cache-cleanup: on-success\n",
+            "        with:\n          cache-cleanup: on-success\n",
+            1,
+        )
+        self.assertNotEqual(mutated, workflow_text)
+        issues = cre.validate_release_workflow(mutated)
+        self.assertTrue(
+            any("job 'verify'" in issue and "cache-read-only: true" in issue for issue in issues)
+        )
 
     def test_workflow_rejects_pull_request_trigger(self) -> None:
         workflow_text = cre.DEFAULT_WORKFLOW_PATH.read_text(encoding="utf-8")

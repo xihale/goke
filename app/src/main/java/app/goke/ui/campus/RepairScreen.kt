@@ -2998,6 +2998,11 @@ private fun RepairQuickSubmitSheet(
                     }
                 }
             }
+            val cachedUploadedPhotosState = remember { mutableStateOf<List<UploadedRepairPhoto>>(emptyList()) }
+            val currentUploadedPhotos = uploadedPhotos.toList()
+            SideEffect { if (currentUploadedPhotos.isNotEmpty()) cachedUploadedPhotosState.value = currentUploadedPhotos }
+            val shownUploadedPhotos = currentUploadedPhotos.ifEmpty { cachedUploadedPhotosState.value }
+            val isPhotoStripExiting = currentUploadedPhotos.isEmpty()
             AnimatedVisibility(
                 visible = uploadedPhotos.isNotEmpty(),
                 enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
@@ -3005,7 +3010,7 @@ private fun RepairQuickSubmitSheet(
                 label = "repair-photo-strip",
             ) {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(uploadedPhotos, key = { it.serverIndex }) { item ->
+                    items(shownUploadedPhotos, key = { it.serverIndex }) { item ->
                         Box(
                             modifier =
                                 Modifier
@@ -3032,7 +3037,7 @@ private fun RepairQuickSubmitSheet(
                                         .align(Alignment.TopEnd)
                                         .size(48.dp)
                                         .clip(CircleShape)
-                                        .mintClickable(enabled = !isDeleting && !submitting, role = Role.Button) {
+                                        .mintClickable(enabled = !isPhotoStripExiting && !isDeleting && !submitting, role = Role.Button) {
                                             if (item.serverIndex in deletingPhotoIndices) return@mintClickable
                                             scope.launch {
                                                 deletingPhotoIndices = deletingPhotoIndices + item.serverIndex
