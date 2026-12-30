@@ -66,9 +66,12 @@ abstract class RepoWidgetProvider<Prepared> : AppWidgetProvider() {
         )
     }
 
+    protected open fun onProviderDisabled(context: Context) {}
+
     override fun onDisabled(context: Context) {
         super.onDisabled(context)
         WidgetKit.onProviderDisabled(context, this::class.java)
+        onProviderDisabled(context)
     }
 
     internal fun refreshAll(

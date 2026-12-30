@@ -71,7 +71,7 @@ internal object WidgetBitmapCache {
                             tempFile.delete()
                             throw t
                         }
-                    if (!ok) {
+                    if (!ok || tempFile.length() <= 0L) {
                         tempFile.delete()
                         return@runCatching null
                     }
@@ -84,7 +84,7 @@ internal object WidgetBitmapCache {
                     }
                     true
                 }
-            if (!compressed) {
+            if (!compressed || file.length() <= 0L) {
                 file.delete()
                 return@runCatching null
             }
@@ -92,7 +92,7 @@ internal object WidgetBitmapCache {
                 runCatching {
                     FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", file)
                 }.getOrElse {
-                    file.delete()
+                    if (fileName == null) file.delete()
                     return@runCatching null
                 }
             launcherPkgs.forEach { pkg ->

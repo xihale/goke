@@ -58,8 +58,7 @@ class HabitHeatmapWidgetProvider : RepoWidgetProvider<HabitHeatmapWidgetProvider
         }
     }
 
-    override fun onDisabled(context: Context) {
-        super.onDisabled(context)
+    override fun onProviderDisabled(context: Context) {
         WidgetBitmapCache.cleanupFiles(context, FILE_PREFIX, widgetId = null)
     }
 
