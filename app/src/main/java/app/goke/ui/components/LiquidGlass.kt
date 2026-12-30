@@ -234,10 +234,6 @@ class LiquidGlassBackdrop(
         return false
     }
 
-    internal fun invalidateRecording() {
-        recordingDirty = true
-    }
-
     internal fun clearRecording() {
         hasRecording = false
         recordingDirty = true

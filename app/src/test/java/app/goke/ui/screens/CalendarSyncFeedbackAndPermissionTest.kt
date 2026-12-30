@@ -36,7 +36,7 @@ import app.goke.ui.Nav
 import app.goke.ui.components.CALENDAR_PERMISSIONS
 import app.goke.ui.components.buildAppDetailsSettingsIntent
 import app.goke.ui.components.findActivity
-import app.goke.ui.components.isCalendarPermissionPermanentlyDenied
+import app.goke.ui.components.isPermissionPermanentlyDenied
 import app.goke.ui.rememberNav
 import app.goke.ui.theme.GokeTheme
 import kotlinx.coroutines.CoroutineScope
@@ -93,7 +93,7 @@ class CalendarSyncFeedbackAndPermissionTest {
 
         // First denial: rationale becomes true -> can still ask again
         assertFalse(
-            isCalendarPermissionPermanentlyDenied(
+            isPermissionPermanentlyDenied(
                 permissions = perms,
                 results = bothDenied,
                 preRequestRationale = perms.associateWith { false },
@@ -103,7 +103,7 @@ class CalendarSyncFeedbackAndPermissionTest {
 
         // Second denial ("Don't ask again"): rationale transitions true -> false -> permanent denial
         assertTrue(
-            isCalendarPermissionPermanentlyDenied(
+            isPermissionPermanentlyDenied(
                 permissions = perms,
                 results = bothDenied,
                 preRequestRationale = perms.associateWith { true },
@@ -113,7 +113,7 @@ class CalendarSyncFeedbackAndPermissionTest {
 
         // Already permanently denied: rationale false -> false -> permanent denial
         assertTrue(
-            isCalendarPermissionPermanentlyDenied(
+            isPermissionPermanentlyDenied(
                 permissions = perms,
                 results = bothDenied,
                 preRequestRationale = perms.associateWith { false },
@@ -123,7 +123,7 @@ class CalendarSyncFeedbackAndPermissionTest {
 
         // Cancelled / empty result -> not treated as permanent denial
         assertFalse(
-            isCalendarPermissionPermanentlyDenied(
+            isPermissionPermanentlyDenied(
                 permissions = perms,
                 results = emptyMap(),
                 preRequestRationale = perms.associateWith { false },
