@@ -709,13 +709,10 @@ object WidgetKit {
         }
     }
 
-    /** 读取当前内存缓存的教务成绩列表，供考试小组件签名、差异规划与闹钟协调复用。 */
+    /** 读取当前内存缓存的教务成绩列表，供考试小组件签名、差异规划与闹钟协调复用（不触发未初始化的 jxfw 反射加载）。 */
     private fun readCachedGrades(ctx: Context): List<JxfwGrade> =
         (ctx.applicationContext as? GokeApp)
-            ?.jxfw
-            ?.gradesState
-            ?.value
-            ?.grades
+            ?.cachedGradesIfInitialized()
             .orEmpty()
 
     /** 统一协调器：按当前活跃的时间敏感小组件合并且只注册 1 个非唤醒 RTC 边界闹钟；无活跃实例时取消闹钟。 */
@@ -1064,7 +1061,7 @@ object WidgetKit {
         snap: Snapshot,
         st: Settings,
         now: LocalDateTime = LocalDateTime.now(),
-        grades: List<JxfwGrade> = readCachedGrades(ctx),
+        grades: List<JxfwGrade>? = null,
     ) {
         val active = activeTimeAwareWidgets(ctx)
         if (active.isEmpty()) return
@@ -1111,11 +1108,12 @@ object WidgetKit {
         if (WidgetTarget.HABIT_HEATMAP in effectiveTargets) {
             HabitHeatmapWidgetProvider.refreshAll(ctx, snap, st, rescheduleTick = false)
         }
+        val resolvedGrades = grades ?: readCachedGrades(ctx)
         if (plan.rescheduleTick) {
-            syncTickAlarm(ctx, snap, st, now, grades = grades, activeWidgets = active)
+            syncTickAlarm(ctx, snap, st, now, grades = resolvedGrades, activeWidgets = active)
         }
         if (plan.persistSignature) {
-            val sig = computeStateSignature(ctx, snap, st, now, grades = grades)
+            val sig = computeStateSignature(ctx, snap, st, now, grades = resolvedGrades)
             ctx.getSharedPreferences(SIG_PREFS_NAME, Context.MODE_PRIVATE).edit {
                 putString(KEY_STATE_SIGNATURE, sig)
             }

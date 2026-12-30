@@ -26,7 +26,7 @@ class CalendarSyncStore internal constructor(
 ) {
     constructor(
         context: Context,
-        prefsName: String = "calendar_sync",
+        prefsName: String = DEFAULT_PREFS_NAME,
         courseLinksDecoder: (String) -> List<CourseExportLink> = DEFAULT_COURSE_LINKS_DECODER,
         taskLinksDecoder: (String) -> List<CalendarTaskLink> = DEFAULT_TASK_LINKS_DECODER,
         courseLinksEncoder: (List<CourseExportLink>) -> String = DEFAULT_COURSE_LINKS_ENCODER,
@@ -68,7 +68,7 @@ class CalendarSyncStore internal constructor(
             val primary = sp.getLong("primary_id", -1L).takeIf { it >= 0L }
             val lastAt = sp.getLong("last_sync_at", -1L).takeIf { it > 0L }
             CalendarSyncPrefs(
-                enabled = sp.getBoolean("enabled", false),
+                enabled = sp.getBoolean(KEY_ENABLED, false),
                 selectedCalendarIds = ids,
                 primaryCalendarId = primary,
                 exportCourses = sp.getBoolean("export_courses", false),
@@ -83,7 +83,7 @@ class CalendarSyncStore internal constructor(
             if (cachedPrefs == normalized) return
             cachedPrefs = normalized
             sp.edit {
-                putBoolean("enabled", normalized.enabled)
+                putBoolean(KEY_ENABLED, normalized.enabled)
                 putStringSet("selected_ids", normalized.selectedCalendarIds.map { it.toString() }.toSet())
                 putLong("primary_id", normalized.primaryCalendarId ?: -1L)
                 putBoolean("export_courses", normalized.exportCourses)
@@ -170,10 +170,22 @@ class CalendarSyncStore internal constructor(
     }
 
     companion object {
+        const val DEFAULT_PREFS_NAME = "calendar_sync"
+        private const val KEY_ENABLED = "enabled"
         private const val KEY_TASK_LINKS = "task_links"
         private const val KEY_COURSE_LINKS = "course_links"
         private const val KEY_SUPPRESS_WORKER_UNTIL = "suppress_worker_until"
         private const val KEY_SYNC_WATERMARK = "sync_watermark"
+
+        fun shouldSyncOnLocalChange(
+            context: Context,
+            prefsName: String = DEFAULT_PREFS_NAME,
+        ): Boolean {
+            val sp = context.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
+            if (sp.getBoolean(KEY_ENABLED, false)) return true
+            val rawCourseLinks = sp.getString(KEY_COURSE_LINKS, null)?.trim()
+            return !rawCourseLinks.isNullOrEmpty() && rawCourseLinks != "[]"
+        }
 
         private val DEFAULT_TASK_LINKS_DECODER: (String) -> List<CalendarTaskLink> = { raw ->
             MintJson.decodeFromString(ListSerializer(CalendarTaskLink.serializer()), raw)
