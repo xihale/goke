@@ -35,7 +35,14 @@ repos:
         name: run check script unit tests
         entry: python3 -m unittest discover -s scripts -p "test_check_*.py" -v
         language: system
-        files: ^scripts/(check_|test_check_).*\.py$
+        files: ^(scripts/(check_|test_check_).*\.py|\.github/(workflows|rulesets|environments)/.*)$
+        pass_filenames: false
+
+      - id: test-mcp-goke-errors
+        name: run MCP goke-errors unit tests
+        entry: python3 -m unittest discover -s scripts/mcp/goke-errors -v
+        language: system
+        files: ^scripts/mcp/goke-errors/.*\.py$
         pass_filenames: false
 
       - id: validate-altstore
