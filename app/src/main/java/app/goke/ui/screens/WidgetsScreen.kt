@@ -9,6 +9,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.graphics.Bitmap
 import android.os.Build
 import android.os.Process
 import android.os.SystemClock
@@ -73,8 +74,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
@@ -1497,14 +1500,20 @@ private fun FocusWidgetPreview(snap: Snapshot) {
 }
 
 @Composable
-private fun PreviewCourseStrip(
-    time: String,
+private fun PreviewCourseRow(
+    startTime: String,
     endTime: String?,
     title: String,
-    sub: String?,
+    subtitle: String?,
     bg: Color,
     fg: Color,
-    progress: Float = 0f,
+    progress: Float,
+    verticalPadding: Dp,
+    timeMinWidth: Dp,
+    timeAlignment: Alignment.Horizontal,
+    startTimeStyle: TextStyle,
+    spacerWidth: Dp,
+    titleWeight: FontWeight,
 ) {
     val scheme = MaterialTheme.colorScheme
     val typography = MaterialTheme.typography
@@ -1519,23 +1528,50 @@ private fun PreviewCourseStrip(
                     if (progress > 0f) {
                         drawRect(wipeColor, size = Size(size.width * progress.coerceIn(0.04f, 0.98f), size.height))
                     }
-                }.padding(horizontal = 10.dp, vertical = 8.dp),
+                }.padding(horizontal = 10.dp, vertical = verticalPadding),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.widthIn(min = 44.dp)) {
-            Text(time, style = typography.labelMedium.copy(fontFeatureSettings = "tnum"), fontWeight = FontWeight.Bold, color = fg)
+        Column(Modifier.widthIn(min = timeMinWidth), horizontalAlignment = timeAlignment) {
+            Text(startTime, style = startTimeStyle.copy(fontFeatureSettings = "tnum"), fontWeight = FontWeight.Bold, color = fg)
             if (endTime != null) {
                 Text(endTime, style = typography.labelSmall.copy(fontFeatureSettings = "tnum"), color = fg.copy(alpha = 0.78f))
             }
         }
-        Spacer(Modifier.width(6.dp))
+        Spacer(Modifier.width(spacerWidth))
         Column(Modifier.weight(1f)) {
-            Text(title, style = typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (!sub.isNullOrBlank()) {
-                Text(sub, style = typography.labelSmall, color = fg.copy(alpha = 0.8f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, style = typography.bodyMedium, fontWeight = titleWeight, color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (!subtitle.isNullOrBlank()) {
+                Text(subtitle, style = typography.labelSmall, color = fg.copy(alpha = 0.8f), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
+}
+
+@Composable
+private fun PreviewCourseStrip(
+    time: String,
+    endTime: String?,
+    title: String,
+    sub: String?,
+    bg: Color,
+    fg: Color,
+    progress: Float = 0f,
+) {
+    PreviewCourseRow(
+        startTime = time,
+        endTime = endTime,
+        title = title,
+        subtitle = sub,
+        bg = bg,
+        fg = fg,
+        progress = progress,
+        verticalPadding = 8.dp,
+        timeMinWidth = 44.dp,
+        timeAlignment = Alignment.Start,
+        startTimeStyle = MaterialTheme.typography.labelMedium,
+        spacerWidth = 6.dp,
+        titleWeight = FontWeight.SemiBold,
+    )
 }
 
 @Composable
@@ -1548,31 +1584,67 @@ private fun PreviewScheduleCourseBlock(
     fg: Color,
     progress: Float = 0f,
 ) {
+    PreviewCourseRow(
+        startTime = start,
+        endTime = end,
+        title = name,
+        subtitle = meta,
+        bg = bg,
+        fg = fg,
+        progress = progress,
+        verticalPadding = 7.dp,
+        timeMinWidth = 48.dp,
+        timeAlignment = Alignment.End,
+        startTimeStyle = MaterialTheme.typography.labelLarge,
+        spacerWidth = 10.dp,
+        titleWeight = FontWeight.Bold,
+    )
+}
+
+@Composable
+private fun PreviewTaskTitleColumn(
+    code: String?,
+    title: String,
+    modifier: Modifier = Modifier,
+    titleWeight: FontWeight? = null,
+    due: String? = null,
+    overdue: Boolean = false,
+) {
     val scheme = MaterialTheme.colorScheme
     val typography = MaterialTheme.typography
-    val wipeColor = scheme.surfaceVariant.copy(alpha = 0.65f)
-    Row(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(bg)
-                .drawBehind {
-                    if (progress > 0f) {
-                        drawRect(wipeColor, size = Size(size.width * progress.coerceIn(0.04f, 0.98f), size.height))
-                    }
-                }.padding(horizontal = 10.dp, vertical = 7.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.widthIn(min = 48.dp), horizontalAlignment = Alignment.End) {
-            Text(start, style = typography.labelLarge.copy(fontFeatureSettings = "tnum"), fontWeight = FontWeight.Bold, color = fg)
-            Text(end, style = typography.labelSmall.copy(fontFeatureSettings = "tnum"), color = fg.copy(alpha = 0.78f))
-        }
-        Spacer(Modifier.width(10.dp))
-        Column(Modifier.weight(1f)) {
-            Text(name, style = typography.bodyMedium, fontWeight = FontWeight.Bold, color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (!meta.isNullOrBlank()) {
-                Text(meta, style = typography.labelSmall, color = fg.copy(alpha = 0.8f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Column(modifier) {
+        if (code != null) {
+            Text(
+                code,
+                style = typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                fontWeight = FontWeight.Bold,
+                color = scheme.primary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                title,
+                style = typography.labelSmall,
+                color = scheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        } else {
+            Text(
+                title,
+                style = typography.bodyMedium,
+                fontWeight = titleWeight,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (!due.isNullOrBlank()) {
+                Text(
+                    due,
+                    style = typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    color = if (overdue) scheme.error else scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }
@@ -1598,33 +1670,12 @@ private fun PreviewTaskStrip(
             modifier = Modifier.widthIn(min = 44.dp),
         )
         Spacer(Modifier.width(6.dp))
-        Column(Modifier.weight(1f)) {
-            if (code != null) {
-                Text(
-                    code,
-                    style = typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
-                    fontWeight = FontWeight.Bold,
-                    color = scheme.primary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    title,
-                    style = typography.labelSmall,
-                    color = scheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            } else {
-                Text(
-                    title,
-                    style = typography.bodyMedium,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
+        PreviewTaskTitleColumn(
+            code = code,
+            title = title,
+            modifier = Modifier.weight(1f),
+            titleWeight = FontWeight.Medium,
+        )
         Spacer(Modifier.width(8.dp))
         PreviewCheckbox(checkColor)
     }
@@ -1638,49 +1689,19 @@ private fun PreviewTodoRow(
     checkColor: Color,
     overdue: Boolean,
 ) {
-    val scheme = MaterialTheme.colorScheme
-    val typography = MaterialTheme.typography
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         PreviewCheckbox(checkColor)
         Spacer(Modifier.width(10.dp))
-        Column(Modifier.weight(1f)) {
-            if (code != null) {
-                Text(
-                    code,
-                    style = typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
-                    fontWeight = FontWeight.Bold,
-                    color = scheme.primary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    title,
-                    style = typography.labelSmall,
-                    color = scheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            } else {
-                Text(
-                    title,
-                    style = typography.bodyMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (!due.isNullOrBlank()) {
-                    Text(
-                        due,
-                        style = typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                        color = if (overdue) scheme.error else scheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-        }
+        PreviewTaskTitleColumn(
+            code = code,
+            title = title,
+            modifier = Modifier.weight(1f),
+            due = due,
+            overdue = overdue,
+        )
     }
 }
 
@@ -1783,34 +1804,19 @@ internal fun WeeklyWidgetPreview(
             bucket = bucket,
         )
     val renderedState =
-        produceState<WeeklyTimetableRenderer.RenderResult?>(
-            initialValue = null,
-            key1 = renderKey,
+        rememberAsyncRenderedPreview(
+            renderKey = renderKey,
+            renderDispatcher = renderDispatcher,
+            bitmapOf = { it.bitmap },
         ) {
-            val renderNow = nowState.peek()
-            val pending = AtomicReference<WeeklyTimetableRenderer.RenderResult?>(null)
-            try {
-                val next =
-                    withContext(renderDispatcher) {
-                        ensureActive()
-                        renderTimetable(
-                            ctx,
-                            snap,
-                            st,
-                            WidgetKit.SizeClass(widthDp = 360, heightDp = 360),
-                            renderNow,
-                            0,
-                        ).also { pending.set(it) }
-                    }
-                if (isActive) {
-                    pending.set(null)
-                    value = next
-                }
-            } finally {
-                pending.getAndSet(null)?.bitmap?.let { bmp ->
-                    if (!bmp.isRecycled) bmp.recycle()
-                }
-            }
+            renderTimetable(
+                ctx,
+                snap,
+                st,
+                WidgetKit.SizeClass(widthDp = 360, heightDp = 360),
+                nowState.peek(),
+                0,
+            )
         }
     val fallbackPalette =
         remember(
@@ -1850,30 +1856,14 @@ private fun WeeklyWidgetPreviewContent(
             .fillMaxWidth()
             .background(bgColor),
     ) {
-        MintContentSwap(
-            targetState = activeRendered,
+        AsyncBitmapPreviewSlot(
+            rendered = activeRendered,
+            bitmapOf = { it.bitmap },
             animateSize = true,
             label = "weekly-widget-preview",
-            contentKey = { it != null },
-        ) { slotRendered ->
-            val slotBitmap = slotRendered?.bitmap
-            DisposableEffect(slotBitmap) {
-                onDispose {
-                    if (slotBitmap != null && !slotBitmap.isRecycled) {
-                        slotBitmap.recycle()
-                    }
-                }
-            }
-            val safeRendered = slotRendered?.takeUnless { it.bitmap.isRecycled }
-            if (safeRendered != null) {
-                val imageBitmap = remember(safeRendered.bitmap) { safeRendered.bitmap.asImageBitmap() }
-                Image(
-                    bitmap = imageBitmap,
-                    contentDescription = stringResource(R.string.widget_weekly_name),
-                    contentScale = ContentScale.FillWidth,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            } else {
+            contentDescription = stringResource(R.string.widget_weekly_name),
+            imageModifier = Modifier.fillMaxWidth(),
+            placeholder = {
                 Spacer(
                     modifier =
                         Modifier
@@ -1881,8 +1871,8 @@ private fun WeeklyWidgetPreviewContent(
                             .aspectRatio(1f)
                             .background(bgColor),
                 )
-            }
-        }
+            },
+        )
         Row(
             modifier =
                 Modifier
@@ -2041,32 +2031,18 @@ internal fun HabitHeatmapWidgetPreview(
             today = today,
         )
     val renderedState =
-        produceState<HabitHeatmapRenderer.RenderedHeatmap?>(
-            initialValue = null,
-            key1 = renderKey,
+        rememberAsyncRenderedPreview(
+            renderKey = renderKey,
+            renderDispatcher = renderDispatcher,
+            bitmapOf = { it.bitmap },
         ) {
-            val pending = AtomicReference<HabitHeatmapRenderer.RenderedHeatmap?>(null)
-            try {
-                val next =
-                    withContext(renderDispatcher) {
-                        ensureActive()
-                        renderHeatmap(
-                            ctx,
-                            snap,
-                            st,
-                            today,
-                            WidgetKit.SizeClass(widthDp = 320, heightDp = 156),
-                        ).also { pending.set(it) }
-                    }
-                if (isActive) {
-                    pending.set(null)
-                    value = next
-                }
-            } finally {
-                pending.getAndSet(null)?.bitmap?.let { bmp ->
-                    if (!bmp.isRecycled) bmp.recycle()
-                }
-            }
+            renderHeatmap(
+                ctx,
+                snap,
+                st,
+                today,
+                WidgetKit.SizeClass(widthDp = 320, heightDp = 156),
+            )
         }
 
     HabitHeatmapWidgetPreviewContent(renderedState = renderedState)
@@ -2095,30 +2071,14 @@ private fun HabitHeatmapWidgetPreviewContent(renderedState: State<HabitHeatmapRe
                 )
             }
         }
-        MintContentSwap(
-            targetState = activeRendered,
+        AsyncBitmapPreviewSlot(
+            rendered = activeRendered,
+            bitmapOf = { it.bitmap },
             animateSize = false,
             label = "habit-heatmap-widget-preview",
-            contentKey = { it != null },
-        ) { slotRendered ->
-            val slotBitmap = slotRendered?.bitmap
-            DisposableEffect(slotBitmap) {
-                onDispose {
-                    if (slotBitmap != null && !slotBitmap.isRecycled) {
-                        slotBitmap.recycle()
-                    }
-                }
-            }
-            val safeRendered = slotRendered?.takeUnless { it.bitmap.isRecycled }
-            if (safeRendered != null) {
-                val imageBitmap = remember(safeRendered.bitmap) { safeRendered.bitmap.asImageBitmap() }
-                Image(
-                    bitmap = imageBitmap,
-                    contentDescription = stringResource(R.string.widget_habit_heatmap_name),
-                    contentScale = ContentScale.FillWidth,
-                    modifier = Modifier.fillMaxWidth().height(92.dp),
-                )
-            } else {
+            contentDescription = stringResource(R.string.widget_habit_heatmap_name),
+            imageModifier = Modifier.fillMaxWidth().height(92.dp),
+            placeholder = {
                 Box(
                     modifier =
                         Modifier
@@ -2127,7 +2087,75 @@ private fun HabitHeatmapWidgetPreviewContent(renderedState: State<HabitHeatmapRe
                             .clip(RoundedCornerShape(8.dp))
                             .background(scheme.surfaceContainerHighest.copy(alpha = 0.5f)),
                 )
+            },
+        )
+    }
+}
+
+@Composable
+private fun <T> rememberAsyncRenderedPreview(
+    renderKey: Any,
+    renderDispatcher: CoroutineDispatcher,
+    bitmapOf: (T) -> Bitmap,
+    render: () -> T,
+): State<T?> =
+    produceState<T?>(
+        initialValue = null,
+        key1 = renderKey,
+    ) {
+        val pending = AtomicReference<T?>(null)
+        try {
+            val next =
+                withContext(renderDispatcher) {
+                    ensureActive()
+                    render().also { pending.set(it) }
+                }
+            if (isActive) {
+                pending.set(null)
+                value = next
             }
+        } finally {
+            pending.getAndSet(null)?.let(bitmapOf)?.let { bmp ->
+                if (!bmp.isRecycled) bmp.recycle()
+            }
+        }
+    }
+
+@Composable
+private fun <T> AsyncBitmapPreviewSlot(
+    rendered: T?,
+    bitmapOf: (T) -> Bitmap,
+    animateSize: Boolean,
+    label: String,
+    contentDescription: String,
+    imageModifier: Modifier,
+    placeholder: @Composable () -> Unit,
+) {
+    MintContentSwap(
+        targetState = rendered,
+        animateSize = animateSize,
+        label = label,
+        contentKey = { it != null },
+    ) { slotRendered ->
+        val slotBitmap = slotRendered?.let(bitmapOf)
+        DisposableEffect(slotBitmap) {
+            onDispose {
+                if (slotBitmap != null && !slotBitmap.isRecycled) {
+                    slotBitmap.recycle()
+                }
+            }
+        }
+        val safeBitmap = slotBitmap?.takeUnless { it.isRecycled }
+        if (safeBitmap != null) {
+            val imageBitmap = remember(safeBitmap) { safeBitmap.asImageBitmap() }
+            Image(
+                bitmap = imageBitmap,
+                contentDescription = contentDescription,
+                contentScale = ContentScale.FillWidth,
+                modifier = imageModifier,
+            )
+        } else {
+            placeholder()
         }
     }
 }
