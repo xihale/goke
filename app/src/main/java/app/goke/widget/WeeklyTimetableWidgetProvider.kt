@@ -96,7 +96,6 @@ class WeeklyTimetableWidgetProvider : AppWidgetProvider() {
         internal const val ACTION_NEXT_WEEK = "app.goke.widget.WEEKLY_NEXT_WEEK"
         internal const val ACTION_RESET_WEEK = "app.goke.widget.WEEKLY_RESET_WEEK"
         private const val WEBP_QUALITY = 88
-        private const val FILE_CLEANUP_GRACE_MS = 10_000L
         internal var onRenderForTest: ((widgetId: Int, weekOffset: Int) -> Unit)? = null
         internal var onBitmapRenderForTest: ((widgetId: Int, cacheHit: Boolean) -> Unit)? = null
         internal var onResolveLauncherPackagesForTest: (() -> Unit)? = null
@@ -300,39 +299,19 @@ class WeeklyTimetableWidgetProvider : AppWidgetProvider() {
             return views
         }
 
-        private val uriSeq =
-            java.util.concurrent.atomic
-                .AtomicLong(0L)
+        private const val FILE_PREFIX = "weekly"
 
         private fun cleanupWidgetFiles(
             ctx: Context,
             widgetId: Int?,
         ) {
-            runCatching {
-                val dir = File(ctx.cacheDir, "widgets")
-                if (!dir.exists()) return@runCatching
-                val prefix = widgetId?.let { "weekly_${it}_" } ?: "weekly_"
-                dir.listFiles()?.forEach { f ->
-                    if (f.name.startsWith(prefix)) {
-                        runCatching {
-                            val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", f)
-                            ctx.revokeUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        }
-                        f.delete()
-                    }
-                }
-            }
+            WidgetBitmapCache.cleanupFiles(ctx, FILE_PREFIX, widgetId)
         }
 
-        internal fun resolveLauncherPackages(ctx: Context): Set<String> =
-            runCatching {
-                onResolveLauncherPackagesForTest?.invoke()
-                val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-                ctx.packageManager
-                    .queryIntentActivities(homeIntent, 0)
-                    .mapNotNull { it.activityInfo?.packageName }
-                    .toSet()
-            }.getOrDefault(emptySet())
+        internal fun resolveLauncherPackages(ctx: Context): Set<String> {
+            onResolveLauncherPackagesForTest?.invoke()
+            return WidgetBitmapCache.resolveLauncherPackages(ctx)
+        }
 
         private fun webpCompressFormat(): Bitmap.CompressFormat =
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -385,47 +364,16 @@ class WeeklyTimetableWidgetProvider : AppWidgetProvider() {
             bitmap: Bitmap,
             launcherPkgs: Set<String>,
         ): Uri? =
-            runCatching {
-                val dir = File(ctx.cacheDir, "widgets").apply { mkdirs() }
-                val prefix = "weekly_${widgetId}_"
-                val nowMs = System.currentTimeMillis()
-                val targetName = widgetCacheFileName(widgetId, size, visualStateHash)
-                dir.listFiles()?.forEach { f ->
-                    // 避免并发刷新时删掉 Launcher 尚未异步解码完成的上一帧图片，同时清理历史 .png / .webp 文件
-                    if (f.name.startsWith(prefix) && f.name != targetName && nowMs - f.lastModified() > FILE_CLEANUP_GRACE_MS) {
-                        runCatching {
-                            val oldUri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", f)
-                            ctx.revokeUriPermission(oldUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        }
-                        f.delete()
-                    }
-                }
-                val seq = uriSeq.incrementAndGet()
-                val targetFile = File(dir, targetName)
-                val tempFile = File(dir, "${prefix}tmp_${nowMs}_$seq.webp")
-                val compressed =
-                    try {
-                        tempFile.outputStream().use { out ->
-                            bitmap.compress(webpCompressFormat(), WEBP_QUALITY, out)
-                        }
-                    } catch (t: Throwable) {
-                        tempFile.delete()
-                        throw t
-                    }
-                if (!compressed || tempFile.length() <= 0L) {
-                    tempFile.delete()
-                    return@runCatching null
-                }
-                if (targetFile.exists()) {
-                    targetFile.delete()
-                }
-                if (!tempFile.renameTo(targetFile)) {
-                    tempFile.copyTo(targetFile, overwrite = true)
-                    tempFile.delete()
-                }
-                val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", targetFile)
-                grantLauncherReadPermissions(ctx, uri, launcherPkgs)
-                uri
-            }.getOrNull()
+            WidgetBitmapCache.saveBitmapUri(
+                ctx = ctx,
+                filePrefix = FILE_PREFIX,
+                widgetId = widgetId,
+                size = size,
+                bitmap = bitmap,
+                launcherPkgs = launcherPkgs,
+                compressFormat = webpCompressFormat(),
+                compressQuality = WEBP_QUALITY,
+                fileName = widgetCacheFileName(widgetId, size, visualStateHash),
+            )
     }
 }
