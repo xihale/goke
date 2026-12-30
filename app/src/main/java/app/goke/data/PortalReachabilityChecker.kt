@@ -203,7 +203,7 @@ class PortalReachabilityChecker(
 
         private fun defaultIsDeviceOnline(context: Context): Boolean =
             runCatching {
-                val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return true
+                val cm = context.getSystemService(ConnectivityManager::class.java) ?: return true
                 val network = cm.activeNetwork ?: return false
                 val caps = cm.getNetworkCapabilities(network) ?: return false
                 caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)

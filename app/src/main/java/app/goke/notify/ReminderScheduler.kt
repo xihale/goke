@@ -81,7 +81,7 @@ class ReminderScheduler(
     private val ctx: Context,
     private val bootCountProvider: (Context) -> Int = ::readBootCount,
 ) {
-    private val am = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+    private val am = checkNotNull(ctx.getSystemService(AlarmManager::class.java)) { "AlarmManager unavailable" }
 
     /** 一段自动静音窗口：[silent] 为 true 表示考试期间完全静音（无震动），否则为普通课程仅震动。 */
     data class MuteSlot(

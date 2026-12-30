@@ -695,7 +695,7 @@ object WidgetKit {
 
     /** 取消统一的桌面小组件 RTC 闹钟。 */
     fun cancelTickAlarm(ctx: Context) {
-        val am = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val am = ctx.getSystemService(AlarmManager::class.java) ?: return
         val pi =
             PendingIntent.getBroadcast(
                 ctx,
@@ -834,7 +834,7 @@ object WidgetKit {
                 tickIntent,
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
-        val am = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val am = ctx.getSystemService(AlarmManager::class.java) ?: return null
         am.set(AlarmManager.RTC, next.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli(), pi)
         return next
     }

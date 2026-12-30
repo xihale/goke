@@ -2,7 +2,6 @@ package app.goke.ui.screens
 
 import android.app.AlarmManager
 import android.app.NotificationManager
-import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.PowerManager
@@ -130,17 +129,19 @@ fun ReliabilityScreen(onBack: () -> Unit) {
                 withContext(Dispatchers.IO) {
                     val notif = NotificationManagerCompat.from(ctx).areNotificationsEnabled()
                     Notifications.ensureChannels(ctx)
-                    val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                    val nm = ctx.getSystemService(NotificationManager::class.java)
                     val channel =
-                        nm.getNotificationChannel(Notifications.CHANNEL_REMINDER)?.let {
+                        nm?.getNotificationChannel(Notifications.CHANNEL_REMINDER)?.let {
                             it.importance != NotificationManager.IMPORTANCE_NONE && it.importance >= NotificationManager.IMPORTANCE_DEFAULT
                         } ?: false
-                    val exact = AlarmManagerCompat.canScheduleExactAlarms(ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager)
-                    val battery = (ctx.getSystemService(Context.POWER_SERVICE) as PowerManager).isIgnoringBatteryOptimizations(ctx.packageName)
+                    val exact =
+                        ctx.getSystemService(AlarmManager::class.java)?.let { AlarmManagerCompat.canScheduleExactAlarms(it) } ?: false
+                    val battery =
+                        ctx.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(ctx.packageName) == true
                     val parcelListener = NotificationManagerCompat.getEnabledListenerPackages(ctx).contains(ctx.packageName)
                     val parcelChannel =
-                        nm.getNotificationChannel(Notifications.CHANNEL_PARCEL)?.importance != NotificationManager.IMPORTANCE_NONE
-                    val dnd = nm.isNotificationPolicyAccessGranted
+                        nm?.getNotificationChannel(Notifications.CHANNEL_PARCEL)?.importance != NotificationManager.IMPORTANCE_NONE
+                    val dnd = nm?.isNotificationPolicyAccessGranted == true
                     val calendar = app.calendarSync.hasPermissions()
                     ReliabilityState(notif, channel, exact, battery, parcelListener, parcelChannel, dnd, calendar)
                 }

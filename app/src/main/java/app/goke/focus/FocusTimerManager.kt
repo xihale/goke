@@ -46,7 +46,7 @@ class AlarmManagerFocusAlarmScheduler(
     private val context: Context,
 ) : FocusAlarmScheduler {
     override fun schedule(triggerAtMs: Long) {
-        val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+        val am = context.getSystemService(AlarmManager::class.java) ?: return
         val pi = pendingIntent(create = true) ?: return
         val canExact = AlarmManagerCompat.canScheduleExactAlarms(am)
         runCatching {
@@ -63,7 +63,7 @@ class AlarmManagerFocusAlarmScheduler(
     }
 
     override fun cancel() {
-        val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+        val am = context.getSystemService(AlarmManager::class.java) ?: return
         val pi = pendingIntent(create = false) ?: return
         runCatching {
             am.cancel(pi)
