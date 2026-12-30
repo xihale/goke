@@ -6,15 +6,22 @@ import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.media.ExifInterface
 import android.net.Uri
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.dp
 import app.goke.SmokeTestApp
 import app.goke.data.DarkMode
@@ -27,6 +34,7 @@ import app.goke.ui.theme.LocalReduceMotion
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
@@ -42,6 +50,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
 import java.io.FileOutputStream
+import androidx.compose.ui.graphics.Color as ComposeColor
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -348,5 +357,297 @@ class TimetableWallpaperTest {
         } finally {
             source.recycle()
         }
+    }
+
+    private fun importSolidWallpaper(
+        name: String,
+        color: Int,
+    ): Long {
+        val source = File(context.cacheDir, name)
+        val bmp = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
+        bmp.eraseColor(color)
+        FileOutputStream(source).use { out ->
+            assertTrue(bmp.compress(Bitmap.CompressFormat.PNG, 100, out))
+        }
+        bmp.recycle()
+        val updatedAt = runBlocking { importTimetableWallpaper(context, Uri.fromFile(source)) }
+        assertNotNull(updatedAt)
+        return updatedAt!!
+    }
+
+    private fun centerPixel(tag: String): Int {
+        val bitmap = rule.onNodeWithTag(tag).captureToImage().asAndroidBitmap()
+        return bitmap.getPixel(bitmap.width / 2, bitmap.height / 2)
+    }
+
+    @Test
+    fun timetableWallpaperLayerFadesVisibilityAndStopsDrawingAtZeroAlpha() {
+        val updatedAt = importSolidWallpaper("fade_wallpaper.png", Color.rgb(0, 220, 0))
+        val style = TimetableCardStyle(wallpaperUpdatedAt = updatedAt, wallpaperDim = 0f)
+        val themeSettings =
+            Settings(
+                themeSource = ThemeSource.CUSTOM,
+                seedColor = 0xFF2B6CB0.toInt(),
+                darkMode = DarkMode.LIGHT,
+            )
+
+        var visible by mutableStateOf(true)
+        rule.setContent {
+            GokeTheme(settings = themeSettings) {
+                CompositionLocalProvider(
+                    LocalPowerSaveMode provides false,
+                    LocalReduceMotion provides false,
+                ) {
+                    Box(Modifier.size(64.dp).background(ComposeColor.Magenta).testTag("wallpaper-host")) {
+                        TimetableWallpaperLayer(
+                            style = style,
+                            blurDp = 0.dp,
+                            scrimAlphaOverride = 0f,
+                            visible = visible,
+                        )
+                    }
+                }
+            }
+        }
+
+        // Wait for async wallpaper load from disk.
+        val deadlineNs = System.nanoTime() + 5_000_000_000L
+        while (Color.green(centerPixel("wallpaper-host")) < 180 && System.nanoTime() < deadlineNs) {
+            Thread.sleep(20L)
+            rule.waitForIdle()
+        }
+        val visiblePixel = centerPixel("wallpaper-host")
+        assertTrue("Expected green wallpaper visible initially", Color.green(visiblePixel) >= 180 && Color.red(visiblePixel) < 40)
+
+        // Pause clock to inspect intermediate fade-out frame, then let it settle to 0f.
+        rule.mainClock.autoAdvance = false
+        rule.runOnUiThread {
+            visible = false
+            Snapshot.sendApplyNotifications()
+        }
+        rule.mainClock.advanceTimeByFrame()
+        rule.mainClock.advanceTimeBy(32L)
+        val midFadePixel = centerPixel("wallpaper-host")
+        assertTrue(
+            "Expected intermediate blended pixel during visibility fade-out, got R=${Color.red(midFadePixel)} G=${Color.green(midFadePixel)}",
+            Color.red(midFadePixel) in 20..235 && Color.green(midFadePixel) in 20..210,
+        )
+
+        rule.mainClock.advanceTimeBy(600L)
+        rule.mainClock.advanceTimeByFrame()
+        val hiddenPixel = centerPixel("wallpaper-host")
+        assertEquals("Expected wallpaper to stop drawing once visibility settles at 0f", Color.MAGENTA, hiddenPixel)
+
+        // Fading back in transitions smoothly and restores the wallpaper.
+        rule.runOnUiThread {
+            visible = true
+            Snapshot.sendApplyNotifications()
+        }
+        rule.mainClock.advanceTimeByFrame()
+        rule.mainClock.advanceTimeBy(32L)
+        val midFadeInPixel = centerPixel("wallpaper-host")
+        assertTrue(
+            "Expected intermediate blended pixel during visibility fade-in, got R=${Color.red(midFadeInPixel)} G=${Color.green(midFadeInPixel)}",
+            Color.red(midFadeInPixel) in 20..235 && Color.green(midFadeInPixel) in 20..210,
+        )
+
+        rule.mainClock.advanceTimeBy(600L)
+        rule.mainClock.advanceTimeByFrame()
+        val restoredPixel = centerPixel("wallpaper-host")
+        assertTrue("Expected wallpaper restored after fade-in", Color.green(restoredPixel) >= 180 && Color.red(restoredPixel) < 40)
+    }
+
+    @Test
+    fun timetableWallpaperLayerAnimatesScrimAlphaWithoutSnapping() {
+        val updatedAt = importSolidWallpaper("scrim_wallpaper.png", Color.rgb(0, 220, 0))
+        val style = TimetableCardStyle(wallpaperUpdatedAt = updatedAt, wallpaperDim = 0f)
+        val themeSettings =
+            Settings(
+                themeSource = ThemeSource.CUSTOM,
+                seedColor = 0xFF2B6CB0.toInt(),
+                darkMode = DarkMode.LIGHT,
+            )
+
+        var scrimAlpha by mutableFloatStateOf(0f)
+        rule.setContent {
+            GokeTheme(settings = themeSettings) {
+                CompositionLocalProvider(
+                    LocalPowerSaveMode provides false,
+                    LocalReduceMotion provides false,
+                ) {
+                    Box(Modifier.size(64.dp).testTag("scrim-host")) {
+                        TimetableWallpaperLayer(
+                            style = style,
+                            blurDp = 0.dp,
+                            scrimAlphaOverride = scrimAlpha,
+                        )
+                    }
+                }
+            }
+        }
+
+        val deadlineNs = System.nanoTime() + 5_000_000_000L
+        while (Color.green(centerPixel("scrim-host")) < 180 && System.nanoTime() < deadlineNs) {
+            Thread.sleep(20L)
+            rule.waitForIdle()
+        }
+        val initialRed = Color.red(centerPixel("scrim-host"))
+        assertTrue("Expected low red channel before scrim increases, got $initialRed", initialRed < 40)
+
+        rule.mainClock.autoAdvance = false
+        rule.runOnUiThread {
+            scrimAlpha = 0.80f
+            Snapshot.sendApplyNotifications()
+        }
+        rule.mainClock.advanceTimeByFrame()
+        rule.mainClock.advanceTimeBy(32L)
+        val midRed = Color.red(centerPixel("scrim-host"))
+
+        rule.mainClock.advanceTimeBy(600L)
+        rule.mainClock.advanceTimeByFrame()
+        val settledRed = Color.red(centerPixel("scrim-host"))
+
+        assertTrue(
+            "Expected scrim alpha to animate smoothly (initial=$initialRed, mid=$midRed, settled=$settledRed)",
+            midRed > initialRed + 10 && midRed < settledRed - 10,
+        )
+    }
+
+    @Test
+    fun timetableWallpaperLayerRetainsBlurOnCacheMissAndCrossfadesBitmaps() {
+        val updatedAt = importSolidWallpaper("blur_crossfade_wallpaper.png", Color.rgb(0, 220, 0))
+        val style = TimetableCardStyle(wallpaperUpdatedAt = updatedAt, wallpaperDim = 0f)
+        val themeSettings =
+            Settings(
+                themeSource = ThemeSource.CUSTOM,
+                seedColor = 0xFF2B6CB0.toInt(),
+                darkMode = DarkMode.LIGHT,
+            )
+
+        // Pre-populate blur 12dp (blue) and blur 24dp (red) to verify smooth Crossfade.
+        val blueBmp = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.rgb(20, 60, 220)) }
+        val redBmp = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.rgb(220, 40, 20)) }
+        blurredWallpaperCache.put(WallpaperBlurCacheKey(updatedAt, 12), blueBmp.asImageBitmap())
+        blurredWallpaperCache.put(WallpaperBlurCacheKey(updatedAt, 24), redBmp.asImageBitmap())
+
+        var blurDp by mutableFloatStateOf(12f)
+        rule.setContent {
+            GokeTheme(settings = themeSettings) {
+                CompositionLocalProvider(
+                    LocalPowerSaveMode provides false,
+                    LocalReduceMotion provides false,
+                ) {
+                    Box(Modifier.size(64.dp).testTag("blur-host")) {
+                        TimetableWallpaperLayer(
+                            style = style,
+                            blurDp = blurDp.dp,
+                            scrimAlphaOverride = 0f,
+                        )
+                    }
+                }
+            }
+        }
+
+        val deadlineNs = System.nanoTime() + 5_000_000_000L
+        while (Color.blue(centerPixel("blur-host")) < 180 && System.nanoTime() < deadlineNs) {
+            Thread.sleep(20L)
+            rule.waitForIdle()
+        }
+        val blur12Pixel = centerPixel("blur-host")
+        assertTrue("Expected cached 12dp blue bitmap", Color.blue(blur12Pixel) >= 180 && Color.red(blur12Pixel) < 50)
+
+        // Switch 12dp -> 24dp (cached red) and verify Crossfade blends intermediate frame.
+        rule.mainClock.autoAdvance = false
+        rule.runOnUiThread {
+            blurDp = 24f
+            Snapshot.sendApplyNotifications()
+        }
+        rule.mainClock.advanceTimeByFrame()
+        rule.mainClock.advanceTimeBy(32L)
+        val midCrossfadePixel = centerPixel("blur-host")
+        assertTrue(
+            "Expected blended pixel during bitmap Crossfade, got R=${Color.red(midCrossfadePixel)} B=${Color.blue(midCrossfadePixel)}",
+            Color.red(midCrossfadePixel) > 40 && Color.blue(midCrossfadePixel) > 40,
+        )
+
+        rule.mainClock.advanceTimeBy(600L)
+        rule.mainClock.advanceTimeByFrame()
+        val blur24Pixel = centerPixel("blur-host")
+        assertTrue("Expected settled 24dp red bitmap", Color.red(blur24Pixel) >= 180 && Color.blue(blur24Pixel) < 50)
+
+        // Switch 24dp -> 36dp (cache miss): immediate frame retains red 24dp instead of flashing green baseBitmap.
+        rule.runOnUiThread {
+            blurDp = 36f
+            Snapshot.sendApplyNotifications()
+        }
+        rule.mainClock.advanceTimeByFrame()
+        val immediateCacheMissPixel = centerPixel("blur-host")
+        assertTrue(
+            "Expected cache miss to retain last valid blurred bitmap (red) rather than flashing unblurred green, got R=${Color.red(immediateCacheMissPixel)} G=${Color.green(immediateCacheMissPixel)}",
+            Color.red(immediateCacheMissPixel) > Color.green(immediateCacheMissPixel),
+        )
+    }
+
+    @Test
+    fun timetableWallpaperLayerSnapsTransitionsUnderReduceMotion() {
+        val updatedAt = importSolidWallpaper("reduce_motion_wallpaper.png", Color.rgb(0, 220, 0))
+        val style = TimetableCardStyle(wallpaperUpdatedAt = updatedAt, wallpaperDim = 0f)
+        val themeSettings =
+            Settings(
+                themeSource = ThemeSource.CUSTOM,
+                seedColor = 0xFF2B6CB0.toInt(),
+                darkMode = DarkMode.LIGHT,
+            )
+
+        var visible by mutableStateOf(true)
+        var scrimAlpha by mutableFloatStateOf(0f)
+        rule.setContent {
+            GokeTheme(settings = themeSettings) {
+                CompositionLocalProvider(
+                    LocalPowerSaveMode provides false,
+                    LocalReduceMotion provides true,
+                ) {
+                    Box(Modifier.size(64.dp).background(ComposeColor.Magenta).testTag("rm-host")) {
+                        TimetableWallpaperLayer(
+                            style = style,
+                            blurDp = 0.dp,
+                            scrimAlphaOverride = scrimAlpha,
+                            visible = visible,
+                        )
+                    }
+                }
+            }
+        }
+
+        val deadlineNs = System.nanoTime() + 5_000_000_000L
+        while (Color.green(centerPixel("rm-host")) < 180 && System.nanoTime() < deadlineNs) {
+            Thread.sleep(20L)
+            rule.waitForIdle()
+        }
+
+        rule.mainClock.autoAdvance = false
+
+        // Scrim snaps immediately on the next frame with zero residual animation frames.
+        rule.runOnUiThread {
+            scrimAlpha = 0.80f
+            Snapshot.sendApplyNotifications()
+        }
+        rule.mainClock.advanceTimeByFrame()
+        rule.mainClock.advanceTimeByFrame()
+        val snappedScrimPixel = centerPixel("rm-host")
+        rule.mainClock.advanceTimeBy(500L)
+        val settledScrimPixel = centerPixel("rm-host")
+        assertNotEquals(Color.rgb(0, 220, 0), snappedScrimPixel)
+        assertEquals("Expected scrim alpha to snap immediately under reduceMotion", settledScrimPixel, snappedScrimPixel)
+
+        // Visibility snaps immediately to 0f and stops drawing with zero residual frames.
+        rule.runOnUiThread {
+            visible = false
+            Snapshot.sendApplyNotifications()
+        }
+        rule.mainClock.advanceTimeByFrame()
+        rule.mainClock.advanceTimeByFrame()
+        val snappedHiddenPixel = centerPixel("rm-host")
+        assertEquals("Expected visibility to snap immediately to hidden under reduceMotion", Color.MAGENTA, snappedHiddenPixel)
     }
 }

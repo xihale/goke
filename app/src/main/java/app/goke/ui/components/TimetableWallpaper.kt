@@ -5,17 +5,20 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.net.Uri
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -31,6 +34,7 @@ import app.goke.data.TimetableCardStyle
 import app.goke.data.WallpaperScaleMode
 import app.goke.ui.theme.LocalPowerSaveMode
 import app.goke.ui.theme.LocalReduceMotion
+import app.goke.ui.theme.MintTheme
 import com.materialkolor.quantize.QuantizerCelebi
 import com.materialkolor.score.Score
 import kotlinx.coroutines.Dispatchers
@@ -297,9 +301,12 @@ private fun rememberBlurredWallpaper(
     quantizedBlurDp: Int,
     density: Float,
 ): ImageBitmap {
-    if (quantizedBlurDp <= 0) return baseBitmap
-    val cacheKey = WallpaperBlurCacheKey(wallpaperUpdatedAt, quantizedBlurDp)
     val retainedHolder = remember(wallpaperUpdatedAt) { RetainedBitmapHolder() }
+    if (quantizedBlurDp <= 0) {
+        retainedHolder.value = baseBitmap
+        return baseBitmap
+    }
+    val cacheKey = WallpaperBlurCacheKey(wallpaperUpdatedAt, quantizedBlurDp)
     val cachedHit = blurredWallpaperCache.get(cacheKey)
     if (cachedHit != null) {
         retainedHolder.value = cachedHit
@@ -344,8 +351,16 @@ fun TimetableWallpaperLayer(
     modifier: Modifier = Modifier,
     blurDp: Dp = 0.dp,
     scrimAlphaOverride: Float? = null,
+    visible: Boolean = true,
 ) {
     if (!style.hasWallpaper) return
+    val visibilityAlphaState =
+        animateFloatAsState(
+            targetValue = if (visible) 1f else 0f,
+            animationSpec = MintTheme.effects(),
+            label = "wallpaper-visibility-alpha",
+        )
+    val shouldDrawWallpaper by remember { derivedStateOf { visibilityAlphaState.value > 0f } }
     val bitmap = rememberTimetableWallpaper(style.wallpaperUpdatedAt) ?: return
     val powerSaveMode = LocalPowerSaveMode.current
     val reduceMotion = LocalReduceMotion.current
@@ -357,18 +372,20 @@ fun TimetableWallpaperLayer(
             powerSaveMode = powerSaveMode,
             reduceMotion = reduceMotion,
         )
-    val scrimColor = MaterialTheme.colorScheme.background.copy(alpha = blurPolicy.resolvedDim)
+    val scrimAlphaState =
+        animateFloatAsState(
+            targetValue = blurPolicy.resolvedDim,
+            animationSpec = MintTheme.effects(),
+            label = "wallpaper-scrim-alpha",
+        )
     val displayBitmap =
-        if (blurPolicy.shouldBlur) {
-            rememberBlurredWallpaper(
-                wallpaperUpdatedAt = style.wallpaperUpdatedAt,
-                baseBitmap = bitmap,
-                quantizedBlurDp = blurPolicy.quantizedBlurDp,
-                density = LocalDensity.current.density,
-            )
-        } else {
-            bitmap
-        }
+        rememberBlurredWallpaper(
+            wallpaperUpdatedAt = style.wallpaperUpdatedAt,
+            baseBitmap = bitmap,
+            quantizedBlurDp = if (blurPolicy.shouldBlur) blurPolicy.quantizedBlurDp else 0,
+            density = LocalDensity.current.density,
+        )
+    if (!shouldDrawWallpaper) return
     val contentScale =
         when (style.wallpaperScaleMode) {
             WallpaperScaleMode.CROP -> ContentScale.Crop
@@ -378,25 +395,43 @@ fun TimetableWallpaperLayer(
     val scale = style.wallpaperScale.coerceIn(TimetableCardStyle.MIN_WALLPAPER_SCALE, TimetableCardStyle.MAX_WALLPAPER_SCALE)
     val offsetX = style.wallpaperOffsetX.coerceIn(TimetableCardStyle.MIN_WALLPAPER_OFFSET, TimetableCardStyle.MAX_WALLPAPER_OFFSET)
     val offsetY = style.wallpaperOffsetY.coerceIn(TimetableCardStyle.MIN_WALLPAPER_OFFSET, TimetableCardStyle.MAX_WALLPAPER_OFFSET)
-    Box(modifier.fillMaxSize().clipToBounds()) {
-        Image(
-            bitmap = displayBitmap,
-            contentDescription = null,
-            contentScale = contentScale,
-            modifier =
-                Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        scaleX = scale
-                        scaleY = scale
-                        translationX = offsetX * size.width
-                        translationY = offsetY * size.height
-                    },
-        )
+    val scrimBaseColor = MaterialTheme.colorScheme.background
+    Box(
+        modifier
+            .fillMaxSize()
+            .clipToBounds()
+            .graphicsLayer { alpha = visibilityAlphaState.value },
+    ) {
+        Crossfade(
+            targetState = displayBitmap,
+            modifier = Modifier.fillMaxSize(),
+            animationSpec = MintTheme.effects(),
+            label = "wallpaper-bitmap-crossfade",
+        ) { targetBitmap ->
+            Image(
+                bitmap = targetBitmap,
+                contentDescription = null,
+                contentScale = contentScale,
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = scale
+                            scaleY = scale
+                            translationX = offsetX * size.width
+                            translationY = offsetY * size.height
+                        },
+            )
+        }
         Box(
             Modifier
                 .fillMaxSize()
-                .background(scrimColor),
+                .drawBehind {
+                    val alpha = scrimAlphaState.value
+                    if (alpha > 0f) {
+                        drawRect(scrimBaseColor.copy(alpha = alpha))
+                    }
+                },
         )
     }
 }

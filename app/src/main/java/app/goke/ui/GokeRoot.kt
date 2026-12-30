@@ -1703,18 +1703,24 @@ private fun Tabs(
             val tabSettings by LocalApp.current.settings.flow
                 .collectAsStateWithLifecycle()
             if (tabSettings.timetableCardStyle.hasWallpaper) {
-                if (nav.tab == Tab.TIMETABLE) {
-                    TimetableWallpaperLayer(
-                        style = tabSettings.timetableCardStyle,
-                        blurDp = tabSettings.timetableWallpaperBlurDp.coerceIn(0f, 36f).dp,
-                    )
-                } else if (tabSettings.wallpaperAllScreens) {
-                    TimetableWallpaperLayer(
-                        style = tabSettings.timetableCardStyle,
-                        blurDp = tabSettings.otherWallpaperBlurDp.coerceIn(8f, 48f).dp,
-                        scrimAlphaOverride = tabSettings.otherWallpaperDim.coerceIn(0f, 0.80f),
-                    )
-                }
+                val isTimetableTab = nav.tab == Tab.TIMETABLE
+                val useOtherScreenWallpaper = !isTimetableTab && tabSettings.wallpaperAllScreens
+                TimetableWallpaperLayer(
+                    style = tabSettings.timetableCardStyle,
+                    blurDp =
+                        if (useOtherScreenWallpaper) {
+                            tabSettings.otherWallpaperBlurDp.coerceIn(8f, 48f).dp
+                        } else {
+                            tabSettings.timetableWallpaperBlurDp.coerceIn(0f, 36f).dp
+                        },
+                    scrimAlphaOverride =
+                        if (useOtherScreenWallpaper) {
+                            tabSettings.otherWallpaperDim.coerceIn(0f, 0.80f)
+                        } else {
+                            null
+                        },
+                    visible = isTimetableTab || tabSettings.wallpaperAllScreens,
+                )
             }
             val lifecycleOwner = LocalLifecycleOwner.current
             val lifecycleState = lifecycleOwner.lifecycle.currentStateAsState()
