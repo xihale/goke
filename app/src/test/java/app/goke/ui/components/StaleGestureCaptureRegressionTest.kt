@@ -11,7 +11,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -28,14 +27,11 @@ import app.goke.GokeApp
 import app.goke.R
 import app.goke.SmokeTestApp
 import app.goke.core.model.Attachment
-import app.goke.data.Attachments
 import app.goke.data.CURRENT_TELEMETRY_NOTICE_VERSION
 import app.goke.data.DarkMode
 import app.goke.data.Settings
 import app.goke.data.ThemeSource
-import app.goke.ui.Actions
 import app.goke.ui.GokeRoot
-import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
 import app.goke.ui.LocalRecompositionCounter
 import app.goke.ui.Nav
@@ -52,7 +48,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import java.util.Base64
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -67,11 +62,6 @@ class StaleGestureCaptureRegressionTest {
             themeSource = ThemeSource.CUSTOM,
             seedColor = 0xFF2B6CB0.toInt(),
             darkMode = DarkMode.LIGHT,
-        )
-
-    private fun pngBytes(): ByteArray =
-        Base64.getDecoder().decode(
-            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
         )
 
     @Test
@@ -168,50 +158,47 @@ class StaleGestureCaptureRegressionTest {
 
     @Test
     fun attachmentEditorTapOpensUpdatedIndexAfterLeadingItemRemoved() {
-        val nav = Nav(initialTab = Tab.TODO)
-        val actions = Actions(app, app.scope, nav)
-        val imgA = Attachment(name = "photo-a.png", file = "stale_idx_a.png", mime = "image/png")
-        val imgB = Attachment(name = "photo-b.png", file = "stale_idx_b.png", mime = "image/png")
-        val imgC = Attachment(name = "photo-c.png", file = "stale_idx_c.png", mime = "image/png")
-        listOf(imgA, imgB, imgC).forEach { att ->
-            Attachments.path(app, att)?.let { f ->
-                f.parentFile?.mkdirs()
-                f.writeBytes(pngBytes())
-            }
-        }
+        val imgA = Attachment(name = "photo-a.png", file = "stale_idx_missing_a.png", mime = "image/png")
+        val imgB = Attachment(name = "photo-b.png", file = "stale_idx_missing_b.png", mime = "image/png")
+        val imgC = Attachment(name = "photo-c.png", file = "stale_idx_missing_c.png", mime = "image/png")
         var items by mutableStateOf(listOf(imgA, imgB, imgC))
+        val openedIndices = mutableListOf<Int>()
+        val tapToDownloadDesc = app.getString(R.string.attachment_tap_to_download)
 
         rule.setContent {
             GokeTheme(settings = lightSettings) {
                 CompositionLocalProvider(
                     LocalApp provides app,
-                    LocalActions provides actions,
                     LocalReduceMotion provides true,
                 ) {
-                    AttachmentEditor(
-                        items = items,
-                        onChange = { items = it },
-                        imageColumns = 3,
+                    ImageAttachmentGrid(
+                        images = items,
+                        cols = 3,
+                        attachmentRevision = 0L,
+                        onColsChange = {},
+                        onOpen = { openedIndices += it },
+                        onRemove = null,
                     )
                 }
             }
         }
         rule.waitUntil(timeoutMillis = 5_000L) {
-            rule.onAllNodesWithContentDescription("photo-b.png").fetchSemanticsNodes().isNotEmpty()
+            rule.onAllNodesWithContentDescription(tapToDownloadDesc).fetchSemanticsNodes().size == 3
         }
         rule.waitForIdle()
 
         // Remove the leading attachment so photo-b shifts from index 1 -> 0 while keeping the same file key.
         items = listOf(imgB, imgC)
+        rule.waitUntil(timeoutMillis = 5_000L) {
+            rule.onAllNodesWithContentDescription(tapToDownloadDesc).fetchSemanticsNodes().size == 2
+        }
         rule.waitForIdle()
 
-        // Tap photo-b; ImageViewerDialog should open at index 0 (photo-b), not stale index 1 (photo-c).
-        rule.onNodeWithContentDescription("photo-b.png").performClick()
+        // Tap the first tile (photo-b); onOpen should receive updated index 0, not stale index 1.
+        rule.onAllNodesWithContentDescription(tapToDownloadDesc)[0].performClick()
         rule.waitForIdle()
 
-        rule.onNodeWithText("1 / 2").assertIsDisplayed()
-        rule.onNodeWithContentDescription(app.getString(R.string.close)).performClick()
-        rule.waitForIdle()
+        assertEquals(listOf(0), openedIndices)
     }
 
     @Test

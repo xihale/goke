@@ -35,8 +35,8 @@ import app.goke.core.model.Task
 import app.goke.ui.components.DatePickerDlg
 import app.goke.ui.components.DiscardChangesDialog
 import app.goke.ui.components.EmptyState
-import app.goke.ui.components.FlatOptionRow
 import app.goke.ui.components.ExpressiveGroupItem
+import app.goke.ui.components.FlatOptionRow
 import app.goke.ui.components.FocusSessionFormSnapshot
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.OptionPickerItem
@@ -500,27 +500,28 @@ private fun FocusSessionTaskPickerDialog(
         },
         onDismiss = onDismiss,
         itemKey = { it.value ?: "quick" },
-        emptyContent = if (tasks.isEmpty()) {
-            {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    FlatOptionRow(
-                        label = quickLabel,
-                        selected = selectedTaskId.isBlank(),
-                        onClick = { onSelect(null) },
-                        modifier = Modifier.testTag("focus_sheet_task_option_quick"),
-                    )
-                    EmptyState(
-                        title = stringResource(R.string.focus_picker_no_tasks),
-                        icon = Icons.Rounded.Checklist,
-                        actionLabel = stringResource(R.string.focus_picker_create_task),
-                        onAction = onCreateTask,
-                        actionModifier = Modifier.testTag("focus_sheet_task_create_btn"),
-                    )
+        emptyContent =
+            if (tasks.isEmpty()) {
+                {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        FlatOptionRow(
+                            label = quickLabel,
+                            selected = selectedTaskId.isBlank(),
+                            onClick = { onSelect(null) },
+                            modifier = Modifier.testTag("focus_sheet_task_option_quick"),
+                        )
+                        EmptyState(
+                            title = stringResource(R.string.focus_picker_no_tasks),
+                            icon = Icons.Rounded.Checklist,
+                            actionLabel = stringResource(R.string.focus_picker_create_task),
+                            onAction = onCreateTask,
+                            actionModifier = Modifier.testTag("focus_sheet_task_create_btn"),
+                        )
+                    }
                 }
-            }
-        } else {
-            null
-        },
+            } else {
+                null
+            },
     )
 }
 

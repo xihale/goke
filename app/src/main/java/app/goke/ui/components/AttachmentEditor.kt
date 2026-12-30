@@ -350,11 +350,11 @@ internal fun magneticDisplayWidth(
 }
 
 @Composable
-private fun ImageAttachmentGrid(
+internal fun ImageAttachmentGrid(
     images: List<Attachment>,
     cols: Int,
     attachmentRevision: Long,
-    downloadStates: Map<String, TileDownloadState>,
+    downloadStates: Map<String, TileDownloadState> = emptyMap(),
     onColsChange: (Int) -> Unit,
     onOpen: (Int) -> Unit,
     onRemove: ((Attachment) -> Unit)?,
@@ -702,7 +702,7 @@ private fun ImageAttachmentGrid(
     }
 }
 
-private enum class TileDownloadState {
+internal enum class TileDownloadState {
     Idle,
     Downloading,
     Error,
