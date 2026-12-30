@@ -69,6 +69,7 @@ fun MonthPager(
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val reduce = reduceMotion()
+    val pagerSpec = MintTheme.layoutSettleSpec(reduce)
     val anchor = remember { initial }
     val pager = rememberPagerState(initialPage = PAGE_CENTER) { PAGE_CENTER * 2 }
 
@@ -83,7 +84,7 @@ fun MonthPager(
             if (reduce) {
                 pager.scrollToPage(targetPage)
             } else {
-                pager.animateScrollToPage(targetPage, animationSpec = MintTheme.layoutSettleSpec(reduce))
+                pager.animateScrollToPage(targetPage, animationSpec = pagerSpec)
             }
         }
     }
@@ -102,7 +103,7 @@ fun MonthPager(
                         if (reduce) {
                             pager.scrollToPage(target)
                         } else {
-                            pager.animateScrollToPage(target, animationSpec = MintTheme.layoutSettleSpec(reduce))
+                            pager.animateScrollToPage(target, animationSpec = pagerSpec)
                         }
                     }
                 },
@@ -114,7 +115,7 @@ fun MonthPager(
                         if (reduce) {
                             pager.scrollToPage(target)
                         } else {
-                            pager.animateScrollToPage(target, animationSpec = MintTheme.layoutSettleSpec(reduce))
+                            pager.animateScrollToPage(target, animationSpec = pagerSpec)
                         }
                     }
                 },

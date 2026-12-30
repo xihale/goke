@@ -197,6 +197,86 @@ class CheckReleaseEnvironmentSpecAndWorkflowTest(unittest.TestCase):
         issues = cre.validate_adapters_sync_workflow(mutated)
         self.assertTrue(any("pull_request" in issue for issue in issues))
 
+    def test_audit_workflow_rejects_pull_request_trigger(self) -> None:
+        workflow_text = cre.DEFAULT_AUDIT_WORKFLOW_PATH.read_text(encoding="utf-8")
+        mutated = workflow_text.replace("on:\n", "on:\n  pull_request:\n", 1)
+        issues = cre.validate_release_environment_audit_workflow(mutated)
+        self.assertTrue(any("pull_request" in issue for issue in issues))
+
+    def test_audit_workflow_rejects_pull_request_target_trigger(self) -> None:
+        workflow_text = cre.DEFAULT_AUDIT_WORKFLOW_PATH.read_text(encoding="utf-8")
+        mutated = workflow_text.replace("on:\n", "on:\n  pull_request_target:\n", 1)
+        issues = cre.validate_release_environment_audit_workflow(mutated)
+        self.assertTrue(any("pull_request" in issue for issue in issues))
+
+    def test_audit_workflow_rejects_secret_check_bound_to_release(self) -> None:
+        workflow_text = cre.DEFAULT_AUDIT_WORKFLOW_PATH.read_text(encoding="utf-8")
+        mutated = workflow_text.replace(
+            "    environment: adapters-ci\n",
+            "    environment: release\n",
+            1,
+        )
+        issues = cre.validate_release_environment_audit_workflow(mutated)
+        self.assertTrue(
+            any(
+                "audit-adapters-secret" in issue and "environment: release" in issue
+                for issue in issues
+            )
+        )
+
+    def test_audit_workflow_rejects_secret_check_without_adapters_ci(self) -> None:
+        workflow_text = cre.DEFAULT_AUDIT_WORKFLOW_PATH.read_text(encoding="utf-8")
+        mutated = workflow_text.replace("    environment: adapters-ci\n", "", 1)
+        issues = cre.validate_release_environment_audit_workflow(mutated)
+        self.assertTrue(
+            any(
+                "audit-adapters-secret" in issue and "environment: adapters-ci" in issue
+                for issue in issues
+            )
+        )
+
+    def test_audit_workflow_rejects_release_only_secrets_in_secret_check(self) -> None:
+        workflow_text = cre.DEFAULT_AUDIT_WORKFLOW_PATH.read_text(encoding="utf-8")
+        mutated = workflow_text.replace(
+            "ADAPTERS_SSH_KEY: ${{ secrets.ADAPTERS_SSH_KEY }}",
+            "ADAPTERS_SSH_KEY: ${{ secrets.ADAPTERS_SSH_KEY }}\n          SIGNING_KEYSTORE_PASSWORD: ${{ secrets.SIGNING_KEYSTORE_PASSWORD }}",
+            1,
+        )
+        issues = cre.validate_release_environment_audit_workflow(mutated)
+        self.assertTrue(any("SIGNING_KEYSTORE_PASSWORD" in issue for issue in issues))
+
+    def test_audit_workflow_rejects_admin_secrets_in_secret_check(self) -> None:
+        workflow_text = cre.DEFAULT_AUDIT_WORKFLOW_PATH.read_text(encoding="utf-8")
+        mutated = workflow_text.replace(
+            "ADAPTERS_SSH_KEY: ${{ secrets.ADAPTERS_SSH_KEY }}",
+            "ADAPTERS_SSH_KEY: ${{ secrets.ADAPTERS_SSH_KEY }}\n          ADMIN_TOKEN: ${{ secrets.RELEASE_ENVIRONMENT_ADMIN_TOKEN }}",
+            1,
+        )
+        issues = cre.validate_release_environment_audit_workflow(mutated)
+        self.assertTrue(any("RELEASE_ENVIRONMENT_ADMIN_TOKEN" in issue for issue in issues))
+
+    def test_audit_workflow_rejects_bound_audit_release_environment_job(self) -> None:
+        workflow_text = cre.DEFAULT_AUDIT_WORKFLOW_PATH.read_text(encoding="utf-8")
+        mutated = workflow_text.replace(
+            "  audit-release-environment:\n    needs: apply-release-environment\n",
+            "  audit-release-environment:\n    needs: apply-release-environment\n    environment: adapters-ci\n",
+            1,
+        )
+        issues = cre.validate_release_environment_audit_workflow(mutated)
+        self.assertTrue(
+            any("audit-release-environment" in issue and "unbound" in issue for issue in issues)
+        )
+
+    def test_audit_workflow_rejects_printing_adapters_ssh_key(self) -> None:
+        workflow_text = cre.DEFAULT_AUDIT_WORKFLOW_PATH.read_text(encoding="utf-8")
+        mutated = workflow_text.replace(
+            'echo "ADAPTERS_SSH_KEY is configured in the adapters-ci environment for ${REPOSITORY:-unknown}."',
+            'echo "${ADAPTERS_SSH_KEY}"',
+            1,
+        )
+        issues = cre.validate_release_environment_audit_workflow(mutated)
+        self.assertTrue(any("must not print or echo ADAPTERS_SSH_KEY" in issue for issue in issues))
+
 
 class CheckReleaseEnvironmentAuditTest(unittest.TestCase):
     def setUp(self) -> None:
@@ -324,7 +404,10 @@ class CheckReleaseEnvironmentCliAndApplyTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("::error::", stderr.getvalue())
         self.assertIn("adapters-ci", stderr.getvalue())
+        self.assertIn("release-environment-audit.yml -f apply=true", stderr.getvalue())
         self.assertIn("--apply", stderr.getvalue())
+        self.assertIn("ADAPTERS_SSH_KEY", stderr.getvalue())
+        self.assertIn("Settings -> Environments -> adapters-ci", stderr.getvalue())
 
     def test_apply_requires_explicit_token(self) -> None:
         stdout = io.StringIO()
@@ -472,10 +555,14 @@ class ReleaseEnvironmentAuditWorkflowTest(unittest.TestCase):
     def test_checkout_steps_are_pinned_and_disable_persist_credentials(self) -> None:
         self.assertEqual(
             set(self.jobs.keys()),
-            {"apply-release-environment", "audit-release-environment"},
+            {
+                "apply-release-environment",
+                "audit-release-environment",
+                "audit-adapters-secret",
+            },
         )
-        for job_name, job_lines in self.jobs.items():
-            job_body = "\n".join(cre._strip_yaml_comment(line) for line in job_lines)
+        for job_name in ("apply-release-environment", "audit-release-environment"):
+            job_body = "\n".join(cre._strip_yaml_comment(line) for line in self.jobs[job_name])
             self.assertIn(
                 f"uses: {self.CHECKOUT_SHA}",
                 job_body,
@@ -486,6 +573,10 @@ class ReleaseEnvironmentAuditWorkflowTest(unittest.TestCase):
                 job_body,
                 msg=f"job {job_name!r} must set persist-credentials: false",
             )
+        secret_job_body = "\n".join(
+            cre._strip_yaml_comment(line) for line in self.jobs["audit-adapters-secret"]
+        )
+        self.assertNotIn("actions/checkout", secret_job_body)
 
     def test_apply_job_is_gated_and_resolves_admin_token_with_fallback(self) -> None:
         apply_body = "\n".join(
@@ -523,6 +614,28 @@ class ReleaseEnvironmentAuditWorkflowTest(unittest.TestCase):
         self.assertNotIn("RELEASE_ENVIRONMENT_ADMIN_TOKEN", audit_body)
         self.assertNotIn("BRANCH_PROTECTION_ADMIN_TOKEN", audit_body)
         self.assertNotIn("--apply", audit_body)
+
+    def test_audit_adapters_secret_job_binds_adapters_ci_and_skips_forks(self) -> None:
+        secret_lines = self.jobs["audit-adapters-secret"]
+        secret_body = "\n".join(cre._strip_yaml_comment(line) for line in secret_lines)
+        self.assertEqual(cre._extract_job_environment(secret_lines), "adapters-ci")
+        self.assertIn("needs: apply-release-environment", secret_body)
+        self.assertIn(
+            "if: always() && (needs.apply-release-environment.result == 'success' || "
+            "needs.apply-release-environment.result == 'skipped')",
+            secret_body,
+        )
+        self.assertIn("contents: read", secret_body)
+        self.assertIn("timeout-minutes: 5", secret_body)
+        self.assertIn("secrets.ADAPTERS_SSH_KEY", secret_body)
+        self.assertIn("xihale/goke", secret_body)
+        self.assertIn("::error::", secret_body)
+        self.assertIn("Settings -> Environments -> adapters-ci", secret_body)
+        self.assertIn("Settings -> Environments -> release", secret_body)
+        self.assertIn("skipping adapters-ci secret presence check", secret_body)
+        self.assertFalse(cre.RELEASE_ONLY_SECRET_RE.search(secret_body))
+        self.assertFalse(cre.ADMIN_SECRET_RE.search(secret_body))
+        self.assertFalse(cre.ADAPTERS_SSH_PRINT_RE.search(secret_body))
 
 
 if __name__ == "__main__":

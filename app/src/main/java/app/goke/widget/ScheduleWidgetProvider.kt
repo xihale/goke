@@ -1,11 +1,8 @@
 package app.goke.widget
 
 import android.app.PendingIntent
-import android.appwidget.AppWidgetManager
-import android.appwidget.AppWidgetProvider
 import android.content.Context
 import android.content.Intent
-import android.os.Bundle
 import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
@@ -28,59 +25,30 @@ import java.time.LocalDateTime
  * 「今日课表」小组件：清爽日期 + 周次表头，可滚动列出今天未结束的课；
  * 已下课直接隐藏，正在上的课按已过时长渐进置灰，支持自由缩放到任意网格尺寸。
  */
-class ScheduleWidgetProvider : AppWidgetProvider() {
-    override fun onUpdate(
-        context: Context,
-        manager: AppWidgetManager,
-        appWidgetIds: IntArray,
-    ) {
-        WidgetKit.onUpdateAfterRepoReady(
-            receiver = this,
-            ctx = context,
-            manager = manager,
-            appWidgetIds = appWidgetIds,
-            listViewId = R.id.sched_list,
-            prepare = { appCtx, snap, st, now ->
-                lazy(LazyThreadSafetyMode.NONE) {
-                    buildRows(snap, st, now, seatSuffix = appCtx.getString(R.string.widget_exam_seat_suffix))
-                }
-            },
-            build = { appCtx, id, snap, st, now, size, miniRows ->
-                build(appCtx, id, snap, st, now = now, size = size, miniRows = miniRows)
-            },
-        )
-    }
+class ScheduleWidgetProvider : RepoWidgetProvider<Lazy<List<ScheduleWidgetProvider.Row>>>() {
+    override val listViewId: Int = R.id.sched_list
 
-    override fun onAppWidgetOptionsChanged(
-        context: Context,
-        appWidgetManager: AppWidgetManager,
+    override fun prepare(
+        appCtx: Context,
+        snap: Snapshot,
+        st: Settings,
+        now: LocalDateTime,
+    ): Lazy<List<Row>> =
+        lazy(LazyThreadSafetyMode.NONE) {
+            buildRows(snap, st, now, seatSuffix = appCtx.getString(R.string.widget_exam_seat_suffix))
+        }
+
+    override fun buildWidget(
+        appCtx: Context,
         appWidgetId: Int,
-        newOptions: Bundle,
-    ) {
-        WidgetKit.onOptionsChangedAfterRepoReady(
-            receiver = this,
-            ctx = context,
-            manager = appWidgetManager,
-            appWidgetId = appWidgetId,
-            newOptions = newOptions,
-            listViewId = R.id.sched_list,
-            prepare = { appCtx, snap, st, now ->
-                lazy(LazyThreadSafetyMode.NONE) {
-                    buildRows(snap, st, now, seatSuffix = appCtx.getString(R.string.widget_exam_seat_suffix))
-                }
-            },
-            build = { appCtx, snap, st, now, size, miniRows ->
-                build(appCtx, appWidgetId, snap, st, now = now, size = size, miniRows = miniRows)
-            },
-        )
-    }
+        snap: Snapshot,
+        st: Settings,
+        now: LocalDateTime,
+        size: WidgetKit.SizeClass,
+        prepared: Lazy<List<Row>>,
+    ): RemoteViews = build(appCtx, appWidgetId, snap, st, now = now, size = size, miniRows = prepared)
 
-    override fun onDisabled(context: Context) {
-        super.onDisabled(context)
-        WidgetKit.onProviderDisabled(context, ScheduleWidgetProvider::class.java)
-    }
-
-    internal data class Row(
+    data class Row(
         val key: String,
         val courseId: String,
         val courseDate: String,
@@ -105,22 +73,7 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
             st: Settings,
             rescheduleTick: Boolean = true,
         ) {
-            WidgetKit.refreshAllRepoWidgets(
-                ctx = ctx,
-                providerClass = ScheduleWidgetProvider::class.java,
-                snap = snap,
-                st = st,
-                rescheduleTick = rescheduleTick,
-                listViewId = R.id.sched_list,
-                prepare = { now ->
-                    lazy(LazyThreadSafetyMode.NONE) {
-                        buildRows(snap, st, now, seatSuffix = ctx.getString(R.string.widget_exam_seat_suffix))
-                    }
-                },
-                build = { id, now, size, miniRows ->
-                    build(ctx, id, snap, st, now = now, size = size, miniRows = miniRows)
-                },
-            )
+            ScheduleWidgetProvider().refreshAll(ctx, snap, st, rescheduleTick)
         }
 
         internal fun rows(

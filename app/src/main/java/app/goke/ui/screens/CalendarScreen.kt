@@ -206,6 +206,8 @@ fun CalendarScreen() {
         return (PAGE_CENTER + n).toInt().coerceIn(0, PAGE_CENTER * 2)
     }
 
+    val pagerSpec = MintTheme.spec<Float>()
+
     fun goto(d: LocalDate) {
         selectedDateState.value = d
         if (quickAddOpen) quickAddAnchorDate = d
@@ -214,7 +216,7 @@ fun CalendarScreen() {
             lastPage = p
             scope.launch {
                 // 直接滑动始终可用；程序化跳转才尊重「减少动效」
-                if (reduce) pager.scrollToPage(p) else pager.animateScrollToPage(p)
+                if (reduce) pager.scrollToPage(p) else pager.animateScrollToPage(p, animationSpec = pagerSpec)
             }
         }
     }

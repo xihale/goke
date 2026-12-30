@@ -51,6 +51,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -1100,13 +1101,16 @@ fun TodoEditScreen(
                             modifier = Modifier.padding(top = 2.dp),
                         )
                     }
+                    val cachedClashesState = remember { mutableStateOf(clashes) }
+                    SideEffect { if (clashes.isNotEmpty()) cachedClashesState.value = clashes }
+                    val shownClashes = clashes.ifEmpty { cachedClashesState.value }
                     AnimatedVisibility(
                         visible = clashes.isNotEmpty(),
                         enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
                         exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
                     ) {
                         ConflictCard(title = stringResource(R.string.conflict_title), modifier = Modifier.padding(top = 4.dp)) {
-                            clashes.forEach { c ->
+                            shownClashes.forEach { c ->
                                 Row(
                                     Modifier
                                         .fillMaxWidth()

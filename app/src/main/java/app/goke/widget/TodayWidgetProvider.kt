@@ -1,12 +1,9 @@
 package app.goke.widget
 
 import android.app.PendingIntent
-import android.appwidget.AppWidgetManager
-import android.appwidget.AppWidgetProvider
 import android.content.Context
 import android.content.Intent
 import android.os.Build
-import android.os.Bundle
 import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
@@ -30,57 +27,28 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 
 /** 「今日安排」小组件：统一可滚动时间线（课程 + 时间块 + 今日待办 + 待取快递），支持桌面直接打勾。 */
-class TodayWidgetProvider : AppWidgetProvider() {
-    override fun onUpdate(
-        context: Context,
-        manager: AppWidgetManager,
-        appWidgetIds: IntArray,
-    ) {
-        WidgetKit.onUpdateAfterRepoReady(
-            receiver = this,
-            ctx = context,
-            manager = manager,
-            appWidgetIds = appWidgetIds,
-            listViewId = R.id.today_list,
-            prepare = { appCtx, snap, st, now ->
-                lazy(LazyThreadSafetyMode.NONE) {
-                    buildRows(appCtx, snap, st, now).filter { !it.finished }
-                }
-            },
-            build = { appCtx, id, snap, st, now, size, miniActiveRows ->
-                build(appCtx, id, snap, st, now = now, size = size, miniActiveRows = miniActiveRows)
-            },
-        )
-    }
+class TodayWidgetProvider : RepoWidgetProvider<Lazy<List<TodayWidgetProvider.Row>>>() {
+    override val listViewId: Int = R.id.today_list
 
-    override fun onAppWidgetOptionsChanged(
-        context: Context,
-        appWidgetManager: AppWidgetManager,
+    override fun prepare(
+        appCtx: Context,
+        snap: Snapshot,
+        st: Settings,
+        now: LocalDateTime,
+    ): Lazy<List<Row>> =
+        lazy(LazyThreadSafetyMode.NONE) {
+            buildRows(appCtx, snap, st, now).filter { !it.finished }
+        }
+
+    override fun buildWidget(
+        appCtx: Context,
         appWidgetId: Int,
-        newOptions: Bundle,
-    ) {
-        WidgetKit.onOptionsChangedAfterRepoReady(
-            receiver = this,
-            ctx = context,
-            manager = appWidgetManager,
-            appWidgetId = appWidgetId,
-            newOptions = newOptions,
-            listViewId = R.id.today_list,
-            prepare = { appCtx, snap, st, now ->
-                lazy(LazyThreadSafetyMode.NONE) {
-                    buildRows(appCtx, snap, st, now).filter { !it.finished }
-                }
-            },
-            build = { appCtx, snap, st, now, size, miniActiveRows ->
-                build(appCtx, appWidgetId, snap, st, now = now, size = size, miniActiveRows = miniActiveRows)
-            },
-        )
-    }
-
-    override fun onDisabled(context: Context) {
-        super.onDisabled(context)
-        WidgetKit.onProviderDisabled(context, TodayWidgetProvider::class.java)
-    }
+        snap: Snapshot,
+        st: Settings,
+        now: LocalDateTime,
+        size: WidgetKit.SizeClass,
+        prepared: Lazy<List<Row>>,
+    ): RemoteViews = build(appCtx, appWidgetId, snap, st, now = now, size = size, miniActiveRows = prepared)
 
     data class Row(
         val key: String,
@@ -119,22 +87,7 @@ class TodayWidgetProvider : AppWidgetProvider() {
             st: Settings,
             rescheduleTick: Boolean = true,
         ) {
-            WidgetKit.refreshAllRepoWidgets(
-                ctx = ctx,
-                providerClass = TodayWidgetProvider::class.java,
-                snap = snap,
-                st = st,
-                rescheduleTick = rescheduleTick,
-                listViewId = R.id.today_list,
-                prepare = { now ->
-                    lazy(LazyThreadSafetyMode.NONE) {
-                        buildRows(ctx, snap, st, now).filter { !it.finished }
-                    }
-                },
-                build = { id, now, size, miniActiveRows ->
-                    build(ctx, id, snap, st, now = now, size = size, miniActiveRows = miniActiveRows)
-                },
-            )
+            TodayWidgetProvider().refreshAll(ctx, snap, st, rescheduleTick)
         }
 
         fun rows(
