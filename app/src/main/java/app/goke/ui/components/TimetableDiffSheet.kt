@@ -4,7 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -43,7 +42,6 @@ import app.goke.ui.theme.MintTheme
  * 教务同步「变更明细」抽屉：
  * 采用 MD3 Expressive 分段圆角列表，点击任意条目直接跳回外层课表对应周/节次并高亮。
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TimetableDiffSheet(
     report: SyncDiffReport,

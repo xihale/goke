@@ -31,7 +31,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -2064,7 +2063,6 @@ private class PressScaleNode(
  * 全局 NoIndication 下所有自绘可点区域统一走这里，保证「点了有反应」的基线不丢。
  * 长按的触觉由 combinedClickable 自己发，这里不再叠加一次。
  */
-@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun Modifier.mintClickable(
     enabled: Boolean = true,
@@ -2269,7 +2267,6 @@ fun ConflictCard(
  * 包含警示图标、通俗中文说明、主恢复操作（如重试）及可选次级操作 / 诊断复制按钮；
  * 所有操作按钮保持 ≥48dp 最小触控高度。
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MintErrorBanner(
     message: String,

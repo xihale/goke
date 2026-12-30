@@ -10,7 +10,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -114,7 +113,6 @@ data class ReschedulePrefill(
  * 共享课程详情与单周调课抽屉：在课表、今日、日历三个入口复用同一套单周编辑、停课、调课、恢复与课时待办能力。
  * 当 [onPickOnGrid] 为空（如在今日或日历页打开）时，点按「调课」直接切入内置 [ReschedulePanel] 调整周次、星期、节次与教室。
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CourseSheet(
     cell: TimetableCell?,
