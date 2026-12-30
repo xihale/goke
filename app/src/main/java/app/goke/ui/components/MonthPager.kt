@@ -1,5 +1,6 @@
 package app.goke.ui.components
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +21,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -67,7 +69,7 @@ fun MonthPager(
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val reduce = reduceMotion()
-    val pagerSpec = MintTheme.spec<Float>()
+    val pagerSpec = MintTheme.layoutSettleSpec<Float>(reduce)
     val anchor = remember { initial }
     val pager = rememberPagerState(initialPage = PAGE_CENTER) { PAGE_CENTER * 2 }
 
@@ -185,23 +187,33 @@ private fun MonthGrid(
                             },
                         contentAlignment = Alignment.Center,
                     ) {
+                        val dayBg by animateColorAsState(
+                            targetValue = if (sel) MaterialTheme.colorScheme.primary else Color.Transparent,
+                            animationSpec = MintTheme.effects(),
+                            label = "month-day-bg",
+                        )
+                        val dayTextColor by animateColorAsState(
+                            targetValue =
+                                when {
+                                    sel -> MaterialTheme.colorScheme.onPrimary
+                                    !inMonth -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                                    isToday -> MaterialTheme.colorScheme.primary
+                                    else -> MaterialTheme.colorScheme.onSurface
+                                },
+                            animationSpec = MintTheme.effects(),
+                            label = "month-day-text",
+                        )
                         Box(
                             Modifier
                                 .size(34.dp)
                                 .clip(CircleShape)
-                                .background(if (sel) MaterialTheme.colorScheme.primary else Color.Transparent),
+                                .background(dayBg),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
                                 "${d.dayOfMonth}",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color =
-                                    when {
-                                        sel -> MaterialTheme.colorScheme.onPrimary
-                                        !inMonth -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
-                                        isToday -> MaterialTheme.colorScheme.primary
-                                        else -> MaterialTheme.colorScheme.onSurface
-                                    },
+                                color = dayTextColor,
                             )
                         }
                     }

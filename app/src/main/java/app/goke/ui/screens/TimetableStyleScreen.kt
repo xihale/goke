@@ -5,11 +5,14 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -101,6 +104,7 @@ import app.goke.ui.icons.RestartAlt
 import app.goke.ui.icons.Tune
 import app.goke.ui.liveSnapshot
 import app.goke.ui.settingsState
+import app.goke.ui.theme.LocalReduceMotion
 import app.goke.ui.theme.MintTheme
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -731,7 +735,11 @@ private fun BackgroundTabContent(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    if (draftStyle.hasWallpaper) {
+                    AnimatedVisibility(
+                        visible = draftStyle.hasWallpaper,
+                        enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.fastEffects()),
+                        exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
+                    ) {
                         val modeLabel =
                             stringResource(
                                 when (draftStyle.wallpaperScaleMode) {
@@ -749,30 +757,47 @@ private fun BackgroundTabContent(
                         )
                     }
                 }
-                if (draftStyle.hasWallpaper) {
-                    IconButton(onClick = onRemoveWallpaper) {
-                        Icon(
-                            imageVector = Icons.Rounded.DeleteOutline,
-                            contentDescription = stringResource(R.string.timetable_wallpaper_remove),
-                            tint = scheme.onSurfaceVariant,
+                val reduce = LocalReduceMotion.current
+                val actionFadeSpec = MintTheme.fastEffects<Float>()
+                val actionSizeSpec = MintTheme.spec<IntSize>()
+                AnimatedContent(
+                    targetState = draftStyle.hasWallpaper,
+                    transitionSpec = {
+                        (fadeIn(actionFadeSpec) togetherWith fadeOut(actionFadeSpec)).using(
+                            if (reduce) null else SizeTransform(clip = false) { _, _ -> actionSizeSpec },
                         )
-                    }
-                } else {
-                    FilledTonalButton(
-                        onClick = onPickWallpaper,
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.timetable_wallpaper_pick),
-                            style = typography.labelLarge,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                    },
+                    label = "wallpaper-header-action",
+                ) { hasWallpaper ->
+                    if (hasWallpaper) {
+                        IconButton(onClick = onRemoveWallpaper) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = stringResource(R.string.timetable_wallpaper_remove),
+                                tint = scheme.onSurfaceVariant,
+                            )
+                        }
+                    } else {
+                        FilledTonalButton(
+                            onClick = onPickWallpaper,
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.timetable_wallpaper_pick),
+                                style = typography.labelLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }
 
-            if (draftStyle.hasWallpaper) {
+            AnimatedVisibility(
+                visible = draftStyle.hasWallpaper,
+                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
+            ) {
                 Row(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
