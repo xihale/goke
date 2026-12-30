@@ -3,7 +3,6 @@ package app.goke.core.export
 import app.goke.core.model.AttachmentRefs
 import app.goke.core.model.MAX_ATTACHMENT_BYTES
 import app.goke.core.model.isSafeAttachmentFileName
-import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
@@ -14,14 +13,7 @@ import java.util.zip.CRC32
 import java.util.zip.Deflater
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
-import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
-
-/** 解包后的备份归档内容：包含标准化后的 [ExportBundle] 及校验通过的附件二进制映射。 */
-data class BackupArchiveContent(
-    val bundle: ExportBundle,
-    val attachments: Map<String, ByteArray> = emptyMap(),
-)
 
 /** 仅校验并解析备份归档元数据后的轻量结果：不驻留任何附件二进制内容。 */
 data class BackupArchiveSummary(
@@ -96,78 +88,6 @@ object BackupArchive {
             bytes[1] == 0x4B.toByte() &&
             bytes[2] == 0x03.toByte() &&
             bytes[3] == 0x04.toByte()
-
-    /** 快速检查 ZIP 字节流中是否包含根目录 `backup.json` 条目（最多检查 [MAX_ENTRIES] 个条目，解压总字节不超过 [maxTotalBytes]）。 */
-    @JvmOverloads
-    fun containsBackupJson(
-        bytes: ByteArray,
-        maxTotalBytes: Long = DEFAULT_MAX_TOTAL_BYTES,
-    ): Boolean {
-        if (!isZipHeader(bytes)) return false
-        return runCatching { containsBackupJsonStream(bytes.inputStream(), maxTotalBytes) }.getOrDefault(false)
-    }
-
-    /** 快速检查磁盘上的 ZIP 文件中是否包含根目录 `backup.json` 条目（通过 [ZipFile] 中央目录随机访问，不解压附件内容）。 */
-    @JvmOverloads
-    fun containsBackupJson(
-        file: File,
-        maxTotalBytes: Long = DEFAULT_MAX_TOTAL_BYTES,
-    ): Boolean {
-        if (!file.isFile) return false
-        return runCatching {
-            ZipFile(file).use { zip ->
-                val backupEntry = zip.getEntry(BACKUP_JSON_ENTRY)
-                if (backupEntry == null || backupEntry.isDirectory) return@use false
-                if (zip.size() > MAX_ENTRIES) return@use false
-                var entryCount = 0
-                var totalBytes = 0L
-                var discardBuf: ByteArray? = null
-                val entries = zip.entries()
-                while (entries.hasMoreElements()) {
-                    val entry = entries.nextElement()
-                    entryCount++
-                    if (entryCount > MAX_ENTRIES) return@use false
-                    val declaredSize = entry.size
-                    val entryBytes =
-                        if (declaredSize >= 0L) {
-                            if (declaredSize > (maxTotalBytes - totalBytes).coerceAtLeast(0L)) {
-                                return@use false
-                            }
-                            declaredSize
-                        } else {
-                            val buf = discardBuf ?: ByteArray(IO_BUFFER_SIZE).also { discardBuf = it }
-                            zip.getInputStream(entry).use { stream ->
-                                drainBounded(stream, maxTotalBytes - totalBytes, buf)
-                            }
-                        }
-                    totalBytes += entryBytes
-                }
-                true
-            }
-        }.getOrDefault(false)
-    }
-
-    private fun containsBackupJsonStream(
-        input: InputStream,
-        maxTotalBytes: Long,
-    ): Boolean {
-        var entryCount = 0
-        var totalBytes = 0L
-        val discardBuf = ByteArray(IO_BUFFER_SIZE)
-        return ZipInputStream(input).use { zip ->
-            while (true) {
-                val entry = zip.nextEntry ?: break
-                entryCount++
-                if (entryCount > MAX_ENTRIES) break
-                if (!entry.isDirectory && entry.name == BACKUP_JSON_ENTRY) {
-                    return@use true
-                }
-                totalBytes += drainBounded(zip, maxTotalBytes - totalBytes, discardBuf)
-                zip.closeEntry()
-            }
-            false
-        }
-    }
 
     private data class StoredEntryStats(
         val size: Long,
@@ -321,33 +241,6 @@ object BackupArchive {
                 }
             }
         }
-    }
-
-    fun writeZip(
-        bundle: ExportBundle,
-        readAttachment: (String) -> ByteArray?,
-        maxAttachmentBytes: Long = MAX_ATTACHMENT_BYTES,
-    ): ByteArray {
-        val baos = ByteArrayOutputStream()
-        val cache = HashMap<String, ByteArray?>()
-        writeZip(
-            bundle = bundle,
-            output = baos,
-            openAttachment = { fileName ->
-                val bytes =
-                    if (fileName in cache) {
-                        cache[fileName]
-                    } else {
-                        readAttachment(fileName)
-                            ?.takeIf { it.isNotEmpty() && it.size.toLong() <= maxAttachmentBytes }
-                            .also { cache[fileName] = it }
-                    }
-                bytes?.let { ByteArrayInputStream(it) }
-            },
-            maxAttachmentBytes = maxAttachmentBytes,
-            reopenableAttachments = true,
-        )
-        return baos.toByteArray()
     }
 
     /**
@@ -546,39 +439,6 @@ object BackupArchive {
         }
     }
 
-    fun inspectZip(
-        input: InputStream,
-        maxJsonBytes: Int = DEFAULT_MAX_JSON_BYTES,
-        maxAttachmentBytes: Long = MAX_ATTACHMENT_BYTES,
-        maxTotalBytes: Long = DEFAULT_MAX_TOTAL_BYTES,
-    ): BackupArchiveSummary {
-        val presentAttachments = LinkedHashSet<String>()
-        val parsed =
-            parseZip(
-                input = input,
-                maxJsonBytes = maxJsonBytes,
-                maxTotalBytes = maxTotalBytes,
-            ) { zip, fileName, discardBuf, remainingTotalBytes ->
-                val entryBytes =
-                    countBounded(
-                        stream = zip,
-                        buf = discardBuf,
-                        maxEntryBytes = maxAttachmentBytes,
-                        remainingTotalBytes = remainingTotalBytes,
-                        entryLimitKind = BackupArchiveLimitException.LimitKind.ATTACHMENT_BYTES,
-                    )
-                if (entryBytes > 0L) {
-                    presentAttachments.add(fileName)
-                }
-                entryBytes
-            }
-        val filteredNames =
-            presentAttachments.filterTo(LinkedHashSet()) { fileName ->
-                isSafeAttachmentFileName(fileName) && fileName in parsed.referenced
-            }
-        return BackupArchiveSummary(bundle = parsed.bundle, attachmentNames = filteredNames)
-    }
-
     /**
      * 按需通过 [ZipFile] 直接定位并流式提取 [targetNames] 指定的附件条目，逐个回调 [onEntry]。
      * 返回写入失败或缺失的附件数量。
@@ -655,110 +515,6 @@ object BackupArchive {
             }
         }
         return failed
-    }
-
-    fun readZip(
-        input: InputStream,
-        maxJsonBytes: Int = DEFAULT_MAX_JSON_BYTES,
-        maxAttachmentBytes: Long = MAX_ATTACHMENT_BYTES,
-        maxTotalBytes: Long = DEFAULT_MAX_TOTAL_BYTES,
-    ): BackupArchiveContent {
-        val rawAttachments = LinkedHashMap<String, ByteArray>()
-        val parsed =
-            parseZip(
-                input = input,
-                maxJsonBytes = maxJsonBytes,
-                maxTotalBytes = maxTotalBytes,
-            ) { zip, fileName, _, remainingTotalBytes ->
-                val bytes =
-                    readBounded(
-                        stream = zip,
-                        maxEntryBytes = maxAttachmentBytes,
-                        remainingTotalBytes = remainingTotalBytes,
-                        entryLimitKind = BackupArchiveLimitException.LimitKind.ATTACHMENT_BYTES,
-                    )
-                if (bytes.isNotEmpty()) {
-                    rawAttachments[fileName] = bytes
-                }
-                bytes.size.toLong()
-            }
-        val filteredAttachments =
-            rawAttachments.filterKeys { fileName ->
-                isSafeAttachmentFileName(fileName) && fileName in parsed.referenced
-            }
-        return BackupArchiveContent(bundle = parsed.bundle, attachments = filteredAttachments)
-    }
-
-    private data class ParsedZip(
-        val bundle: ExportBundle,
-        val referenced: Set<String>,
-    )
-
-    private fun parseZip(
-        input: InputStream,
-        maxJsonBytes: Int,
-        maxTotalBytes: Long,
-        onSafeAttachment: (
-            zip: ZipInputStream,
-            fileName: String,
-            discardBuf: ByteArray,
-            remainingTotalBytes: Long,
-        ) -> Long,
-    ): ParsedZip {
-        var jsonText: String? = null
-        val discardBuf = ByteArray(IO_BUFFER_SIZE)
-        var totalBytes = 0L
-        var entryCount = 0
-
-        ZipInputStream(input).use { zip ->
-            while (true) {
-                val entry = zip.nextEntry ?: break
-                entryCount++
-                if (entryCount > MAX_ENTRIES) {
-                    throw BackupArchiveLimitException(
-                        "Backup archive exceeds maximum entry count ($MAX_ENTRIES)",
-                        BackupArchiveLimitException.LimitKind.ENTRIES,
-                    )
-                }
-                val name = entry.name
-                when {
-                    entry.isDirectory -> {
-                        totalBytes += drainBounded(zip, maxTotalBytes - totalBytes, discardBuf)
-                    }
-
-                    name == BACKUP_JSON_ENTRY -> {
-                        val bytes =
-                            readBounded(
-                                stream = zip,
-                                maxEntryBytes = maxJsonBytes.toLong(),
-                                remainingTotalBytes = maxTotalBytes - totalBytes,
-                                entryLimitKind = BackupArchiveLimitException.LimitKind.JSON_BYTES,
-                            )
-                        totalBytes += bytes.size
-                        jsonText = bytes.toString(Charsets.UTF_8)
-                    }
-
-                    name.startsWith(ATTACHMENTS_PREFIX) -> {
-                        val fileName = name.removePrefix(ATTACHMENTS_PREFIX)
-                        if (isSafeAttachmentFileName(fileName)) {
-                            totalBytes += onSafeAttachment(zip, fileName, discardBuf, maxTotalBytes - totalBytes)
-                        } else {
-                            totalBytes += drainBounded(zip, maxTotalBytes - totalBytes, discardBuf)
-                        }
-                    }
-
-                    else -> {
-                        totalBytes += drainBounded(zip, maxTotalBytes - totalBytes, discardBuf)
-                    }
-                }
-                zip.closeEntry()
-            }
-        }
-
-        val resolvedJson = jsonText ?: throw IllegalArgumentException("Backup archive missing $BACKUP_JSON_ENTRY")
-        val bundle = ExportBundle.fromJson(resolvedJson)
-        val referenced = AttachmentRefs.referencedFileNames(bundle.snapshot, includeDeleted = true)
-        return ParsedZip(bundle = bundle, referenced = referenced)
     }
 
     private fun countBounded(

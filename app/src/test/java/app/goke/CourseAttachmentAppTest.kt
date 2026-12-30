@@ -20,6 +20,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.file.Files
 
@@ -194,7 +195,15 @@ class CourseAttachmentAppTest {
         assertNull(jsonParsed.stagedZipFile)
 
         val payload = "zip-pdf-content".encodeToByteArray()
-        val zipBytes = BackupArchive.writeZip(bundle, readAttachment = { name -> if (name == "notes.pdf") payload else null })
+        val zipBytes =
+            ByteArrayOutputStream()
+                .also { out ->
+                    BackupArchive.writeZip(
+                        bundle = bundle,
+                        output = out,
+                        openAttachment = { name -> if (name == "notes.pdf") ByteArrayInputStream(payload) else null },
+                    )
+                }.toByteArray()
         val stagingDir = Files.createTempDirectory("goke-parse-staging").toFile()
         try {
             val zipParsed = parseBackupArchiveStream(ByteArrayInputStream(zipBytes), stagingDir = stagingDir)
