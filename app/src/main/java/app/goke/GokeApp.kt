@@ -709,7 +709,6 @@ open class GokeApp : Application() {
                 .collect { HotWaterArrearsWorker.follow(this@GokeApp, it) }
         }
         PeriodicSync.cancelLegacyCloudSync(this)
-        JxfwWeeklySyncWorker.cancelLegacyAlarm(this)
         updateChecker.clearStalePendingUpdate(cacheDir)
         val sp = getSharedPreferences(PeriodicSync.GUARD_PREFS_NAME, Context.MODE_PRIVATE)
         val versionCode = BuildConfig.VERSION_CODE
