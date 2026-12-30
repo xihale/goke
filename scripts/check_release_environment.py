@@ -269,6 +269,132 @@ def _extract_job_environment(job_lines: list[str]) -> str | None:
     return None
 
 
+def _extract_job_needs(job_lines: list[str]) -> list[str]:
+    if not job_lines:
+        return []
+    prop_indent: int | None = None
+    for idx, raw_line in enumerate(job_lines):
+        cleaned = _strip_yaml_comment(raw_line).rstrip()
+        if not cleaned.strip():
+            continue
+        indent = len(raw_line) - len(raw_line.lstrip(" "))
+        if prop_indent is None:
+            prop_indent = indent
+        if indent != prop_indent:
+            continue
+        stripped = cleaned.strip()
+        if stripped.startswith("needs:"):
+            inline = stripped[len("needs:") :].strip()
+            if inline:
+                if inline.startswith("[") and inline.endswith("]"):
+                    inner = inline[1:-1].strip()
+                    if not inner:
+                        return []
+                    return [item.strip().strip("\"'") for item in inner.split(",") if item.strip()]
+                return [inline.strip("\"'")]
+            needs: list[str] = []
+            for sub_line in job_lines[idx + 1 :]:
+                sub_clean = _strip_yaml_comment(sub_line).rstrip()
+                if not sub_clean.strip():
+                    continue
+                sub_indent = len(sub_line) - len(sub_line.lstrip(" "))
+                if sub_indent <= prop_indent:
+                    break
+                sub_stripped = sub_clean.strip()
+                if sub_stripped.startswith("- "):
+                    value = sub_stripped[2:].strip().strip("\"'")
+                    if value:
+                        needs.append(value)
+            return needs
+    return []
+
+
+def _extract_step_with_values(
+    job_lines: list[str],
+    *,
+    uses_prefix: str,
+    key: str,
+) -> list[str | None]:
+    if not job_lines:
+        return []
+    prop_indent: int | None = None
+    steps_lines: list[str] = []
+    in_steps = False
+    for raw_line in job_lines:
+        cleaned = _strip_yaml_comment(raw_line).rstrip()
+        if not cleaned.strip():
+            if in_steps:
+                steps_lines.append(raw_line)
+            continue
+        indent = len(raw_line) - len(raw_line.lstrip(" "))
+        if prop_indent is None:
+            prop_indent = indent
+        if indent == prop_indent:
+            if in_steps:
+                break
+            if cleaned.strip() == "steps:":
+                in_steps = True
+            continue
+        if in_steps:
+            steps_lines.append(raw_line)
+
+    if not steps_lines:
+        return []
+
+    steps: list[list[tuple[int, str]]] = []
+    step_indent: int | None = None
+    for raw_line in steps_lines:
+        cleaned = _strip_yaml_comment(raw_line).rstrip()
+        if not cleaned.strip():
+            continue
+        indent = len(raw_line) - len(raw_line.lstrip(" "))
+        stripped = cleaned.strip()
+        if step_indent is None and stripped.startswith("-"):
+            step_indent = indent
+        if (
+            step_indent is not None
+            and indent == step_indent
+            and (stripped == "-" or stripped.startswith("- "))
+        ):
+            steps.append([])
+            after_dash = stripped[1:].lstrip(" ")
+            if after_dash:
+                key_indent = indent + (len(stripped) - len(after_dash))
+                steps[-1].append((key_indent, after_dash))
+        elif steps:
+            steps[-1].append((indent, stripped))
+
+    values: list[str | None] = []
+    key_prefix = f"{key}:"
+    for step in steps:
+        if not step:
+            continue
+        step_key_indent = min(indent for indent, _ in step)
+        uses_val: str | None = None
+        for indent, text in step:
+            if indent == step_key_indent and text.startswith("uses:"):
+                uses_val = text[len("uses:") :].strip().strip("\"'")
+                break
+        if uses_val is None or not (
+            uses_val == uses_prefix or uses_val.startswith(f"{uses_prefix}@")
+        ):
+            continue
+
+        found_value: str | None = None
+        for idx, (indent, text) in enumerate(step):
+            if indent == step_key_indent and text == "with:":
+                for sub_indent, sub_text in step[idx + 1 :]:
+                    if sub_indent <= step_key_indent:
+                        break
+                    if sub_text.startswith(key_prefix):
+                        found_value = sub_text[len(key_prefix) :].strip().strip("\"'")
+                        break
+                break
+        values.append(found_value)
+
+    return values
+
+
 def _has_pr_trigger(workflow_text: str) -> bool:
     lines = workflow_text.splitlines()
     on_block = _extract_top_level_block(lines, "on")
@@ -281,7 +407,7 @@ def validate_release_workflow(
     *,
     source: str = ".github/workflows/release.yml",
 ) -> list[str]:
-    """Verify release.yml binds verify to adapters-ci and protects build/publish with release."""
+    """Verify release.yml isolates verify, gates build on verify, and keeps verify cache read-only."""
     issues: list[str] = []
 
     if _has_pr_trigger(workflow_text):
@@ -323,6 +449,21 @@ def validate_release_workflow(
         ):
             if required_cmd not in verify_body:
                 issues.append(f"{source}: job 'verify' is missing required check {required_cmd!r}.")
+        gradle_cache_read_only = _extract_step_with_values(
+            verify_lines,
+            uses_prefix="gradle/actions/setup-gradle",
+            key="cache-read-only",
+        )
+        if not gradle_cache_read_only:
+            issues.append(
+                f"{source}: job 'verify' must configure 'gradle/actions/setup-gradle' "
+                "with 'cache-read-only: true'."
+            )
+        elif any(val is None or val.lower() != "true" for val in gradle_cache_read_only):
+            issues.append(
+                f"{source}: job 'verify' must set 'cache-read-only: true' on "
+                f"'gradle/actions/setup-gradle', got {gradle_cache_read_only!r}."
+            )
 
     for release_job in ("build", "publish"):
         if release_job not in jobs:
@@ -332,6 +473,14 @@ def validate_release_workflow(
         if env_name != "release":
             issues.append(
                 f"{source}: job {release_job!r} must bind 'environment: release', got {env_name!r}."
+            )
+
+    if "build" in jobs:
+        build_needs = _extract_job_needs(jobs["build"])
+        if "verify" not in build_needs:
+            issues.append(
+                f"{source}: job 'build' must depend on 'verify' via 'needs' "
+                f"(got {build_needs!r}) so unverified commits cannot access 'environment: release'."
             )
 
     return issues

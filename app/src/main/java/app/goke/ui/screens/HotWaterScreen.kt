@@ -64,6 +64,7 @@ import app.goke.ui.LocalNav
 import app.goke.ui.LocalNowClock
 import app.goke.ui.LocalRecompositionCounter
 import app.goke.ui.Route
+import app.goke.ui.components.AnimatedErrorBanner
 import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.CopyErrorButton
 import app.goke.ui.components.ErrorMessageMapper
@@ -344,20 +345,29 @@ fun HotWaterScreen(onBack: () -> Unit) {
                                 }
                             }
 
-                            if (state.errorCode != HotWaterErrorCode.NONE && !suppressBindError) {
-                                val errMsg = hotWaterErrorMessage(state.errorCode, state.errorDetail)
+                            val bindError =
+                                if (state.errorCode != HotWaterErrorCode.NONE && !suppressBindError) {
+                                    state.errorCode to state.errorDetail
+                                } else {
+                                    null
+                                }
+                            AnimatedErrorBanner(
+                                error = bindError,
+                                label = "hotwater-bind-error",
+                            ) { (activeErrorCode, activeErrorDetail) ->
+                                val errMsg = hotWaterErrorMessage(activeErrorCode, activeErrorDetail)
                                 val showDiagnostics =
-                                    state.errorCode == HotWaterErrorCode.NETWORK_ERROR ||
-                                        state.errorCode == HotWaterErrorCode.BLE_ERROR
+                                    activeErrorCode == HotWaterErrorCode.NETWORK_ERROR ||
+                                        activeErrorCode == HotWaterErrorCode.BLE_ERROR
                                 val extraContext =
-                                    remember(bindMode, state.errorCode, state.phase, state.errorDetail) {
+                                    remember(bindMode, activeErrorCode, state.phase, activeErrorDetail) {
                                         buildMap {
                                             put("source", "HotWater")
                                             put("stage", "bind")
                                             put("bindMode", bindMode.name)
-                                            put("code", state.errorCode.name)
+                                            put("code", activeErrorCode.name)
                                             put("phase", state.phase.name)
-                                            if (state.errorDetail.isNotBlank()) put("raw", state.errorDetail)
+                                            if (activeErrorDetail.isNotBlank()) put("raw", activeErrorDetail)
                                         }
                                     }
                                 val retryAction = lastBindAction ?: bindMode.submitAction()
@@ -379,7 +389,7 @@ fun HotWaterScreen(onBack: () -> Unit) {
                                         if (showDiagnostics) {
                                             {
                                                 CopyErrorButton(
-                                                    errorSummary = state.errorDetail.ifBlank { errMsg },
+                                                    errorSummary = activeErrorDetail.ifBlank { errMsg },
                                                     extraContext = extraContext,
                                                     contentColor = MaterialTheme.colorScheme.onErrorContainer,
                                                 )
@@ -681,7 +691,11 @@ fun HotWaterScreen(onBack: () -> Unit) {
                                 )
                             }
 
-                            if (state.phase == HotWaterPhase.VALVE_OPEN && !isWorking) {
+                            AnimatedVisibility(
+                                visible = state.phase == HotWaterPhase.VALVE_OPEN && !isWorking,
+                                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
+                            ) {
                                 TextButton(
                                     onClick = {
                                         app.hotWater.resetValveState()

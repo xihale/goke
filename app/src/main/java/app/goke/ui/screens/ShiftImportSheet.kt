@@ -272,22 +272,23 @@ fun ShiftImportSheet(
             val schedule = parsed
             val stage =
                 when {
-                    sem == null -> ShiftImportStage.NO_SEMESTER
-                    schedule != null -> ShiftImportStage.PICK_PERSON
-                    else -> ShiftImportStage.ENTRY
+                    sem == null -> ShiftImportStage.NoSemester
+                    schedule != null -> ShiftImportStage.PickPerson(schedule, sem)
+                    else -> ShiftImportStage.Entry
                 }
             MintContentSwap(
                 targetState = stage,
                 modifier = Modifier.fillMaxWidth(),
                 animateSize = true,
                 label = "shift-import-stage",
+                contentKey = { it::class },
             ) { currentStage ->
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     when (currentStage) {
-                        ShiftImportStage.NO_SEMESTER -> {
+                        ShiftImportStage.NoSemester -> {
                             Text(stringResource(R.string.import_no_semester), style = MaterialTheme.typography.bodyMedium)
                             Button(
                                 onClick = {
@@ -298,9 +299,9 @@ fun ShiftImportSheet(
                             ) { Text(stringResource(R.string.timetable_create_semester)) }
                         }
 
-                        ShiftImportStage.PICK_PERSON -> {
-                            val activeSchedule = schedule ?: return@Column
-                            val activeSem = sem ?: return@Column
+                        is ShiftImportStage.PickPerson -> {
+                            val activeSchedule = currentStage.schedule
+                            val activeSem = currentStage.semester
                             Text(
                                 stringResource(R.string.shift_who_are_you),
                                 style = MaterialTheme.typography.titleLarge,
@@ -332,7 +333,7 @@ fun ShiftImportSheet(
                             }
                         }
 
-                        ShiftImportStage.ENTRY -> {
+                        ShiftImportStage.Entry -> {
                             Text(
                                 stringResource(R.string.timetable_import_shift),
                                 style = MaterialTheme.typography.titleLarge,
@@ -384,8 +385,13 @@ fun ShiftImportSheet(
     }
 }
 
-private enum class ShiftImportStage {
-    NO_SEMESTER,
-    PICK_PERSON,
-    ENTRY,
+private sealed interface ShiftImportStage {
+    data object NoSemester : ShiftImportStage
+
+    data class PickPerson(
+        val schedule: ParsedShiftSchedule,
+        val semester: Semester,
+    ) : ShiftImportStage
+
+    data object Entry : ShiftImportStage
 }

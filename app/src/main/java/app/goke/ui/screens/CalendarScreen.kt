@@ -122,6 +122,7 @@ import app.goke.ui.components.MintFab
 import app.goke.ui.components.NavClearance
 import app.goke.ui.components.NavListInset
 import app.goke.ui.components.expressiveItemShape
+import app.goke.ui.components.mintAnimateItem
 import app.goke.ui.components.mintClickable
 import app.goke.ui.components.mintFrostedSurface
 import app.goke.ui.components.mintPressScale
@@ -376,12 +377,13 @@ fun CalendarScreen() {
                     )
                     LazyColumn(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         if (entries.isEmpty()) {
-                            item {
+                            item(key = "empty") {
                                 EmptyState(
                                     EmptyPoetry.rememberPoem(
                                         if (date == today) EmptyPoetry.Kind.TODAY else EmptyPoetry.Kind.DAY,
                                         date = date,
                                     ),
+                                    modifier = mintAnimateItem(),
                                 )
                             }
                         }
@@ -406,6 +408,7 @@ fun CalendarScreen() {
                                 onToggleTask = { task, done -> toggle(actions, snap, task, done, nowState.value, resources.getString(R.string.done_toast, task.title)) },
                                 listColors = sheetListColors,
                                 shape = expressiveItemShape(index, entries.size),
+                                modifier = mintAnimateItem(),
                             )
                         }
                     }

@@ -1018,25 +1018,27 @@ internal fun EvaluationDetailSheet(
                 }
             }
 
+            val currentForm = form
             val detailBodyState =
                 when {
-                    loading -> EvalDetailBodyState.LOADING
-                    form == null && errorKind == JxfwException.Kind.REJECTED -> EvalDetailBodyState.REJECTED
-                    form == null -> EvalDetailBodyState.ERROR
-                    else -> EvalDetailBodyState.FORM
+                    loading -> EvalDetailBodyState.Loading
+                    currentForm == null && errorKind == JxfwException.Kind.REJECTED -> EvalDetailBodyState.Rejected
+                    currentForm == null -> EvalDetailBodyState.Error
+                    else -> EvalDetailBodyState.Form(currentForm)
                 }
             MintContentSwap(
                 targetState = detailBodyState,
                 modifier = Modifier.fillMaxWidth(),
                 animateSize = true,
                 label = "eval-detail-body",
+                contentKey = { it::class },
             ) { targetDetail ->
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     when (targetDetail) {
-                        EvalDetailBodyState.LOADING -> {
+                        EvalDetailBodyState.Loading -> {
                             Box(
                                 Modifier.fillMaxWidth().padding(vertical = 36.dp),
                                 contentAlignment = Alignment.Center,
@@ -1055,7 +1057,7 @@ internal fun EvaluationDetailSheet(
                             }
                         }
 
-                        EvalDetailBodyState.REJECTED -> {
+                        EvalDetailBodyState.Rejected -> {
                             if (!error.isNullOrBlank()) {
                                 Text(
                                     error,
@@ -1071,7 +1073,7 @@ internal fun EvaluationDetailSheet(
                             }
                         }
 
-                        EvalDetailBodyState.ERROR -> {
+                        EvalDetailBodyState.Error -> {
                             MintErrorBanner(
                                 message = error?.takeIf { it.isNotBlank() } ?: stringResource(R.string.error_banner_generic),
                                 primaryActionLabel = stringResource(R.string.xk_retry),
@@ -1079,8 +1081,8 @@ internal fun EvaluationDetailSheet(
                             )
                         }
 
-                        EvalDetailBodyState.FORM -> {
-                            val activeForm = form ?: return@Column
+                        is EvalDetailBodyState.Form -> {
+                            val activeForm = targetDetail.form
                             Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                                 EvalPreset.entries.forEach { p ->
                                     InlineTabItem(
@@ -1222,11 +1224,16 @@ private enum class EvalScreenBodyState {
     CONTENT,
 }
 
-private enum class EvalDetailBodyState {
-    LOADING,
-    REJECTED,
-    ERROR,
-    FORM,
+private sealed interface EvalDetailBodyState {
+    data object Loading : EvalDetailBodyState
+
+    data object Rejected : EvalDetailBodyState
+
+    data object Error : EvalDetailBodyState
+
+    data class Form(
+        val form: EvalForm,
+    ) : EvalDetailBodyState
 }
 
 @Composable

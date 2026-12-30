@@ -103,6 +103,7 @@ import app.goke.ui.components.SectionLabel
 import app.goke.ui.components.SingleFieldInputDialog
 import app.goke.ui.components.SwitchRow
 import app.goke.ui.components.TonalField
+import app.goke.ui.components.mintAnimateItem
 import app.goke.ui.components.mintClickable
 import app.goke.ui.icons.CalendarMonth
 import app.goke.ui.icons.UploadFile
@@ -377,13 +378,14 @@ fun WorkStudyScreen(onBack: () -> Unit) {
                         stringResource(R.string.adapter_unavailable_banner),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = mintAnimateItem(),
                     )
                 }
             }
 
             item(key = "month-bar") {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = mintAnimateItem().fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
@@ -418,6 +420,7 @@ fun WorkStudyScreen(onBack: () -> Unit) {
             item(key = "notice") {
                 AnimatedErrorBanner(
                     error = notice,
+                    modifier = mintAnimateItem(),
                     label = "work-study-notice",
                 ) { noticeText ->
                     MintErrorBanner(
@@ -440,6 +443,7 @@ fun WorkStudyScreen(onBack: () -> Unit) {
                     needsRelogin = needsRelogin,
                     onOpenJxfw = { nav.push(Route.Jxfw(returnToCaller = true)) },
                     onRetry = { requestRefresh(selectedMonthStr) },
+                    modifier = mintAnimateItem(),
                 )
             }
 
@@ -449,7 +453,7 @@ fun WorkStudyScreen(onBack: () -> Unit) {
                     Button(
                         enabled = wsState.phase != WorkStudyPhase.SUBMITTING && hasPushableContent,
                         onClick = { showPush = true },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        modifier = mintAnimateItem().fillMaxWidth().heightIn(min = 48.dp),
                     ) {
                         if (wsState.phase == WorkStudyPhase.SUBMITTING) {
                             MintProgressIndicator(
@@ -480,6 +484,7 @@ fun WorkStudyScreen(onBack: () -> Unit) {
                         },
                         onPreviewTimetable = { previewPlanOnTimetable(balancePlan) },
                         onManageCarryover = { showCarryoverDialog = true },
+                        modifier = mintAnimateItem(),
                     )
                 }
             }
@@ -492,18 +497,23 @@ fun WorkStudyScreen(onBack: () -> Unit) {
                         icon = Icons.Rounded.Work,
                         actionLabel = stringResource(R.string.work_study_import_shifts),
                         onAction = { showShiftImport = true },
-                        modifier = Modifier.padding(top = 8.dp, start = 8.dp, end = 8.dp),
+                        modifier = mintAnimateItem().padding(top = 8.dp, start = 8.dp, end = 8.dp),
                     )
                 }
             } else {
                 item(key = "shifts-header") {
                     SectionLabel(
                         stringResource(R.string.work_study_shifts_section),
+                        modifier = mintAnimateItem(),
                         trailing = stringResource(R.string.work_study_shifts_count, summary.shifts.size),
                     )
                 }
                 item(key = "shifts") {
-                    WorkStudyShiftsCard(summary.shifts, onRequestCancel = { pendingCancelShift = it })
+                    WorkStudyShiftsCard(
+                        summary.shifts,
+                        onRequestCancel = { pendingCancelShift = it },
+                        modifier = mintAnimateItem(),
+                    )
                 }
             }
         }
@@ -691,6 +701,7 @@ private fun WorkStudySummaryCard(
     needsRelogin: Boolean,
     onOpenJxfw: () -> Unit,
     onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val hasLocalData = summary.shifts.isNotEmpty()
     val workedHours = summary.workedHours
@@ -701,7 +712,7 @@ private fun WorkStudySummaryCard(
     val heroBg = if (campusTheme) scheme.primaryContainer else scheme.surfaceContainerHigh
     val heroFg = if (campusTheme) scheme.onPrimaryContainer else scheme.onSurface
     val heroSubFg = if (campusTheme) scheme.onPrimaryContainer.copy(alpha = 0.78f) else scheme.onSurfaceVariant
-    ExpressiveHeroCard(containerColor = heroBg) {
+    ExpressiveHeroCard(modifier = modifier, containerColor = heroBg) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             SummaryColumn(
                 label = stringResource(R.string.work_study_worked_label),
@@ -952,6 +963,7 @@ private fun WorkStudyBalanceSection(
     onDeclineCarryOut: () -> Unit,
     onPreviewTimetable: () -> Unit,
     onManageCarryover: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     var weeksExpanded by rememberSaveable(plan.month.toString()) { mutableStateOf(false) }
     val showCarryIn = carryInSources.isNotEmpty()
@@ -964,7 +976,7 @@ private fun WorkStudyBalanceSection(
     val adjustedWeekCount = remember(activeWeeks) { activeWeeks.count { it.rawMinutes != it.plannedMinutes || it.overCap } }
     val chevronRot by animateFloatAsState(if (weeksExpanded) 90f else 0f, animationSpec = MintTheme.spec(), label = "wsWeeksChevron")
 
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -1676,9 +1688,10 @@ private fun formatEntryMetaTag(
 private fun WorkStudyShiftsCard(
     shifts: List<LocalShiftOccurrence>,
     onRequestCancel: (LocalShiftOccurrence) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val ctx = LocalContext.current
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         shifts.forEachIndexed { idx, shift ->
             ExpressiveGroupItem(index = idx, count = shifts.size) {
                 Box(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {

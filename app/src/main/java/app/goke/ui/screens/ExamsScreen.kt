@@ -97,6 +97,7 @@ import app.goke.ui.components.TimePickerDlg
 import app.goke.ui.components.ValueRow
 import app.goke.ui.components.expressiveItemShape
 import app.goke.ui.components.isExamEventDraftDirty
+import app.goke.ui.components.mintAnimateItem
 import app.goke.ui.components.mintClickable
 import app.goke.ui.components.rememberJxfwCaptchaRecovery
 import app.goke.ui.fullDate
@@ -471,7 +472,7 @@ internal fun ExamsContent(
                             },
                         secondaryLabel = stringResource(R.string.exams_add_manual),
                         onSecondary = onAddExam,
-                        modifier = Modifier.padding(top = 20.dp, start = 8.dp, end = 8.dp),
+                        modifier = mintAnimateItem().padding(top = 20.dp, start = 8.dp, end = 8.dp),
                     )
                 }
             } else {
@@ -479,7 +480,7 @@ internal fun ExamsContent(
                     item(key = "upcoming-header") {
                         SectionLabel(
                             stringResource(R.string.exams_section_upcoming, schedule.upcoming.size),
-                            modifier = Modifier.padding(top = 10.dp, bottom = 4.dp),
+                            modifier = mintAnimateItem().padding(top = 10.dp, bottom = 4.dp),
                         )
                     }
                     itemsIndexed(schedule.upcoming, key = { _, it -> it.key }) { idx, entry ->
@@ -487,12 +488,7 @@ internal fun ExamsContent(
                             entry = entry,
                             now = now,
                             shape = expressiveItemShape(idx, schedule.upcoming.size),
-                            modifier =
-                                Modifier.animateItem(
-                                    fadeInSpec = MintTheme.effects(),
-                                    placementSpec = MintTheme.spec(),
-                                    fadeOutSpec = MintTheme.fastEffects(),
-                                ),
+                            modifier = mintAnimateItem(),
                             onClick = { inspecting = entry },
                         )
                     }
@@ -502,7 +498,7 @@ internal fun ExamsContent(
                     item(key = "deferred-header") {
                         SectionLabel(
                             stringResource(R.string.exams_section_deferred, schedule.deferred.size),
-                            modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
+                            modifier = mintAnimateItem().padding(top = 12.dp, bottom = 4.dp),
                         )
                     }
                     itemsIndexed(schedule.deferred, key = { _, it -> it.key }) { idx, entry ->
@@ -510,12 +506,7 @@ internal fun ExamsContent(
                             entry = entry,
                             now = now,
                             shape = expressiveItemShape(idx, schedule.deferred.size),
-                            modifier =
-                                Modifier.animateItem(
-                                    fadeInSpec = MintTheme.effects(),
-                                    placementSpec = MintTheme.spec(),
-                                    fadeOutSpec = MintTheme.fastEffects(),
-                                ),
+                            modifier = mintAnimateItem(),
                             onClick = { inspecting = entry },
                         )
                     }
@@ -527,7 +518,7 @@ internal fun ExamsContent(
                             count = schedule.finished.size,
                             expanded = finishedExpanded,
                             onToggle = { finishedExpanded = !finishedExpanded },
-                            modifier = Modifier.padding(top = 12.dp, bottom = 2.dp),
+                            modifier = mintAnimateItem().padding(top = 12.dp, bottom = 2.dp),
                         )
                     }
                     if (finishedExpanded) {
@@ -537,12 +528,7 @@ internal fun ExamsContent(
                                 now = now,
                                 shape = expressiveItemShape(idx, schedule.finished.size),
                                 checkingGrade = entry.key in pendingGradeExamKeys,
-                                modifier =
-                                    Modifier.animateItem(
-                                        fadeInSpec = MintTheme.effects(),
-                                        placementSpec = MintTheme.spec(),
-                                        fadeOutSpec = MintTheme.fastEffects(),
-                                    ),
+                                modifier = mintAnimateItem(),
                                 onClick = { inspecting = entry },
                             )
                         }

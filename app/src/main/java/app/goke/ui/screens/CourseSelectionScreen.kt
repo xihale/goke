@@ -1209,23 +1209,31 @@ internal fun CourseSelectionContent(
     }
 
     pendingDrop?.let { (item, step) ->
-        val title = stringResource(R.string.xk_confirm_drop_step_title, step)
-        val body =
-            when (step) {
-                1 -> stringResource(R.string.xk_confirm_drop_step1_body, item.displayName)
-                2 -> stringResource(R.string.xk_confirm_drop_step2_body, item.displayName)
-                else -> stringResource(R.string.xk_confirm_drop_step3_body)
-            }
-        val confirmLabel =
-            if (step < 3) {
-                stringResource(R.string.xk_confirm_drop_step_next, step)
-            } else {
-                stringResource(R.string.xk_confirm_drop_step_final)
-            }
         MintAlertDialog(
             onDismissRequest = { pendingDrop = null },
-            title = { Text(title) },
-            text = { Text(body) },
+            title = {
+                MintContentSwap(
+                    targetState = step,
+                    label = "xk-drop-step-title",
+                ) { currentStep ->
+                    Text(stringResource(R.string.xk_confirm_drop_step_title, currentStep))
+                }
+            },
+            text = {
+                MintContentSwap(
+                    targetState = step,
+                    animateSize = true,
+                    label = "xk-drop-step-body",
+                ) { currentStep ->
+                    val body =
+                        when (currentStep) {
+                            1 -> stringResource(R.string.xk_confirm_drop_step1_body, item.displayName)
+                            2 -> stringResource(R.string.xk_confirm_drop_step2_body, item.displayName)
+                            else -> stringResource(R.string.xk_confirm_drop_step3_body)
+                        }
+                    Text(body)
+                }
+            },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -1237,7 +1245,19 @@ internal fun CourseSelectionContent(
                         }
                     },
                 ) {
-                    Text(confirmLabel, color = MaterialTheme.colorScheme.error)
+                    MintContentSwap(
+                        targetState = step,
+                        contentAlignment = Alignment.Center,
+                        label = "xk-drop-step-confirm",
+                    ) { currentStep ->
+                        val confirmLabel =
+                            if (currentStep < 3) {
+                                stringResource(R.string.xk_confirm_drop_step_next, currentStep)
+                            } else {
+                                stringResource(R.string.xk_confirm_drop_step_final)
+                            }
+                        Text(confirmLabel, color = MaterialTheme.colorScheme.error)
+                    }
                 }
             },
             dismissButton = {
@@ -1267,7 +1287,11 @@ private fun XkCompactPillButton(
     containerColor: Color = MaterialTheme.colorScheme.secondaryContainer,
     contentColor: Color = MaterialTheme.colorScheme.onSecondaryContainer,
 ) {
-    val alpha = if (enabled) 1f else 0.45f
+    val alpha by animateFloatAsState(
+        targetValue = if (enabled) 1f else 0.45f,
+        animationSpec = MintTheme.effects(),
+        label = "xk-compact-pill-alpha",
+    )
     Box(
         modifier =
             Modifier
@@ -1286,20 +1310,26 @@ private fun XkCompactPillButton(
                 modifier = Modifier.padding(horizontal = 14.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                if (busy) {
-                    MintProgressIndicator(
-                        modifier = Modifier.size(14.dp),
-                        strokeWidth = 2.dp,
-                        color = contentColor,
-                    )
-                } else {
-                    Text(
-                        text = text,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Medium,
-                        color = contentColor.copy(alpha = contentColor.alpha * alpha),
-                        maxLines = 1,
-                    )
+                MintContentSwap(
+                    targetState = busy,
+                    contentAlignment = Alignment.Center,
+                    label = "xk-compact-pill-content",
+                ) { isBusy ->
+                    if (isBusy) {
+                        MintProgressIndicator(
+                            modifier = Modifier.size(14.dp),
+                            strokeWidth = 2.dp,
+                            color = contentColor,
+                        )
+                    } else {
+                        Text(
+                            text = text,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = contentColor.copy(alpha = contentColor.alpha * alpha),
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
         }
@@ -1372,16 +1402,24 @@ private fun XkCookieSessionSheet(
                         enabled = !busy && cookieInput.isNotBlank(),
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     ) {
-                        if (busy) {
-                            MintProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp,
-                                color = scheme.onPrimary,
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(stringResource(R.string.xk_cookie_login_loading))
-                        } else {
-                            Text(stringResource(R.string.xk_cookie_login_action))
+                        MintContentSwap(
+                            targetState = busy,
+                            contentAlignment = Alignment.Center,
+                            label = "xk-cookie-login-btn",
+                        ) { isBusy ->
+                            if (isBusy) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    MintProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                        color = scheme.onPrimary,
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(stringResource(R.string.xk_cookie_login_loading))
+                                }
+                            } else {
+                                Text(stringResource(R.string.xk_cookie_login_action))
+                            }
                         }
                     }
                 }
@@ -2346,20 +2384,22 @@ private fun XkCourseDetailSheet(
                 }
             }
 
+            val currentDetailError = detailError
             val detailStage =
                 when {
-                    loading -> XkDetailBodyStage.LOADING
-                    detailError != null -> XkDetailBodyStage.ERROR
-                    else -> XkDetailBodyStage.SYLLABUS
+                    loading -> XkDetailBodyStage.Loading
+                    currentDetailError != null -> XkDetailBodyStage.Error(currentDetailError)
+                    else -> XkDetailBodyStage.Syllabus
                 }
             MintContentSwap(
                 targetState = detailStage,
                 modifier = Modifier.fillMaxWidth(),
                 animateSize = true,
                 label = "xk-detail-body",
+                contentKey = { it::class },
             ) { stage ->
                 when (stage) {
-                    XkDetailBodyStage.LOADING -> {
+                    XkDetailBodyStage.Loading -> {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -2373,11 +2413,11 @@ private fun XkCourseDetailSheet(
                         }
                     }
 
-                    XkDetailBodyStage.ERROR -> {
-                        val err = detailError
+                    is XkDetailBodyStage.Error -> {
+                        val err = stage.error
                         JxfwErrorBanner(
                             kind = (err as? JxfwException)?.kind,
-                            raw = err?.message, // ui-lint-ok: 交由 JxfwErrorBanner 经 ErrorMessageMapper 映射并用于诊断复制
+                            raw = err.message, // ui-lint-ok: 交由 JxfwErrorBanner 经 ErrorMessageMapper 映射并用于诊断复制
                             source = "CourseSelectionDetail",
                             onRetry = { retryTick += 1 },
                             retryEnabled = !loading,
@@ -2388,7 +2428,7 @@ private fun XkCourseDetailSheet(
                         )
                     }
 
-                    XkDetailBodyStage.SYLLABUS -> {
+                    XkDetailBodyStage.Syllabus -> {
                         val zh = remember(detail?.zhSyllabus) { cleanSyllabusText(detail?.zhSyllabus) }
                         val en = remember(detail?.enSyllabus) { cleanSyllabusText(detail?.enSyllabus) }
                         if (zh.isNotBlank() || en.isNotBlank()) {
@@ -3312,10 +3352,14 @@ private fun formatNumber(value: Double): String {
     return fmt.format(value)
 }
 
-private enum class XkDetailBodyStage {
-    LOADING,
-    ERROR,
-    SYLLABUS,
+private sealed interface XkDetailBodyStage {
+    data object Loading : XkDetailBodyStage
+
+    data class Error(
+        val error: Throwable,
+    ) : XkDetailBodyStage
+
+    data object Syllabus : XkDetailBodyStage
 }
 
 internal fun formatXkFailure(
