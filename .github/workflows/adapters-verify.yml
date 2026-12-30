@@ -35,7 +35,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: adapters-verify-${{ github.ref }}
+  group: adapters-verify-${{ github.event_name == 'push' && github.run_id || github.ref }}
   cancel-in-progress: ${{ github.event_name != 'push' }}
 
 jobs:

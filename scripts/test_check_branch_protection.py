@@ -433,7 +433,7 @@ class WorkflowConcurrencyTest(unittest.TestCase):
         )
         self.assertEqual(
             concurrency.get("group"),
-            "ci-${{ github.workflow }}-${{ github.ref }}",
+            "ci-${{ github.workflow }}-${{ github.event_name == 'push' && github.run_id || github.ref }}",
         )
         self.assertEqual(
             concurrency.get("cancel-in-progress"),
