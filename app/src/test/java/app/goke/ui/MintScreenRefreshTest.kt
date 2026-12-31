@@ -294,8 +294,8 @@ class MintScreenRefreshTest {
         isRefreshing = true
         rule.waitForIdle()
         refreshNode.assertIsNotEnabled()
-        // Both MintRefreshAction and MintPullToRefreshIndicator render static MintProgressIndicator.
-        rule.onAllNodes(indeterminateMatcher).assertCountEquals(2)
+        // Only MintRefreshAction renders the static MintProgressIndicator while refreshing (no duplicate floating spinner).
+        rule.onAllNodes(indeterminateMatcher).assertCountEquals(1)
         saveShot("mint_screen_refresh_reduced_motion_busy")
     }
 

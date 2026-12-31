@@ -602,277 +602,282 @@ private fun AccountPanel(
     val campusTheme = LocalThemeScope.current.campus
     val heroBg = if (campusTheme) scheme.primaryContainer else scheme.surfaceContainerHigh
     val heroFg = if (campusTheme) scheme.onPrimaryContainer else scheme.onSurface
-    ExpressiveHeroCard(containerColor = heroBg) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Rounded.Sync, null, tint = heroFg, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.width(8.dp))
-            Text(
-                stringResource(R.string.jxfw_account_section),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = heroFg,
-            )
-        }
-        Spacer(Modifier.height(12.dp))
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            InfoLine(stringResource(R.string.jxfw_account), state.username.orEmpty())
-            state.term?.let { InfoLine(stringResource(R.string.jxfw_term), jxfwTermLabel(ctx, it)) }
-            InfoLine(stringResource(R.string.jxfw_last_full), state.lastFullAt?.let(::jxfwStamp) ?: stringResource(R.string.jxfw_never))
-            InfoLine(stringResource(R.string.jxfw_last_weekly), state.lastWeeklyAt?.let(::jxfwStamp) ?: stringResource(R.string.jxfw_never))
-            val heroStatus =
-                when {
-                    state.busy -> JxfwHeroStatus.BUSY
-                    state.lastResult != null -> JxfwHeroStatus.RESULT
-                    else -> JxfwHeroStatus.IDLE
-                }
-            MintContentSwap(
-                targetState = heroStatus,
-                animateSize = true,
-                label = "jxfw-hero-status",
-            ) { status ->
-                when (status) {
-                    JxfwHeroStatus.BUSY -> {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                MintProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = heroFg)
-                                Text(state.progress.orEmpty(), style = MaterialTheme.typography.bodySmall, color = heroFg)
-                            }
-                            MintLinearProgressIndicator(Modifier.fillMaxWidth(), color = heroFg, trackColor = heroFg.copy(alpha = 0.2f))
-                        }
-                    }
-
-                    JxfwHeroStatus.RESULT -> {
-                        state.lastResult?.let { InfoLine(stringResource(R.string.jxfw_last_result), it) }
-                    }
-
-                    JxfwHeroStatus.IDLE -> {}
-                }
-            }
-        }
-        Spacer(Modifier.height(14.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(
-                enabled = !state.busy,
-                onClick = {
-                    pendingFullSync = true
-                    pendingForceReset = false
-                    scope.launch { runSync(true) }
-                },
-                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-            ) { Text(stringResource(R.string.jxfw_sync_full), maxLines = 1, overflow = TextOverflow.Ellipsis) }
-            FilledTonalButton(
-                enabled = !state.busy,
-                onClick = {
-                    pendingFullSync = false
-                    pendingForceReset = false
-                    scope.launch { runSync(false) }
-                },
-                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                colors =
-                    ButtonDefaults.filledTonalButtonColors(
-                        containerColor = scheme.surfaceContainerHigh,
-                        contentColor = scheme.onSurface,
-                    ),
-            ) { Text(stringResource(R.string.jxfw_sync_week), maxLines = 1, overflow = TextOverflow.Ellipsis) }
-        }
-    }
-
-    JxfwErrorGuidance(
-        kind = state.lastErrorKind,
-        raw = state.lastError,
-        onRetry = { scope.launch { runSync(pendingFullSync, pendingForceReset) } },
-        retryEnabled = !state.busy,
-        onStartCaptcha = captcha::start,
-        onPortalSelfCheck = {
-            app.portalChecker.requestAutoCheckOnNextOpen()
-            nav.push(Route.Reliability)
-        },
-        onOfflineImport = { nav.push(Route.Import(null)) },
-    )
-
-    var lastVisibleSyncDiff by remember { mutableStateOf<LastSyncDiff?>(null) }
-    if (lastSyncDiff != null) {
-        lastVisibleSyncDiff = lastSyncDiff
-    }
-    AnimatedVisibility(
-        visible = lastSyncDiff != null,
-        enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
-        exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        val diff = lastVisibleSyncDiff ?: return@AnimatedVisibility
-        MintCard(color = MintTheme.colors.bg(0).copy(alpha = 0.55f)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        stringResource(R.string.sync_diff_updated_banner_title),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MintTheme.colors.fg(0),
-                    )
-                    Text(
-                        diff.report.notificationSummary(),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                TextButton(
-                    onClick = {
-                        app.advanced.stageSyncDiffPreview(diff.before, diff.after, diff.report, semesterId = diff.semesterId)
-                        diff.semesterId?.let { nav.pendingSemesterId = it }
-                        nav.tab = Tab.TIMETABLE
-                        nav.clearToRoot()
-                    },
-                    modifier = Modifier.heightIn(min = 48.dp),
-                ) {
-                    Text(stringResource(R.string.sync_diff_view_action))
-                }
+        ExpressiveHeroCard(containerColor = heroBg) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Sync, null, tint = heroFg, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    stringResource(R.string.jxfw_account_section),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = heroFg,
+                )
             }
-        }
-    }
-
-    ExpressiveGroup {
-        item {
-            NavRow(
-                title = stringResource(R.string.grades_title),
-                subtitle = stringResource(R.string.grades_jxfw_entry_desc),
-                icon = Icons.Rounded.Grade,
-                onClick = { nav.push(Route.Grades) },
-            )
-        }
-        item {
-            NavRow(
-                title = stringResource(R.string.exams_title),
-                subtitle = stringResource(R.string.exams_jxfw_entry_desc),
-                icon = Icons.Rounded.Event,
-                onClick = { nav.push(Route.Exams) },
-            )
-        }
-        item {
-            NavRow(
-                title = stringResource(R.string.classroom_title),
-                subtitle = stringResource(R.string.classroom_jxfw_entry_desc),
-                icon = Icons.Rounded.MeetingRoom,
-                onClick = { nav.push(Route.Classroom) },
-            )
-        }
-        item {
-            NavRow(
-                title = stringResource(R.string.xk_title),
-                subtitle = stringResource(R.string.xk_jxfw_entry_desc),
-                icon = Icons.Rounded.Checklist,
-                onClick = { nav.push(Route.CourseSelection) },
-            )
-        }
-        item {
-            NavRow(
-                title = stringResource(R.string.eval_title),
-                subtitle = stringResource(R.string.eval_jxfw_entry_desc),
-                icon = Icons.Rounded.Edit,
-                onClick = { nav.push(Route.Evaluation()) },
-            )
-        }
-        item {
-            NavRow(
-                title = stringResource(R.string.jxfw_notices_title),
-                subtitle = stringResource(R.string.jxfw_notices_entry_desc),
-                icon = Icons.Rounded.NotificationsNone,
-                trailing =
-                    noticesState.activeUnreadIds.size
-                        .takeIf { it > 0 }
-                        ?.let { stringResource(R.string.jxfw_notices_unread_count, it) },
-                onClick = { nav.push(Route.JxfwNotices) },
-            )
-        }
-    }
-
-    ExpressiveGroup(title = stringResource(R.string.jxfw_term_picker)) {
-        item {
-            val currentLabel = stringResource(R.string.jxfw_term_current)
-            val syncedLabel = stringResource(R.string.jxfw_term_synced)
-            Box(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
-                FlatOptionGroup(
-                    options =
-                        terms.map { code ->
-                            val label = jxfwTermLabel(ctx, code)
-                            val tags =
-                                buildList {
-                                    if (code == currentTerm) add(currentLabel)
-                                    if (snap.semesterForTerm(code) != null) add(syncedLabel)
+            Spacer(Modifier.height(12.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                InfoLine(stringResource(R.string.jxfw_account), state.username.orEmpty())
+                state.term?.let { InfoLine(stringResource(R.string.jxfw_term), jxfwTermLabel(ctx, it)) }
+                InfoLine(stringResource(R.string.jxfw_last_full), state.lastFullAt?.let(::jxfwStamp) ?: stringResource(R.string.jxfw_never))
+                InfoLine(stringResource(R.string.jxfw_last_weekly), state.lastWeeklyAt?.let(::jxfwStamp) ?: stringResource(R.string.jxfw_never))
+                val heroStatus =
+                    when {
+                        state.busy -> JxfwHeroStatus.BUSY
+                        state.lastResult != null -> JxfwHeroStatus.RESULT
+                        else -> JxfwHeroStatus.IDLE
+                    }
+                MintContentSwap(
+                    targetState = heroStatus,
+                    animateSize = true,
+                    label = "jxfw-hero-status",
+                ) { status ->
+                    when (status) {
+                        JxfwHeroStatus.BUSY -> {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    MintProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = heroFg)
+                                    Text(state.progress.orEmpty(), style = MaterialTheme.typography.bodySmall, color = heroFg)
                                 }
-                            code to if (tags.isEmpty()) label else "$label · ${tags.joinToString(" · ")}"
-                        },
-                    selected = selectedTerm,
-                    onSelect = { selectedTerm = it },
-                )
-            }
-        }
-    }
+                                MintLinearProgressIndicator(Modifier.fillMaxWidth(), color = heroFg, trackColor = heroFg.copy(alpha = 0.2f))
+                            }
+                        }
 
-    ExpressiveGroup {
-        item {
-            SwitchRow(
-                title = stringResource(R.string.jxfw_auto),
-                checked = state.autoSync,
-                onChange = { app.jxfw.setAutoSync(it) },
-            )
+                        JxfwHeroStatus.RESULT -> {
+                            state.lastResult?.let { InfoLine(stringResource(R.string.jxfw_last_result), it) }
+                        }
+
+                        JxfwHeroStatus.IDLE -> {}
+                    }
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    enabled = !state.busy,
+                    onClick = {
+                        pendingFullSync = true
+                        pendingForceReset = false
+                        scope.launch { runSync(true) }
+                    },
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                ) { Text(stringResource(R.string.jxfw_sync_full), maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                FilledTonalButton(
+                    enabled = !state.busy,
+                    onClick = {
+                        pendingFullSync = false
+                        pendingForceReset = false
+                        scope.launch { runSync(false) }
+                    },
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    colors =
+                        ButtonDefaults.filledTonalButtonColors(
+                            containerColor = scheme.surfaceContainerHigh,
+                            contentColor = scheme.onSurface,
+                        ),
+                ) { Text(stringResource(R.string.jxfw_sync_week), maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            }
         }
-        item {
-            SwitchRow(
-                title = stringResource(R.string.jxfw_grade_auto),
-                subtitle = stringResource(R.string.jxfw_grade_auto_desc),
-                checked = state.autoGradeCheck,
-                onChange = { app.jxfw.setAutoGradeCheck(it) },
-            )
+
+        JxfwErrorGuidance(
+            kind = state.lastErrorKind,
+            raw = state.lastError,
+            onRetry = { scope.launch { runSync(pendingFullSync, pendingForceReset) } },
+            retryEnabled = !state.busy,
+            onStartCaptcha = captcha::start,
+            onPortalSelfCheck = {
+                app.portalChecker.requestAutoCheckOnNextOpen()
+                nav.push(Route.Reliability)
+            },
+            onOfflineImport = { nav.push(Route.Import(null)) },
+        )
+
+        var lastVisibleSyncDiff by remember { mutableStateOf<LastSyncDiff?>(null) }
+        if (lastSyncDiff != null) {
+            lastVisibleSyncDiff = lastSyncDiff
         }
-        item {
-            SwitchRow(
-                title = stringResource(R.string.jxfw_notice_auto),
-                subtitle = stringResource(R.string.jxfw_notice_auto_desc),
-                checked = noticesState.enabled,
-                onChange = { app.jxfw.setNoticeEnabled(it) },
-            )
+        AnimatedVisibility(
+            visible = lastSyncDiff != null,
+            enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+            exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
+        ) {
+            val diff = lastVisibleSyncDiff ?: return@AnimatedVisibility
+            MintCard(color = MintTheme.colors.bg(0).copy(alpha = 0.55f)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            stringResource(R.string.sync_diff_updated_banner_title),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MintTheme.colors.fg(0),
+                        )
+                        Text(
+                            diff.report.notificationSummary(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    TextButton(
+                        onClick = {
+                            app.advanced.stageSyncDiffPreview(diff.before, diff.after, diff.report, semesterId = diff.semesterId)
+                            diff.semesterId?.let { nav.pendingSemesterId = it }
+                            nav.tab = Tab.TIMETABLE
+                            nav.clearToRoot()
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        Text(stringResource(R.string.sync_diff_view_action))
+                    }
+                }
+            }
         }
-        if (noticesState.enabled) {
+
+        ExpressiveGroup {
+            item {
+                NavRow(
+                    title = stringResource(R.string.grades_title),
+                    subtitle = stringResource(R.string.grades_jxfw_entry_desc),
+                    icon = Icons.Rounded.Grade,
+                    onClick = { nav.push(Route.Grades) },
+                )
+            }
+            item {
+                NavRow(
+                    title = stringResource(R.string.exams_title),
+                    subtitle = stringResource(R.string.exams_jxfw_entry_desc),
+                    icon = Icons.Rounded.Event,
+                    onClick = { nav.push(Route.Exams) },
+                )
+            }
+            item {
+                NavRow(
+                    title = stringResource(R.string.classroom_title),
+                    subtitle = stringResource(R.string.classroom_jxfw_entry_desc),
+                    icon = Icons.Rounded.MeetingRoom,
+                    onClick = { nav.push(Route.Classroom) },
+                )
+            }
+            item {
+                NavRow(
+                    title = stringResource(R.string.xk_title),
+                    subtitle = stringResource(R.string.xk_jxfw_entry_desc),
+                    icon = Icons.Rounded.Checklist,
+                    onClick = { nav.push(Route.CourseSelection) },
+                )
+            }
+            item {
+                NavRow(
+                    title = stringResource(R.string.eval_title),
+                    subtitle = stringResource(R.string.eval_jxfw_entry_desc),
+                    icon = Icons.Rounded.Edit,
+                    onClick = { nav.push(Route.Evaluation()) },
+                )
+            }
+            item {
+                NavRow(
+                    title = stringResource(R.string.jxfw_notices_title),
+                    subtitle = stringResource(R.string.jxfw_notices_entry_desc),
+                    icon = Icons.Rounded.NotificationsNone,
+                    trailing =
+                        noticesState.activeUnreadIds.size
+                            .takeIf { it > 0 }
+                            ?.let { stringResource(R.string.jxfw_notices_unread_count, it) },
+                    onClick = { nav.push(Route.JxfwNotices) },
+                )
+            }
+        }
+
+        ExpressiveGroup(title = stringResource(R.string.jxfw_term_picker)) {
+            item {
+                val currentLabel = stringResource(R.string.jxfw_term_current)
+                val syncedLabel = stringResource(R.string.jxfw_term_synced)
+                Box(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                    FlatOptionGroup(
+                        options =
+                            terms.map { code ->
+                                val label = jxfwTermLabel(ctx, code)
+                                val tags =
+                                    buildList {
+                                        if (code == currentTerm) add(currentLabel)
+                                        if (snap.semesterForTerm(code) != null) add(syncedLabel)
+                                    }
+                                code to if (tags.isEmpty()) label else "$label · ${tags.joinToString(" · ")}"
+                            },
+                        selected = selectedTerm,
+                        onSelect = { selectedTerm = it },
+                    )
+                }
+            }
+        }
+
+        ExpressiveGroup {
             item {
                 SwitchRow(
-                    title = stringResource(R.string.jxfw_notice_public),
-                    subtitle = stringResource(R.string.jxfw_notice_public_desc),
-                    checked = noticesState.publicEnabled,
-                    onChange = { app.jxfw.setNoticePublicEnabled(it) },
+                    title = stringResource(R.string.jxfw_auto),
+                    checked = state.autoSync,
+                    onChange = { app.jxfw.setAutoSync(it) },
                 )
             }
             item {
                 SwitchRow(
-                    title = stringResource(R.string.jxfw_notice_internal),
-                    subtitle = stringResource(R.string.jxfw_notice_internal_desc),
-                    checked = noticesState.internalEnabled,
-                    onChange = { app.jxfw.setNoticeInternalEnabled(it) },
+                    title = stringResource(R.string.jxfw_grade_auto),
+                    subtitle = stringResource(R.string.jxfw_grade_auto_desc),
+                    checked = state.autoGradeCheck,
+                    onChange = { app.jxfw.setAutoGradeCheck(it) },
+                )
+            }
+            item {
+                SwitchRow(
+                    title = stringResource(R.string.jxfw_notice_auto),
+                    subtitle = stringResource(R.string.jxfw_notice_auto_desc),
+                    checked = noticesState.enabled,
+                    onChange = { app.jxfw.setNoticeEnabled(it) },
+                )
+            }
+            if (noticesState.enabled) {
+                item {
+                    SwitchRow(
+                        title = stringResource(R.string.jxfw_notice_public),
+                        subtitle = stringResource(R.string.jxfw_notice_public_desc),
+                        checked = noticesState.publicEnabled,
+                        onChange = { app.jxfw.setNoticePublicEnabled(it) },
+                    )
+                }
+                item {
+                    SwitchRow(
+                        title = stringResource(R.string.jxfw_notice_internal),
+                        subtitle = stringResource(R.string.jxfw_notice_internal_desc),
+                        checked = noticesState.internalEnabled,
+                        onChange = { app.jxfw.setNoticeInternalEnabled(it) },
+                    )
+                }
+            }
+        }
+        ExpressiveGroup {
+            item {
+                NavRow(
+                    title = stringResource(R.string.jxfw_reset_timetable),
+                    subtitle = stringResource(R.string.jxfw_reset_timetable_desc),
+                    icon = Icons.Rounded.RestartAlt,
+                    onClick = { if (!state.busy) showResetConfirm = true },
                 )
             }
         }
-    }
-    ExpressiveGroup {
-        item {
-            NavRow(
-                title = stringResource(R.string.jxfw_reset_timetable),
-                subtitle = stringResource(R.string.jxfw_reset_timetable_desc),
-                icon = Icons.Rounded.RestartAlt,
-                onClick = { if (!state.busy) showResetConfirm = true },
-            )
+        Text(
+            stringResource(R.string.jxfw_keystore_reassurance),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 4.dp),
+        )
+        TextButton(onClick = { showLogout = true }) {
+            Text(stringResource(R.string.jxfw_logout), color = MaterialTheme.colorScheme.error)
         }
-    }
-    Text(
-        stringResource(R.string.jxfw_keystore_reassurance),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(horizontal = 4.dp),
-    )
-    TextButton(onClick = { showLogout = true }) {
-        Text(stringResource(R.string.jxfw_logout), color = MaterialTheme.colorScheme.error)
     }
 
     if (showResetConfirm) {

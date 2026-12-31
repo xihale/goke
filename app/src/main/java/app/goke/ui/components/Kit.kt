@@ -455,10 +455,10 @@ fun MintScreen(
                         .then(pullModifier),
                 ) {
                     content()
-                    if (pullState != null) {
+                    if (pullState != null && !isRefreshing && pullState.distanceFraction > 0f) {
                         MintPullToRefreshIndicator(
                             state = pullState,
-                            isRefreshing = isRefreshing,
+                            isRefreshing = false,
                             modifier = Modifier.align(Alignment.TopCenter),
                         )
                     }
