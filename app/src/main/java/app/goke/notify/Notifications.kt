@@ -21,6 +21,7 @@ import android.view.KeyEvent
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.edit
 import androidx.core.net.toUri
 import app.goke.BuildConfig
 import app.goke.DeepLinks
@@ -205,7 +206,7 @@ object Notifications {
                     lockscreenVisibility = Notification.VISIBILITY_PUBLIC
                 },
             )
-            sp.edit().putInt(GokeApp.KEY_CHANNELS_VERSION_CODE, versionCode).apply()
+            sp.edit { putInt(GokeApp.KEY_CHANNELS_VERSION_CODE, versionCode) }
             ensuredAppCtxIdentity = identity
             ensuredVersionCode = versionCode
         }
