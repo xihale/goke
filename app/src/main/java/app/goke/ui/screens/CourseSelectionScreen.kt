@@ -97,6 +97,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.R
 import app.goke.core.jxfw.JxfwParse
@@ -1479,7 +1480,7 @@ private fun XkCookieSessionSheet(
                                 runCatching {
                                     val targetUrl = portalHost.ifBlank { "https://jxfw.gdut.edu.cn" }
                                     val url = if (targetUrl.startsWith("http")) targetUrl else "https://$targetUrl"
-                                    ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+                                    ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, url.toUri()))
                                 }.onFailure {
                                     android.widget.Toast
                                         .makeText(ctx, resources.getString(R.string.xk_cookie_browser_failed), android.widget.Toast.LENGTH_SHORT)
