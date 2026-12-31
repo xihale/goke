@@ -287,6 +287,47 @@ class WorkStudyBalanceTest {
     }
 
     @Test
+    fun valleyFillNeverUsesPeriod8OrEveningStudy() {
+        // 使用广工默认作息（1~7 节 08:30–12:00 / 13:50–16:15；第 8 节 16:30 起，10~12 节晚修 18:30–20:55）
+        val gdutSem =
+            Semester(
+                id = "gdut",
+                name = "2026秋",
+                week1Monday = LocalDate.of(2026, 8, 31),
+                totalWeeks = 20,
+            )
+        val shifts =
+            listOf(
+                Course(id = "s1", semesterId = gdutSem.id, name = "图书馆助理", dayOfWeek = 2, startPeriod = 5, endPeriod = 8, weeks = setOf(14), source = Source.IMPORT, kind = EventKind.SHIFT),
+                Course(id = "s2", semesterId = gdutSem.id, name = "图书馆助理", dayOfWeek = 3, startPeriod = 5, endPeriod = 8, weeks = setOf(14), source = Source.IMPORT, kind = EventKind.SHIFT),
+                Course(id = "s3", semesterId = gdutSem.id, name = "图书馆助理", dayOfWeek = 4, startPeriod = 1, endPeriod = 4, weeks = setOf(14), source = Source.IMPORT, kind = EventKind.SHIFT),
+            )
+        // 占满所有 1~7 节常规课程，验证即使无空闲 1~7 节也不会溢出到第 8 节或晚修
+        val fullDayClasses =
+            (1..5).flatMap { dow ->
+                listOf(
+                    Course(id = "m-$dow", semesterId = gdutSem.id, name = "上午课", dayOfWeek = dow, startPeriod = 1, endPeriod = 4, weeks = (14..18).toSet(), source = Source.IMPORT, kind = EventKind.NORMAL),
+                    Course(id = "a-$dow", semesterId = gdutSem.id, name = "下午课", dayOfWeek = dow, startPeriod = 5, endPeriod = 7, weeks = (14..18).toSet(), source = Source.IMPORT, kind = EventKind.NORMAL),
+                )
+            }
+        val snap = Snapshot(semesters = listOf(gdutSem), courses = shifts + fullDayClasses)
+        val summary = WorkStudyLogic.summarizeMonth(snap, YearMonth.of(2026, 12), hourlyWage = 23.7)
+        val plan = WorkStudyBalancePlanner.planMonth(snap, summary, policy = WorkStudyPolicy())
+        assertIntervalsValid(plan.plannedEntries)
+
+        val filled = plan.adjustments.filter { it.kind == WorkStudyAdjustmentKind.FILLED_FROM_WEEK }
+        assertTrue(filled.isNotEmpty())
+        val period7End = LocalTime.of(16, 15)
+        for (adj in filled) {
+            val (sStr, eStr) = adj.timeRange!!.split(" - ")
+            val s = LocalTime.parse(sStr.trim())
+            val e = LocalTime.parse(eStr.trim())
+            assertFalse(e.isAfter(period7End), "Filled slot ${adj.timeRange} exceeded period 7 end $period7End")
+            assertFalse(s.isBefore(LocalTime.of(8, 30)), "Filled slot ${adj.timeRange} started before period 1")
+        }
+    }
+
+    @Test
     fun partialMonthMaxDateKeepsOverflowInMonthInsteadOfFalseCarryOut() {
         // 第13周 12/1 4h + 12/2 4h + 12/3 2h = 10h，整月仅 10h（远低于 32h）
         // 截止日期 maxDate = 12/6（当周内）：当周内已满 8h，剩余 2h 必须记为 unplacedInMonth 而不是 carryOut!

@@ -182,18 +182,17 @@ data class WorkStudyBalancePlan(
 object WorkStudyBalancePlanner {
     private const val DAY_MAX_MIN = 23 * 60 + 59
     private const val MIN_FILL_CHUNK_MIN = 15
-    private const val FALLBACK_DAY_START_MIN = 8 * 60
-    private const val FALLBACK_DAY_END_MIN = 22 * 60
+    private const val MAX_FILL_PERIOD_INDEX = 7
+    private const val WINDOW_BREAK_GAP_MIN = 30
 
     private val HHMM_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
     private val json = Json { ignoreUnknownKeys = true }
 
-    /** 优先选择的日间填谷时段（下午 → 上午 → 傍晚）。 */
-    private val PREFERRED_WINDOWS =
+    /** 默认日间工作窗口（对应广工作息 1~7 节：下午 5~7 节 → 上午 1~4 节，不包含第 8 节及晚修）。 */
+    private val DEFAULT_PREFERRED_WINDOWS =
         listOf(
-            (14 * 60) to (18 * 60),
+            (13 * 60 + 50) to (16 * 60 + 15),
             (8 * 60 + 30) to (12 * 60),
-            (18 * 60 + 30) to (21 * 60 + 30),
         )
 
     private data class MinuteRange(
@@ -580,7 +579,8 @@ object WorkStudyBalancePlanner {
                 projectedCarryOutMin
             }
 
-        // 4. 在本月符合条件且未锁定的日期内填谷（避让已有排班与常规上课时间）。
+        // 4. 在本月符合条件且未锁定的日期内填谷（仅限 1~7 节工作时间，避让已有排班与常规上课时间）。
+        val fillWindows = resolveFillWindows(snapshot)
         val classBusyByDate = extractClassBusyRanges(snapshot, month, courseTitle)
         val eligibleEnd = maxDate?.let { minOf(it, month.atEndOfMonth()) } ?: month.atEndOfMonth()
         val monthDates = datesBetween(month.atDay(1), eligibleEnd).filter { it !in lockedByDate.keys }
@@ -603,6 +603,7 @@ object WorkStudyBalancePlanner {
                         lockedByDate = lockedByDate,
                         mutableByDate = mutableByDate,
                         classBusyByDate = classBusyByDate,
+                        fillWindows = fillWindows,
                         weeklyCapMin = weeklyCapMin,
                         dailySoftMin = dailySoftMin,
                         dailyHardMin = dailyHardMin,
@@ -736,6 +737,7 @@ object WorkStudyBalancePlanner {
         lockedByDate: Map<LocalDate, Int>,
         mutableByDate: LinkedHashMap<LocalDate, MutableDay>,
         classBusyByDate: Map<LocalDate, List<MinuteRange>>,
+        fillWindows: List<Pair<Int, Int>>,
         weeklyCapMin: Int,
         dailySoftMin: Int,
         dailyHardMin: Int,
@@ -768,6 +770,7 @@ object WorkStudyBalancePlanner {
                                     desiredMinutes = minOf(remaining, weekRoom, dayRoom),
                                     existingShifts = existingRanges,
                                     classBusy = classBusyByDate[date].orEmpty(),
+                                    fillWindows = fillWindows,
                                 ) ?: return@mapNotNull null
                             val slotLen = freeSlot.length
                             if (slotLen <= 0) return@mapNotNull null
@@ -831,30 +834,58 @@ object WorkStudyBalancePlanner {
         val range: MinuteRange,
     )
 
+    /** 提取 1~7 节工作窗口（按午休等 >30 分钟间隔拆段，偏好下午 → 上午，绝不使用第 8 节及之后）。 */
+    private fun resolveFillWindows(snapshot: Snapshot?): List<Pair<Int, Int>> {
+        val periods =
+            snapshot
+                ?.live()
+                ?.currentSemester
+                ?.periods
+                ?.filter { it.index in 1..MAX_FILL_PERIOD_INDEX }
+                ?.sortedBy { it.index }
+                .orEmpty()
+        if (periods.isEmpty()) return DEFAULT_PREFERRED_WINDOWS
+
+        val segments = mutableListOf<Pair<Int, Int>>()
+        var segStart = toMinutes(periods.first().start)
+        var segEnd = toMinutes(periods.first().end)
+        for (i in 1 until periods.size) {
+            val pStart = toMinutes(periods[i].start)
+            val pEnd = toMinutes(periods[i].end)
+            if (pStart - segEnd > WINDOW_BREAK_GAP_MIN) {
+                if (segEnd > segStart) segments += segStart to segEnd
+                segStart = pStart
+                segEnd = pEnd
+            } else {
+                segEnd = max(segEnd, pEnd)
+            }
+        }
+        if (segEnd > segStart) segments += segStart to segEnd
+        if (segments.isEmpty()) return DEFAULT_PREFERRED_WINDOWS
+        return segments.asReversed()
+    }
+
     private fun findFreeSlot(
         desiredMinutes: Int,
         existingShifts: List<MinuteRange>,
         classBusy: List<MinuteRange>,
+        fillWindows: List<Pair<Int, Int>>,
     ): MinuteRange? {
         if (desiredMinutes <= 0) return null
         val shiftBusy = mergeRanges(existingShifts)
         val combinedBusy = mergeRanges(existingShifts + classBusy)
 
-        // 1) 优先在日间黄金窗口避开排班 + 课程
-        for ((wStart, wEnd) in PREFERRED_WINDOWS) {
+        // 1) 优先在 1~7 节工作窗口避开排班 + 课程
+        for ((wStart, wEnd) in fillWindows) {
             val slot = firstGapInWindow(wStart, wEnd, combinedBusy, desiredMinutes)
             if (slot != null) return slot
         }
-        // 2) 扩展至 08:00–22:00 避开排班 + 课程
-        firstGapInWindow(FALLBACK_DAY_START_MIN, FALLBACK_DAY_END_MIN, combinedBusy, desiredMinutes)?.let { return it }
-        // 3) 若课表全满，仅避开排班（优先日间窗口，再 08:00–22:00）
-        for ((wStart, wEnd) in PREFERRED_WINDOWS) {
+        // 2) 若 1~7 节课表全满，仅避开排班（仍严格限制在 1~7 节内，不填到第 8 节及晚修）
+        for ((wStart, wEnd) in fillWindows) {
             val slot = firstGapInWindow(wStart, wEnd, shiftBusy, desiredMinutes)
             if (slot != null) return slot
         }
-        firstGapInWindow(FALLBACK_DAY_START_MIN, FALLBACK_DAY_END_MIN, shiftBusy, desiredMinutes)?.let { return it }
-        // 4) 最后兜底 00:00–23:59（确保绝不重叠已有排班）
-        return firstGapInWindow(0, DAY_MAX_MIN, shiftBusy, desiredMinutes)
+        return null
     }
 
     private fun firstGapInWindow(
