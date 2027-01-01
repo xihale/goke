@@ -102,6 +102,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.BuildConfig
 import app.goke.R
+import app.goke.calendar.CalendarSubscriptionStore
 import app.goke.core.agenda.Agenda
 import app.goke.core.agenda.CountdownSchedule
 import app.goke.core.agenda.ExamSchedule
@@ -382,8 +383,14 @@ fun SettingsScreen() {
                         CampusHubCard { nav.push(Route.Jxfw()) }
                     }
                     item(key = "academic_section", contentType = "form_section") {
-                        val noticesState by app.jxfw.noticesState.collectAsStateWithLifecycle()
-                        val unreadNotices = noticesState.activeUnreadIds.size
+                        val jxfwAdapter by app.jxfwStateFlow.collectAsStateWithLifecycle()
+                        LaunchedEffect(jxfwAdapter) {
+                            if (jxfwAdapter != null || withContext(Dispatchers.IO) { app.hasPersistedJxfwData() }) {
+                                withContext(Dispatchers.IO) { app.jxfw.hydrateNotices() }
+                            }
+                        }
+                        val noticesState = jxfwAdapter?.noticesState?.collectAsStateWithLifecycle()?.value
+                        val unreadNotices = noticesState?.activeUnreadIds?.size ?: 0
                         ExpressiveGroup(title = stringResource(R.string.me_section_academic)) {
                             item {
                                 NavRow(
@@ -425,10 +432,16 @@ fun SettingsScreen() {
                         }
                     }
                     item(key = "campus_tools_section", contentType = "form_section") {
-                        val hwState by app.hotWater.state.collectAsStateWithLifecycle()
+                        val hwAdapter by app.hotWaterStateFlow.collectAsStateWithLifecycle()
+                        LaunchedEffect(hwAdapter) {
+                            if (hwAdapter != null || withContext(Dispatchers.IO) { app.hasPersistedHotWaterData() }) {
+                                withContext(Dispatchers.IO) { app.hotWater.ensureHydrated() }
+                            }
+                        }
+                        val hwState = hwAdapter?.state?.collectAsStateWithLifecycle()?.value
                         val hwTrailing =
                             when {
-                                !hwState.isBound -> {
+                                hwState == null || !hwState.isBound -> {
                                     stringResource(R.string.hotwater_status_unbound)
                                 }
 
@@ -981,8 +994,14 @@ fun RemindersScreen(onBack: () -> Unit) {
                 }
             }
             val snap = liveSnapshot()
-            val subState by app.calendarSubscriptions.state.collectAsStateWithLifecycle()
-            val subscribedEvents = remember(subState) { subState.enabledOverlayEvents }
+            val subManager by app.calendarSubscriptionsStateFlow.collectAsStateWithLifecycle()
+            LaunchedEffect(subManager) {
+                if (subManager != null || withContext(Dispatchers.IO) { CalendarSubscriptionStore.hasPersistedFile(ctx) }) {
+                    withContext(Dispatchers.IO) { app.calendarSubscriptions.ensureLoaded() }
+                }
+            }
+            val subState = subManager?.state?.collectAsStateWithLifecycle()?.value
+            val subscribedEvents = remember(subState) { subState?.enabledOverlayEvents.orEmpty() }
             ExpressiveGroup(title = stringResource(R.string.reminders_section_digest)) {
                 item {
                     Column {
@@ -1299,11 +1318,17 @@ private fun CalendarSyncNavRow(onOpen: () -> Unit) {
 internal fun calendarSyncStatusSummary(): String {
     val app = LocalApp.current
     val calState by app.calendarSync.state.collectAsStateWithLifecycle()
-    val subState by app.calendarSubscriptions.state.collectAsStateWithLifecycle()
+    val subManager by app.calendarSubscriptionsStateFlow.collectAsStateWithLifecycle()
+    LaunchedEffect(subManager) {
+        if (subManager != null || withContext(Dispatchers.IO) { CalendarSubscriptionStore.hasPersistedFile(app) }) {
+            withContext(Dispatchers.IO) { app.calendarSubscriptions.ensureLoaded() }
+        }
+    }
+    val subState = subManager?.state?.collectAsStateWithLifecycle()?.value
     val webDavState by app.webDavSync.state.collectAsStateWithLifecycle()
     return formatCalendarSyncStatus(
         webDavActive = webDavState.prefs.enabled && webDavState.prefs.isConfigured,
-        activeSubCount = subState.subscriptions.count { it.enabled },
+        activeSubCount = subState?.subscriptions?.count { it.enabled } ?: 0,
         calEnabled = calState.prefs.enabled,
         calCount = calState.prefs.selectedCalendarIds.size,
     )
@@ -1343,9 +1368,15 @@ internal fun formatCalendarSyncStatus(
 @Composable
 private fun CampusHubCard(onOpen: () -> Unit) {
     val app = LocalApp.current
-    val jxfwState by app.jxfw.state.collectAsStateWithLifecycle()
+    val jxfwAdapter by app.jxfwStateFlow.collectAsStateWithLifecycle()
+    LaunchedEffect(jxfwAdapter) {
+        if (jxfwAdapter != null || withContext(Dispatchers.IO) { app.hasPersistedJxfwUser() }) {
+            withContext(Dispatchers.IO) { app.jxfw.hydrate() }
+        }
+    }
+    val jxfwState = jxfwAdapter?.state?.collectAsStateWithLifecycle()?.value
     val snap = liveSnapshot()
-    val studentId = jxfwState.username?.takeIf { it.isNotBlank() }
+    val studentId = jxfwState?.username?.takeIf { it.isNotBlank() }
     val semesterName = snap.currentSemester?.name?.takeIf { it.isNotBlank() }
     val scheme = MaterialTheme.colorScheme
 
@@ -1407,20 +1438,27 @@ private fun CampusHubCard(onOpen: () -> Unit) {
 @Composable
 private fun GradesNavRow(onOpen: () -> Unit) {
     val app = LocalApp.current
-    val gradesState by app.jxfw.gradesState.collectAsStateWithLifecycle()
+    val jxfwAdapter by app.jxfwStateFlow.collectAsStateWithLifecycle()
+    LaunchedEffect(jxfwAdapter) {
+        if (jxfwAdapter != null || withContext(Dispatchers.IO) { app.hasPersistedJxfwData() }) {
+            withContext(Dispatchers.IO) { app.jxfw.hydrateGrades() }
+        }
+    }
+    val gradesState = jxfwAdapter?.gradesState?.collectAsStateWithLifecycle()?.value
     // 与成绩页同一口径：有培养方案时只汇总方案命中的课程，抓不到方案时保持全课程。
-    val planCodes = gradesState.plan?.courseCodes.orEmpty()
+    val grades = gradesState?.grades.orEmpty()
+    val planCodes = gradesState?.plan?.courseCodes.orEmpty()
     val summary =
-        remember(gradesState.grades, planCodes) {
-            if (gradesState.grades.isEmpty()) {
+        remember(grades, planCodes) {
+            if (grades.isEmpty()) {
                 null
             } else {
                 val counted =
                     if (planCodes.isEmpty()) {
-                        gradesState.grades
+                        grades
                     } else {
-                        val keys = JxfwParse.countedGradeKeys(planCodes, gradesState.grades)
-                        gradesState.grades.filter { it.filterKey in keys }
+                        val keys = JxfwParse.countedGradeKeys(planCodes, grades)
+                        grades.filter { it.filterKey in keys }
                     }
                 JxfwParse.summarizeGrades(counted)
             }
@@ -1445,7 +1483,19 @@ internal fun ExamsNavRow(onOpen: () -> Unit) {
     val app = LocalApp.current
     val snap = liveSnapshot()
     val st by app.settings.flow.collectAsStateWithLifecycle()
-    val gradesState by app.jxfw.gradesState.collectAsStateWithLifecycle()
+    val jxfwAdapter by app.jxfwStateFlow.collectAsStateWithLifecycle()
+    LaunchedEffect(jxfwAdapter) {
+        if (jxfwAdapter != null || withContext(Dispatchers.IO) { app.hasPersistedJxfwData() }) {
+            withContext(Dispatchers.IO) { app.jxfw.hydrateGrades() }
+        }
+    }
+    val grades =
+        jxfwAdapter
+            ?.gradesState
+            ?.collectAsStateWithLifecycle()
+            ?.value
+            ?.grades
+            .orEmpty()
     val upcomingCount =
         remember(
             snap.semesters,
@@ -1455,14 +1505,14 @@ internal fun ExamsNavRow(onOpen: () -> Unit) {
             snap.tasks,
             st.deferredExamKeys,
             st.dismissedAutoDeferredExamKeys,
-            gradesState.grades,
+            grades,
         ) {
             recompositionCounter?.invoke("ExamsNavRowCompute")
             ExamSchedule
                 .build(
                     snap = snap,
                     now = java.time.LocalDateTime.now(),
-                    grades = gradesState.grades,
+                    grades = grades,
                     manualDeferredKeys = st.deferredExamKeys,
                     dismissedAutoDeferredKeys = st.dismissedAutoDeferredExamKeys,
                     semesterId = snap.currentSemester?.id,
@@ -1508,8 +1558,14 @@ internal fun CountdownsNavRow(onOpen: () -> Unit) {
 @Composable
 private fun PhysicalTestNavRow(onOpen: () -> Unit) {
     val app = LocalApp.current
-    val tzcsState by app.tzcs.state.collectAsStateWithLifecycle()
-    val latest = tzcsState.latestSummaryReport
+    val tzcsAdapter by app.tzcsStateFlow.collectAsStateWithLifecycle()
+    LaunchedEffect(tzcsAdapter) {
+        if (tzcsAdapter != null || withContext(Dispatchers.IO) { app.hasPersistedTzcsData() }) {
+            withContext(Dispatchers.IO) { app.tzcs.hydrate() }
+        }
+    }
+    val tzcsState = tzcsAdapter?.state?.collectAsStateWithLifecycle()?.value
+    val latest = tzcsState?.latestSummaryReport
     val trailing =
         if (latest != null && TzcsParse.hasRecordedScores(latest) && latest.totalScore.isNotBlank()) {
             stringResource(R.string.tzcs_score_value, latest.totalScore)
@@ -1532,13 +1588,18 @@ internal fun WorkStudyNavRow(onOpen: () -> Unit) {
     val app = LocalApp.current
     val snap = liveSnapshot()
     val st by app.settings.flow.collectAsStateWithLifecycle()
-    val wsState by app.workStudy.state.collectAsStateWithLifecycle()
-    LaunchedEffect(app.workStudy.isSupported) {
-        if (app.workStudy.isSupported) app.workStudy.hydrate()
+    val wsAdapter by app.workStudyStateFlow.collectAsStateWithLifecycle()
+    LaunchedEffect(wsAdapter) {
+        if (wsAdapter != null || withContext(Dispatchers.IO) { app.hasPersistedWorkStudyData() }) {
+            withContext(Dispatchers.IO) {
+                if (app.workStudy.isSupported) app.workStudy.hydrate()
+            }
+        }
     }
+    val wsState = wsAdapter?.state?.collectAsStateWithLifecycle()?.value
     val currentMonth = remember { YearMonth.now() }
     val currentMonthStr = currentMonth.toString()
-    val syncedBrief = wsState.monthCache(currentMonthStr)?.brief
+    val syncedBrief = wsState?.monthCache(currentMonthStr)?.brief
     val hourlyWage = syncedBrief?.hourlyWage?.takeIf { it > 0.0 } ?: st.workStudyHourlyWage.toDouble()
     val summary =
         remember(
@@ -1589,11 +1650,16 @@ internal fun WorkStudyNavRow(onOpen: () -> Unit) {
 @Composable
 private fun ErkeNavRow(onOpen: () -> Unit) {
     val app = LocalApp.current
-    val erkeState by app.erke.state.collectAsStateWithLifecycle()
-    LaunchedEffect(app.erke.isSupported) {
-        if (app.erke.isSupported) app.erke.hydrate()
+    val erkeAdapter by app.erkeStateFlow.collectAsStateWithLifecycle()
+    LaunchedEffect(erkeAdapter) {
+        if (erkeAdapter != null || withContext(Dispatchers.IO) { app.hasPersistedErkeData() }) {
+            withContext(Dispatchers.IO) {
+                if (app.erke.isSupported) app.erke.hydrate()
+            }
+        }
     }
-    val totalPeriods = erkeState.overview?.totalPeriods
+    val erkeState = erkeAdapter?.state?.collectAsStateWithLifecycle()?.value
+    val totalPeriods = erkeState?.overview?.totalPeriods
     val trailing =
         if (totalPeriods != null && erkeState.lastSyncAt != null) {
             stringResource(R.string.erke_nav_hours, formatWorkStudyHours(totalPeriods))
@@ -1613,14 +1679,19 @@ private fun ErkeNavRow(onOpen: () -> Unit) {
 private fun RepairNavRow(onOpen: () -> Unit) {
     val app = LocalApp.current
     val st by app.settings.flow.collectAsStateWithLifecycle()
-    val repairState by app.repair.state.collectAsStateWithLifecycle()
-    LaunchedEffect(app.repair.isSupported) {
-        if (app.repair.isSupported) app.repair.hydrate()
+    val repairAdapter by app.repairStateFlow.collectAsStateWithLifecycle()
+    LaunchedEffect(repairAdapter) {
+        if (repairAdapter != null || withContext(Dispatchers.IO) { app.hasPersistedRepairData() }) {
+            withContext(Dispatchers.IO) {
+                if (app.repair.isSupported) app.repair.hydrate()
+            }
+        }
     }
+    val repairState = repairAdapter?.state?.collectAsStateWithLifecycle()?.value
     val completedIds = st.repairDraftPrefs.locallyCompletedOrderIds
     val activeCount =
-        remember(repairState.orders, completedIds) {
-            repairState.orders.count { it.isEffectivelyActive(completedIds) }
+        remember(repairState?.orders, completedIds) {
+            repairState?.orders?.count { it.isEffectivelyActive(completedIds) } ?: 0
         }
     val trailing =
         if (activeCount > 0) {

@@ -71,7 +71,7 @@ class WorkStudySyncManagerTest {
             val settings = Settings(workStudyJobId = "job1", workStudyHourlyWage = 23.7f)
             val manager =
                 WorkStudySyncManager(
-                    workStudy = adapter,
+                    workStudyProvider = { adapter },
                     settingsProvider = { settings },
                     snapshotProvider = { currentSnap },
                     hasCredentials = { true },
@@ -127,7 +127,7 @@ class WorkStudySyncManagerTest {
             val settings = Settings(workStudyJobId = "job1", workStudyHourlyWage = 23.7f, workStudyBalanceEnabled = true)
             val manager =
                 WorkStudySyncManager(
-                    workStudy = adapter,
+                    workStudyProvider = { adapter },
                     settingsProvider = { settings },
                     snapshotProvider = { currentSnap },
                     hasCredentials = { true },
@@ -161,10 +161,14 @@ class WorkStudySyncManagerTest {
     fun skipsAllNetworkCallsWhenCredentialsMissing() =
         runBlocking {
             val adapter = FakeWorkStudyAdapter()
+            var providerCalls = 0
             var currentSnap = Snapshot(semesters = listOf(sem))
             val manager =
                 WorkStudySyncManager(
-                    workStudy = adapter,
+                    workStudyProvider = {
+                        providerCalls++
+                        adapter
+                    },
                     settingsProvider = { Settings() },
                     snapshotProvider = { currentSnap },
                     hasCredentials = { false },
@@ -180,6 +184,7 @@ class WorkStudySyncManagerTest {
             manager.onLocalSnapshotChanged(currentSnap)
             manager.flushPendingLocalChanges()
 
+            assertEquals(0, providerCalls)
             assertEquals(0, adapter.fetchCount)
             assertTrue(adapter.submittedDates.isEmpty())
             assertTrue(adapter.deletedIds.isEmpty())
@@ -205,7 +210,7 @@ class WorkStudySyncManagerTest {
         var courseTitleCalls = 0
         val manager =
             WorkStudySyncManager(
-                workStudy = adapter,
+                workStudyProvider = { adapter },
                 settingsProvider = { Settings(workStudyJobId = "job1", workStudyHourlyWage = 23.7f) },
                 snapshotProvider = { currentSnap },
                 hasCredentials = { true },
@@ -250,7 +255,7 @@ class WorkStudySyncManagerTest {
         var courseTitleCalls = 0
         val manager =
             WorkStudySyncManager(
-                workStudy = adapter,
+                workStudyProvider = { adapter },
                 settingsProvider = { Settings(workStudyJobId = "job1", workStudyHourlyWage = 23.7f) },
                 snapshotProvider = { currentSnap },
                 hasCredentials = { true },
@@ -321,7 +326,7 @@ class WorkStudySyncManagerTest {
         val dispatcher = RecordingQueueDispatcher()
         val manager =
             WorkStudySyncManager(
-                workStudy = adapter,
+                workStudyProvider = { adapter },
                 settingsProvider = { Settings(workStudyJobId = "job1", workStudyHourlyWage = 23.7f) },
                 snapshotProvider = { currentSnap },
                 hasCredentials = { true },
@@ -368,7 +373,7 @@ class WorkStudySyncManagerTest {
             var credsAvailable = false
             val manager =
                 WorkStudySyncManager(
-                    workStudy = adapter,
+                    workStudyProvider = { adapter },
                     settingsProvider = { Settings(workStudyJobId = "job1", workStudyHourlyWage = 23.7f) },
                     snapshotProvider = { currentSnap },
                     hasCredentials = { credsAvailable },

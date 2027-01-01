@@ -199,6 +199,8 @@ open class CalendarSubscriptionStore(
         private const val EVENT_FILE_SUFFIX = ".json"
         private val EVENTS_LIST_SERIALIZER = ListSerializer(Event.serializer())
 
+        internal fun hasPersistedFile(context: Context): Boolean = File(context.filesDir, FILE_NAME).exists()
+
         internal fun eventCacheFileName(subscriptionId: String): String {
             val encoded =
                 Base64

@@ -243,8 +243,10 @@ import app.goke.ui.theme.LocalLiquidGlassEnabled
 import app.goke.ui.theme.MintColors
 import app.goke.ui.theme.MintTheme
 import app.goke.ui.weekdayShort
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
@@ -425,7 +427,18 @@ fun TimetableScreen(renderWallpaper: Boolean = true) {
     val nowState = rememberNowGatedState()
     val today by rememberTodayGated(nowState)
     val adv by app.advanced.state.collectAsStateWithLifecycle()
-    val jxfwState by app.jxfw.state.collectAsStateWithLifecycle()
+    val jxfwAdapter by app.jxfwStateFlow.collectAsStateWithLifecycle()
+    LaunchedEffect(jxfwAdapter) {
+        if (jxfwAdapter != null || withContext(Dispatchers.IO) { app.hasPersistedJxfwUser() }) {
+            withContext(Dispatchers.IO) { app.jxfw.hydrate() }
+        }
+    }
+    val jxfwLoggedIn =
+        jxfwAdapter
+            ?.state
+            ?.collectAsStateWithLifecycle()
+            ?.value
+            ?.loggedIn == true
     val primarySem = snap.currentSemester
     var viewedSemesterId by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(viewedSemesterId, snap.semesters) {
@@ -459,7 +472,7 @@ fun TimetableScreen(renderWallpaper: Boolean = true) {
                 }
             }
             TimetableEmptyImportHub(
-                loggedIn = jxfwState.loggedIn,
+                loggedIn = jxfwLoggedIn,
                 onImportJxfw = { nav.push(Route.Jxfw()) },
                 onImportShare = { nav.push(Route.ShareImport()) },
                 onImportFile = { nav.push(Route.Import(null)) },
@@ -1108,7 +1121,7 @@ fun TimetableScreen(renderWallpaper: Boolean = true) {
                 exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
             ) {
                 EmptyTimetableBanner(
-                    loggedIn = jxfwState.loggedIn,
+                    loggedIn = jxfwLoggedIn,
                     onImportJxfw = { nav.push(Route.Jxfw()) },
                     onOpenImportHub = { showImportSheet = true },
                     onDismiss = { emptyBannerDismissed = true },
@@ -1384,7 +1397,7 @@ fun TimetableScreen(renderWallpaper: Boolean = true) {
         )
         TimetableImportSheet(
             visible = showImportSheet,
-            loggedIn = jxfwState.loggedIn,
+            loggedIn = jxfwLoggedIn,
             onDismiss = { showImportSheet = false },
             onImportJxfw = {
                 showImportSheet = false

@@ -30,7 +30,7 @@ import kotlin.coroutines.resume
  * - 当本地某天排班被彻底清空（请假取消/删除课程）且远端存在记录时，删除对应远端条目。
  */
 class WorkStudySyncManager(
-    private val workStudy: WorkStudyAdapter,
+    private val workStudyProvider: () -> WorkStudyAdapter,
     private val settingsProvider: () -> Settings,
     private val snapshotProvider: () -> Snapshot,
     private val hasCredentials: () -> Boolean,
@@ -71,7 +71,6 @@ class WorkStudySyncManager(
             ) {
                 return
             }
-            if (!workStudy.isSupported) return
             pendingSnapshotPairs.addLast(prev to snapshot)
             debounceJob?.cancel()
             debounceJob =
@@ -92,7 +91,7 @@ class WorkStudySyncManager(
                 copy
             }
         withContext(ioDispatcher) {
-            if (!canSync()) return@withContext
+            if (!hasCredentials()) return@withContext
             val title = courseTitle()
             val addedDates = linkedSetOf<LocalDate>()
             val emptiedDates = linkedSetOf<LocalDate>()
@@ -110,6 +109,8 @@ class WorkStudySyncManager(
             }
             val delta = LocalShiftDelta(addedDates = addedDates, emptiedDates = emptiedDates)
             if (delta.isEmpty) return@withContext
+            val workStudy = workStudyProvider()
+            if (!workStudy.isSupported) return@withContext
             workStudy.hydrate()
             syncMutex.withLock {
                 val st = settingsProvider()
@@ -189,15 +190,14 @@ class WorkStudySyncManager(
                     if (plan.toSubmit.isEmpty()) continue
 
                     val resolvedJobId = st.workStudyJobId.trim().ifEmpty { wsNow.jobApplicationId.trim() }
-                    submitEntriesAwait(monthStr, resolvedJobId, plan.toSubmit, localHoursUpToToday)
+                    submitEntriesAwait(workStudy, monthStr, resolvedJobId, plan.toSubmit, localHoursUpToToday)
                 }
             }
         }
     }
 
-    private fun canSync(): Boolean = workStudy.isSupported && hasCredentials()
-
     private suspend fun submitEntriesAwait(
+        workStudy: WorkStudyAdapter,
         month: String,
         jobApplicationId: String,
         entries: List<PlannedTimesheetEntry>,

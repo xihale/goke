@@ -12,6 +12,7 @@ import android.os.Looper
 import androidx.core.content.edit
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.test.core.app.ApplicationProvider
+import app.goke.calendar.CalendarSubscriptionStore
 import app.goke.calendar.CalendarSyncStore
 import app.goke.core.change.Edits
 import app.goke.core.model.Course
@@ -693,6 +694,49 @@ class ColdStartGuardTest {
         BootReceiver().onReceive(app, Intent(Intent.ACTION_BOOT_COMPLETED))
         waitUntil { app.isManagerInitializedForTest("focusTimer") }
         assertTrue(app.isManagerInitializedForTest("focusTimer"))
+    }
+
+    @Test
+    fun foregroundColdStartLeavesUnusedCampusAdaptersAndOptionalSubsystemsUninitialized() {
+        assertFalse(app.uiActive.value)
+        assertFalse(app.settings.value.parcelEnabled)
+        assertFalse(app.settings.value.smsCaptureEnabled)
+        assertFalse(CalendarSubscriptionStore.hasPersistedFile(app))
+
+        val sp = app.getSharedPreferences(PeriodicSync.GUARD_PREFS_NAME, Context.MODE_PRIVATE)
+        app.uiActive.value = true
+        waitUntil { sp.getInt(GokeApp.KEY_SHORTCUTS_VERSION_CODE, -1) == BuildConfig.VERSION_CODE }
+        waitElapsed(200L)
+
+        val deferredOnForeground =
+            listOf(
+                "tzcs",
+                "hotWater",
+                "workStudy",
+                "erke",
+                "repair",
+                "workStudySync",
+                "parcelRules",
+                "calendarSubscriptions",
+            )
+        for (name in deferredOnForeground) {
+            assertFalse(
+                "Foreground cold start without persisted data or flags must leave $name uninitialized",
+                app.isManagerInitializedForTest(name),
+            )
+        }
+
+        // Enabling parcelEnabled hydrates parcelRules on demand
+        app.settings.update { it.copy(parcelEnabled = true) }
+        waitUntil { app.isManagerInitializedForTest("parcelRules") }
+        assertTrue(app.isManagerInitializedForTest("parcelRules"))
+
+        // Adding a calendar subscription hydrates calendarSubscriptions cleanly on demand
+        val store = CalendarSubscriptionStore(app)
+        store.saveMetadata(emptyList())
+        assertTrue(CalendarSubscriptionStore.hasPersistedFile(app))
+        runBlocking { app.calendarSubscriptions.ensureLoaded() }
+        assertTrue(app.isManagerInitializedForTest("calendarSubscriptions"))
     }
 
     private fun waitElapsed(durationMs: Long) {

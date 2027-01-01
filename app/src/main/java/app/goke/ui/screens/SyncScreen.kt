@@ -77,7 +77,9 @@ import app.goke.ui.components.mintClickable
 import app.goke.ui.components.rememberCalendarPermissionRequester
 import app.goke.ui.icons.ExpandMore
 import app.goke.ui.theme.MintTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -104,6 +106,7 @@ fun CalendarSyncScreen(onBack: () -> Unit) {
     val calState by app.calendarSync.state.collectAsStateWithLifecycle()
     val subState by app.calendarSubscriptions.state.collectAsStateWithLifecycle()
     val davState by app.webDavSync.state.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { app.calendarSubscriptions.ensureLoaded() } }
 
     MintScreen(
         title = stringResource(R.string.cal_sync_title),
