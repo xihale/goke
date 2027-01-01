@@ -6,9 +6,11 @@ import android.content.Intent
 import android.os.Build
 import android.os.PowerManager
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -72,6 +74,7 @@ import app.goke.ui.LocalNav
 import app.goke.ui.Route
 import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.ExpressiveHeroCard
+import app.goke.ui.components.MintContentSwap
 import app.goke.ui.components.MintProgressIndicator
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.MintSearchBar
@@ -485,6 +488,14 @@ fun ReliabilityScreen(onBack: () -> Unit) {
     }
 }
 
+private enum class PortalBannerState {
+    OFFLINE,
+    DNS_FAILURE,
+    CONN_FAILURE,
+    ALL_REACHABLE,
+    PERMISSIONS_OK,
+}
+
 @Composable
 private fun PortalStatusBanner(
     snapshot: PortalCheckSnapshot,
@@ -493,116 +504,145 @@ private fun PortalStatusBanner(
     val hasOffline = snapshot.results.any { it.status is PortalProbeStatus.Offline }
     val hasDnsFailure = snapshot.results.any { it.status is PortalProbeStatus.DnsFailure }
     val hasConnFailure = snapshot.results.any { it.status is PortalProbeStatus.ConnectionOrTlsFailure }
-
-    when {
-        hasOffline -> {
-            ExpressiveHeroCard(containerColor = MaterialTheme.colorScheme.secondaryContainer) {
-                Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Icon(
-                        Icons.Rounded.Warning,
-                        null,
-                        Modifier.padding(top = 2.dp).size(24.dp),
-                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                    )
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            stringResource(R.string.portal_banner_offline_title),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        )
-                        Text(
-                            stringResource(R.string.portal_banner_offline_desc),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        )
-                    }
-                }
-            }
+    val bannerState =
+        when {
+            hasOffline -> PortalBannerState.OFFLINE
+            hasDnsFailure -> PortalBannerState.DNS_FAILURE
+            hasConnFailure -> PortalBannerState.CONN_FAILURE
+            snapshot.allReachable -> PortalBannerState.ALL_REACHABLE
+            permissionsAllOk -> PortalBannerState.PERMISSIONS_OK
+            else -> null
         }
-
-        hasDnsFailure -> {
-            ExpressiveHeroCard(containerColor = MaterialTheme.colorScheme.secondaryContainer) {
-                Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Icon(
-                        Icons.Rounded.Warning,
-                        null,
-                        Modifier.padding(top = 2.dp).size(24.dp),
-                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                    )
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            stringResource(R.string.portal_banner_dns_title),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        )
-                        Text(
-                            stringResource(R.string.portal_banner_dns_desc),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        )
+    var cachedBannerState by remember { mutableStateOf(bannerState) }
+    if (bannerState != null) {
+        cachedBannerState = bannerState
+    }
+    AnimatedVisibility(
+        visible = bannerState != null,
+        enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+        exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
+        label = "portal-status-banner-visibility",
+    ) {
+        val activeState = cachedBannerState
+        if (activeState != null) {
+            MintContentSwap(
+                targetState = activeState,
+                modifier = Modifier.fillMaxWidth(),
+                animateSize = true,
+                label = "portal-status-banner",
+            ) { state ->
+                when (state) {
+                    PortalBannerState.OFFLINE -> {
+                        ExpressiveHeroCard(containerColor = MaterialTheme.colorScheme.secondaryContainer) {
+                            Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Icon(
+                                    Icons.Rounded.Warning,
+                                    null,
+                                    Modifier.padding(top = 2.dp).size(24.dp),
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(
+                                        stringResource(R.string.portal_banner_offline_title),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    )
+                                    Text(
+                                        stringResource(R.string.portal_banner_offline_desc),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    )
+                                }
+                            }
+                        }
                     }
-                }
-            }
-        }
 
-        hasConnFailure -> {
-            ExpressiveHeroCard(containerColor = MaterialTheme.colorScheme.secondaryContainer) {
-                Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Icon(
-                        Icons.Rounded.Warning,
-                        null,
-                        Modifier.padding(top = 2.dp).size(24.dp),
-                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                    )
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            stringResource(R.string.portal_banner_conn_title),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        )
-                        Text(
-                            stringResource(R.string.portal_banner_conn_desc),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        )
+                    PortalBannerState.DNS_FAILURE -> {
+                        ExpressiveHeroCard(containerColor = MaterialTheme.colorScheme.secondaryContainer) {
+                            Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Icon(
+                                    Icons.Rounded.Warning,
+                                    null,
+                                    Modifier.padding(top = 2.dp).size(24.dp),
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(
+                                        stringResource(R.string.portal_banner_dns_title),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    )
+                                    Text(
+                                        stringResource(R.string.portal_banner_dns_desc),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    )
+                                }
+                            }
+                        }
                     }
-                }
-            }
-        }
 
-        snapshot.allReachable -> {
-            ExpressiveHeroCard(containerColor = MaterialTheme.colorScheme.primaryContainer) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Icon(Icons.Rounded.CheckCircle, null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            stringResource(R.string.portal_banner_ok_title),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        )
-                        Text(
-                            stringResource(if (permissionsAllOk) R.string.settings_perm_desc_ok else R.string.portal_banner_ok_desc),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        )
+                    PortalBannerState.CONN_FAILURE -> {
+                        ExpressiveHeroCard(containerColor = MaterialTheme.colorScheme.secondaryContainer) {
+                            Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Icon(
+                                    Icons.Rounded.Warning,
+                                    null,
+                                    Modifier.padding(top = 2.dp).size(24.dp),
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(
+                                        stringResource(R.string.portal_banner_conn_title),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    )
+                                    Text(
+                                        stringResource(R.string.portal_banner_conn_desc),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    )
+                                }
+                            }
+                        }
                     }
-                }
-            }
-        }
 
-        permissionsAllOk -> {
-            ExpressiveHeroCard(containerColor = MaterialTheme.colorScheme.primaryContainer) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Icon(Icons.Rounded.CheckCircle, null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
-                    Text(
-                        stringResource(R.string.settings_perm_desc_ok),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    )
+                    PortalBannerState.ALL_REACHABLE -> {
+                        ExpressiveHeroCard(containerColor = MaterialTheme.colorScheme.primaryContainer) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Icon(Icons.Rounded.CheckCircle, null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        stringResource(R.string.portal_banner_ok_title),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    )
+                                    Text(
+                                        stringResource(if (permissionsAllOk) R.string.settings_perm_desc_ok else R.string.portal_banner_ok_desc),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    PortalBannerState.PERMISSIONS_OK -> {
+                        ExpressiveHeroCard(containerColor = MaterialTheme.colorScheme.primaryContainer) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Icon(Icons.Rounded.CheckCircle, null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                                Text(
+                                    stringResource(R.string.settings_perm_desc_ok),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -685,9 +725,16 @@ private fun PortalProbeRow(
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (result.status is PortalProbeStatus.Checking) {
-                    MintProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-                    Spacer(Modifier.width(6.dp))
+                AnimatedVisibility(
+                    visible = result.status is PortalProbeStatus.Checking,
+                    enter = expandHorizontally(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                    exit = shrinkHorizontally(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
+                    label = "portal-probe-checking",
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        MintProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(6.dp))
+                    }
                 }
                 Text(
                     text = statusText,
@@ -696,24 +743,46 @@ private fun PortalProbeRow(
                 )
             }
             val articleId = result.recommendedFaqArticleId
-            if (guideLabelRes != null && articleId != null) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .mintClickable(role = Role.Button) { onOpenFaqArticle(articleId) },
-                ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            val guideState =
+                if (guideLabelRes != null && articleId != null) {
+                    guideLabelRes to articleId
+                } else {
+                    null
+                }
+            var cachedGuideState by remember { mutableStateOf(guideState) }
+            if (guideState != null) {
+                cachedGuideState = guideState
+            }
+            val showGuide = guideState != null
+            AnimatedVisibility(
+                visible = showGuide,
+                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
+                label = "portal-probe-guide",
+            ) {
+                val activeGuide = cachedGuideState
+                if (activeGuide != null) {
+                    val (labelResId, targetArticleId) = activeGuide
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .mintClickable(role = Role.Button) {
+                                    if (showGuide) onOpenFaqArticle(targetArticleId)
+                                },
                     ) {
-                        Text(
-                            text = stringResource(guideLabelRes),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        )
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        ) {
+                            Text(
+                                text = stringResource(labelResId),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            )
+                        }
                     }
                 }
             }

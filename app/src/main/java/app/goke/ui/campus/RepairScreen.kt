@@ -135,6 +135,7 @@ import app.goke.ui.components.TonalField
 import app.goke.ui.components.expressiveItemShape
 import app.goke.ui.components.isRepairProfileDraftDirty
 import app.goke.ui.components.isRepairQuickSubmitDirty
+import app.goke.ui.components.mintAnimateItem
 import app.goke.ui.components.mintClickable
 import app.goke.ui.theme.LocalThemeScope
 import app.goke.ui.theme.MintTheme
@@ -827,7 +828,7 @@ fun RepairScreen(onBack: () -> Unit) {
                     if (jxfwState.loggedIn && !sessionAuthenticated) {
                         item(key = "cleartext_gate") {
                             MintCard(
-                                modifier = Modifier.padding(bottom = 8.dp),
+                                modifier = mintAnimateItem().padding(bottom = 8.dp),
                             ) {
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Text(
@@ -852,8 +853,13 @@ fun RepairScreen(onBack: () -> Unit) {
                             }
                         }
                     }
-                    if (isBusy) {
-                        item(key = "loading") {
+                    item(key = "loading") {
+                        AnimatedVisibility(
+                            visible = isBusy,
+                            enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                            exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
+                            label = "repair-list-loading",
+                        ) {
                             MintLinearProgressIndicator(
                                 modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(CircleShape),
                             )
@@ -2246,7 +2252,12 @@ private fun RepairProfileEditorSheet(
                 fontWeight = FontWeight.SemiBold,
             )
 
-            if (schoolsLoadState == RepairSheetLoadState.Loading || buildingsLoadState == RepairSheetLoadState.Loading) {
+            AnimatedVisibility(
+                visible = schoolsLoadState == RepairSheetLoadState.Loading || buildingsLoadState == RepairSheetLoadState.Loading,
+                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
+                label = "repair-profile-sheet-loading",
+            ) {
                 MintLinearProgressIndicator(modifier = Modifier.fillMaxWidth().clip(CircleShape))
             }
 
@@ -2701,7 +2712,12 @@ private fun RepairQuickSubmitSheet(
                 fontWeight = FontWeight.SemiBold,
             )
 
-            if (loadingMeta) {
+            AnimatedVisibility(
+                visible = loadingMeta,
+                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
+                label = "repair-submit-sheet-loading",
+            ) {
                 MintLinearProgressIndicator(modifier = Modifier.fillMaxWidth().clip(CircleShape))
             }
 

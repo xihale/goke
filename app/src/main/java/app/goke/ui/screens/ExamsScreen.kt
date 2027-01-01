@@ -89,6 +89,7 @@ import app.goke.ui.components.InlineTabStrip
 import app.goke.ui.components.JxfwCaptchaRecoveryHost
 import app.goke.ui.components.JxfwErrorBanner
 import app.goke.ui.components.MintBottomSheet
+import app.goke.ui.components.MintContentSwap
 import app.goke.ui.components.MintProgressIndicator
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SectionLabel
@@ -637,14 +638,19 @@ private fun ExamsSummaryCard(
                     style = MaterialTheme.typography.labelLarge,
                     color = heroSubFg,
                 )
-                Text(
-                    heroText,
-                    style = MaterialTheme.typography.headlineMedium.copy(fontFeatureSettings = "tnum"),
-                    fontWeight = FontWeight.SemiBold,
-                    color = heroFg,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                MintContentSwap(
+                    targetState = heroText,
+                    label = "exams-hero-count",
+                ) { display ->
+                    Text(
+                        display,
+                        style = MaterialTheme.typography.headlineMedium.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.SemiBold,
+                        color = heroFg,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
             FilledTonalButton(
                 enabled = !busy,
@@ -656,22 +662,32 @@ private fun ExamsSummaryCard(
                         contentColor = scheme.onSurface,
                     ),
             ) {
-                if (busy) {
-                    MintProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        strokeWidth = 2.dp,
-                    )
-                    Spacer(Modifier.size(8.dp))
-                    Text(stringResource(R.string.exams_syncing), maxLines = 1)
-                } else {
-                    if (loggedIn) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.size(6.dp))
+                MintContentSwap(
+                    targetState = busy,
+                    contentAlignment = Alignment.Center,
+                    label = "exams-sync-action",
+                ) { isBusy ->
+                    if (isBusy) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            MintProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                            )
+                            Spacer(Modifier.size(8.dp))
+                            Text(stringResource(R.string.exams_syncing), maxLines = 1)
+                        }
+                    } else {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (loggedIn) {
+                                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.size(6.dp))
+                            }
+                            Text(
+                                stringResource(if (loggedIn) R.string.exams_sync else R.string.exams_bind_jxfw),
+                                maxLines = 1,
+                            )
+                        }
                     }
-                    Text(
-                        stringResource(if (loggedIn) R.string.exams_sync else R.string.exams_bind_jxfw),
-                        maxLines = 1,
-                    )
                 }
             }
         }
