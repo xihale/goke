@@ -37,6 +37,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -63,6 +64,7 @@ import app.goke.ui.components.DatePickerDlg
 import app.goke.ui.components.DiscardChangesDialog
 import app.goke.ui.components.DurationPickerDlg
 import app.goke.ui.components.MintBottomSheet
+import app.goke.ui.components.MintContentSwap
 import app.goke.ui.components.MonthPager
 import app.goke.ui.components.SwitchRow
 import app.goke.ui.components.TimePickerDlg
@@ -328,7 +330,7 @@ internal fun WhenPanel(
                 AnimatedVisibility(
                     visible = start != null,
                     enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
-                    exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
+                    exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
                 ) {
                     SettingRow(Icons.Rounded.Timer, stringResource(R.string.label_lasting), durText, minutes != null, onClear = { minutes = null }) {
                         durDlg = true
@@ -337,7 +339,7 @@ internal fun WhenPanel(
                 AnimatedVisibility(
                     visible = start != null && (m ?: 0) > 180,
                     enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
-                    exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
+                    exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
                 ) {
                     Text(
                         text = stringResource(R.string.timetable_over_3h_hint),
@@ -749,61 +751,73 @@ internal fun RemindPickDialog(
     val canConfirm = if (customPage) customValid else (allowEmpty || selected.isNotEmpty())
     PickerSheet(onDismiss) {
         Column(Modifier.padding(top = 6.dp, bottom = 8.dp)) {
-            if (customPage) {
-                Row(Modifier.fillMaxWidth().padding(end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { customPage = false }) {
-                        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, stringResource(R.string.back))
+            MintContentSwap(
+                targetState = customPage,
+                animateSize = true,
+                label = "remind-pick-page",
+            ) { isCustom ->
+                Column(Modifier.fillMaxWidth()) {
+                    if (isCustom) {
+                        Row(Modifier.fillMaxWidth().padding(end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = { customPage = false }) {
+                                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, stringResource(R.string.back))
+                            }
+                            Text(stringResource(R.string.detail_editor_remind_custom), style = MaterialTheme.typography.titleMedium)
+                        }
+                        app.goke.ui.components.TonalField(
+                            label = stringResource(R.string.detail_editor_remind_minutes),
+                            value = customText,
+                            onChange = { customText = it.filter { ch -> ch.isDigit() }.take(5) },
+                            number = true,
+                            isError = customText.isNotEmpty() && !customValid,
+                            supporting =
+                                if (customText.isNotEmpty() && !customValid) {
+                                    stringResource(R.string.detail_minutes_invalid, 0, 10080)
+                                } else {
+                                    stringResource(R.string.detail_remind_zero_hint)
+                                },
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+                        )
+                    } else {
+                        Text(
+                            stringResource(R.string.label_remind),
+                            Modifier.padding(start = 4.dp, end = 4.dp, bottom = 2.dp),
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        Text(
+                            stringResource(R.string.remind_multi_hint),
+                            Modifier.padding(start = 4.dp, end = 4.dp, bottom = 8.dp),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (noneLabel != null && allowEmpty) {
+                            RemindOption(noneLabel, selected = selected.isEmpty(), multi = false) {
+                                selected = emptySet()
+                            }
+                        }
+                        presets.forEach { (v, label) ->
+                            RemindOption(label, selected = v in selected, multi = true) {
+                                selected = if (v in selected) selected - v else selected + v
+                            }
+                        }
+                        val customSelected = selected.filter { it !in presetValues }.sorted()
+                        customSelected.forEach { v ->
+                            RemindOption(remindLabel(v), selected = true, multi = true) {
+                                selected = selected - v
+                            }
+                        }
+                        RemindOption(stringResource(R.string.detail_editor_remind_custom), selected = false, chevron = true) {
+                            customText = ""
+                            customPage = true
+                        }
                     }
-                    Text(stringResource(R.string.detail_editor_remind_custom), style = MaterialTheme.typography.titleMedium)
-                }
-                app.goke.ui.components.TonalField(
-                    label = stringResource(R.string.detail_editor_remind_minutes),
-                    value = customText,
-                    onChange = { customText = it.filter { ch -> ch.isDigit() }.take(5) },
-                    number = true,
-                    isError = customText.isNotEmpty() && !customValid,
-                    supporting =
-                        if (customText.isNotEmpty() && !customValid) {
-                            stringResource(R.string.detail_minutes_invalid, 0, 10080)
-                        } else {
-                            stringResource(R.string.detail_remind_zero_hint)
-                        },
-                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
-                )
-            } else {
-                Text(
-                    stringResource(R.string.label_remind),
-                    Modifier.padding(start = 4.dp, end = 4.dp, bottom = 2.dp),
-                    style = MaterialTheme.typography.titleMedium,
-                )
-                Text(
-                    stringResource(R.string.remind_multi_hint),
-                    Modifier.padding(start = 4.dp, end = 4.dp, bottom = 8.dp),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (noneLabel != null && allowEmpty) {
-                    RemindOption(noneLabel, selected = selected.isEmpty(), multi = false) {
-                        selected = emptySet()
-                    }
-                }
-                presets.forEach { (v, label) ->
-                    RemindOption(label, selected = v in selected, multi = true) {
-                        selected = if (v in selected) selected - v else selected + v
-                    }
-                }
-                val customSelected = selected.filter { it !in presetValues }.sorted()
-                customSelected.forEach { v ->
-                    RemindOption(remindLabel(v), selected = true, multi = true) {
-                        selected = selected - v
-                    }
-                }
-                RemindOption(stringResource(R.string.detail_editor_remind_custom), selected = false, chevron = true) {
-                    customText = ""
-                    customPage = true
                 }
             }
-            if (!customPage && showPersistent) {
+            AnimatedVisibility(
+                visible = !customPage && showPersistent,
+                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
+            ) {
                 SwitchRow(
                     title = stringResource(R.string.remind_persistent),
                     subtitle = stringResource(R.string.remind_persistent_desc),
@@ -970,109 +984,138 @@ internal fun RepeatPickDialog(
     }
     PickerSheet(onDismiss) {
         Column(Modifier.padding(top = 6.dp, bottom = 8.dp)) {
-            if (customPage) {
-                Row(Modifier.fillMaxWidth().padding(end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { customPage = false }) {
-                        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, stringResource(R.string.back))
-                    }
-                    Text(stringResource(R.string.repeat_custom), style = MaterialTheme.typography.titleMedium)
-                }
-                Text(
-                    freqLabel(unit, null, every, pickedDays, anchor, withUntil = false, byMonths = pickedMonths),
-                    Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-                // 31 天 + 12 月的网格可能超过一屏，局部滚动，底部按钮始终看得见
-                Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
-                    Text(
-                        stringResource(R.string.repeat_freq),
-                        Modifier.padding(start = 4.dp, top = 8.dp, bottom = 6.dp),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(stringResource(R.string.repeat_every), style = MaterialTheme.typography.bodyLarge)
-                        CompactStepper(
-                            value = every,
-                            min = 1,
-                            max = 99,
-                            onChange = { every = it },
-                            decreaseContentDescription = stringResource(R.string.repeat_interval_down),
-                            increaseContentDescription = stringResource(R.string.repeat_interval_up),
-                            valueMinWidth = 32.dp,
-                        )
-                        listOf(Freq.DAILY, Freq.WEEKLY, Freq.MONTHLY, Freq.YEARLY).forEach { f ->
-                            DayPill(freqUnit(f), unit == f, Modifier.weight(1f), role = Role.RadioButton) { unit = f }
+            MintContentSwap(
+                targetState = customPage,
+                animateSize = true,
+                label = "repeat-pick-page",
+            ) { isCustom ->
+                Column(Modifier.fillMaxWidth()) {
+                    if (isCustom) {
+                        Row(Modifier.fillMaxWidth().padding(end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = { customPage = false }) {
+                                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, stringResource(R.string.back))
+                            }
+                            Text(stringResource(R.string.repeat_custom), style = MaterialTheme.typography.titleMedium)
                         }
-                    }
-                    if (unit == Freq.WEEKLY) {
-                        WeekdaySelector(
-                            selectedDays = weekdays,
-                            onSelectedDaysChange = { weekdays = it },
-                            requireAtLeastOne = true,
-                            modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 12.dp, bottom = 3.dp),
+                        Text(
+                            freqLabel(unit, null, every, pickedDays, anchor, withUntil = false, byMonths = pickedMonths),
+                            Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.primary,
                         )
-                    }
-                    if (unit == Freq.MONTHLY || unit == Freq.YEARLY) {
-                        if (unit == Freq.YEARLY) {
-                            GridLabel(stringResource(R.string.repeat_pick_months))
-                            PillRow((1..12).toList(), perRow = 6) { m ->
-                                DayPill(stringResource(R.string.repeat_month_n, m), m in months, Modifier.weight(1f)) {
-                                    toggle(months, m) { months = it }
+                        // 31 天 + 12 月的网格可能超过一屏，局部滚动，底部按钮始终看得见
+                        Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                            Text(
+                                stringResource(R.string.repeat_freq),
+                                Modifier.padding(start = 4.dp, top = 8.dp, bottom = 6.dp),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Row(
+                                Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(stringResource(R.string.repeat_every), style = MaterialTheme.typography.bodyLarge)
+                                CompactStepper(
+                                    value = every,
+                                    min = 1,
+                                    max = 99,
+                                    onChange = { every = it },
+                                    decreaseContentDescription = stringResource(R.string.repeat_interval_down),
+                                    increaseContentDescription = stringResource(R.string.repeat_interval_up),
+                                    valueMinWidth = 32.dp,
+                                )
+                                listOf(Freq.DAILY, Freq.WEEKLY, Freq.MONTHLY, Freq.YEARLY).forEach { f ->
+                                    DayPill(freqUnit(f), unit == f, Modifier.weight(1f), role = Role.RadioButton) { unit = f }
+                                }
+                            }
+                            AnimatedVisibility(
+                                visible = unit == Freq.WEEKLY,
+                                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
+                            ) {
+                                WeekdaySelector(
+                                    selectedDays = weekdays,
+                                    onSelectedDaysChange = { weekdays = it },
+                                    requireAtLeastOne = true,
+                                    modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 12.dp, bottom = 3.dp),
+                                )
+                            }
+                            AnimatedVisibility(
+                                visible = unit == Freq.YEARLY,
+                                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
+                            ) {
+                                Column {
+                                    GridLabel(stringResource(R.string.repeat_pick_months))
+                                    PillRow((1..12).toList(), perRow = 6) { m ->
+                                        DayPill(stringResource(R.string.repeat_month_n, m), m in months, Modifier.weight(1f)) {
+                                            toggle(months, m) { months = it }
+                                        }
+                                    }
+                                }
+                            }
+                            val lastMonthDayUnitState = remember { mutableStateOf(if (unit == Freq.YEARLY) Freq.YEARLY else Freq.MONTHLY) }
+                            SideEffect {
+                                if (unit == Freq.MONTHLY || unit == Freq.YEARLY) lastMonthDayUnitState.value = unit
+                            }
+                            val shownMonthDayUnit = if (unit == Freq.MONTHLY || unit == Freq.YEARLY) unit else lastMonthDayUnitState.value
+                            AnimatedVisibility(
+                                visible = unit == Freq.MONTHLY || unit == Freq.YEARLY,
+                                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
+                            ) {
+                                Column {
+                                    GridLabel(
+                                        if (shownMonthDayUnit == Freq.MONTHLY) {
+                                            stringResource(R.string.repeat_pick_month_days)
+                                        } else {
+                                            stringResource(R.string.repeat_pick_also_month_days)
+                                        },
+                                    )
+                                    PillRow((1..31).toList(), perRow = 7) { d ->
+                                        DayPill(d.toString(), d in monthDays, Modifier.weight(1f)) { toggle(monthDays, d) { monthDays = it } }
+                                    }
                                 }
                             }
                         }
-                        GridLabel(
-                            if (unit == Freq.MONTHLY) {
-                                stringResource(R.string.repeat_pick_month_days)
-                            } else {
-                                stringResource(R.string.repeat_pick_also_month_days)
-                            },
+                        HorizontalDivider(
+                            thickness = 0.5.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
                         )
-                        PillRow((1..31).toList(), perRow = 7) { d ->
-                            DayPill(d.toString(), d in monthDays, Modifier.weight(1f)) { toggle(monthDays, d) { monthDays = it } }
+                    } else {
+                        Text(
+                            stringResource(R.string.label_repeat),
+                            Modifier.padding(start = 4.dp, end = 4.dp, bottom = 8.dp),
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        RemindOption(stringResource(R.string.none), preset == RepeatPreset.NONE) { onPick(null, 1, emptySet(), emptySet(), null) }
+                        RemindOption(stringResource(R.string.repeat_daily), preset == RepeatPreset.DAILY) { onPick(Freq.DAILY, 1, emptySet(), emptySet(), untilInitial) }
+                        RemindOption(stringResource(R.string.repeat_weekly_on, ctx.weekdayFull(dow)), preset == RepeatPreset.WEEKLY) {
+                            onPick(Freq.WEEKLY, 1, emptySet(), emptySet(), untilInitial)
                         }
+                        RemindOption(stringResource(R.string.repeat_monthly_on, anchor.dayOfMonth), preset == RepeatPreset.MONTHLY) {
+                            onPick(Freq.MONTHLY, 1, emptySet(), emptySet(), untilInitial)
+                        }
+                        RemindOption(stringResource(R.string.repeat_yearly_on, anchor.monthValue, anchor.dayOfMonth), preset == RepeatPreset.YEARLY) {
+                            onPick(Freq.YEARLY, 1, emptySet(), emptySet(), untilInitial)
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        RemindOption(
+                            stringResource(R.string.repeat_weekdays) + "（" + stringResource(R.string.repeat_weekdays_span) + "）",
+                            preset == RepeatPreset.WORKDAYS,
+                        ) { onPick(Freq.WEEKLY, 1, WORKDAYS, emptySet(), untilInitial) }
+                        if (semesterOk) {
+                            Spacer(Modifier.height(6.dp))
+                            RemindOption(stringResource(R.string.repeat_semester, ctx.weekdayFull(dow)), preset == RepeatPreset.SEMESTER) {
+                                onPick(Freq.WEEKLY, 1, emptySet(), emptySet(), semesterEnd)
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        RemindOption(stringResource(R.string.repeat_custom), preset == RepeatPreset.CUSTOM, chevron = true) { customPage = true }
                     }
                 }
-                HorizontalDivider(
-                    thickness = 0.5.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
-                )
-            } else {
-                Text(
-                    stringResource(R.string.label_repeat),
-                    Modifier.padding(start = 4.dp, end = 4.dp, bottom = 8.dp),
-                    style = MaterialTheme.typography.titleMedium,
-                )
-                RemindOption(stringResource(R.string.none), preset == RepeatPreset.NONE) { onPick(null, 1, emptySet(), emptySet(), null) }
-                RemindOption(stringResource(R.string.repeat_daily), preset == RepeatPreset.DAILY) { onPick(Freq.DAILY, 1, emptySet(), emptySet(), untilInitial) }
-                RemindOption(stringResource(R.string.repeat_weekly_on, ctx.weekdayFull(dow)), preset == RepeatPreset.WEEKLY) {
-                    onPick(Freq.WEEKLY, 1, emptySet(), emptySet(), untilInitial)
-                }
-                RemindOption(stringResource(R.string.repeat_monthly_on, anchor.dayOfMonth), preset == RepeatPreset.MONTHLY) {
-                    onPick(Freq.MONTHLY, 1, emptySet(), emptySet(), untilInitial)
-                }
-                RemindOption(stringResource(R.string.repeat_yearly_on, anchor.monthValue, anchor.dayOfMonth), preset == RepeatPreset.YEARLY) {
-                    onPick(Freq.YEARLY, 1, emptySet(), emptySet(), untilInitial)
-                }
-                Spacer(Modifier.height(6.dp))
-                RemindOption(
-                    stringResource(R.string.repeat_weekdays) + "（" + stringResource(R.string.repeat_weekdays_span) + "）",
-                    preset == RepeatPreset.WORKDAYS,
-                ) { onPick(Freq.WEEKLY, 1, WORKDAYS, emptySet(), untilInitial) }
-                if (semesterOk) {
-                    Spacer(Modifier.height(6.dp))
-                    RemindOption(stringResource(R.string.repeat_semester, ctx.weekdayFull(dow)), preset == RepeatPreset.SEMESTER) {
-                        onPick(Freq.WEEKLY, 1, emptySet(), emptySet(), semesterEnd)
-                    }
-                }
-                Spacer(Modifier.height(6.dp))
-                RemindOption(stringResource(R.string.repeat_custom), preset == RepeatPreset.CUSTOM, chevron = true) { customPage = true }
             }
             Row(Modifier.fillMaxWidth().padding(end = 4.dp), horizontalArrangement = Arrangement.End) {
                 if (customPage) {

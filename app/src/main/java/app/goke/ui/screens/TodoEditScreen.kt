@@ -1152,9 +1152,16 @@ fun TodoEditScreen(
                         }
                     }
                     Spacer(Modifier.height(8.dp))
-                    if (!asShift && tags.isNotEmpty()) {
+                    val cachedTagsState = remember { mutableStateOf(tags) }
+                    SideEffect { if (tags.isNotEmpty()) cachedTagsState.value = tags }
+                    val shownTags = tags.ifEmpty { cachedTagsState.value }
+                    AnimatedVisibility(
+                        visible = !asShift && tags.isNotEmpty(),
+                        enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                        exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
+                    ) {
                         ActiveTagChips(
-                            tags = tags,
+                            tags = shownTags,
                             onRemove = { tag -> tags = tags.filterNot { it.equals(tag, ignoreCase = true) } },
                             modifier = Modifier.padding(bottom = 8.dp),
                         )
@@ -1168,14 +1175,23 @@ fun TodoEditScreen(
                         focusRequester = noteFocus,
                         modifier = Modifier.onGloballyPositioned { noteTopY = it.positionInParent().y },
                     )
-                    if (attachments.isNotEmpty()) {
-                        Spacer(Modifier.height(8.dp))
-                        AttachmentEditor(
-                            items = attachments,
-                            onChange = { attachments = it },
-                            imageColumns = imageCols,
-                            onImageColumnsChange = { imageCols = it },
-                        )
+                    val cachedAttachmentsState = remember { mutableStateOf(attachments) }
+                    SideEffect { if (attachments.isNotEmpty()) cachedAttachmentsState.value = attachments }
+                    val shownAttachments = attachments.ifEmpty { cachedAttachmentsState.value }
+                    AnimatedVisibility(
+                        visible = attachments.isNotEmpty(),
+                        enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                        exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
+                    ) {
+                        Column {
+                            Spacer(Modifier.height(8.dp))
+                            AttachmentEditor(
+                                items = shownAttachments,
+                                onChange = { attachments = it },
+                                imageColumns = imageCols,
+                                onImageColumnsChange = { imageCols = it },
+                            )
+                        }
                     }
                     Spacer(Modifier.height(24.dp))
                 }
