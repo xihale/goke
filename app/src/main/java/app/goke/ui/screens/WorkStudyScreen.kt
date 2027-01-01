@@ -190,7 +190,7 @@ fun WorkStudyScreen(onBack: () -> Unit) {
     }
 
     // 首次进入或切换月份时自动平滑核对云端工时与时薪（绝不覆写本地课表）；失败时静默回退到按月离线缓存。
-    LaunchedEffect(selectedMonthStr, app.workStudy.isSupported, jxfwState.loggedIn) {
+    LaunchedEffect(selectedMonthStr, app.workStudy.isSupported) {
         if (!app.workStudy.isSupported) return@LaunchedEffect
         withContext(Dispatchers.IO) {
             app.workStudy.hydrate()
