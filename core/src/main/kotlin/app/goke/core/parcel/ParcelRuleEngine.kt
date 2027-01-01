@@ -57,10 +57,14 @@ object ParcelRuleEngine {
             ParcelRule("code_space", "取件码-空格", "取件码 {code}", builtin = true),
         )
 
-    /** 编译缓存：正则 + 模板里实际出现的占位符名。 */
+    /** 所有内置规则共享的字面量锚点；不命中任一锚点即可跳过全部内置正则。 */
+    private val BUILTIN_ANCHORS = arrayOf("取件", "取货", "已到", "凭", "包裹")
+
+    /** 编译缓存：正则 + 模板里实际出现的占位符名 + 必需静态字面量段。 */
     private class Compiled(
         val regex: Regex,
         val names: Set<String>,
+        val requiredLiterals: List<String>,
     )
 
     private sealed interface CacheEntry {
@@ -88,6 +92,9 @@ object ParcelRuleEngine {
             require(cap == null || cap in compiled.names) {
                 "Invalid builtin rule deadline cap: ${rule.id}"
             }
+            require(compiled.requiredLiterals.any(::hasBuiltinAnchor)) {
+                "Builtin rule missing required anchor: ${rule.id}"
+            }
             CompiledRule(rule, compiled)
         }
 
@@ -100,7 +107,13 @@ object ParcelRuleEngine {
                     if (RuleTemplate.validate(it, DeadlineSpec.None) != null) {
                         CacheEntry.Invalid
                     } else {
-                        CacheEntry.Valid(Compiled(RuleTemplate.compile(it), RuleTemplate.placeholders(it)))
+                        CacheEntry.Valid(
+                            Compiled(
+                                regex = RuleTemplate.compile(it),
+                                names = RuleTemplate.placeholders(it),
+                                requiredLiterals = RuleTemplate.requiredLiterals(it),
+                            ),
+                        )
                     }
                 }
         ) {
@@ -150,11 +163,33 @@ object ParcelRuleEngine {
         return null
     }
 
+    internal fun hasBuiltinAnchor(text: String): Boolean {
+        for (anchor in BUILTIN_ANCHORS) {
+            if (text.contains(anchor)) return true
+        }
+        return false
+    }
+
+    private fun matchesRequiredLiterals(
+        text: String,
+        literals: List<String>,
+    ): Boolean {
+        var fromIndex = 0
+        for (i in literals.indices) {
+            val literal = literals[i]
+            val found = text.indexOf(literal, fromIndex)
+            if (found < 0) return false
+            fromIndex = found + literal.length
+        }
+        return true
+    }
+
     private fun matchBuiltins(
         text: String,
         now: LocalDateTime,
         disabledBuiltins: Set<String>,
     ): ParcelInfo? {
+        if (!hasBuiltinAnchor(text)) return null
         for (entry in COMPILED_BUILTIN) {
             if (!entry.rule.enabled || entry.rule.id in disabledBuiltins) continue
             matchRule(entry.rule, entry.compiled, text, now)?.let { return it }
@@ -168,6 +203,7 @@ object ParcelRuleEngine {
         text: String,
         now: LocalDateTime,
     ): ParcelInfo? {
+        if (!matchesRequiredLiterals(text, c.requiredLiterals)) return null
         val m = c.regex.find(text) ?: return null
         val code = m.group(c, "code")?.takeIf { it.isNotBlank() } ?: return null
         val rawPlace =
@@ -293,6 +329,22 @@ object RuleTemplate {
 
     /** 模板里实际出现的占位符名。 */
     fun placeholders(template: String): Set<String> = PLACE.findAll(template).mapTo(mutableSetOf()) { it.groupValues[1] }
+
+    /** 模板里所有非空静态字面量段（按顺序），用于正则前 O(n) 预过滤。 */
+    fun requiredLiterals(template: String): List<String> {
+        val literals = mutableListOf<String>()
+        var i = 0
+        for (m in PLACE.findAll(template)) {
+            if (m.range.first > i) {
+                literals += template.substring(i, m.range.first)
+            }
+            i = m.range.last + 1
+        }
+        if (i < template.length) {
+            literals += template.substring(i)
+        }
+        return literals
+    }
 
     fun validate(
         template: String,

@@ -72,6 +72,9 @@ object ShowParser {
     private val CORNER_TITLE_REGEX = Regex("「([^」]{2,60})」")
     private val URL_REGEX = Regex("https?://[^\\s，,。！!；;）》」]+")
 
+    /** 明确的开演/演出提醒触发词的公共词干，用于正则前 O(n) 预过滤。 */
+    private val STRONG_SHOW_STEMS = arrayOf("开演", "演出", "将于", "检票", "上演")
+
     /** 明确的开演/演出提醒触发词。 */
     private val STRONG_SHOW_REGEX =
         Regex("开演|演出开始|演出将于|演唱会将于|音乐节将于|音乐会将于|话剧将于|脱口秀将于|现场将于|检票入场|准时上演|将于[^。！？\n]{1,36}上演")
@@ -103,14 +106,23 @@ object ShowParser {
 
     private val GENERIC_BRACKET_TITLES = setOf("温馨提示", "演出提醒", "购票提醒", "入场提醒", "系统通知")
 
+    internal fun hasTimeSeparator(raw: String): Boolean = raw.contains(':') || raw.contains('：')
+
+    internal fun hasStrongShowStem(raw: String): Boolean {
+        for (stem in STRONG_SHOW_STEMS) {
+            if (raw.contains(stem)) return true
+        }
+        return false
+    }
+
     fun parse(
         text: String,
         now: LocalDateTime,
     ): ShowInfo? {
         val raw = text.trim()
-        if (raw.isEmpty() || REJECT_WORDS.any { raw.contains(it) }) return null
+        if (raw.isEmpty() || !hasTimeSeparator(raw) || REJECT_WORDS.any { raw.contains(it) }) return null
 
-        val bracketMatches = BRACKET_TAG_REGEX.findAll(raw).toList()
+        val bracketMatches = if (raw.contains('【')) BRACKET_TAG_REGEX.findAll(raw).toList() else emptyList()
         val platform =
             bracketMatches
                 .firstOrNull()
@@ -118,10 +130,11 @@ object ShowParser {
                 ?.get(1)
                 ?.trim()
                 .orEmpty()
-        val isKnownPlatform = platform in KNOWN_PLATFORMS || KNOWN_PLATFORMS.any { platform.contains(it) }
+        val isKnownPlatform =
+            platform.isNotEmpty() && (platform in KNOWN_PLATFORMS || KNOWN_PLATFORMS.any { platform.contains(it) })
 
-        val hasStrongTrigger = STRONG_SHOW_REGEX.containsMatchIn(raw)
-        val hasPlatformTrigger = isKnownPlatform && PLATFORM_CONTEXT_REGEX.containsMatchIn(raw)
+        val hasStrongTrigger = hasStrongShowStem(raw) && STRONG_SHOW_REGEX.containsMatchIn(raw)
+        val hasPlatformTrigger = !hasStrongTrigger && isKnownPlatform && PLATFORM_CONTEXT_REGEX.containsMatchIn(raw)
         if (!hasStrongTrigger && !hasPlatformTrigger) return null
 
         val dtMatch = DATE_TIME_REGEX.find(raw) ?: return null

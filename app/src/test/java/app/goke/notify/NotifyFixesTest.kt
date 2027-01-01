@@ -13,6 +13,7 @@ import android.database.Cursor
 import android.database.MatrixCursor
 import android.media.AudioManager
 import android.net.Uri
+import android.os.Looper
 import android.os.Process
 import android.os.SystemClock
 import android.os.UserHandle
@@ -68,8 +69,12 @@ import org.robolectric.util.ReflectionHelpers.ClassParameter.from
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = SmokeTestApp::class)
@@ -966,6 +971,118 @@ class NotifyFixesTest {
             ParcelCapture.onWakeLockEventForTest = null
             service.onDestroy()
         }
+    }
+
+    @Test
+    fun parcelListenerOffloadsMessagingStyleExtractionToDefaultDispatcherAndSkipsWhenDisabled() {
+        val service = Robolectric.buildService(ParcelListenerService::class.java).create().get()
+        try {
+            val extractCalls = AtomicInteger(0)
+            val ranOnMainThread = AtomicBoolean(true)
+            val extractedThreadName = AtomicReference<String>()
+            val latch = CountDownLatch(1)
+
+            // When both parcelEnabled and showSmsEnabled are false, onNotificationPosted skips extraction completely
+            app.settings.update { it.copy(parcelEnabled = false, showSmsEnabled = false) }
+            ParcelListenerService.candidateExtractorForTest = { notif ->
+                extractCalls.incrementAndGet()
+                ParcelListenerService.extractCandidates(notif)
+            }
+            val msgPerson = Person.Builder().setName("菜鸟驿站").build()
+            val msgNotif =
+                NotificationCompat
+                    .Builder(app, Notifications.CHANNEL_PARCEL)
+                    .setSmallIcon(R.drawable.ic_notification)
+                    .setStyle(
+                        NotificationCompat
+                            .MessagingStyle(msgPerson)
+                            .addMessage("您的快递已到南门菜鸟驿站，凭取件码 7-7-7711 领取。", System.currentTimeMillis(), msgPerson),
+                    ).build()
+            val sbn = buildSbn("com.tencent.mm", msgNotif, 601)
+            service.onNotificationPosted(sbn)
+            shadowOf(app.mainLooper).idle()
+            Thread.sleep(50)
+            assertEquals(0, extractCalls.get())
+
+            // When enabled, extraction runs off the main thread on Dispatchers.Default and still captures MessagingStyle
+            app.settings.update { it.copy(parcelEnabled = true, showSmsEnabled = false) }
+            ParcelListenerService.candidateExtractorForTest = { notif ->
+                extractCalls.incrementAndGet()
+                ranOnMainThread.set(Looper.myLooper() == Looper.getMainLooper())
+                extractedThreadName.set(Thread.currentThread().name)
+                try {
+                    ParcelListenerService.extractCandidates(notif)
+                } finally {
+                    latch.countDown()
+                }
+            }
+            service.onNotificationPosted(sbn)
+            assertTrue("Expected candidate extraction to run asynchronously", latch.await(5, TimeUnit.SECONDS))
+            assertFalse(
+                "Candidate extraction must run off main thread, thread=${extractedThreadName.get()}",
+                ranOnMainThread.get(),
+            )
+            assertEquals(1, extractCalls.get())
+            awaitMainCondition {
+                app.repo.snapshot.value.tasks
+                    .any { it.source == Source.PARCEL && it.extra["code"] == "7-7-7711" }
+            }
+        } finally {
+            ParcelListenerService.candidateExtractorForTest = null
+            service.onDestroy()
+        }
+    }
+
+    @Test
+    fun parcelCaptureExitsCandidateLoopEarlyOnceEnabledParsersMatch() {
+        app.settings.update { it.copy(parcelEnabled = true, showSmsEnabled = false) }
+        val parcelOnly =
+            runBlocking {
+                ParcelCapture.ingestCandidatesWithResult(
+                    app,
+                    listOf(
+                        "【菜鸟驿站】您的快递已到西门菜鸟驿站，凭取件码 4-5-6789 领取。",
+                        "敏感通知内容已隐藏",
+                    ),
+                )
+            }
+        assertTrue(parcelOnly.captured)
+        assertFalse("Loop should exit before scanning trailing redacted candidate", parcelOnly.redactedDetected)
+
+        // When both parsers are enabled, loop continues until both match, then exits before trailing redacted candidate
+        app.settings.update { it.copy(parcelEnabled = true, showSmsEnabled = true) }
+        val bothEnabled =
+            runBlocking {
+                ParcelCapture.ingestCandidatesWithResult(
+                    app,
+                    listOf(
+                        "【菜鸟驿站】您的快递已到东门菜鸟驿站，凭取件码 4-5-6790 领取。",
+                        "【秀动】演出将于12-25 20:30开演，进入票夹查看门票：https://t.showstart.com/L/earlyexit",
+                        "敏感通知内容已隐藏",
+                    ),
+                )
+            }
+        assertTrue(bothEnabled.captured)
+        assertFalse("Loop should exit once both parcel and show parsers have matched", bothEnabled.redactedDetected)
+        assertTrue(
+            app.repo.snapshot.value.tasks
+                .any { it.source == Source.PARCEL && it.extra["code"] == "4-5-6790" },
+        )
+        assertTrue(
+            app.repo.snapshot.value.tasks
+                .any { it.isShow && it.extra["ticketUrl"] == "https://t.showstart.com/L/earlyexit" },
+        )
+
+        // Non-matching chat + redacted still reports redactedDetected=true
+        val redactedOnly =
+            runBlocking {
+                ParcelCapture.ingestCandidatesWithResult(
+                    app,
+                    listOf("普通聊天消息，今晚吃什么？", "敏感通知内容已隐藏"),
+                )
+            }
+        assertFalse(redactedOnly.captured)
+        assertTrue(redactedOnly.redactedDetected)
     }
 
     @Test

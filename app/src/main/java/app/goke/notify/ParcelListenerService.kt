@@ -12,7 +12,9 @@ import android.service.notification.StatusBarNotification
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import app.goke.gokeApp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -51,16 +53,20 @@ class ParcelListenerService : NotificationListenerService() {
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         val app = gokeApp
-        if (!app.settings.value.smsCaptureEnabled) return
+        val st = app.settings.value
+        if (!st.smsCaptureEnabled || (!st.parcelEnabled && !st.showSmsEnabled)) return
         if (shouldSkipNotification(sbn, packageName)) return
-        val candidates = extractCandidates(sbn.notification)
-        if (candidates.isEmpty()) return
-        app.scope.launch {
+        val notification = sbn.notification
+        app.scope.launch(Dispatchers.Default) {
+            val candidates = (candidateExtractorForTest ?: ::extractCandidates)(notification)
+            if (candidates.isEmpty()) return@launch
             val result = ParcelCapture.ingestCandidatesWithResult(this@ParcelListenerService, candidates)
             if (!result.captured && result.redactedDetected) {
                 pendingRedactedCatchUp.set(true)
                 if (canUseSmsCatchUp()) {
-                    registerUnlockCatchUp()
+                    withContext(Dispatchers.Main) {
+                        registerUnlockCatchUp()
+                    }
                     // 息屏/锁屏或 Android 15+ 脱敏时，延迟兜底扫一次系统短信收件箱
                     ParcelCapture.scheduleInboxCatchUp(this@ParcelListenerService, retryDelayMs = 1_200L)
                 }
@@ -125,6 +131,9 @@ class ParcelListenerService : NotificationListenerService() {
 
         @Volatile
         internal var elapsedRealtimeProvider: () -> Long = SystemClock::elapsedRealtime
+
+        @Volatile
+        internal var candidateExtractorForTest: ((Notification) -> List<String>)? = null
 
         @Volatile
         var isConnected: Boolean = false
