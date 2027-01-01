@@ -452,6 +452,13 @@ class WebDavClient(
         val normalizedOptimisticPutEtag = optimisticPutEtag?.trim()?.takeIf { it.isNotEmpty() }
         val syncFileUrl = "${folderUrl}$SYNC_FILE_NAME"
         var collectionEnsured = false
+        var sessionWriteKey: SyncDerivedKey? = null
+
+        fun encodeForPut(bundle: ExportBundle): ByteArray {
+            val passphrase = config.passphrase?.takeIf { it.isNotEmpty() } ?: return SyncCrypto.encodeBundle(bundle, passphrase = null)
+            val key = sessionWriteKey ?: SyncCrypto.deriveBatchKey(passphrase).also { sessionWriteKey = it }
+            return SyncCrypto.encodeBundle(bundle, key)
+        }
 
         if (normalizedOptimisticPutEtag != null) {
             val (localSnapshot, localPurged) = localProvider()
@@ -470,7 +477,7 @@ class WebDavClient(
                 }
             val now = clock()
             val outBundle = ExportBundle(exportedAt = now, snapshot = optimisticMerge.mergedSnapshot)
-            val encodedPayload = SyncCrypto.encodeBundle(outBundle, config.passphrase)
+            val encodedPayload = encodeForPut(outBundle)
             val putHeaders = LinkedHashMap<String, String>(authHeaders(config))
             putHeaders["Content-Type"] = "application/json; charset=utf-8"
             putHeaders["If-Match"] = normalizedOptimisticPutEtag
@@ -600,7 +607,7 @@ class WebDavClient(
             }
 
             val outBundle = ExportBundle(exportedAt = now, snapshot = mergeResult.mergedSnapshot)
-            val encodedPayload = SyncCrypto.encodeBundle(outBundle, config.passphrase)
+            val encodedPayload = encodeForPut(outBundle)
             val putHeaders = LinkedHashMap<String, String>(authHeaders(config))
             putHeaders["Content-Type"] = "application/json; charset=utf-8"
             if (!remoteEtag.isNullOrBlank()) {
