@@ -272,4 +272,98 @@ class LifecycleGatingTest {
         rule.waitForIdle()
         assertTrue("Lifecycle state must return to STARTED", lifecycleStarted)
     }
+
+    @Test
+    fun settingsStatePausesInCreatedAndRefreshesOnStarted() {
+        val app = ApplicationProvider.getApplicationContext<GokeApp>()
+        runBlocking { app.repo.load() }
+        val initialShowTeacher = app.settings.value.showTeacher
+
+        val visibleState = mutableStateOf(true)
+        var observedShowTeacher = initialShowTeacher
+        val recompositions = AtomicInteger(0)
+
+        rule.setContent {
+            CompositionLocalProvider(
+                LocalApp provides app,
+                LocalTabVisible provides visibleState,
+            ) {
+                val st = settingsState()
+                recompositions.incrementAndGet()
+                observedShowTeacher = st.showTeacher
+                Text("showTeacher:${st.showTeacher}")
+            }
+        }
+        rule.waitForIdle()
+        assertEquals(initialShowTeacher, observedShowTeacher)
+
+        try {
+            // 退到后台 CREATED 后更新设置，不得触发重组或刷新状态
+            rule.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+            rule.waitForIdle()
+            val countAtStop = recompositions.get()
+
+            app.settings.update { it.copy(showTeacher = !initialShowTeacher) }
+            rule.mainClock.advanceTimeBy(1_000L)
+            rule.waitForIdle()
+
+            assertEquals("settingsState must not recompose while CREATED", countAtStop, recompositions.get())
+            assertEquals("settingsState must pause collection while CREATED", initialShowTeacher, observedShowTeacher)
+
+            // 回到前台 STARTED 后立即收到最新设置
+            rule.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
+            rule.waitForIdle()
+
+            assertTrue("settingsState must recompose on STARTED after offscreen change", recompositions.get() > countAtStop)
+            assertEquals("settingsState must immediately catch up on STARTED", !initialShowTeacher, observedShowTeacher)
+        } finally {
+            app.settings.update { it.copy(showTeacher = initialShowTeacher) }
+        }
+    }
+
+    @Test
+    fun settingsStateSkipsHiddenTabRecompositionsAndCatchesUpWhenVisible() {
+        val app = ApplicationProvider.getApplicationContext<GokeApp>()
+        runBlocking { app.repo.load() }
+        val initialShowTeacher = app.settings.value.showTeacher
+
+        val visibleState = mutableStateOf(true)
+        var observedShowTeacher = initialShowTeacher
+        val recompositions = AtomicInteger(0)
+
+        rule.setContent {
+            CompositionLocalProvider(
+                LocalApp provides app,
+                LocalTabVisible provides visibleState,
+            ) {
+                val st = settingsState()
+                recompositions.incrementAndGet()
+                observedShowTeacher = st.showTeacher
+                Text("showTeacher:${st.showTeacher}")
+            }
+        }
+        rule.waitForIdle()
+        assertEquals(initialShowTeacher, observedShowTeacher)
+
+        try {
+            visibleState.value = false
+            rule.waitForIdle()
+            val countAtHide = recompositions.get()
+
+            app.settings.update { it.copy(showTeacher = !initialShowTeacher) }
+            rule.mainClock.advanceTimeBy(1_000L)
+            rule.waitForIdle()
+
+            assertEquals("Hidden tab must trigger zero recompositions on settings change", countAtHide, recompositions.get())
+            assertEquals("Hidden tab must not apply settings while invisible", initialShowTeacher, observedShowTeacher)
+
+            visibleState.value = true
+            rule.waitForIdle()
+
+            assertTrue("Visible tab should recompose with updated settings", recompositions.get() > countAtHide)
+            assertEquals("Visible tab must apply updated settings immediately", !initialShowTeacher, observedShowTeacher)
+        } finally {
+            app.settings.update { it.copy(showTeacher = initialShowTeacher) }
+        }
+    }
 }

@@ -1545,29 +1545,17 @@ private fun FocusReturnPillClockText(
 }
 
 @Composable
-private fun Tabs(
+internal fun Tabs(
     nav: Nav,
     onRoute: Boolean,
     undoVisible: Boolean,
     motion: RouteStackMotion,
     backdrop: LiquidGlassBackdrop,
 ) {
-    // 首次访问再懒挂载 + 空闲期静默预热：
-    // 首屏冷启动只挂载默认 Tab（TIMETABLE），保证冷启 TTID/TTFD 零额外负担；
-    // 启动后避开首屏关键路径（500ms 后），在后台每 150ms 逐个静默预热未挂载 Tab，
-    // 使后续切 Tab 几乎零阻塞，消除 TabSwitch 尾帧 OVR P99 尖峰。
+    // 首次访问再按需挂载，已访问 Tab 在本次会话内常驻保留滚动与状态，不再冷启预热未访问 Tab。
     val visited = remember { mutableStateMapOf<Tab, Boolean>().apply { put(nav.tab, true) } }
     SideEffect {
         visited[nav.tab] = true
-    }
-    LaunchedEffect(Unit) {
-        delay(500)
-        for (tab in Tab.entries) {
-            if (visited[tab] != true) {
-                visited[tab] = true
-                delay(150)
-            }
-        }
     }
     val focusManager = LocalFocusManager.current
     LaunchedEffect(nav.tab) { focusManager.clearFocus(force = true) }
