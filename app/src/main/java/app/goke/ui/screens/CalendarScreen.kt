@@ -108,6 +108,7 @@ import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
 import app.goke.ui.LocalRecompositionCounter
+import app.goke.ui.LocalTabVisible
 import app.goke.ui.Nav
 import app.goke.ui.Route
 import app.goke.ui.Tab
@@ -136,12 +137,14 @@ import app.goke.ui.rememberNowGatedState
 import app.goke.ui.rememberTodayGated
 import app.goke.ui.settingsState
 import app.goke.ui.theme.LocalGlobalWallpaperActive
+import app.goke.ui.theme.LocalPowerSaveMode
 import app.goke.ui.theme.LocalReduceMotion
 import app.goke.ui.theme.MintTheme
 import app.goke.ui.weekdayShort
 import app.goke.ui.yearMonth
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.DayOfWeek
@@ -661,22 +664,34 @@ private fun CalendarGrid(
     modifier: Modifier = Modifier,
 ) {
     val ctx = LocalContext.current
+    val recompositionCounter = LocalRecompositionCounter.current
+    val tabVisible = LocalTabVisible.current.value
+    val powerSaveMode = LocalPowerSaveMode.current
     var beyondViewport by remember { mutableIntStateOf(0) }
-    LaunchedEffect(Unit) {
-        delay(350L)
-        beyondViewport = 1
+    LaunchedEffect(tabVisible, powerSaveMode) {
+        if (!tabVisible || powerSaveMode) {
+            beyondViewport = 0
+        } else {
+            delay(350L)
+            beyondViewport = 1
+        }
     }
-    LaunchedEffect(pager.settledPage, gridCache) {
+    recompositionCounter?.invoke("CalendarBeyondViewport:$beyondViewport")
+    LaunchedEffect(pager.settledPage, gridCache, tabVisible, powerSaveMode) {
+        if (!tabVisible || powerSaveMode) return@LaunchedEffect
         val settled = pager.settledPage
         withContext(Dispatchers.Default) {
             for (offset in PrefetchOffsets) {
+                ensureActive()
                 val p = (settled + offset).coerceIn(0, PAGE_CENTER * 2 - 1)
                 if (p == settled) continue
                 val monthOf = anchor.plusMonths((p - PAGE_CENTER).toLong())
                 val start = monthOf.with(TemporalAdjusters.previousOrSame(first))
+                val key = YearMonth.from(monthOf)
+                recompositionCounter?.invoke("CalendarPrefetch:$key")
                 getOrComputeGridData(
                     cache = gridCache,
-                    key = YearMonth.from(monthOf),
+                    key = key,
                     start = start,
                     monthOf = monthOf,
                     first = first,
@@ -773,6 +788,8 @@ private fun CalendarGrid(
                         )
                     }
 
+                val pageMonth = remember(anchor, page) { YearMonth.from(anchor.plusMonths((page - PAGE_CENTER).toLong())) }
+                recompositionCounter?.invoke("MonthPage:$pageMonth")
                 MonthPage(
                     gridData = gridData,
                     selectedDateState = selectedDateState,
