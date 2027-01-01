@@ -229,7 +229,12 @@ class TodayAndTodoTriageTest {
 
         // Tap "明天" -> moves task to tomorrow atomically
         rule.onNodeWithText("明天").performClick()
-        rule.waitForIdle()
+        rule.waitUntil(timeoutMillis = 5_000L) {
+            app.repo.snapshot.value.tasks
+                .firstOrNull { it.id == "t-single-od" }
+                ?.due
+                ?.toLocalDate() == today.plusDays(1)
+        }
         val updated =
             app.repo.snapshot.value.tasks
                 .first { it.id == "t-single-od" }

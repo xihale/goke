@@ -7,8 +7,6 @@ import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import app.goke.GokeApp
 import app.goke.SmokeTestApp
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Before
@@ -64,8 +62,12 @@ class ParcelSmsReceiverTest {
 
     @Before
     fun setUp() {
-        runBlocking {
-            app.repo.ready.first { it }
+        // Wait until GokeApp.onCreate()'s loadJob finishes its startup migrations on Main so
+        // loadJob.join() has subscribed the settings.flow.drop(1) collector before tests mutate settings.
+        waitUntil {
+            app.repo.ready.value &&
+                app.settings.value.unifiedTasks &&
+                app.settings.value.examTasksMigrated
         }
         shadowOf(Looper.getMainLooper()).idle()
         CountingPackageManagerShadow.reset()

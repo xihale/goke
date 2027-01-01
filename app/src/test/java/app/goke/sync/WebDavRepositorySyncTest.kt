@@ -3008,6 +3008,15 @@ class WebDavRepositorySyncTest {
             val transport =
                 object : WebDavTransport {
                     override fun execute(request: WebDavHttpRequest): WebDavHttpResponse {
+                        // Ignore asynchronous rolling-backup requests launched on Dispatchers.IO so
+                        // they neither race with recordedRequests nor overwrite remoteBytes/currentEtag.
+                        if (request.url.contains("/backups/")) {
+                            return when (request.method) {
+                                "PROPFIND" -> WebDavHttpResponse(207)
+                                "PUT" -> WebDavHttpResponse(204)
+                                else -> WebDavHttpResponse(200)
+                            }
+                        }
                         recordedRequests += request
                         return when (request.method) {
                             "PROPFIND" -> {
@@ -3142,7 +3151,9 @@ class WebDavRepositorySyncTest {
             val transport =
                 object : WebDavTransport {
                     override fun execute(request: WebDavHttpRequest): WebDavHttpResponse {
-                        totalRequests.incrementAndGet()
+                        if (!request.url.contains("/backups/")) {
+                            totalRequests.incrementAndGet()
+                        }
                         return when (request.method) {
                             "PROPFIND" -> {
                                 WebDavHttpResponse(207)
