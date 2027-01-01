@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.AlarmManager
 import android.app.NotificationManager
 import android.appwidget.AppWidgetManager
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -415,13 +416,15 @@ class ColdStartGuardTest {
             val readyFlow = readyField.get(app.repo) as MutableStateFlow<Boolean>
             readyFlow.value = false
 
-            WidgetTickReceiver().onReceive(app, Intent(WidgetTickReceiver.ACTION_TICK))
-            Thread.sleep(80)
-            assertTrue("Tick must wait for repo.ready before refreshing", shadowAm.scheduledAlarms.isEmpty())
+            awaitAsyncBroadcast(receiverFilter = { it is WidgetTickReceiver }) {
+                WidgetTickReceiver().onReceive(app, Intent(WidgetTickReceiver.ACTION_TICK))
+                Thread.sleep(80)
+                assertTrue("Tick must wait for repo.ready before refreshing", shadowAm.scheduledAlarms.isEmpty())
 
-            // Once repo becomes ready, WidgetTickReceiver refreshes widgets and schedules next tick
-            readyFlow.value = true
-            assertTickScheduled(am)
+                // Once repo becomes ready, WidgetTickReceiver refreshes widgets and schedules next tick
+                readyFlow.value = true
+                assertTickScheduled(am)
+            }
         }
 
     @Test
@@ -538,7 +541,9 @@ class ColdStartGuardTest {
 
         val am = app.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         am.cancelAll()
-        WidgetTickReceiver().onReceive(app, Intent(WidgetTickReceiver.ACTION_TICK))
+        awaitAsyncBroadcast(receiverFilter = { it is WidgetTickReceiver }) {
+            WidgetTickReceiver().onReceive(app, Intent(WidgetTickReceiver.ACTION_TICK))
+        }
         assertTickScheduled(am)
 
         val snap = app.repo.snapshot.value
@@ -553,7 +558,7 @@ class ColdStartGuardTest {
         )
 
         // Installing an ExamWidgetProvider still hydrates jxfw on demand
-        awaitAsyncBroadcast {
+        awaitAsyncBroadcast(receiverFilter = { it is ExamWidgetProvider }) {
             shadowMgr.createWidget(ExamWidgetProvider::class.java, R.layout.widget_exam_wide)
         }
         assertTrue(
@@ -751,10 +756,13 @@ class ColdStartGuardTest {
 
     private fun <T> awaitAsyncBroadcast(
         count: Int = 1,
+        receiverFilter: (BroadcastReceiver) -> Boolean = { true },
         action: () -> T,
     ): T {
         val latch = CountDownLatch(count)
-        WidgetKit.onAsyncBroadcastFinishedForTest = { _ -> latch.countDown() }
+        WidgetKit.onAsyncBroadcastFinishedForTest = { receiver ->
+            if (receiverFilter(receiver)) latch.countDown()
+        }
         return try {
             action().also {
                 assertTrue("Async widget broadcast did not finish in time", latch.await(5, TimeUnit.SECONDS))
