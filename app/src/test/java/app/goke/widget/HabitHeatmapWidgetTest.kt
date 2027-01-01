@@ -3,12 +3,14 @@ package app.goke.widget
 import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.drawable.BitmapDrawable
 import android.os.Bundle
 import android.util.SizeF
 import android.widget.FrameLayout
 import android.widget.ImageView
+import android.widget.TextView
 import androidx.core.content.FileProvider
 import androidx.test.core.app.ApplicationProvider
 import app.goke.R
@@ -18,10 +20,12 @@ import app.goke.core.model.Habit
 import app.goke.core.model.HabitCheckInMode
 import app.goke.core.model.Snapshot
 import app.goke.data.Settings
+import app.goke.data.ThemeSource
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -68,6 +72,7 @@ class HabitHeatmapWidgetTest {
     private fun resetTestHooks() {
         HabitHeatmapWidgetProvider.onResolveLauncherPackagesForTest = null
         HabitHeatmapWidgetProvider.onRenderedBitmapForTest = null
+        HabitHeatmapWidgetProvider.onBitmapRenderForTest = null
         WidgetKit.onAsyncBroadcastFinishedForTest = null
         WidgetKit.invalidateActiveWidgetsCache()
     }
@@ -334,5 +339,167 @@ class HabitHeatmapWidgetTest {
         val cacheDir = File(ctx.cacheDir, WidgetBitmapCache.CACHE_SUBDIR)
         val written = cacheDir.listFiles()?.filter { it.name.startsWith("habit_heatmap_${widgetId}_") }.orEmpty()
         assertEquals("Expected one cached PNG per responsive size bucket", 3, written.size)
+    }
+
+    @Test
+    fun buildReusesCachedWebpPreservingAlphaAndRerendersWhenMissingOrEmpty() {
+        val today = LocalDate.of(2026, 4, 20)
+        val snap = sampleSnapshot(today)
+        val settings = Settings()
+        val size = WidgetKit.SizeClass(widthDp = 320, heightDp = 160)
+        val widgetId = 51
+        val events = mutableListOf<Boolean>()
+        var bitmapRenderCalls = 0
+        val launcherPkgs = setOf("com.example.launcher")
+
+        HabitHeatmapWidgetProvider.onBitmapRenderForTest = { id, cacheHit ->
+            if (id == widgetId) events += cacheHit
+        }
+        HabitHeatmapWidgetProvider.onRenderedBitmapForTest = { bitmapRenderCalls++ }
+
+        val rv1 =
+            HabitHeatmapWidgetProvider.build(
+                ctx = ctx,
+                snap = snap,
+                st = settings,
+                date = today,
+                size = size,
+                widgetId = widgetId,
+                launcherPkgs = launcherPkgs,
+            )
+        assertEquals(listOf(false), events)
+        assertEquals(1, bitmapRenderCalls)
+
+        val plan = HabitHeatmapRenderer.prepare(ctx, snap, settings, date = today, size = size)
+        val expectedName = HabitHeatmapWidgetProvider.widgetCacheFileName(widgetId, size, plan.visualStateHash)
+        assertTrue("Expected .webp cache filename", expectedName.endsWith(".webp"))
+        val cacheFile = File(File(ctx.cacheDir, WidgetBitmapCache.CACHE_SUBDIR), expectedName)
+        assertTrue("Expected cached .webp file to exist", cacheFile.isFile)
+        assertTrue("Expected cached .webp file to be non-empty", cacheFile.length() > 12L)
+
+        val header = cacheFile.inputStream().use { it.readNBytes(12) }
+        assertEquals("RIFF", String(header, 0, 4, Charsets.US_ASCII))
+        assertEquals("WEBP", String(header, 8, 4, Charsets.US_ASCII))
+
+        val decoded = BitmapFactory.decodeFile(cacheFile.absolutePath)
+        assertNotNull("Expected cached .webp file to decode cleanly", decoded)
+        try {
+            var hasTransparentPixel = false
+            var hasDrawnPixel = false
+            for (y in 0 until decoded!!.height step 4) {
+                for (x in 0 until decoded.width step 4) {
+                    val alpha = Color.alpha(decoded.getPixel(x, y))
+                    if (alpha == 0) hasTransparentPixel = true
+                    if (alpha > 0) hasDrawnPixel = true
+                    if (hasTransparentPixel && hasDrawnPixel) break
+                }
+                if (hasTransparentPixel && hasDrawnPixel) break
+            }
+            assertTrue("Decoded WebP must preserve transparent background alpha == 0", hasTransparentPixel)
+            assertTrue("Decoded WebP must preserve drawn cell alpha > 0", hasDrawnPixel)
+        } finally {
+            decoded?.recycle()
+        }
+
+        // Unchanged visual state (even with unrelated setting toggled) hits cache and skips bitmap rendering
+        val rv2 =
+            HabitHeatmapWidgetProvider.build(
+                ctx = ctx,
+                snap = snap,
+                st = settings.copy(autoBackup = !settings.autoBackup),
+                date = today,
+                size = size,
+                widgetId = widgetId,
+                launcherPkgs = launcherPkgs,
+            )
+        assertEquals(listOf(false, true), events)
+        assertEquals("Cache hit must skip HabitHeatmapRenderer.render()", 1, bitmapRenderCalls)
+        val view1 = rv1.apply(ctx, FrameLayout(ctx))
+        val view2 = rv2.apply(ctx, FrameLayout(ctx))
+        assertEquals(
+            view1.findViewById<TextView>(R.id.widget_summary).text.toString(),
+            view2.findViewById<TextView>(R.id.widget_summary).text.toString(),
+        )
+
+        // Externally deleted cache file falls back to a fresh render
+        assertTrue(cacheFile.delete())
+        HabitHeatmapWidgetProvider.build(ctx, snap, settings, date = today, size = size, widgetId = widgetId, launcherPkgs = launcherPkgs)
+        assertEquals(listOf(false, true, false), events)
+        assertEquals(2, bitmapRenderCalls)
+        assertTrue(cacheFile.isFile && cacheFile.length() > 0L)
+
+        // Truncated (0-byte) cache file falls back to a fresh render
+        cacheFile.writeBytes(ByteArray(0))
+        assertEquals(0L, cacheFile.length())
+        HabitHeatmapWidgetProvider.build(ctx, snap, settings, date = today, size = size, widgetId = widgetId, launcherPkgs = launcherPkgs)
+        assertEquals(listOf(false, true, false, false), events)
+        assertEquals(3, bitmapRenderCalls)
+        assertTrue(cacheFile.isFile && cacheFile.length() > 0L)
+    }
+
+    @Test
+    fun stateOrThemeChangesInvalidateHashAndTriggerNewWebpRender() {
+        val today = LocalDate.of(2026, 4, 20)
+        val baseSnap = sampleSnapshot(today)
+        val baseSettings =
+            Settings(
+                themeScopeWidgets = true,
+                themeSource = ThemeSource.CUSTOM,
+                seedColor = 0xFF2B6CB0.toInt(),
+            )
+        val size = WidgetKit.SizeClass(widthDp = 320, heightDp = 160)
+        val widgetId = 52
+        val events = mutableListOf<Boolean>()
+        HabitHeatmapWidgetProvider.onBitmapRenderForTest = { id, cacheHit ->
+            if (id == widgetId) events += cacheHit
+        }
+
+        val basePlan = HabitHeatmapRenderer.prepare(ctx, baseSnap, baseSettings, date = today, size = size)
+        assertEquals(
+            "Unrelated settings must not change visualStateHash",
+            basePlan.visualStateHash,
+            HabitHeatmapRenderer
+                .prepare(ctx, baseSnap, baseSettings.copy(autoBackup = !baseSettings.autoBackup), date = today, size = size)
+                .visualStateHash,
+        )
+
+        HabitHeatmapWidgetProvider.build(ctx, baseSnap, baseSettings, date = today, size = size, widgetId = widgetId)
+        assertEquals(listOf(false), events)
+
+        // Habit check-in change invalidates hash and renders a new .webp file
+        val habit = baseSnap.habits.single()
+        val extraCheckIn = checkNotNull(HabitLogic.nextQuickCheckIn(habit, null, today.minusDays(1), 3000L))
+        val updatedSnap = baseSnap.copy(habitCheckIns = baseSnap.habitCheckIns + extraCheckIn)
+        val updatedPlan = HabitHeatmapRenderer.prepare(ctx, updatedSnap, baseSettings, date = today, size = size)
+        assertNotEquals("Habit check-in change must invalidate visualStateHash", basePlan.visualStateHash, updatedPlan.visualStateHash)
+
+        HabitHeatmapWidgetProvider.build(ctx, updatedSnap, baseSettings, date = today, size = size, widgetId = widgetId)
+        assertEquals(listOf(false, false), events)
+        val cacheDir = File(ctx.cacheDir, WidgetBitmapCache.CACHE_SUBDIR)
+        val updatedFile = File(cacheDir, HabitHeatmapWidgetProvider.widgetCacheFileName(widgetId, size, updatedPlan.visualStateHash))
+        assertTrue("Expected new .webp file for updated habit state", updatedFile.isFile && updatedFile.length() > 0L)
+
+        // Theme color change invalidates hash and renders a new .webp file
+        val themedSettings = baseSettings.copy(seedColor = 0xFF2F855A.toInt())
+        val themedPlan = HabitHeatmapRenderer.prepare(ctx, updatedSnap, themedSettings, date = today, size = size)
+        assertNotEquals("Theme accent change must invalidate visualStateHash", updatedPlan.visualStateHash, themedPlan.visualStateHash)
+
+        HabitHeatmapWidgetProvider.build(ctx, updatedSnap, themedSettings, date = today, size = size, widgetId = widgetId)
+        assertEquals(listOf(false, false, false), events)
+        val themedFile = File(cacheDir, HabitHeatmapWidgetProvider.widgetCacheFileName(widgetId, size, themedPlan.visualStateHash))
+        assertTrue("Expected new .webp file for updated theme", themedFile.isFile && themedFile.length() > 0L)
+
+        // Size and date changes also invalidate hash
+        val compactSize = WidgetKit.SizeClass(widthDp = 180, heightDp = 120, compactWidth = true)
+        assertNotEquals(
+            "Size change must invalidate visualStateHash",
+            basePlan.visualStateHash,
+            HabitHeatmapRenderer.prepare(ctx, baseSnap, baseSettings, date = today, size = compactSize).visualStateHash,
+        )
+        assertNotEquals(
+            "Date change must invalidate visualStateHash",
+            basePlan.visualStateHash,
+            HabitHeatmapRenderer.prepare(ctx, baseSnap, baseSettings, date = today.plusDays(1), size = size).visualStateHash,
+        )
     }
 }

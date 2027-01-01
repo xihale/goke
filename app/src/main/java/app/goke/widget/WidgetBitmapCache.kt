@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Build
 import androidx.core.content.FileProvider
 import java.io.File
 import java.util.concurrent.atomic.AtomicLong
@@ -15,6 +16,14 @@ internal object WidgetBitmapCache {
 
     private val uriSeq = AtomicLong(0L)
 
+    internal fun webpCompressFormat(): Bitmap.CompressFormat =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Bitmap.CompressFormat.WEBP_LOSSY
+        } else {
+            @Suppress("DEPRECATION")
+            Bitmap.CompressFormat.WEBP
+        }
+
     internal fun resolveLauncherPackages(ctx: Context): Set<String> =
         runCatching {
             val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
@@ -23,6 +32,34 @@ internal object WidgetBitmapCache {
                 .mapNotNull { it.activityInfo?.packageName }
                 .toSet()
         }.getOrDefault(emptySet())
+
+    private fun grantLauncherReadPermissions(
+        ctx: Context,
+        uri: Uri,
+        launcherPkgs: Set<String>,
+    ) {
+        launcherPkgs.forEach { pkg ->
+            runCatching {
+                ctx.grantUriPermission(pkg, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+        }
+    }
+
+    internal fun findCachedBitmapUri(
+        ctx: Context,
+        fileName: String,
+        launcherPkgs: Set<String>,
+        nowMs: Long = System.currentTimeMillis(),
+    ): Uri? =
+        runCatching {
+            val dir = File(ctx.cacheDir, CACHE_SUBDIR)
+            val file = File(dir, fileName)
+            if (!file.isFile || file.length() <= 0L) return@runCatching null
+            runCatching { file.setLastModified(nowMs) }
+            val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", file)
+            grantLauncherReadPermissions(ctx, uri, launcherPkgs)
+            uri
+        }.getOrNull()
 
     internal fun saveBitmapUri(
         ctx: Context,
@@ -98,11 +135,7 @@ internal object WidgetBitmapCache {
                     }
                     return@runCatching null
                 }
-            launcherPkgs.forEach { pkg ->
-                runCatching {
-                    ctx.grantUriPermission(pkg, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                }
-            }
+            grantLauncherReadPermissions(ctx, uri, launcherPkgs)
             uri
         }.getOrNull()
 
