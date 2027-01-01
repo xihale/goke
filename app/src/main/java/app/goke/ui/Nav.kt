@@ -28,6 +28,7 @@ import app.goke.ui.components.UndoPrompt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 
@@ -411,37 +412,42 @@ class Actions(
     var undo by mutableStateOf<UndoPrompt?>(null)
         private set
 
+    private var lastCommitJob: Job? = null
+
     fun commit(
         cs: ChangeSet,
         message: String? = null,
         undoable: Boolean = true,
         onCommitted: (() -> Unit)? = null,
     ) {
-        scope.launch {
-            try {
-                val hadPendingUndo = undo != null || app.repo.lastUndoable != null
-                app.repo.commit(cs)
-                // 说明条 = 4.5s 撤销入口：调用方显式给了 message 就出现（完成、改期、拖拽、批量新增都给退路）。
-                // 单条新增 / 编辑保存不适合一键撤销，调用方传 undoable=false，退化为 Toast——反馈不再被吞掉。
-                if (message != null && !cs.isEmpty) {
-                    if (undoable) {
-                        undo = UndoPrompt(cs.id, System.currentTimeMillis(), message)
-                    } else {
-                        undo = null
-                        app.repo.clearUndoable(cs.id)
-                        toast(message)
+        val previous = lastCommitJob
+        lastCommitJob =
+            scope.launch {
+                previous?.join()
+                try {
+                    val hadPendingUndo = undo != null || app.repo.lastUndoable != null
+                    app.repo.commit(cs)
+                    // 说明条 = 4.5s 撤销入口：调用方显式给了 message 就出现（完成、改期、拖拽、批量新增都给退路）。
+                    // 单条新增 / 编辑保存不适合一键撤销，调用方传 undoable=false，退化为 Toast——反馈不再被吞掉。
+                    if (message != null && !cs.isEmpty) {
+                        if (undoable) {
+                            undo = UndoPrompt(cs.id, System.currentTimeMillis(), message)
+                        } else {
+                            undo = null
+                            app.repo.clearUndoable(cs.id)
+                            toast(message)
+                        }
                     }
+                    if ((hadPendingUndo || !undoable) && !cs.isEmpty) {
+                        pruneOrphanAttachments()
+                    }
+                    onCommitted?.invoke()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    Telemetry.captureException("ActionCommit", e)
                 }
-                if ((hadPendingUndo || !undoable) && !cs.isEmpty) {
-                    pruneOrphanAttachments()
-                }
-                onCommitted?.invoke()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Throwable) {
-                Telemetry.captureException("ActionCommit", e)
             }
-        }
     }
 
     /** 在 IO 线程清理本机孤儿附件，保留当前快照（含回收站）与待撤销步骤引用的文件。 */

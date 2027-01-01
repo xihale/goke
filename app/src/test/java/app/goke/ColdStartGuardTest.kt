@@ -538,7 +538,9 @@ class ColdStartGuardTest {
 
         val am = app.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         am.cancelAll()
-        WidgetTickReceiver().onReceive(app, Intent(WidgetTickReceiver.ACTION_TICK))
+        awaitAsyncBroadcast {
+            WidgetTickReceiver().onReceive(app, Intent(WidgetTickReceiver.ACTION_TICK))
+        }
         assertTickScheduled(am)
 
         val snap = app.repo.snapshot.value
