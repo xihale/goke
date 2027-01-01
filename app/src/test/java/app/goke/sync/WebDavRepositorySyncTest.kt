@@ -3008,6 +3008,10 @@ class WebDavRepositorySyncTest {
             val transport =
                 object : WebDavTransport {
                     override fun execute(request: WebDavHttpRequest): WebDavHttpResponse {
+                        // Ignore async rolling-backup requests so Dispatchers.IO timing cannot race with snapshot assertions.
+                        if (request.url.contains("/backups/")) {
+                            return if (request.method == "PROPFIND") WebDavHttpResponse(207) else WebDavHttpResponse(204)
+                        }
                         recordedRequests += request
                         return when (request.method) {
                             "PROPFIND" -> {
