@@ -8,6 +8,7 @@ import app.goke.core.model.isSafeAttachmentFileName
 import app.goke.core.sync.AttachmentSyncSummary
 import app.goke.core.sync.LocalAttachmentInput
 import app.goke.core.sync.RemoteBackupInfo
+import app.goke.core.sync.SyncCrypto
 import app.goke.core.sync.SyncCryptoErrorCode
 import app.goke.core.sync.SyncCryptoException
 import app.goke.core.sync.WebDavClient
@@ -219,6 +220,7 @@ class WebDavSyncManager(
                 current.remotePath != normalizedPath ||
                 prevPassphrase != passphrase
         if (syncTargetChanged) {
+            SyncCrypto.clearKeyCache()
             backupsTargetGeneration.incrementAndGet()
             synchronized(backupsRefreshLock) {
                 inFlightBackupsRefresh?.cancel()
@@ -960,6 +962,7 @@ class WebDavSyncManager(
             remoteBackupJob?.cancel()
             remoteBackupJob = null
             vault.clearWebDavCredentials()
+            SyncCrypto.clearKeyCache()
             store.clear()
             _state.value = WebDavSyncState(prefs = WebDavPrefs())
         }

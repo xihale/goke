@@ -210,6 +210,7 @@ import android.provider.Settings as AndroidSettings
 
 @Composable
 fun SettingsScreen() {
+    LocalRecompositionCounter.current?.invoke("SettingsScreen")
     val ctx = LocalContext.current
     val app = LocalApp.current
     val nav = LocalNav.current
@@ -1531,10 +1532,11 @@ internal fun WorkStudyNavRow(onOpen: () -> Unit) {
     recompositionCounter?.invoke("WorkStudyNavRow")
     val app = LocalApp.current
     val snap = liveSnapshot()
-    val st by app.settings.flow.collectAsStateWithLifecycle()
+    val st = settingsState()
     val wsState by app.workStudy.state.collectAsStateWithLifecycle()
-    LaunchedEffect(app.workStudy.isSupported) {
-        if (app.workStudy.isSupported) app.workStudy.hydrate()
+    val tabVisible = LocalTabVisible.current.value
+    LaunchedEffect(app.workStudy.isSupported, tabVisible) {
+        if (tabVisible && app.workStudy.isSupported) app.workStudy.hydrate()
     }
     val currentMonth = remember { YearMonth.now() }
     val currentMonthStr = currentMonth.toString()
@@ -1587,11 +1589,12 @@ internal fun WorkStudyNavRow(onOpen: () -> Unit) {
 }
 
 @Composable
-private fun ErkeNavRow(onOpen: () -> Unit) {
+internal fun ErkeNavRow(onOpen: () -> Unit) {
     val app = LocalApp.current
     val erkeState by app.erke.state.collectAsStateWithLifecycle()
-    LaunchedEffect(app.erke.isSupported) {
-        if (app.erke.isSupported) app.erke.hydrate()
+    val tabVisible = LocalTabVisible.current.value
+    LaunchedEffect(app.erke.isSupported, tabVisible) {
+        if (tabVisible && app.erke.isSupported) app.erke.hydrate()
     }
     val totalPeriods = erkeState.overview?.totalPeriods
     val trailing =
@@ -1610,12 +1613,14 @@ private fun ErkeNavRow(onOpen: () -> Unit) {
 }
 
 @Composable
-private fun RepairNavRow(onOpen: () -> Unit) {
+internal fun RepairNavRow(onOpen: () -> Unit) {
+    LocalRecompositionCounter.current?.invoke("RepairNavRow")
     val app = LocalApp.current
-    val st by app.settings.flow.collectAsStateWithLifecycle()
+    val st = settingsState()
     val repairState by app.repair.state.collectAsStateWithLifecycle()
-    LaunchedEffect(app.repair.isSupported) {
-        if (app.repair.isSupported) app.repair.hydrate()
+    val tabVisible = LocalTabVisible.current.value
+    LaunchedEffect(app.repair.isSupported, tabVisible) {
+        if (tabVisible && app.repair.isSupported) app.repair.hydrate()
     }
     val completedIds = st.repairDraftPrefs.locallyCompletedOrderIds
     val activeCount =
