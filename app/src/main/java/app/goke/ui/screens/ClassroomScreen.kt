@@ -157,6 +157,9 @@ import app.goke.ui.theme.LocalGlobalWallpaperActive
 import app.goke.ui.theme.MintTheme
 import app.goke.ui.weekdayShort
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import kotlin.math.abs
@@ -180,9 +183,31 @@ internal data class PersonalOverlayItem(
 )
 
 internal object ClassroomGridHelper {
+    const val NEXT_WEEK_PREFETCH_DELAY_MS = 450L
+
     private val BoundariesAbove8 = listOf(4, 8)
     private val BoundariesAbove4 = listOf(4)
     private val TeacherRoleTagRegex = Regex("""\s*\[(?:主讲|辅讲)]""")
+
+    fun shouldPrefetchNextWeekOccupancy(
+        loggedIn: Boolean,
+        hasActiveBuilding: Boolean,
+        hasSelectedRoom: Boolean,
+        selectedWeek: Int,
+        maxWeeks: Int,
+        roomLoading: Boolean,
+        hasRoomError: Boolean,
+        hasCurrentWeekOccupancy: Boolean,
+        hasNextWeekOccupancy: Boolean,
+    ): Boolean =
+        loggedIn &&
+            hasActiveBuilding &&
+            hasSelectedRoom &&
+            selectedWeek < maxWeeks &&
+            !roomLoading &&
+            !hasRoomError &&
+            hasCurrentWeekOccupancy &&
+            !hasNextWeekOccupancy
 
     fun cleanTeacherLabel(teacher: String): String = teacher.replace(TeacherRoleTagRegex, "").trim()
 
@@ -572,21 +597,40 @@ fun ClassroomScreen(
     var lastRoomReloadToken by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(jxfwState.loggedIn, activeBuilding?.code, weekStart, reloadToken) {
+        if (!jxfwState.loggedIn) return@LaunchedEffect
         val bCode = activeBuilding?.code ?: return@LaunchedEffect
-        roomLoading = true
-        roomError = null
-        roomErrorKind = null
         val force = reloadToken > 0 && reloadToken != lastRoomReloadToken
         lastRoomReloadToken = reloadToken
+        val needRooms = force || !roomsByBuilding.containsKey(bCode)
+        val key = bCode to weekStart
+        val needOccupancy = force || !occupancyByKey.containsKey(key)
+        roomError = null
+        roomErrorKind = null
+        if (!needRooms && !needOccupancy) {
+            roomLoading = false
+            return@LaunchedEffect
+        }
+        roomLoading = true
         try {
-            if (force || !roomsByBuilding.containsKey(bCode)) {
-                val rList = app.jxfw.fetchClassroomRooms(bCode, forceRefresh = force)
-                roomsByBuilding = roomsByBuilding + (bCode to rList)
-            }
-            val key = bCode to weekStart
-            if (force || !occupancyByKey.containsKey(key)) {
-                val occMap = app.jxfw.fetchClassroomWeekOccupancy(bCode, weekStart, forceRefresh = force)
-                occupancyByKey = occupancyByKey + (key to occMap)
+            coroutineScope {
+                val roomsDeferred =
+                    if (needRooms) {
+                        async { app.jxfw.fetchClassroomRooms(bCode, forceRefresh = force) }
+                    } else {
+                        null
+                    }
+                val occupancyDeferred =
+                    if (needOccupancy) {
+                        async { app.jxfw.fetchClassroomWeekOccupancy(bCode, weekStart, forceRefresh = force) }
+                    } else {
+                        null
+                    }
+                roomsDeferred?.await()?.let { rList ->
+                    roomsByBuilding = roomsByBuilding + (bCode to rList)
+                }
+                occupancyDeferred?.await()?.let { occMap ->
+                    occupancyByKey = occupancyByKey + (key to occMap)
+                }
             }
         } catch (e: JxfwException) {
             // ui-lint-ok: mapped via ErrorMessageMapper.mapJxfwMessage in ClassroomErrorBanner; raw preserved for diagnostics
@@ -610,17 +654,51 @@ fun ClassroomScreen(
             selectedRoomCode?.let { code -> currentRooms.firstOrNull { it.code == code } }
         }
 
-    // Silently prefetch next week's occupancy so horizontal week swiping feels instant
-    LaunchedEffect(jxfwState.loggedIn, activeBuilding?.code, selectedWeek, maxWeeks) {
-        val bCode = activeBuilding?.code ?: return@LaunchedEffect
-        if (!jxfwState.loggedIn || selectedWeek >= maxWeeks) return@LaunchedEffect
-        val nextStart = weekStartFor(selectedWeek + 1)
+    val activeBuildingCode = activeBuilding?.code
+    val hasCurrentWeekOccupancy =
+        activeBuildingCode != null && occupancyByKey.containsKey(activeBuildingCode to weekStart)
+    val nextWeekStart =
+        remember(cal, selectedWeek, maxWeeks) {
+            if (selectedWeek < maxWeeks) weekStartFor(selectedWeek + 1) else null
+        }
+    val hasNextWeekOccupancy =
+        activeBuildingCode != null &&
+            nextWeekStart != null &&
+            occupancyByKey.containsKey(activeBuildingCode to nextWeekStart)
+    val canPrefetchNextWeek =
+        ClassroomGridHelper.shouldPrefetchNextWeekOccupancy(
+            loggedIn = jxfwState.loggedIn,
+            hasActiveBuilding = activeBuildingCode != null,
+            hasSelectedRoom = selectedRoom != null,
+            selectedWeek = selectedWeek,
+            maxWeeks = maxWeeks,
+            roomLoading = roomLoading,
+            hasRoomError = roomError != null,
+            hasCurrentWeekOccupancy = hasCurrentWeekOccupancy,
+            hasNextWeekOccupancy = hasNextWeekOccupancy,
+        )
+
+    // Silently prefetch next week's occupancy only in room-schedule view after primary load settles
+    LaunchedEffect(
+        canPrefetchNextWeek,
+        activeBuildingCode,
+        selectedRoom?.code,
+        selectedWeek,
+        nextWeekStart,
+    ) {
+        if (!canPrefetchNextWeek) return@LaunchedEffect
+        val bCode = activeBuildingCode ?: return@LaunchedEffect
+        val nextStart = nextWeekStart ?: return@LaunchedEffect
+        delay(ClassroomGridHelper.NEXT_WEEK_PREFETCH_DELAY_MS)
         val key = bCode to nextStart
         if (!occupancyByKey.containsKey(key)) {
-            runCatching {
-                app.jxfw.fetchClassroomWeekOccupancy(bCode, nextStart, forceRefresh = false)
-            }.onSuccess { occMap ->
+            try {
+                val occMap = app.jxfw.fetchClassroomWeekOccupancy(bCode, nextStart, forceRefresh = false)
                 occupancyByKey = occupancyByKey + (key to occMap)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // Best-effort prefetch; errors are surfaced if the user navigates to next week.
             }
         }
     }
