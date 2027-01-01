@@ -820,6 +820,13 @@ class WebDavRepositorySyncTest {
             val transport =
                 object : WebDavTransport {
                     override fun execute(request: WebDavHttpRequest): WebDavHttpResponse {
+                        if (request.url.contains("/backups/")) {
+                            return when (request.method) {
+                                "PUT" -> WebDavHttpResponse(201)
+                                "PROPFIND" -> WebDavHttpResponse(207, body = "<d:multistatus/>".toByteArray(Charsets.UTF_8))
+                                else -> WebDavHttpResponse(200)
+                            }
+                        }
                         recordedRequests += request
                         return when (request.method) {
                             "PROPFIND" -> {
@@ -3008,6 +3015,13 @@ class WebDavRepositorySyncTest {
             val transport =
                 object : WebDavTransport {
                     override fun execute(request: WebDavHttpRequest): WebDavHttpResponse {
+                        if (request.url.contains("/backups/")) {
+                            return when (request.method) {
+                                "PUT" -> WebDavHttpResponse(201)
+                                "PROPFIND" -> WebDavHttpResponse(207, body = "<d:multistatus/>".toByteArray(Charsets.UTF_8))
+                                else -> WebDavHttpResponse(200)
+                            }
+                        }
                         recordedRequests += request
                         return when (request.method) {
                             "PROPFIND" -> {
@@ -3142,6 +3156,13 @@ class WebDavRepositorySyncTest {
             val transport =
                 object : WebDavTransport {
                     override fun execute(request: WebDavHttpRequest): WebDavHttpResponse {
+                        if (request.url.contains("/backups/")) {
+                            return when (request.method) {
+                                "PUT" -> WebDavHttpResponse(201)
+                                "PROPFIND" -> WebDavHttpResponse(207, body = "<d:multistatus/>".toByteArray(Charsets.UTF_8))
+                                else -> WebDavHttpResponse(200)
+                            }
+                        }
                         totalRequests.incrementAndGet()
                         return when (request.method) {
                             "PROPFIND" -> {
@@ -3153,12 +3174,10 @@ class WebDavRepositorySyncTest {
                             }
 
                             "PUT" -> {
-                                if (!request.url.contains("/backups/")) {
-                                    remoteBytes = request.body ?: ByteArray(0)
-                                    val n = putCount.incrementAndGet()
-                                    currentEtag = "\"e-put-$n\""
-                                    firstFlushLatch.countDown()
-                                }
+                                remoteBytes = request.body ?: ByteArray(0)
+                                val n = putCount.incrementAndGet()
+                                currentEtag = "\"e-put-$n\""
+                                firstFlushLatch.countDown()
                                 WebDavHttpResponse(204, mapOf("ETag" to currentEtag))
                             }
 
