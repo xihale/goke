@@ -24,6 +24,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -195,6 +196,11 @@ fun ShiftImportSheet(
             ?: snap.currentSemester
     val settings = settingsState()
     val shareState by app.timetableShare.state.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) {
+            if (app.workStudy.isSupported) app.workStudy.hydrate()
+        }
+    }
     var parsed by remember { mutableStateOf<ParsedShiftSchedule?>(null) }
     var parsedFileName by remember { mutableStateOf("") }
     var failed by remember { mutableStateOf(false) }

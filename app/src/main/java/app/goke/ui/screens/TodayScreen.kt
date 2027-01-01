@@ -77,6 +77,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.R
+import app.goke.calendar.CalendarSubscriptionStore
 import app.goke.core.agenda.Agenda
 import app.goke.core.agenda.AgendaItem
 import app.goke.core.agenda.BlockItem
@@ -140,8 +141,10 @@ import app.goke.ui.rememberTodayGated
 import app.goke.ui.settingsState
 import app.goke.ui.theme.LocalPowerSaveMode
 import app.goke.ui.theme.MintTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.temporal.ChronoUnit
@@ -163,8 +166,14 @@ fun TodayScreen() {
     val nav = LocalNav.current
     val snap = liveSnapshot()
     val settings = settingsState()
-    val subState by app.calendarSubscriptions.state.collectAsStateWithLifecycle()
-    val subscribedEvents = remember(subState) { subState.enabledOverlayEvents }
+    val subManager by app.calendarSubscriptionsStateFlow.collectAsStateWithLifecycle()
+    LaunchedEffect(subManager) {
+        if (subManager != null || withContext(Dispatchers.IO) { CalendarSubscriptionStore.hasPersistedFile(ctx) }) {
+            withContext(Dispatchers.IO) { app.calendarSubscriptions.ensureLoaded() }
+        }
+    }
+    val subState = subManager?.state?.collectAsStateWithLifecycle()?.value
+    val subscribedEvents = remember(subState) { subState?.enabledOverlayEvents.orEmpty() }
     val nowState = rememberNowGatedState()
     val today by rememberTodayGated(nowState)
     val reduce = reduceMotion()
@@ -1064,6 +1073,11 @@ fun ProgressRing(
         MintTheme.effects(),
         label = "ring-color",
     )
+    val centerColor by animateColorAsState(
+        targetValue = if (complete) MintTheme.colors.added else MaterialTheme.colorScheme.onSurface,
+        animationSpec = MintTheme.effects(),
+        label = "ring-center-color",
+    )
     val pulse = remember { Animatable(1f) }
     val pressSpec = MintTheme.press<Float>()
     val settleSpec = MintTheme.spec<Float>()
@@ -1095,7 +1109,7 @@ fun ProgressRing(
         Text(
             center,
             style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-            color = if (complete) MintTheme.colors.added else MaterialTheme.colorScheme.onSurface,
+            color = centerColor,
         )
     }
 }

@@ -8,8 +8,12 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.test.core.app.ApplicationProvider
 import app.goke.GokeApp
 import app.goke.SmokeTestApp
+import app.goke.core.campus.ErkeAdapter
 import app.goke.core.campus.HotWaterAdapter
 import app.goke.core.campus.JxfwAdapter
+import app.goke.core.campus.RepairAdapter
+import app.goke.core.campus.TzcsAdapter
+import app.goke.core.campus.WorkStudyAdapter
 import app.goke.data.DarkMode
 import app.goke.data.Settings
 import app.goke.data.ThemeSource
@@ -21,6 +25,8 @@ import app.goke.ui.Actions
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
+import app.goke.ui.campus.ErkeScreen
+import app.goke.ui.campus.RepairScreen
 import app.goke.ui.rememberNav
 import app.goke.ui.theme.GokeTheme
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -69,10 +75,15 @@ class AdapterHydrationOffMainThreadTest {
 
     private fun recordingJxfwAdapter(
         delegate: JxfwAdapter,
+        onHydrate: () -> Unit = {},
         onHydrateGrades: () -> Unit = {},
         onHydrateNotices: () -> Unit = {},
     ): JxfwAdapter =
         object : JxfwAdapter by delegate {
+            override fun hydrate() {
+                onHydrate()
+            }
+
             override fun hydrateGrades() {
                 onHydrateGrades()
             }
@@ -224,6 +235,163 @@ class AdapterHydrationOffMainThreadTest {
             assertFalse("HotWaterBillsScreen must not call ensureHydrated() on the main thread", ranOnMain.get())
         } finally {
             app.setHotWaterForTest(null)
+        }
+    }
+
+    @Test
+    fun hotWaterScreenEnsuresHydratedOffMainThread() {
+        val app = ApplicationProvider.getApplicationContext<GokeApp>()
+        val mainThread = Looper.getMainLooper().thread
+        val latch = CountDownLatch(1)
+        val ranOnMain = AtomicBoolean(true)
+        val baseHotWater = app.hotWater
+        app.setHotWaterForTest(
+            recordingHotWaterAdapter(
+                delegate = baseHotWater,
+                onEnsureHydrated = {
+                    ranOnMain.set(Thread.currentThread() === mainThread)
+                    latch.countDown()
+                },
+            ),
+        )
+        try {
+            mountScreen(app) { HotWaterScreen(onBack = {}) }
+            rule.waitForIdle()
+            assertTrue("Expected ensureHydrated() to be called", latch.await(5, TimeUnit.SECONDS))
+            assertFalse("HotWaterScreen must not call ensureHydrated() on the main thread", ranOnMain.get())
+        } finally {
+            app.setHotWaterForTest(null)
+        }
+    }
+
+    @Test
+    fun physicalTestScreenHydratesTzcsOffMainThread() {
+        val app = ApplicationProvider.getApplicationContext<GokeApp>()
+        val mainThread = Looper.getMainLooper().thread
+        val latch = CountDownLatch(1)
+        val ranOnMain = AtomicBoolean(true)
+        val baseTzcs = app.tzcs
+        app.setTzcsForTest(
+            object : TzcsAdapter by baseTzcs {
+                override fun hydrate() {
+                    ranOnMain.set(Thread.currentThread() === mainThread)
+                    latch.countDown()
+                }
+            },
+        )
+        try {
+            mountScreen(app) { PhysicalTestScreen(onBack = {}) }
+            rule.waitForIdle()
+            assertTrue("Expected tzcs.hydrate() to be called", latch.await(5, TimeUnit.SECONDS))
+            assertFalse("PhysicalTestScreen must not call tzcs.hydrate() on the main thread", ranOnMain.get())
+        } finally {
+            app.setTzcsForTest(null)
+        }
+    }
+
+    @Test
+    fun workStudyScreenHydratesWorkStudyOffMainThread() {
+        val app = ApplicationProvider.getApplicationContext<GokeApp>()
+        val mainThread = Looper.getMainLooper().thread
+        val latch = CountDownLatch(1)
+        val ranOnMain = AtomicBoolean(true)
+        val baseWorkStudy = app.workStudy
+        app.setWorkStudyForTest(
+            object : WorkStudyAdapter by baseWorkStudy {
+                override val isSupported: Boolean = true
+
+                override fun hydrate() {
+                    ranOnMain.set(Thread.currentThread() === mainThread)
+                    latch.countDown()
+                }
+            },
+        )
+        try {
+            mountScreen(app) { WorkStudyScreen(onBack = {}) }
+            rule.waitForIdle()
+            assertTrue("Expected workStudy.hydrate() to be called", latch.await(5, TimeUnit.SECONDS))
+            assertFalse("WorkStudyScreen must not call workStudy.hydrate() on the main thread", ranOnMain.get())
+        } finally {
+            app.setWorkStudyForTest(null)
+        }
+    }
+
+    @Test
+    fun erkeScreenHydratesErkeOffMainThread() {
+        val app = ApplicationProvider.getApplicationContext<GokeApp>()
+        val mainThread = Looper.getMainLooper().thread
+        val latch = CountDownLatch(1)
+        val ranOnMain = AtomicBoolean(true)
+        val baseErke = app.erke
+        app.setErkeForTest(
+            object : ErkeAdapter by baseErke {
+                override val isSupported: Boolean = true
+
+                override fun hydrate() {
+                    ranOnMain.set(Thread.currentThread() === mainThread)
+                    latch.countDown()
+                }
+            },
+        )
+        try {
+            mountScreen(app) { ErkeScreen(onBack = {}) }
+            rule.waitForIdle()
+            assertTrue("Expected erke.hydrate() to be called", latch.await(5, TimeUnit.SECONDS))
+            assertFalse("ErkeScreen must not call erke.hydrate() on the main thread", ranOnMain.get())
+        } finally {
+            app.setErkeForTest(null)
+        }
+    }
+
+    @Test
+    fun repairScreenHydratesRepairOffMainThread() {
+        val app = ApplicationProvider.getApplicationContext<GokeApp>()
+        val mainThread = Looper.getMainLooper().thread
+        val latch = CountDownLatch(1)
+        val ranOnMain = AtomicBoolean(true)
+        val baseRepair = app.repair
+        app.setRepairForTest(
+            object : RepairAdapter by baseRepair {
+                override val isSupported: Boolean = true
+
+                override fun hydrate() {
+                    ranOnMain.set(Thread.currentThread() === mainThread)
+                    latch.countDown()
+                }
+            },
+        )
+        try {
+            mountScreen(app) { RepairScreen(onBack = {}) }
+            rule.waitForIdle()
+            assertTrue("Expected repair.hydrate() to be called", latch.await(5, TimeUnit.SECONDS))
+            assertFalse("RepairScreen must not call repair.hydrate() on the main thread", ranOnMain.get())
+        } finally {
+            app.setRepairForTest(null)
+        }
+    }
+
+    @Test
+    fun jxfwScreenHydratesJxfwOffMainThread() {
+        val app = ApplicationProvider.getApplicationContext<GokeApp>()
+        val mainThread = Looper.getMainLooper().thread
+        val latch = CountDownLatch(1)
+        val ranOnMain = AtomicBoolean(true)
+        app.setJxfwForTest(
+            recordingJxfwAdapter(
+                delegate = app.jxfw,
+                onHydrate = {
+                    ranOnMain.set(Thread.currentThread() === mainThread)
+                    latch.countDown()
+                },
+            ),
+        )
+        try {
+            mountScreen(app) { JxfwScreen(onBack = {}) }
+            rule.waitForIdle()
+            assertTrue("Expected jxfw.hydrate() to be called", latch.await(5, TimeUnit.SECONDS))
+            assertFalse("JxfwScreen must not call jxfw.hydrate() on the main thread", ranOnMain.get())
+        } finally {
+            app.setJxfwForTest(null)
         }
     }
 }

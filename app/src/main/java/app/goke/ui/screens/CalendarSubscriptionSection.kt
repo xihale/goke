@@ -2,11 +2,13 @@ package app.goke.ui.screens
 
 import android.content.res.Resources
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,6 +35,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -41,7 +44,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -78,7 +81,9 @@ import app.goke.ui.components.mintClickable
 import app.goke.ui.icons.Event
 import app.goke.ui.icons.Sync
 import app.goke.ui.theme.MintTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * 独立的「日历 URL 订阅」设置区块（与系统日历权限解耦）：
@@ -93,6 +98,7 @@ internal fun CalendarSubscriptionSection() {
     val actions = LocalActions.current
     val scope = rememberCoroutineScope()
     val state by app.calendarSubscriptions.state.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { app.calendarSubscriptions.ensureLoaded() } }
 
     var showAddSheet by remember { mutableStateOf(false) }
     var editingSub by remember { mutableStateOf<CalendarSubscription?>(null) }
@@ -263,7 +269,12 @@ private fun SubscriptionFeedRow(
 ) {
     val resources = LocalResources.current
     val colors = MintTheme.colors
-    val dotColor = if (sub.enabled) colors.fg(sub.colorIndex) else MaterialTheme.colorScheme.outline
+    val dotColor =
+        animateColorAsState(
+            targetValue = if (sub.enabled) colors.fg(sub.colorIndex) else MaterialTheme.colorScheme.outline,
+            animationSpec = MintTheme.effects(),
+            label = "subscription-feed-dot-color",
+        )
 
     Column(
         Modifier
@@ -280,8 +291,7 @@ private fun SubscriptionFeedRow(
             Box(
                 Modifier
                     .size(10.dp)
-                    .clip(CircleShape)
-                    .background(dotColor),
+                    .drawBehind { drawCircle(dotColor.value) },
             )
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
@@ -300,7 +310,12 @@ private fun SubscriptionFeedRow(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (isRefreshing) {
+            AnimatedVisibility(
+                visible = isRefreshing,
+                enter = expandHorizontally(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                exit = shrinkHorizontally(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
+                label = "subscription-feed-refreshing",
+            ) {
                 MintProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
             }
             Switch( // ui-lint-ok: 拆分点击行，外层点击编辑订阅，开关独立切换启用状态
@@ -308,30 +323,43 @@ private fun SubscriptionFeedRow(
                 onCheckedChange = onToggle,
             )
         }
-        val errText = sub.lastError
-        if (!errText.isNullOrBlank()) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(start = 22.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = errText,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                TextButton(
-                    enabled = !isRefreshing,
-                    onClick = onRetry,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                    modifier = Modifier.heightIn(min = 48.dp),
+        val errText = sub.lastError?.takeIf { it.isNotBlank() }
+        var cachedErrText by remember(sub.id) { mutableStateOf(errText) }
+        if (errText != null) {
+            cachedErrText = errText
+        }
+        val showError = errText != null
+        AnimatedVisibility(
+            visible = showError,
+            enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+            exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
+            label = "subscription-feed-error",
+        ) {
+            val activeErr = cachedErrText
+            if (activeErr != null) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(start = 22.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Text(stringResource(R.string.error_banner_retry), style = MaterialTheme.typography.labelMedium)
+                    Text(
+                        text = activeErr,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(
+                        enabled = !isRefreshing && showError,
+                        onClick = onRetry,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        Text(stringResource(R.string.error_banner_retry), style = MaterialTheme.typography.labelMedium)
+                    }
                 }
             }
         }

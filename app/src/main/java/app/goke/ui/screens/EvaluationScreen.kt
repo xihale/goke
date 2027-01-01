@@ -103,7 +103,9 @@ import app.goke.ui.components.rememberJxfwCaptchaRecovery
 import app.goke.ui.icons.School
 import app.goke.ui.theme.LocalThemeScope
 import app.goke.ui.theme.MintTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -123,6 +125,7 @@ fun EvaluationScreen(
 
     val jxfwState by app.jxfw.state.collectAsStateWithLifecycle()
     val evalState by app.jxfw.evalState.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { app.jxfw.hydrate() } }
 
     var activeItem by remember { mutableStateOf<EvalItem?>(null) }
     var activeForm by remember { mutableStateOf<EvalForm?>(null) }

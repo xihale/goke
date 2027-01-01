@@ -157,10 +157,12 @@ import app.goke.ui.theme.LocalGlobalWallpaperActive
 import app.goke.ui.theme.MintTheme
 import app.goke.ui.weekdayShort
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -507,6 +509,7 @@ fun ClassroomScreen(
     val scope = rememberCoroutineScope()
 
     val jxfwState by app.jxfw.state.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { app.jxfw.hydrate() } }
     val snap = liveSnapshot()
     val today by rememberTodayGated()
 
