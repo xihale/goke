@@ -207,14 +207,18 @@ class StaleGestureCaptureRegressionTest {
         rule.waitForIdle()
 
         // Tap photo-b; ImageViewerDialog should open at index 0 (photo-b), not stale index 1 (photo-c).
+        val closeLabel = app.getString(R.string.close)
         rule.onNodeWithContentDescription("photo-b.png").performClick()
         rule.waitUntil(timeoutMillis = 5_000L) {
-            rule.onAllNodesWithText("1 / 2").fetchSemanticsNodes().isNotEmpty()
+            runCatching {
+                rule.onNodeWithContentDescription(closeLabel).assertIsDisplayed()
+                true
+            }.getOrDefault(false)
         }
         rule.waitForIdle()
 
         rule.onNodeWithText("1 / 2").assertIsDisplayed()
-        rule.onNodeWithContentDescription(app.getString(R.string.close)).performClick()
+        rule.onNodeWithContentDescription(closeLabel).performClick()
         rule.waitForIdle()
     }
 

@@ -5,7 +5,9 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -89,6 +91,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.R
+import app.goke.calendar.CalendarSubscriptionStore
 import app.goke.core.agenda.Agenda
 import app.goke.core.agenda.AgendaItem
 import app.goke.core.agenda.BlockItem
@@ -185,8 +188,14 @@ fun CalendarScreen() {
     val actions = LocalActions.current
     val snap = liveSnapshot()
     val settings = settingsState()
-    val subState by app.calendarSubscriptions.state.collectAsStateWithLifecycle()
-    val subscribedEvents = remember(subState) { subState.enabledOverlayEvents }
+    val subManager by app.calendarSubscriptionsStateFlow.collectAsStateWithLifecycle()
+    LaunchedEffect(subManager) {
+        if (subManager != null || withContext(Dispatchers.IO) { CalendarSubscriptionStore.hasPersistedFile(ctx) }) {
+            withContext(Dispatchers.IO) { app.calendarSubscriptions.ensureLoaded() }
+        }
+    }
+    val subState = subManager?.state?.collectAsStateWithLifecycle()?.value
+    val subscribedEvents = remember(subState) { subState?.enabledOverlayEvents.orEmpty() }
     val nowState = rememberNowGatedState()
     val today by rememberTodayGated(nowState)
     val selectedDateState = rememberSaveable(saver = selectedDateSaver) { mutableStateOf(today) }
@@ -878,9 +887,8 @@ private fun agendaType(i: AgendaItem): String =
     }
 
 /**
- * 单元格：彻底消除 animateColorAsState，改为无状态颜色计算；
- * 选中态通过 derivedStateOf 仅在自身状态翻转时重组，未选中的 40 格完全跳过；
- * 选中底圈与今天边框通过 drawBehind 绘制，移除 clip/background/border 节点分配。
+ * 单元格：选中态通过 derivedStateOf 仅在自身状态翻转时重组，未选中的 40 格完全跳过；
+ * 选中底圈透明度与文字色使用 MintTheme.effects() 平滑过渡，底圈与今天边框在 drawBehind 中绘制。
  */
 @Composable
 private fun DayCell(
@@ -903,13 +911,24 @@ private fun DayCell(
         derivedStateOf { selectedDateState.value == cell.date }
     }
 
-    val fgColor =
-        when {
-            isSelected -> onPrimaryColor
-            cell.isToday -> primaryColor
-            !cell.inPeriod -> onSurfaceVariantColor
-            else -> onSurfaceColor
-        }
+    val selectionAlpha =
+        animateFloatAsState(
+            targetValue = if (isSelected) 1f else 0f,
+            animationSpec = MintTheme.effects(),
+            label = "calendar-day-selection-alpha",
+        )
+    val fgColor by
+        animateColorAsState(
+            targetValue =
+                when {
+                    isSelected -> onPrimaryColor
+                    cell.isToday -> primaryColor
+                    !cell.inPeriod -> onSurfaceVariantColor
+                    else -> onSurfaceColor
+                },
+            animationSpec = MintTheme.effects(),
+            label = "calendar-day-text-color",
+        )
 
     val boxBaseModifier =
         if (cell.marks.hasMarks) {
@@ -918,19 +937,21 @@ private fun DayCell(
             DayNumberBoxNoMarksModifier
         }
     val boxModifier =
-        if (isSelected || cell.isToday) {
-            boxBaseModifier.drawBehind {
-                if (isSelected) {
-                    drawCircle(primaryColor)
-                } else {
-                    drawCircle(
-                        color = primaryColor,
-                        style = Stroke(width = 1.5.dp.toPx()),
-                    )
-                }
+        boxBaseModifier.drawBehind {
+            val alpha = selectionAlpha.value
+            if (cell.isToday && alpha < 1f) {
+                drawCircle(
+                    color = primaryColor,
+                    alpha = 1f - alpha,
+                    style = Stroke(width = 1.5.dp.toPx()),
+                )
             }
-        } else {
-            boxBaseModifier
+            if (alpha > 0f) {
+                drawCircle(
+                    color = primaryColor,
+                    alpha = alpha,
+                )
+            }
         }
 
     val interaction = remember { MutableInteractionSource() }

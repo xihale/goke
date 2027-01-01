@@ -100,7 +100,6 @@ class TabMountAndPagerGatingTest {
                     Tabs(
                         nav = nav,
                         onRoute = false,
-                        undoVisible = false,
                         motion = motion,
                         backdrop = backdrop,
                     )

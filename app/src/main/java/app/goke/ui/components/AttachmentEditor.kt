@@ -721,6 +721,20 @@ private sealed interface TileDecodeState {
     ) : TileDecodeState
 }
 
+private sealed interface ExpandedTileVisualState {
+    data class Ready(
+        val image: DecodedImage,
+    ) : ExpandedTileVisualState
+
+    data object Downloading : ExpandedTileVisualState
+
+    data object DownloadError : ExpandedTileVisualState
+
+    data object DownloadIdle : ExpandedTileVisualState
+
+    data object Placeholder : ExpandedTileVisualState
+}
+
 internal fun attachmentDownloadErrorMessage(
     resources: Resources,
     result: AttachmentDownloadResult,
@@ -759,6 +773,26 @@ private fun ExpandedImageTile(
         }
         value = next
     }
+    val visualState =
+        when (val state = tileState) {
+            is TileDecodeState.Ready -> {
+                ExpandedTileVisualState.Ready(state.image)
+            }
+
+            TileDecodeState.Missing -> {
+                when (downloadState) {
+                    TileDownloadState.Downloading -> ExpandedTileVisualState.Downloading
+                    TileDownloadState.Error -> ExpandedTileVisualState.DownloadError
+                    TileDownloadState.Idle -> ExpandedTileVisualState.DownloadIdle
+                }
+            }
+
+            TileDecodeState.Loading,
+            TileDecodeState.Failed,
+            -> {
+                ExpandedTileVisualState.Placeholder
+            }
+        }
     Box(
         modifier =
             Modifier
@@ -766,85 +800,86 @@ private fun ExpandedImageTile(
                 .background(MaterialTheme.colorScheme.surfaceVariant),
         contentAlignment = Alignment.Center,
     ) {
-        when (val state = tileState) {
-            is TileDecodeState.Ready -> {
-                Image(
-                    bitmap = state.image.bitmap,
-                    contentDescription = name,
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop,
-                )
-            }
+        MintContentSwap(
+            targetState = visualState,
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center,
+            label = "attachment-image-tile",
+        ) { state ->
+            when (state) {
+                is ExpandedTileVisualState.Ready -> {
+                    Image(
+                        bitmap = state.image.bitmap,
+                        contentDescription = name,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop,
+                    )
+                }
 
-            TileDecodeState.Missing -> {
-                when (downloadState) {
-                    TileDownloadState.Downloading -> {
-                        val downloadingDesc = stringResource(R.string.attachment_downloading)
-                        MintProgressIndicator(
-                            modifier = Modifier.size(24.dp).semantics { contentDescription = downloadingDesc },
-                            strokeWidth = 2.dp,
+                ExpandedTileVisualState.Downloading -> {
+                    val downloadingDesc = stringResource(R.string.attachment_downloading)
+                    MintProgressIndicator(
+                        modifier = Modifier.size(24.dp).semantics { contentDescription = downloadingDesc },
+                        strokeWidth = 2.dp,
+                    )
+                }
+
+                ExpandedTileVisualState.DownloadError -> {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.padding(horizontal = 8.dp),
+                    ) {
+                        Icon(
+                            Icons.Rounded.RestartAlt,
+                            contentDescription = stringResource(R.string.attachment_download_retry),
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(24.dp),
                         )
-                    }
-
-                    TileDownloadState.Error -> {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier.padding(horizontal = 8.dp),
-                        ) {
-                            Icon(
-                                Icons.Rounded.RestartAlt,
-                                contentDescription = stringResource(R.string.attachment_download_retry),
-                                tint = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.size(24.dp),
+                        if (!compact) {
+                            Text(
+                                text = stringResource(R.string.attachment_download_retry),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
-                            if (!compact) {
-                                Text(
-                                    text = stringResource(R.string.attachment_download_retry),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.error,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                    }
-
-                    TileDownloadState.Idle -> {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier.padding(horizontal = 8.dp),
-                        ) {
-                            Icon(
-                                Icons.Rounded.Download,
-                                contentDescription = stringResource(R.string.attachment_tap_to_download),
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(24.dp),
-                            )
-                            if (!compact) {
-                                Text(
-                                    text = stringResource(R.string.attachment_tap_to_download),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
                         }
                     }
                 }
-            }
 
-            TileDecodeState.Loading,
-            TileDecodeState.Failed,
-            -> {
-                Icon(
-                    Icons.Rounded.Image,
-                    contentDescription = name,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-                    modifier = Modifier.size(28.dp),
-                )
+                ExpandedTileVisualState.DownloadIdle -> {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.padding(horizontal = 8.dp),
+                    ) {
+                        Icon(
+                            Icons.Rounded.Download,
+                            contentDescription = stringResource(R.string.attachment_tap_to_download),
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(24.dp),
+                        )
+                        if (!compact) {
+                            Text(
+                                text = stringResource(R.string.attachment_tap_to_download),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+
+                ExpandedTileVisualState.Placeholder -> {
+                    Icon(
+                        Icons.Rounded.Image,
+                        contentDescription = name,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                        modifier = Modifier.size(28.dp),
+                    )
+                }
             }
         }
     }

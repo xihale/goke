@@ -103,7 +103,9 @@ import app.goke.ui.components.mintClickable
 import app.goke.ui.icons.FitnessCenter
 import app.goke.ui.theme.LocalThemeScope
 import app.goke.ui.theme.MintTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
 import java.util.Locale
@@ -125,7 +127,12 @@ fun PhysicalTestScreen(onBack: () -> Unit) {
 
     val tzcsState by app.tzcs.state.collectAsStateWithLifecycle()
     val jxfwState by app.jxfw.state.collectAsStateWithLifecycle()
-    LaunchedEffect(Unit) { app.tzcs.hydrate() }
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) {
+            app.tzcs.hydrate()
+            app.jxfw.hydrate()
+        }
+    }
 
     var showVerifyDialog by remember { mutableStateOf(false) }
     var showLogoutDialog by remember { mutableStateOf(false) }

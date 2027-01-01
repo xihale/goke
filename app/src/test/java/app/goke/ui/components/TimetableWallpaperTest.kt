@@ -487,7 +487,9 @@ class TimetableWallpaperTest {
         }
 
         val deadlineNs = System.nanoTime() + 5_000_000_000L
-        while (Color.green(centerPixel("scrim-host")) < 180 && System.nanoTime() < deadlineNs) {
+        while (System.nanoTime() < deadlineNs) {
+            val pixel = centerPixel("scrim-host")
+            if (Color.green(pixel) >= 180 && Color.red(pixel) < 40) break
             Thread.sleep(20L)
             rule.waitForIdle()
         }
@@ -549,7 +551,9 @@ class TimetableWallpaperTest {
         }
 
         val deadlineNs = System.nanoTime() + 5_000_000_000L
-        while (Color.blue(centerPixel("blur-host")) < 180 && System.nanoTime() < deadlineNs) {
+        while (System.nanoTime() < deadlineNs) {
+            val pixel = centerPixel("blur-host")
+            if (Color.blue(pixel) >= 180 && Color.red(pixel) < 50) break
             Thread.sleep(20L)
             rule.waitForIdle()
         }
