@@ -331,6 +331,16 @@ open class GokeApp : Application() {
             )
         settings = SettingsStore(this)
         Telemetry.init(this, settings.value, allowFlush = uiActive.value)
+        // 立即订阅 smsCaptureEnabled 变化（.drop(1) 跳过冷启初值，避免与 loadJob.join() 竞态导致早期切换被吞）
+        scope.launch {
+            settings.flow
+                .map { it.smsCaptureEnabled }
+                .distinctUntilChanged()
+                .drop(1)
+                .collect { enabled ->
+                    ParcelSmsReceiver.syncEnabled(this@GokeApp, enabled)
+                }
+        }
         // 首屏仅依赖 repo 与 settings：立即在 IO 启动读库，其余控制器均按需延迟构造
         val loadJob =
             scope.launch {
@@ -454,15 +464,6 @@ open class GokeApp : Application() {
                         } else if (!initial) {
                             Notifications.cancelQuickAdd(this@GokeApp)
                         }
-                    }
-            }
-            launch {
-                settings.flow
-                    .map { it.smsCaptureEnabled }
-                    .distinctUntilChanged()
-                    .drop(1)
-                    .collect { enabled ->
-                        ParcelSmsReceiver.syncEnabled(this@GokeApp, enabled)
                     }
             }
             // 数据或设置变化后重新排提醒并按切片差异定向刷新受影响的桌面小组件（防抖，避免连续编辑时反复调度）
