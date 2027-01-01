@@ -2,6 +2,7 @@ package app.goke.workstudy
 
 import app.goke.core.campus.WorkStudyAdapter
 import app.goke.core.campus.WorkStudyBrief
+import app.goke.core.campus.WorkStudyMonthCache
 import app.goke.core.campus.WorkStudyPhase
 import app.goke.core.campus.WorkStudyState
 import app.goke.core.campus.WorkStudyTimesheetItem
@@ -404,6 +405,104 @@ class WorkStudySyncManagerTest {
             assertTrue(adapter.submittedDates.isEmpty())
         }
 
+    @Test
+    fun flushPendingLocalChangesPassesFetchedMonthCacheToSubmitEntries() =
+        runBlocking {
+            val adapter = FakeWorkStudyAdapter()
+            val remoteItem =
+                WorkStudyTimesheetItem("r-dec02", "job1", "2026-12-02", listOf("09:00 - 11:00"), "well", 2.0)
+            adapter.remoteByMonth["2026-12"] = mutableListOf(remoteItem)
+
+            var currentSnap = Snapshot(semesters = listOf(sem))
+            val settings = Settings(workStudyJobId = "job1", workStudyHourlyWage = 23.7f)
+            val manager =
+                WorkStudySyncManager(
+                    workStudy = adapter,
+                    settingsProvider = { settings },
+                    snapshotProvider = { currentSnap },
+                    hasCredentials = { true },
+                    courseTitle = { "排班" },
+                    scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+                    ioDispatcher = Dispatchers.Unconfined,
+                    todayProvider = { LocalDate.of(2026, 12, 10) },
+                    debounceMs = 0L,
+                )
+            manager.seedBaseline(currentSnap)
+
+            // 1. Active month sync passes the freshly fetched WorkStudyMonthCache
+            val cFriAm =
+                Course(
+                    "c-fri-am",
+                    sem.id,
+                    "图书馆助理",
+                    dayOfWeek = 5,
+                    startPeriod = 3,
+                    endPeriod = 4,
+                    weeks = setOf(13),
+                    source = Source.IMPORT,
+                    kind = EventKind.SHIFT,
+                )
+            val cFriPm =
+                Course(
+                    "c-fri-pm",
+                    sem.id,
+                    "图书馆助理",
+                    dayOfWeek = 5,
+                    startPeriod = 5,
+                    endPeriod = 7,
+                    weeks = setOf(13),
+                    source = Source.IMPORT,
+                    kind = EventKind.SHIFT,
+                )
+            currentSnap = currentSnap.copy(courses = listOf(cFriAm, cFriPm))
+            manager.onLocalSnapshotChanged(currentSnap)
+            manager.flushPendingLocalChanges()
+
+            assertEquals(1, adapter.receivedPrefetchedTimesheets.size)
+            val firstPrefetch = requireNotNull(adapter.receivedPrefetchedTimesheets.single())
+            assertEquals("2026-12", firstPrefetch.month)
+            assertEquals(listOf(remoteItem), firstPrefetch.items)
+            assertEquals(2.0, firstPrefetch.brief!!.workingHours, 1e-6)
+            assertEquals(1L, firstPrefetch.lastSyncAt)
+
+            // 2. Background month sync (active month differs, updateActiveState = false) still forwards cachedMonths entry
+            adapter.receivedPrefetchedTimesheets.clear()
+            adapter.setActiveMonth("2026-11")
+            val cTue =
+                Course(
+                    "c-tue",
+                    sem.id,
+                    "图书馆助理",
+                    dayOfWeek = 2,
+                    startPeriod = 3,
+                    endPeriod = 4,
+                    weeks = setOf(14),
+                    source = Source.IMPORT,
+                    kind = EventKind.SHIFT,
+                )
+            val cThu =
+                Course(
+                    "c-thu",
+                    sem.id,
+                    "图书馆助理",
+                    dayOfWeek = 3,
+                    startPeriod = 3,
+                    endPeriod = 4,
+                    weeks = setOf(14),
+                    source = Source.IMPORT,
+                    kind = EventKind.SHIFT,
+                )
+            currentSnap = currentSnap.copy(courses = currentSnap.courses + listOf(cTue, cThu))
+            manager.onLocalSnapshotChanged(currentSnap)
+            manager.flushPendingLocalChanges()
+
+            assertEquals(1, adapter.receivedPrefetchedTimesheets.size)
+            val bgPrefetch = requireNotNull(adapter.receivedPrefetchedTimesheets.single())
+            assertEquals("2026-12", bgPrefetch.month)
+            assertEquals(2L, bgPrefetch.lastSyncAt)
+            assertEquals(listOf("2026-12-02", "2026-12-04"), bgPrefetch.items.map { it.workDate })
+        }
+
     private class RecordingQueueDispatcher : CoroutineDispatcher() {
         private val queue = ArrayDeque<Runnable>()
         var dispatchCount: Int = 0
@@ -432,9 +531,14 @@ class WorkStudySyncManagerTest {
         val remoteByMonth = LinkedHashMap<String, MutableList<WorkStudyTimesheetItem>>()
         val submittedDates = mutableListOf<String>()
         val deletedIds = mutableListOf<String>()
+        val receivedPrefetchedTimesheets = mutableListOf<WorkStudyMonthCache?>()
         var hydrateCount = 0
         var fetchCount = 0
         private var nextRemoteId = 1
+
+        fun setActiveMonth(month: String) {
+            _state.value = _state.value.copy(month = month)
+        }
 
         override fun hydrate() {
             hydrateCount++
@@ -454,18 +558,38 @@ class WorkStudySyncManagerTest {
         ): Result<List<WorkStudyTimesheetItem>> {
             fetchCount++
             val items = remoteByMonth[month].orEmpty().toList()
-            if (updateActiveState) {
-                val hours = items.sumOf { it.workingHours }
-                _state.value =
+            val hours = items.sumOf { it.workingHours }
+            val brief = WorkStudyBrief(items.size, 23.7, hours, hours * 23.7)
+            val syncAt = fetchCount.toLong()
+            val updatedMonths =
+                _state.value.cachedMonths +
+                    (month to WorkStudyMonthCache(month = month, items = items, brief = brief, lastSyncAt = syncAt))
+            _state.value =
+                if (updateActiveState) {
                     _state.value.copy(
                         month = month,
                         items = items,
-                        brief = WorkStudyBrief(items.size, 23.7, hours, hours * 23.7),
+                        brief = brief,
                         phase = WorkStudyPhase.IDLE,
-                        lastSyncAt = fetchCount.toLong(),
+                        lastSyncAt = syncAt,
+                        cachedMonths = updatedMonths,
                     )
-            }
+                } else {
+                    _state.value.copy(cachedMonths = updatedMonths)
+                }
             return Result.success(items)
+        }
+
+        override fun submitEntries(
+            month: String,
+            jobApplicationId: String,
+            entries: List<PlannedTimesheetEntry>,
+            localTotalHours: Double,
+            prefetchedTimesheet: WorkStudyMonthCache?,
+            onDone: (Result<Int>) -> Unit,
+        ) {
+            receivedPrefetchedTimesheets += prefetchedTimesheet
+            submitEntries(month, jobApplicationId, entries, localTotalHours, onDone)
         }
 
         override fun submitEntries(
