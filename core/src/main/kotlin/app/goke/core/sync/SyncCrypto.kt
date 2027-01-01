@@ -14,8 +14,10 @@ import java.io.FilterOutputStream
 import java.io.InputStream
 import java.io.OutputStream
 import java.security.GeneralSecurityException
+import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
+import java.util.LinkedHashMap
 import java.util.concurrent.ConcurrentHashMap
 import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
@@ -106,10 +108,36 @@ object SyncCrypto {
     private const val STREAM_CHUNK_BYTES = 64 * 1024
     private const val MAX_METADATA_STRING_CHARS = 1024
     private const val MAX_SKIP_DEPTH = 32
+    internal const val MAX_CACHED_DERIVED_KEYS = 32
     private const val SALT_B64_LENGTH = ((SyncEnvelope.SALT_BYTES + 2) / 3) * 4
     private const val NONCE_B64_LENGTH = ((SyncEnvelope.NONCE_BYTES + 2) / 3) * 4
     private val MAX_ATTACHMENT_BASE64_CHARS: Long = ((MAX_ATTACHMENT_BYTES + GCM_TAG_BYTES + 2L) / 3L) * 4L
     private val MAX_ATTACHMENT_CIPHER_BYTES: Long = MAX_ATTACHMENT_BYTES + GCM_TAG_BYTES
+
+    private data class DerivedKeyCacheKey(
+        val passphraseSha256: String,
+        val saltBase64: String,
+        val iterations: Int,
+    )
+
+    private val keyCacheLock = Any()
+    private var keyCacheGeneration = 0L
+    private val derivedKeyCache =
+        object : LinkedHashMap<DerivedKeyCacheKey, SecretKeySpec>(MAX_CACHED_DERIVED_KEYS + 1, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<DerivedKeyCacheKey, SecretKeySpec>): Boolean = size > MAX_CACHED_DERIVED_KEYS
+        }
+
+    @Volatile
+    var onPbkdf2DerivedForTest: (() -> Unit)? = null
+
+    fun clearKeyCache() {
+        synchronized(keyCacheLock) {
+            keyCacheGeneration++
+            derivedKeyCache.clear()
+        }
+    }
+
+    fun keyCacheSizeForTest(): Int = synchronized(keyCacheLock) { derivedKeyCache.size }
 
     fun encodeBundle(
         bundle: ExportBundle,
@@ -123,6 +151,20 @@ object SyncCrypto {
         val salt = ByteArray(SyncEnvelope.SALT_BYTES).also(random::nextBytes)
         val nonce = ByteArray(SyncEnvelope.NONCE_BYTES).also(random::nextBytes)
         val envelope = encryptBytes(plainJson.toByteArray(Charsets.UTF_8), trimmedPassphrase, salt, nonce, iterations)
+        return MintJson.encodeToString(SyncEnvelope.serializer(), envelope).toByteArray(Charsets.UTF_8)
+    }
+
+    /**
+     * Encrypts [bundle] into a `SyncEnvelope` v1 JSON payload using a pre-derived [derivedKey]
+     * (reusing its salt and PBKDF2 key while generating a fresh random 12-byte AES-GCM nonce).
+     */
+    fun encodeBundle(
+        bundle: ExportBundle,
+        derivedKey: SyncDerivedKey,
+    ): ByteArray {
+        val plainJson = bundle.toJson(pretty = false)
+        val nonce = ByteArray(SyncEnvelope.NONCE_BYTES).also(random::nextBytes)
+        val envelope = encryptBytes(plainJson.toByteArray(Charsets.UTF_8), derivedKey, nonce)
         return MintJson.encodeToString(SyncEnvelope.serializer(), envelope).toByteArray(Charsets.UTF_8)
     }
 
@@ -754,7 +796,7 @@ object SyncCrypto {
                 val cacheKey = Base64.getEncoder().encodeToString(salt) to iterations
                 keyCache.computeIfAbsent(cacheKey) { deriveKey(passphrase, salt, iterations) }
             } else {
-                deriveKey(passphrase, salt, iterations)
+                getOrDeriveCachedKey(passphrase, salt, iterations)
             }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(SyncEnvelope.TAG_BITS, nonce))
@@ -835,8 +877,26 @@ object SyncCrypto {
             "Iterations out of range: $iterations"
         }
         val key = deriveKey(passphrase, salt, iterations)
+        val derivedKey =
+            SyncDerivedKey(
+                secretKey = key,
+                saltBase64 = Base64.getEncoder().encodeToString(salt),
+                iterations = iterations,
+            )
+        return encryptBytes(plaintext, derivedKey, nonce)
+    }
+
+    internal fun encryptBytes(
+        plaintext: ByteArray,
+        derivedKey: SyncDerivedKey,
+        nonce: ByteArray,
+    ): SyncEnvelope {
+        require(nonce.size == SyncEnvelope.NONCE_BYTES) { "Nonce must be ${SyncEnvelope.NONCE_BYTES} bytes" }
+        require(derivedKey.iterations in SyncEnvelope.MIN_ITERATIONS..SyncEnvelope.MAX_ITERATIONS) {
+            "Iterations out of range: ${derivedKey.iterations}"
+        }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(SyncEnvelope.TAG_BITS, nonce))
+        cipher.init(Cipher.ENCRYPT_MODE, derivedKey.secretKey, GCMParameterSpec(SyncEnvelope.TAG_BITS, nonce))
         cipher.updateAAD(SyncEnvelope.AAD_BYTES)
         val ciphertext = cipher.doFinal(plaintext)
         val b64 = Base64.getEncoder()
@@ -845,8 +905,8 @@ object SyncCrypto {
             version = SyncEnvelope.VERSION,
             encrypted = true,
             kdf = SyncEnvelope.KDF_PBKDF2_SHA256,
-            iterations = iterations,
-            salt = b64.encodeToString(salt),
+            iterations = derivedKey.iterations,
+            salt = derivedKey.saltBase64,
             cipher = SyncEnvelope.CIPHER_AES_256_GCM,
             nonce = b64.encodeToString(nonce),
             ciphertext = b64.encodeToString(ciphertext),
@@ -892,7 +952,7 @@ object SyncCrypto {
                 val cacheKey = Base64.getEncoder().encodeToString(salt) to envelope.iterations
                 keyCache.computeIfAbsent(cacheKey) { deriveKey(passphrase, salt, envelope.iterations) }
             } else {
-                deriveKey(passphrase, salt, envelope.iterations)
+                getOrDeriveCachedKey(passphrase, salt, envelope.iterations)
             }
         return try {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
@@ -940,11 +1000,42 @@ object SyncCrypto {
         )
     }
 
+    private fun hashPassphrase(passphrase: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(passphrase.toByteArray(Charsets.UTF_8))
+        return Base64.getEncoder().encodeToString(digest)
+    }
+
+    private fun getOrDeriveCachedKey(
+        passphrase: String,
+        salt: ByteArray,
+        iterations: Int,
+    ): SecretKeySpec {
+        val cacheKey =
+            DerivedKeyCacheKey(
+                passphraseSha256 = hashPassphrase(passphrase),
+                saltBase64 = Base64.getEncoder().encodeToString(salt),
+                iterations = iterations,
+            )
+        val generation =
+            synchronized(keyCacheLock) {
+                derivedKeyCache[cacheKey]?.let { return it }
+                keyCacheGeneration
+            }
+        val derived = deriveKey(passphrase, salt, iterations)
+        synchronized(keyCacheLock) {
+            if (keyCacheGeneration == generation) {
+                derivedKeyCache[cacheKey] = derived
+            }
+        }
+        return derived
+    }
+
     internal fun deriveKey(
         passphrase: String,
         salt: ByteArray,
         iterations: Int,
     ): SecretKeySpec {
+        onPbkdf2DerivedForTest?.invoke()
         val spec = PBEKeySpec(passphrase.toCharArray(), salt, iterations, SyncEnvelope.KEY_BITS)
         try {
             val factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")

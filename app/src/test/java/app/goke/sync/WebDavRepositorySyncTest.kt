@@ -3015,10 +3015,12 @@ class WebDavRepositorySyncTest {
             val transport =
                 object : WebDavTransport {
                     override fun execute(request: WebDavHttpRequest): WebDavHttpResponse {
+                        // Ignore asynchronous rolling-backup requests launched on Dispatchers.IO so
+                        // they neither race with recordedRequests nor overwrite remoteBytes/currentEtag.
                         if (request.url.contains("/backups/")) {
                             return when (request.method) {
-                                "PUT" -> WebDavHttpResponse(201)
                                 "PROPFIND" -> WebDavHttpResponse(207, body = "<d:multistatus/>".toByteArray(Charsets.UTF_8))
+                                "PUT" -> WebDavHttpResponse(204)
                                 else -> WebDavHttpResponse(200)
                             }
                         }
@@ -3156,7 +3158,9 @@ class WebDavRepositorySyncTest {
             val transport =
                 object : WebDavTransport {
                     override fun execute(request: WebDavHttpRequest): WebDavHttpResponse {
-                        totalRequests.incrementAndGet()
+                        if (!request.url.contains("/backups/")) {
+                            totalRequests.incrementAndGet()
+                        }
                         return when (request.method) {
                             "PROPFIND" -> {
                                 WebDavHttpResponse(207)
@@ -3287,6 +3291,102 @@ class WebDavRepositorySyncTest {
                     app.setWebDavSyncForTest(null)
                 }
             } finally {
+                scope.cancel()
+                db.close()
+            }
+        }
+
+    @Test
+    fun saveConfigAndDisconnectClearPbkdf2KeyCacheAndOnDemandDownloadsReuseBatchKey() =
+        runBlocking {
+            SyncCrypto.clearKeyCache()
+            val db = MintDb(app, name = "webdav-keycache-${UUID.randomUUID()}.db")
+            val repo = Repository(db = db, clock = { 5000L })
+            repo.load()
+
+            val passphrase = "manager-keycache-pass"
+            val batchKey = SyncCrypto.deriveBatchKey(passphrase, iterations = 10_000)
+            val file1 = "cache-a-${UUID.randomUUID()}.pdf"
+            val file2 = "cache-b-${UUID.randomUUID()}.pdf"
+            val plain1 = "attachment-one-payload".encodeToByteArray()
+            val plain2 = "attachment-two-payload".encodeToByteArray()
+            val enc1 =
+                java.io
+                    .ByteArrayOutputStream()
+                    .also { SyncCrypto.encodeAttachmentBlobToStream(plain1, batchKey, it) }
+                    .toByteArray()
+            val enc2 =
+                java.io
+                    .ByteArrayOutputStream()
+                    .also { SyncCrypto.encodeAttachmentBlobToStream(plain2, batchKey, it) }
+                    .toByteArray()
+
+            val remoteBlobs = mapOf(file1 to enc1, file2 to enc2)
+            val transport =
+                object : WebDavTransport {
+                    override fun execute(request: WebDavHttpRequest): WebDavHttpResponse {
+                        val found = remoteBlobs.entries.firstOrNull { request.url.contains(it.key) }?.value
+                        return if (found != null) {
+                            WebDavHttpResponse(200, emptyMap(), found)
+                        } else {
+                            WebDavHttpResponse(404)
+                        }
+                    }
+                }
+
+            val vault = MemoryWebDavVault()
+            val store = WebDavSyncStore(app)
+            store.clear()
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            val derivations = AtomicInteger(0)
+            try {
+                val mgr =
+                    WebDavSyncManager(
+                        context = app,
+                        repo = repo,
+                        store = store,
+                        vault = vault,
+                        scope = scope,
+                        client = WebDavClient(transport = transport, clock = { 8000L }),
+                        clock = { 8000L },
+                    )
+
+                mgr.saveConfig("https://dav.example.com", "u", "p", "/goke-sync", passphrase, false, true)
+                SyncCrypto.clearKeyCache()
+                SyncCrypto.onPbkdf2DerivedForTest = { derivations.incrementAndGet() }
+
+                // Sequential on-demand attachment downloads sharing the same batch salt derive PBKDF2 only once
+                assertEquals(AttachmentDownloadResult.Success, mgr.ensureAttachmentDownloaded(file1))
+                assertEquals(AttachmentDownloadResult.Success, mgr.ensureAttachmentDownloaded(file2))
+                assertEquals(1, derivations.get())
+                assertEquals(1, SyncCrypto.keyCacheSizeForTest())
+                assertArrayEquals(plain1, Attachments.readBytes(app, file1))
+                assertArrayEquals(plain2, Attachments.readBytes(app, file2))
+
+                // Non-target config edit (e.g. toggling enabled) keeps cached keys intact
+                mgr.saveConfig("https://dav.example.com", "u", "p", "/goke-sync", passphrase, false, false)
+                assertEquals(1, SyncCrypto.keyCacheSizeForTest())
+
+                // Changing passphrase clears cached keys immediately
+                mgr.saveConfig("https://dav.example.com", "u", "p", "/goke-sync", "rotated-passphrase", false, true)
+                assertEquals(0, SyncCrypto.keyCacheSizeForTest())
+
+                // Re-populate cache, then verify changing sync target URL clears it
+                SyncCrypto.decodeAttachmentBlob(enc1, passphrase)
+                assertEquals(1, SyncCrypto.keyCacheSizeForTest())
+                mgr.saveConfig("https://other.example.com", "u", "p", "/goke-sync", "rotated-passphrase", false, true)
+                assertEquals(0, SyncCrypto.keyCacheSizeForTest())
+
+                // Re-populate cache, then verify disconnect() clears it
+                SyncCrypto.decodeAttachmentBlob(enc1, passphrase)
+                assertEquals(1, SyncCrypto.keyCacheSizeForTest())
+                mgr.disconnect()
+                assertEquals(0, SyncCrypto.keyCacheSizeForTest())
+            } finally {
+                SyncCrypto.onPbkdf2DerivedForTest = null
+                SyncCrypto.clearKeyCache()
+                Attachments.delete(app, Attachment("doc1", "application/pdf", file1))
+                Attachments.delete(app, Attachment("doc2", "application/pdf", file2))
                 scope.cancel()
                 db.close()
             }

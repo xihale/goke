@@ -12,7 +12,9 @@ import android.content.Intent
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.media.AudioManager
+import android.media.session.MediaSession
 import android.net.Uri
+import android.os.PowerManager
 import android.os.Process
 import android.os.SystemClock
 import android.os.UserHandle
@@ -41,6 +43,7 @@ import app.goke.core.model.Task
 import app.goke.core.show.ShowParser
 import app.goke.data.Settings
 import app.goke.links.AddTaskTileService
+import app.goke.widget.TodoWidgetProvider
 import app.goke.widget.WidgetOverlayActivity
 import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
@@ -2643,5 +2646,171 @@ class NotifyFixesTest {
         assertEquals(DeepLinks.addUri(), savedIntent.data)
         assertEquals(MainActivity::class.java.name, savedIntent.component?.className)
         assertTrue((savedIntent.flags and Intent.FLAG_ACTIVITY_NEW_TASK) != 0)
+    }
+
+    @Test
+    fun insistentReminderInDndOrSilentSkipsAlertServiceAndPostsSilentDismissibleCard() {
+        val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val am = app.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        shadowOf(nm).setNotificationPolicyAccessGranted(true)
+        Notifications.ensureChannels(app)
+        Notifications.resetAlertCooldownForTest()
+        Notifications.resetVolumeDismissForTest(app)
+
+        runBlocking {
+            app.repo.commit(
+                Edits.saveAll(
+                    app.repo.snapshot.value,
+                    listOf(Task(id = "t-muted-insistent", title = "静音持续提醒", remindPersistent = true)),
+                    "seed muted insistent task",
+                    1L,
+                ),
+            )
+        }
+
+        val scenarios =
+            listOf(
+                Triple(NotificationManager.INTERRUPTION_FILTER_NONE, AudioManager.RINGER_MODE_NORMAL, 9301),
+                Triple(NotificationManager.INTERRUPTION_FILTER_PRIORITY, AudioManager.RINGER_MODE_NORMAL, 9302),
+                Triple(NotificationManager.INTERRUPTION_FILTER_ALL, AudioManager.RINGER_MODE_SILENT, 9303),
+            )
+        try {
+            for ((filter, ringerMode, notifId) in scenarios) {
+                nm.setInterruptionFilter(filter)
+                am.ringerMode = ringerMode
+                Notifications.resetVolumeDismissForTest(app)
+
+                ReminderReceiver().onReceive(
+                    app,
+                    Intent(app, ReminderReceiver::class.java)
+                        .putExtra(ReminderReceiver.EXTRA_TITLE, "静音持续提醒")
+                        .putExtra(ReminderReceiver.EXTRA_TEXT, "待办到时间了")
+                        .putExtra(ReminderReceiver.EXTRA_ID, notifId)
+                        .putExtra(ReminderReceiver.EXTRA_TASK_ID, "t-muted-insistent")
+                        .putExtra(ReminderReceiver.EXTRA_PERSISTENT, true)
+                        .putExtra(ReminderReceiver.EXTRA_IMPORTANT, false),
+                )
+
+                assertNull("ReminderAlertService should not start when muted (filter=$filter, ringer=$ringerMode)", shadowOf(app).nextStartedService)
+                assertEquals(0, ReminderAlertService.activeNotifId)
+
+                val posted = shadowOf(nm).getNotification(notifId)
+                assertNotNull(posted)
+                assertEquals(Notifications.CHANNEL_REMINDER, posted!!.channelId)
+                assertTrue((posted.flags and Notification.FLAG_INSISTENT) == 0)
+                assertTrue((posted.flags and Notification.FLAG_ONGOING_EVENT) == 0)
+                assertTrue((posted.flags and Notification.FLAG_AUTO_CANCEL) != 0)
+                assertEquals(Notification.GROUP_ALERT_SUMMARY, posted.groupAlertBehavior)
+                assertFalse(NotificationCompat.isGroupSummary(posted))
+                assertTrue(posted.actions.any { it.title == app.getString(R.string.notif_action_done) })
+                assertTrue(posted.actions.any { it.title == app.getString(R.string.notif_action_snooze) })
+                assertFalse(posted.actions.any { it.title == app.getString(R.string.notif_action_stop) })
+
+                val openIntent = shadowOf(posted.contentIntent).savedIntent
+                assertEquals(WidgetOverlayActivity::class.java.name, openIntent.component?.className)
+                assertEquals("t-muted-insistent", openIntent.getStringExtra(TodoWidgetProvider.EXTRA_TASK_ID))
+                assertTrue(openIntent.getBooleanExtra(ReminderReceiver.EXTRA_PERSISTENT, false))
+
+                val watcher = ReflectionHelpers.getField<VolumeDismissWatcher?>(Notifications, "volumeDismissWatcher")
+                assertNull("VolumeDismissWatcher should not register for muted fallback card", watcher)
+            }
+        } finally {
+            nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALL)
+            am.ringerMode = AudioManager.RINGER_MODE_NORMAL
+            Notifications.resetVolumeDismissForTest(app)
+        }
+    }
+
+    @Test
+    fun insistentReminderInVibrateOrNormalStartsAlertService() {
+        val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val am = app.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        shadowOf(nm).setNotificationPolicyAccessGranted(true)
+        Notifications.ensureChannels(app)
+
+        runBlocking {
+            app.repo.commit(
+                Edits.saveAll(
+                    app.repo.snapshot.value,
+                    listOf(Task(id = "t-active-insistent", title = "正常持续提醒", remindPersistent = true)),
+                    "seed active insistent task",
+                    1L,
+                ),
+            )
+        }
+
+        try {
+            nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALL)
+            for (ringerMode in listOf(AudioManager.RINGER_MODE_VIBRATE, AudioManager.RINGER_MODE_NORMAL)) {
+                am.ringerMode = ringerMode
+                ReminderReceiver().onReceive(
+                    app,
+                    Intent(app, ReminderReceiver::class.java)
+                        .putExtra(ReminderReceiver.EXTRA_TITLE, "正常持续提醒")
+                        .putExtra(ReminderReceiver.EXTRA_TEXT, "待办到时间了")
+                        .putExtra(ReminderReceiver.EXTRA_ID, 9310 + ringerMode)
+                        .putExtra(ReminderReceiver.EXTRA_TASK_ID, "t-active-insistent")
+                        .putExtra(ReminderReceiver.EXTRA_PERSISTENT, true)
+                        .putExtra(ReminderReceiver.EXTRA_IMPORTANT, false),
+                )
+
+                val serviceIntent = shadowOf(app).nextStartedService
+                assertNotNull("ReminderAlertService should start for ringerMode=$ringerMode", serviceIntent)
+                assertEquals(ReminderAlertService::class.java.name, serviceIntent!!.component?.className)
+                assertEquals(ReminderAlertService.ACTION_START, serviceIntent.action)
+            }
+        } finally {
+            nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALL)
+            am.ringerMode = AudioManager.RINGER_MODE_NORMAL
+        }
+    }
+
+    @Test
+    fun reminderAlertServiceStopsEarlyWithoutWakeLockOrMediaSessionWhenMuted() {
+        val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val am = app.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        shadowOf(nm).setNotificationPolicyAccessGranted(true)
+        Notifications.ensureChannels(app)
+
+        try {
+            nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_NONE)
+            am.ringerMode = AudioManager.RINGER_MODE_NORMAL
+
+            val serviceIntent =
+                Intent(app, ReminderAlertService::class.java)
+                    .setAction(ReminderAlertService.ACTION_START)
+                    .putExtra(ReminderReceiver.EXTRA_ID, 9320)
+                    .putExtra(ReminderReceiver.EXTRA_TITLE, "竞态静音提醒")
+                    .putExtra(ReminderReceiver.EXTRA_TEXT, "勿扰模式下直接触发")
+                    .putExtra(ReminderReceiver.EXTRA_TASK_ID, "t-race-muted")
+            val controller = Robolectric.buildService(ReminderAlertService::class.java, serviceIntent).create().startCommand(0, 0)
+            val service = controller.get()
+            val shadowService = shadowOf(service)
+
+            assertEquals(0, ReminderAlertService.activeNotifId)
+            assertNull(ReflectionHelpers.getField<PowerManager.WakeLock?>(service, "wakeLock"))
+            assertNull(ReflectionHelpers.getField<MediaSession?>(service, "mediaSession"))
+            assertNull(ReflectionHelpers.getField<VolumeDismissWatcher?>(service, "volumeWatcher"))
+            assertTrue(shadowService.isForegroundStopped)
+            assertFalse(shadowService.notificationShouldRemoved)
+            assertTrue(shadowService.isStoppedBySelf)
+
+            val posted = shadowOf(nm).getNotification(9320)
+            assertNotNull(posted)
+            assertTrue((posted!!.flags and Notification.FLAG_INSISTENT) == 0)
+            assertTrue((posted.flags and Notification.FLAG_ONGOING_EVENT) == 0)
+            assertTrue((posted.flags and Notification.FLAG_AUTO_CANCEL) != 0)
+            assertEquals(Notification.GROUP_ALERT_SUMMARY, posted.groupAlertBehavior)
+            assertFalse(NotificationCompat.isGroupSummary(posted))
+
+            controller.destroy()
+            assertFalse(shadowService.notificationShouldRemoved)
+        } finally {
+            nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALL)
+            am.ringerMode = AudioManager.RINGER_MODE_NORMAL
+        }
     }
 }

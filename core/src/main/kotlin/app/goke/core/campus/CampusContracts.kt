@@ -520,6 +520,21 @@ interface WorkStudyAdapter {
         onDone: (Result<Int>) -> Unit = {},
     )
 
+    fun submitEntries(
+        month: String,
+        jobApplicationId: String,
+        entries: List<PlannedTimesheetEntry>,
+        localTotalHours: Double,
+        prefetchedTimesheet: WorkStudyMonthCache? = null,
+        onDone: (Result<Int>) -> Unit = {},
+    ) = submitEntries(
+        month = month,
+        jobApplicationId = jobApplicationId,
+        entries = entries,
+        localTotalHours = localTotalHours,
+        onDone = onDone,
+    )
+
     fun deleteEntry(
         month: String,
         jobApplicationId: String,

@@ -211,6 +211,7 @@ import android.provider.Settings as AndroidSettings
 
 @Composable
 fun SettingsScreen() {
+    LocalRecompositionCounter.current?.invoke("SettingsScreen")
     val ctx = LocalContext.current
     val app = LocalApp.current
     val nav = LocalNav.current
@@ -1587,9 +1588,11 @@ internal fun WorkStudyNavRow(onOpen: () -> Unit) {
     recompositionCounter?.invoke("WorkStudyNavRow")
     val app = LocalApp.current
     val snap = liveSnapshot()
-    val st by app.settings.flow.collectAsStateWithLifecycle()
+    val st = settingsState()
     val wsAdapter by app.workStudyStateFlow.collectAsStateWithLifecycle()
-    LaunchedEffect(wsAdapter) {
+    val tabVisible = LocalTabVisible.current.value
+    LaunchedEffect(wsAdapter, tabVisible) {
+        if (!tabVisible) return@LaunchedEffect
         if (wsAdapter != null || withContext(Dispatchers.IO) { app.hasPersistedWorkStudyData() }) {
             withContext(Dispatchers.IO) {
                 if (app.workStudy.isSupported) app.workStudy.hydrate()
@@ -1648,10 +1651,12 @@ internal fun WorkStudyNavRow(onOpen: () -> Unit) {
 }
 
 @Composable
-private fun ErkeNavRow(onOpen: () -> Unit) {
+internal fun ErkeNavRow(onOpen: () -> Unit) {
     val app = LocalApp.current
     val erkeAdapter by app.erkeStateFlow.collectAsStateWithLifecycle()
-    LaunchedEffect(erkeAdapter) {
+    val tabVisible = LocalTabVisible.current.value
+    LaunchedEffect(erkeAdapter, tabVisible) {
+        if (!tabVisible) return@LaunchedEffect
         if (erkeAdapter != null || withContext(Dispatchers.IO) { app.hasPersistedErkeData() }) {
             withContext(Dispatchers.IO) {
                 if (app.erke.isSupported) app.erke.hydrate()
@@ -1676,11 +1681,14 @@ private fun ErkeNavRow(onOpen: () -> Unit) {
 }
 
 @Composable
-private fun RepairNavRow(onOpen: () -> Unit) {
+internal fun RepairNavRow(onOpen: () -> Unit) {
+    LocalRecompositionCounter.current?.invoke("RepairNavRow")
     val app = LocalApp.current
-    val st by app.settings.flow.collectAsStateWithLifecycle()
+    val st = settingsState()
     val repairAdapter by app.repairStateFlow.collectAsStateWithLifecycle()
-    LaunchedEffect(repairAdapter) {
+    val tabVisible = LocalTabVisible.current.value
+    LaunchedEffect(repairAdapter, tabVisible) {
+        if (!tabVisible) return@LaunchedEffect
         if (repairAdapter != null || withContext(Dispatchers.IO) { app.hasPersistedRepairData() }) {
             withContext(Dispatchers.IO) {
                 if (app.repair.isSupported) app.repair.hydrate()
