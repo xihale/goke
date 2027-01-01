@@ -340,12 +340,14 @@ class ReminderSchedulerHabitTest {
                 .putString(ReminderScheduler.KEY_SIGNATURE, v2Signature)
                 .commit()
 
-            // Fresh scheduler with persisted v2 signature must NOT skip re-registration after upgrade to v3
+            // Fresh scheduler with persisted legacy v2 signature must NOT skip re-registration after upgrade to split v4
             ReminderScheduler(ctx, bootCountProvider = { 7 }).reschedule(snap, st, now)
 
-            val persistedV3Signature = sp.getString(ReminderScheduler.KEY_SIGNATURE, null)
-            assertNotNull(persistedV3Signature)
-            assertNotEquals(v2Signature, persistedV3Signature)
+            val persistedReminderSignature = sp.getString(ReminderScheduler.KEY_REMINDER_SIGNATURE, null)
+            assertNotNull(persistedReminderSignature)
+            assertNotEquals(v2Signature, persistedReminderSignature)
+            assertNotNull(sp.getString(ReminderScheduler.KEY_MUTE_SIGNATURE, null))
+            assertEquals(null, sp.getString(ReminderScheduler.KEY_SIGNATURE, null))
             assertTrue(shadowAm.scheduledAlarms.isNotEmpty())
             val habitAlarms =
                 shadowAm.scheduledAlarms.filter {

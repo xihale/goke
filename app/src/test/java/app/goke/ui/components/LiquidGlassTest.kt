@@ -18,6 +18,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
@@ -27,6 +28,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import app.goke.GokeApp
@@ -789,6 +791,185 @@ class LiquidGlassTest {
         } finally {
             shadowPowerManager.setIsPowerSaveMode(false)
         }
+    }
+
+    @Test
+    fun blurCacheStateInvalidatesOnBlurScaleAndBackdropOriginChanges() {
+        val state = LiquidGlassBlurCacheState()
+        val baseKey =
+            LiquidGlassBlurCacheKey(
+                recordingGeneration = 1L,
+                relX = 12f,
+                relY = 700f,
+                width = 360,
+                height = 64,
+                blurPx = 54f,
+                baseBackground = Color.White,
+                blurScale = 0.25f,
+                backdropOriginX = 0f,
+                backdropOriginY = 646f,
+            )
+
+        state.markRecorded(baseKey)
+        assertFalse(state.needsRecord(baseKey.copy()))
+        assertTrue(state.needsRecord(baseKey.copy(blurScale = 0.375f)))
+        assertTrue(state.needsRecord(baseKey.copy(backdropOriginX = 4f)))
+        assertTrue(state.needsRecord(baseKey.copy(backdropOriginY = 600f)))
+    }
+
+    @Test
+    fun blurScaleAndDownscaledSizeClampSafelyAcrossBlurRadii() {
+        assertEquals(0.5f, resolveLiquidGlassBlurScale(0f), 0.0001f)
+        assertEquals(0.5f, resolveLiquidGlassBlurScale(-5f), 0.0001f)
+        assertEquals(0.5f, resolveLiquidGlassBlurScale(Float.NaN), 0.0001f)
+        assertEquals(0.5f, resolveLiquidGlassBlurScale(12f), 0.0001f)
+        assertEquals(0.375f, resolveLiquidGlassBlurScale(24f), 0.0001f)
+        assertEquals(0.375f, resolveLiquidGlassBlurScale(36f), 0.0001f)
+        assertEquals(0.25f, resolveLiquidGlassBlurScale(48f), 0.0001f)
+        assertEquals(0.25f, resolveLiquidGlassBlurScale(54f), 0.0001f)
+        assertEquals(0.25f, resolveLiquidGlassBlurScale(63f), 0.0001f)
+
+        assertEquals(IntSize(240, 40), resolveLiquidGlassBlurSize(960f, 160f, 0.25f))
+        assertEquals(IntSize(180, 32), resolveLiquidGlassBlurSize(360f, 64f, 0.5f))
+
+        // Tiny, zero, negative, and non-finite inputs clamp safely to at least 1x1.
+        assertEquals(IntSize(1, 1), resolveLiquidGlassBlurSize(1f, 1f, 0.25f))
+        assertEquals(IntSize(1, 1), resolveLiquidGlassBlurSize(0f, 0f, 0.25f))
+        assertEquals(IntSize(1, 1), resolveLiquidGlassBlurSize(-10f, Float.NaN, Float.POSITIVE_INFINITY))
+    }
+
+    @Test
+    fun consumerUnionBoundsUnionsOverlappingConsumersPadsClampsAndShrinks() {
+        var nowNs = 1_000_000_000L
+        var backdrop: LiquidGlassBackdrop? = null
+
+        rule.setContent {
+            val layer = rememberGraphicsLayer()
+            backdrop = remember(layer) { LiquidGlassBackdrop(layer, minRecordIntervalNs = 50_000_000L, clockNanos = { nowNs }) }
+        }
+        rule.waitForIdle()
+
+        val target = backdrop!!
+        // Non-zero source origin in root coordinates: [10, 20, 410, 820] (400x800).
+        target.updateSourceBounds(Rect(10f, 20f, 410f, 820f))
+        assertNull(target.computeConsumerUnionBounds())
+        assertNull(target.resolveRecordingRegion(IntSize(400, 800)))
+
+        val navToken = Any()
+        val offscreenToken = Any()
+        val bannerToken = Any()
+
+        target.registerConsumer(navToken)
+        // Before bounds are reported, fallback covers full sourceBounds so consumer isn't clipped out.
+        assertEquals(Rect(10f, 20f, 410f, 820f), target.computeConsumerUnionBounds())
+
+        // Nav bar near bottom-left, padded by 30px blur margin -> left/bottom clamp to sourceBounds.
+        target.updateConsumerBounds(navToken, Rect(20f, 740f, 320f, 810f), blurPx = 30f)
+        target.registerConsumer(offscreenToken)
+        target.updateConsumerBounds(offscreenToken, Rect(500f, 900f, 620f, 960f), blurPx = 30f)
+
+        assertEquals(Rect(10f, 710f, 350f, 820f), target.computeConsumerUnionBounds())
+        val navRegion = target.resolveRecordingRegion(IntSize(400, 800))
+        assertNotNull(navRegion)
+        assertEquals(Offset(0f, 690f), navRegion!!.origin)
+        assertEquals(IntSize(340, 110), navRegion.size)
+
+        target.markRecorded(nowNs, origin = navRegion.origin, size = navRegion.size)
+        assertEquals(Offset(0f, 690f), target.recordingOrigin)
+        assertEquals(IntSize(340, 110), target.recordingSize)
+
+        // Adding a transient banner near the top expands the union bounds.
+        target.registerConsumer(bannerToken)
+        target.updateConsumerBounds(bannerToken, Rect(50f, 60f, 370f, 120f), blurPx = 20f)
+        assertEquals(Rect(10f, 40f, 390f, 820f), target.computeConsumerUnionBounds())
+        val expandedRegion = target.resolveRecordingRegion(IntSize(400, 800))
+        assertNotNull(expandedRegion)
+        assertEquals(Offset(0f, 20f), expandedRegion!!.origin)
+        assertEquals(IntSize(380, 780), expandedRegion.size)
+
+        nowNs += 5_000_000L
+        assertTrue(target.shouldRecordNow(nowNs))
+        target.markRecorded(nowNs, origin = expandedRegion.origin, size = expandedRegion.size)
+
+        // Dismissing the banner marks dirty immediately and shrinks the union back to navToken.
+        nowNs += 5_000_000L
+        target.unregisterConsumer(bannerToken)
+        assertTrue(target.shouldRecordNow(nowNs))
+        assertEquals(Rect(10f, 710f, 350f, 820f), target.computeConsumerUnionBounds())
+
+        // Zero-size source returns null safely.
+        assertNull(target.resolveRecordingRegion(IntSize.Zero))
+    }
+
+    @Test
+    fun clippedBackdropRecordingExpandsShrinksAndKeepsOnScreenContentUnclipped() {
+        var showTopBanner by mutableStateOf(false)
+        var backdrop: LiquidGlassBackdrop? = null
+
+        rule.setContent {
+            GokeTheme(settings = liquidGlassSettings) {
+                val b = rememberLiquidGlassBackdrop()
+                backdrop = b
+                CompositionLocalProvider(LocalLiquidGlassBackdrop provides b) {
+                    Box(Modifier.fillMaxSize()) {
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .liquidGlassSource(b)
+                                .background(Color.Red),
+                        )
+                        if (showTopBanner) {
+                            Box(
+                                Modifier
+                                    .offset(x = 24.dp, y = 24.dp)
+                                    .size(200.dp, 48.dp)
+                                    .liquidGlass(shape = RoundedCornerShape(16.dp)),
+                            )
+                        }
+                        Box(
+                            Modifier
+                                .offset(x = 40.dp, y = 760.dp)
+                                .size(300.dp, 56.dp)
+                                .liquidGlass(shape = RoundedCornerShape(24.dp)),
+                        )
+                    }
+                }
+            }
+        }
+        rule.waitForIdle()
+        val initialBitmap = rule.onRoot().captureToImage()
+
+        val target = backdrop!!
+        assertTrue(target.hasRecording)
+        assertTrue(target.recordingSize.width > 0 && target.recordingSize.height > 0)
+        // Backdrop recording must be clipped to the bottom consumer region, well below full source height.
+        assertTrue(
+            "Expected clipped backdrop height < sourceHeight/2, got ${target.recordingSize.height} vs ${target.sourceHeight}",
+            target.recordingSize.height < (target.sourceHeight / 2f).toInt(),
+        )
+        assertTrue("Expected positive recordingOrigin.y for bottom consumer, got ${target.recordingOrigin.y}", target.recordingOrigin.y > 0f)
+
+        // Top-left pixel outside the consumer union must still render unclipped red background on screen.
+        val pixels = initialBitmap.toPixelMap()
+        val topPixel = pixels[10, 10]
+        assertTrue("Expected unclipped red background at (10,10), got $topPixel", topPixel.red > 0.9f && topPixel.green < 0.1f && topPixel.blue < 0.1f)
+
+        val bottomOnlyHeight = target.recordingSize.height
+        val bottomOnlyOriginY = target.recordingOrigin.y
+
+        // Showing top transient overlay expands the backdrop recording region to cover both overlays.
+        showTopBanner = true
+        rule.waitForIdle()
+        rule.onRoot().captureToImage()
+        assertTrue("Expected recordingOrigin.y to move up for top banner", target.recordingOrigin.y < bottomOnlyOriginY)
+        assertTrue("Expected recordingSize.height to expand for top banner", target.recordingSize.height > bottomOnlyHeight)
+
+        // Dismissing top transient overlay shrinks the backdrop recording region back down.
+        showTopBanner = false
+        rule.waitForIdle()
+        rule.onRoot().captureToImage()
+        assertEquals(bottomOnlyOriginY, target.recordingOrigin.y, 1f)
+        assertEquals(bottomOnlyHeight, target.recordingSize.height)
     }
 
     @Test

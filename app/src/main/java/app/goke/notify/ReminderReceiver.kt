@@ -72,22 +72,28 @@ class ReminderReceiver : BroadcastReceiver() {
         val habitId = intent.getStringExtra(EXTRA_HABIT_ID)
         val habitDate = intent.getStringExtra(EXTRA_HABIT_DATE)
         Notifications.ensureChannels(context)
+        var mutedFallback = false
         if (insistent && Notifications.canPost(context)) {
-            val started =
-                ReminderAlertService.start(
-                    ctx = context,
-                    id = id,
-                    title = title,
-                    text = text,
-                    taskId = taskId,
-                    important = important,
-                    courseId = courseId,
-                    courseDate = courseDate,
-                    courseStartPeriod = courseStartPeriod,
-                    courseEndPeriod = courseEndPeriod,
-                    targetAtMs = targetAtMs,
-                )
-            if (started) return
+            val output = ReminderAlertService.resolveCurrentAlertOutput(context)
+            if (output.playAudio || output.vibrate) {
+                val started =
+                    ReminderAlertService.start(
+                        ctx = context,
+                        id = id,
+                        title = title,
+                        text = text,
+                        taskId = taskId,
+                        important = important,
+                        courseId = courseId,
+                        courseDate = courseDate,
+                        courseStartPeriod = courseStartPeriod,
+                        courseEndPeriod = courseEndPeriod,
+                        targetAtMs = targetAtMs,
+                    )
+                if (started) return
+            } else {
+                mutedFallback = true
+            }
         }
         val channel =
             when {
@@ -112,6 +118,7 @@ class ReminderReceiver : BroadcastReceiver() {
             targetAtMs = targetAtMs,
             habitId = habitId,
             habitDate = habitDate,
+            mutedFallback = mutedFallback,
         )
     }
 

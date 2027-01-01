@@ -55,6 +55,7 @@ class ReminderAlertService : Service() {
     private var rampRunnable: Runnable? = null
     private var volumeWatcher: VolumeDismissWatcher? = null
     private var mediaSession: MediaSession? = null
+    private var keepNotificationOnDestroy: Boolean = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -85,7 +86,9 @@ class ReminderAlertService : Service() {
         val targetAtMs = intent?.getLongExtra(ReminderReceiver.EXTRA_TARGET_AT_MS, 0L)?.takeIf { it > 0L }
         val channel = if (important) Notifications.CHANNEL_EXAM else Notifications.CHANNEL_REMINDER
 
-        val autoStopAtMs = System.currentTimeMillis() + AUTO_STOP_MS
+        val output = resolveCurrentAlertOutput(this)
+        val mutedFallback = !output.playAudio && !output.vibrate
+        val autoStopAtMs = if (mutedFallback) null else System.currentTimeMillis() + AUTO_STOP_MS
         val notification =
             Notifications.buildReminderNotification(
                 ctx = this,
@@ -101,6 +104,7 @@ class ReminderAlertService : Service() {
                 courseStartPeriod = courseStartPeriod,
                 courseEndPeriod = courseEndPeriod,
                 silentForService = true,
+                mutedFallback = mutedFallback,
                 targetAtMs = targetAtMs,
                 autoStopAtMs = autoStopAtMs,
             )
@@ -116,9 +120,18 @@ class ReminderAlertService : Service() {
         }
 
         stopPlayback()
+        if (mutedFallback) {
+            activeNotifId = 0
+            keepNotificationOnDestroy = true
+            stopForegroundCompat(removeNotification = false)
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        keepNotificationOnDestroy = false
         activeNotifId = notifId
         acquireWakeLock()
-        startLoopingAlert(important)
+        startLoopingAlert(important, output)
         registerVolumeReceiver()
         startMediaSession()
         scheduleAutoStop()
@@ -129,7 +142,7 @@ class ReminderAlertService : Service() {
     override fun onDestroy() {
         stopPlayback()
         activeNotifId = 0
-        stopForegroundCompat(removeNotification = true)
+        stopForegroundCompat(removeNotification = !keepNotificationOnDestroy)
         super.onDestroy()
     }
 
@@ -144,15 +157,11 @@ class ReminderAlertService : Service() {
         }
     }
 
-    private fun startLoopingAlert(important: Boolean) {
-        val nm = getSystemService(NotificationManager::class.java)
+    private fun startLoopingAlert(
+        important: Boolean,
+        output: AlertOutput = resolveCurrentAlertOutput(this),
+    ) {
         val am = getSystemService(AudioManager::class.java)
-        val output =
-            resolveAlertOutput(
-                interruptionFilter = nm?.currentInterruptionFilter,
-                ringerMode = am?.ringerMode,
-                inCall = am?.mode == AudioManager.MODE_IN_CALL,
-            )
         if (output.playAudio) {
             val profile =
                 computeRampProfile(
@@ -295,6 +304,7 @@ class ReminderAlertService : Service() {
             Runnable {
                 stopPlayback()
                 activeNotifId = 0
+                keepNotificationOnDestroy = true
                 // 超时自动停响但保留通知卡片在通知栏，方便用户稍后看到错过的提醒
                 stopForegroundCompat(removeNotification = false)
                 stopSelf()
@@ -471,6 +481,16 @@ class ReminderAlertService : Service() {
             if (newVolume < prevVolume) return true
             // 已在最小音量时再次按音量减，部分机型仍会广播 (min, min)
             return newVolume == minVolume && prevVolume == minVolume
+        }
+
+        internal fun resolveCurrentAlertOutput(ctx: Context): AlertOutput {
+            val nm = ctx.getSystemService(NotificationManager::class.java)
+            val am = ctx.getSystemService(AudioManager::class.java)
+            return resolveAlertOutput(
+                interruptionFilter = nm?.currentInterruptionFilter,
+                ringerMode = am?.ringerMode,
+                inCall = am?.mode == AudioManager.MODE_IN_CALL,
+            )
         }
 
         internal fun resolveAlertOutput(
