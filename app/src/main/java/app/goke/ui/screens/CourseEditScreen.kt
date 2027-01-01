@@ -1,5 +1,6 @@
 package app.goke.ui.screens
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -499,6 +500,7 @@ fun CourseEditScreen(
             val remindList = slots.firstOrNull()?.effectiveRemindMinutes.orEmpty()
             val remindValue = formatRemindValue(remindList, remindPersistent, defaultRemindSummary)
             ExpressiveGroup(
+                modifier = Modifier.animateContentSize(MintTheme.spec()),
                 title = stringResource(R.string.course_slots_section),
                 trailing = if (slots.size > 1) stringResource(R.string.courses_slots_count, slots.size) else null,
             ) {

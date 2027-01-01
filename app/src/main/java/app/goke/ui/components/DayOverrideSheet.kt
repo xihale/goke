@@ -168,16 +168,25 @@ fun DayOverrideSheet(
                 contentPadding = PaddingValues(0.dp),
             )
 
-            ExpressiveGroup {
-                item {
+            Column(Modifier.fillMaxWidth()) {
+                val isMove = mode == DayScheduleOverrideMode.MOVE
+                ExpressiveGroupItem(index = 0, count = if (isMove) 2 else 1) {
                     ValueRow(
                         label = stringResource(R.string.day_override_source_date),
                         value = ctx.fullDate(sourceDate),
                         onClick = { pickSource = true },
                     )
                 }
-                if (mode == DayScheduleOverrideMode.MOVE) {
-                    item {
+                AnimatedVisibility(
+                    visible = isMove,
+                    enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                    exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
+                ) {
+                    ExpressiveGroupItem(
+                        index = 1,
+                        count = 2,
+                        modifier = Modifier.padding(top = 2.dp),
+                    ) {
                         ValueRow(
                             label = stringResource(R.string.day_override_target_date),
                             value = ctx.fullDate(targetDate),

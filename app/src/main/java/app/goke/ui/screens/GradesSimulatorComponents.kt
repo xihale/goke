@@ -1,6 +1,7 @@
 package app.goke.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -30,6 +31,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -557,54 +559,77 @@ internal fun GradesSimulatorCard(
                     )
                 }
 
-                if (targetResult != null) {
-                    val plannedNum = plannedCreditsText.trim().toDoubleOrNull() ?: 0.0
-                    val statusColor =
-                        when (targetResult.status) {
-                            JxfwTargetGpaResult.Status.IMPOSSIBLE,
-                            JxfwTargetGpaResult.Status.INVALID_INPUT,
-                            -> MintTheme.colors.removed
+                val cachedTargetResultState = remember { mutableStateOf(targetResult) }
+                val cachedPlannedNumState = remember { mutableStateOf(plannedCreditsText.trim().toDoubleOrNull() ?: 0.0) }
+                SideEffect {
+                    if (targetResult != null) {
+                        cachedTargetResultState.value = targetResult
+                        cachedPlannedNumState.value = plannedCreditsText.trim().toDoubleOrNull() ?: 0.0
+                    }
+                }
+                val shownTargetResult = targetResult ?: cachedTargetResultState.value
+                val shownPlannedNum =
+                    if (targetResult != null) {
+                        plannedCreditsText.trim().toDoubleOrNull() ?: 0.0
+                    } else {
+                        cachedPlannedNumState.value
+                    }
+                val targetColor =
+                    when (shownTargetResult?.status) {
+                        JxfwTargetGpaResult.Status.IMPOSSIBLE,
+                        JxfwTargetGpaResult.Status.INVALID_INPUT,
+                        -> MintTheme.colors.removed
 
-                            JxfwTargetGpaResult.Status.ALREADY_MET,
-                            JxfwTargetGpaResult.Status.ACHIEVABLE,
-                            -> scheme.primary
-                        }
-                    val statusText =
-                        when (targetResult.status) {
-                            JxfwTargetGpaResult.Status.ALREADY_MET -> {
-                                stringResource(R.string.grades_sim_target_already_met)
-                            }
+                        else -> scheme.primary
+                    }
+                val statusColor by animateColorAsState(
+                    targetValue = targetColor,
+                    animationSpec = MintTheme.effects(),
+                    label = "target-gpa-status-color",
+                )
+                AnimatedVisibility(
+                    visible = targetResult != null,
+                    enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                    exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
+                ) {
+                    if (shownTargetResult != null) {
+                        val statusText =
+                            when (shownTargetResult.status) {
+                                JxfwTargetGpaResult.Status.ALREADY_MET -> {
+                                    stringResource(R.string.grades_sim_target_already_met)
+                                }
 
-                            JxfwTargetGpaResult.Status.ACHIEVABLE -> {
-                                stringResource(
-                                    R.string.grades_sim_target_need,
-                                    formatGpaForScale(targetResult.requiredGpa ?: 0.0, scale),
-                                    formatCompactNum(plannedNum),
-                                )
-                            }
+                                JxfwTargetGpaResult.Status.ACHIEVABLE -> {
+                                    stringResource(
+                                        R.string.grades_sim_target_need,
+                                        formatGpaForScale(shownTargetResult.requiredGpa ?: 0.0, scale),
+                                        formatCompactNum(shownPlannedNum),
+                                    )
+                                }
 
-                            JxfwTargetGpaResult.Status.IMPOSSIBLE -> {
-                                stringResource(
-                                    R.string.grades_sim_target_impossible,
-                                    formatGpaForScale(targetResult.requiredGpa ?: 0.0, scale),
-                                    formatGpaForScale(targetResult.maxScaleGpa, scale),
-                                )
-                            }
+                                JxfwTargetGpaResult.Status.IMPOSSIBLE -> {
+                                    stringResource(
+                                        R.string.grades_sim_target_impossible,
+                                        formatGpaForScale(shownTargetResult.requiredGpa ?: 0.0, scale),
+                                        formatGpaForScale(shownTargetResult.maxScaleGpa, scale),
+                                    )
+                                }
 
-                            JxfwTargetGpaResult.Status.INVALID_INPUT -> {
-                                stringResource(
-                                    R.string.grades_sim_target_invalid,
-                                    formatGpaForScale(targetResult.maxScaleGpa, scale),
-                                )
+                                JxfwTargetGpaResult.Status.INVALID_INPUT -> {
+                                    stringResource(
+                                        R.string.grades_sim_target_invalid,
+                                        formatGpaForScale(shownTargetResult.maxScaleGpa, scale),
+                                    )
+                                }
                             }
-                        }
-                    Text(
-                        text = statusText,
-                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                        fontWeight = FontWeight.Medium,
-                        color = statusColor,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                        Text(
+                            text = statusText,
+                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                            fontWeight = FontWeight.Medium,
+                            color = statusColor,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                 }
 
                 Row(
