@@ -3008,6 +3008,13 @@ class WebDavRepositorySyncTest {
             val transport =
                 object : WebDavTransport {
                     override fun execute(request: WebDavHttpRequest): WebDavHttpResponse {
+                        if (request.url.contains("/backups/")) {
+                            return when (request.method) {
+                                "PROPFIND" -> WebDavHttpResponse(207)
+                                "PUT" -> WebDavHttpResponse(204)
+                                else -> WebDavHttpResponse(200)
+                            }
+                        }
                         recordedRequests += request
                         return when (request.method) {
                             "PROPFIND" -> {
