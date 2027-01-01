@@ -822,7 +822,7 @@ class WebDavRepositorySyncTest {
                     override fun execute(request: WebDavHttpRequest): WebDavHttpResponse {
                         if (request.url.contains("/backups/")) {
                             return when (request.method) {
-                                "PROPFIND" -> WebDavHttpResponse(207)
+                                "PROPFIND" -> WebDavHttpResponse(207, body = "<d:multistatus/>".toByteArray(Charsets.UTF_8))
                                 "PUT" -> WebDavHttpResponse(204)
                                 else -> WebDavHttpResponse(200)
                             }
@@ -3019,7 +3019,7 @@ class WebDavRepositorySyncTest {
                         // they neither race with recordedRequests nor overwrite remoteBytes/currentEtag.
                         if (request.url.contains("/backups/")) {
                             return when (request.method) {
-                                "PROPFIND" -> WebDavHttpResponse(207)
+                                "PROPFIND" -> WebDavHttpResponse(207, body = "<d:multistatus/>".toByteArray(Charsets.UTF_8))
                                 "PUT" -> WebDavHttpResponse(204)
                                 else -> WebDavHttpResponse(200)
                             }

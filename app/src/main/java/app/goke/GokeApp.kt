@@ -87,6 +87,7 @@ import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -153,6 +154,7 @@ open class GokeApp : Application() {
     val advanced: AdvancedController get() = advancedLazy.value
 
     private val jxfwFlow = MutableStateFlow<JxfwAdapter?>(null)
+    internal val jxfwStateFlow: StateFlow<JxfwAdapter?> = jxfwFlow.asStateFlow()
     private val jxfwLazy =
         LazyManager(onResolve = { jxfwFlow.value = it }) {
             campusAdapterFactoryLazy.value.createJxfw(this, campusHostLazy.value)
@@ -165,14 +167,18 @@ open class GokeApp : Application() {
             ?.value
             ?.grades
 
+    private val tzcsFlow = MutableStateFlow<TzcsAdapter?>(null)
+    internal val tzcsStateFlow: StateFlow<TzcsAdapter?> = tzcsFlow.asStateFlow()
     private val tzcsLazy =
-        lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        LazyManager(onResolve = { tzcsFlow.value = it }) {
             campusAdapterFactoryLazy.value.createTzcs(this, campusHostLazy.value)
         }
-    val tzcs: TzcsAdapter get() = tzcsLazy.value
+    val tzcs: TzcsAdapter get() = tzcsLazy.get()
 
+    private val hotWaterFlow = MutableStateFlow<HotWaterAdapter?>(null)
+    internal val hotWaterStateFlow: StateFlow<HotWaterAdapter?> = hotWaterFlow.asStateFlow()
     private val hotWaterLazy =
-        LazyManager {
+        LazyManager(onResolve = { hotWaterFlow.value = it }) {
             campusAdapterFactoryLazy.value.createHotWater(this, campusHostLazy.value)
         }
     val hotWater: HotWaterAdapter get() = hotWaterLazy.get()
@@ -180,23 +186,29 @@ open class GokeApp : Application() {
     private val hotWaterBillsCacheLazy = lazy(LazyThreadSafetyMode.SYNCHRONIZED) { HotWaterBillCacheStore(this) }
     val hotWaterBillsCache: HotWaterBillCacheStore get() = hotWaterBillsCacheLazy.value
 
+    private val workStudyFlow = MutableStateFlow<WorkStudyAdapter?>(null)
+    internal val workStudyStateFlow: StateFlow<WorkStudyAdapter?> = workStudyFlow.asStateFlow()
     private val workStudyLazy =
-        LazyManager {
+        LazyManager(onResolve = { workStudyFlow.value = it }) {
             campusAdapterFactoryLazy.value.createWorkStudy(this, campusHostLazy.value)
         }
     val workStudy: WorkStudyAdapter get() = workStudyLazy.get()
 
+    private val erkeFlow = MutableStateFlow<ErkeAdapter?>(null)
+    internal val erkeStateFlow: StateFlow<ErkeAdapter?> = erkeFlow.asStateFlow()
     private val erkeLazy =
-        lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        LazyManager(onResolve = { erkeFlow.value = it }) {
             campusAdapterFactoryLazy.value.createErke(this, campusHostLazy.value)
         }
-    val erke: ErkeAdapter get() = erkeLazy.value
+    val erke: ErkeAdapter get() = erkeLazy.get()
 
+    private val repairFlow = MutableStateFlow<RepairAdapter?>(null)
+    internal val repairStateFlow: StateFlow<RepairAdapter?> = repairFlow.asStateFlow()
     private val repairLazy =
-        lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        LazyManager(onResolve = { repairFlow.value = it }) {
             campusAdapterFactoryLazy.value.createRepair(this, campusHostLazy.value)
         }
-    val repair: RepairAdapter get() = repairLazy.value
+    val repair: RepairAdapter get() = repairLazy.get()
 
     private val calendarSyncLazy =
         LazyManager {
@@ -205,6 +217,7 @@ open class GokeApp : Application() {
     val calendarSync: SystemCalendarSync get() = calendarSyncLazy.get()
 
     private val calendarSubscriptionsFlow = MutableStateFlow<CalendarSubscriptionManager?>(null)
+    internal val calendarSubscriptionsStateFlow: StateFlow<CalendarSubscriptionManager?> = calendarSubscriptionsFlow.asStateFlow()
     private val calendarSubscriptionsLazy =
         LazyManager(onResolve = { calendarSubscriptionsFlow.value = it }) {
             CalendarSubscriptionManager(this, CalendarSubscriptionStore(this), scope)
@@ -273,11 +286,11 @@ open class GokeApp : Application() {
     private val workStudySyncLazy =
         lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
             WorkStudySyncManager(
-                workStudy = workStudy,
+                workStudyProvider = { workStudy },
                 settingsProvider = { settings.value },
                 snapshotProvider = { repo.snapshot.value },
                 hasCredentials = {
-                    !getSharedPreferences("jxfw", Context.MODE_PRIVATE).getString("user", null).isNullOrBlank() &&
+                    hasPersistedJxfwUser() &&
                         !secrets.jxfwPassword().isNullOrBlank()
                 },
                 courseTitle = { getString(R.string.shift_course_name) },
@@ -285,6 +298,35 @@ open class GokeApp : Application() {
             )
         }
     val workStudySync: WorkStudySyncManager get() = workStudySyncLazy.value
+
+    internal fun hasPersistedJxfwUser(): Boolean = !getSharedPreferences("jxfw", Context.MODE_PRIVATE).getString("user", null).isNullOrBlank()
+
+    internal fun hasPersistedJxfwData(): Boolean {
+        val sp = getSharedPreferences("jxfw", Context.MODE_PRIVATE)
+        return !sp.getString("user", null).isNullOrBlank() ||
+            !sp.getString("grades_json", null).isNullOrBlank() ||
+            !sp.getString("notices_json", null).isNullOrBlank()
+    }
+
+    internal fun hasPersistedTzcsData(): Boolean {
+        val sp = getSharedPreferences("tzcs", Context.MODE_PRIVATE)
+        return !sp.getString("reports_json", null).isNullOrBlank() ||
+            !sp.getString("username", null).isNullOrBlank()
+    }
+
+    internal fun hasPersistedHotWaterData(): Boolean =
+        !getSharedPreferences("secrets", Context.MODE_PRIVATE).getString("hw_user_id", null).isNullOrBlank() ||
+            getSharedPreferences("hotwater", Context.MODE_PRIVATE).getLong("last_check_at", 0L) > 0L
+
+    internal fun hasPersistedHotWaterArrearsEnabled(): Boolean =
+        getSharedPreferences("hotwater", Context.MODE_PRIVATE).getBoolean("arrears_todo_enabled", false) &&
+            !getSharedPreferences("secrets", Context.MODE_PRIVATE).getString("hw_user_id", null).isNullOrBlank()
+
+    internal fun hasPersistedWorkStudyData(): Boolean = !getSharedPreferences("work_study", Context.MODE_PRIVATE).getString("snapshot_json", null).isNullOrBlank()
+
+    internal fun hasPersistedErkeData(): Boolean = !getSharedPreferences("erke", Context.MODE_PRIVATE).getString("snapshot_json", null).isNullOrBlank()
+
+    internal fun hasPersistedRepairData(): Boolean = !getSharedPreferences("hqgl_repair", Context.MODE_PRIVATE).getString("snapshot_json", null).isNullOrBlank()
 
     private val timetableShareLazy =
         lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
@@ -391,9 +433,13 @@ open class GokeApp : Application() {
                         wasActive = true
                         Telemetry.enableForegroundFlush()
                         calendarSync.requestSync(delayMs = 1200, respectResumeCooldown = true)
-                        launch { calendarSubscriptions.refreshAll(dueOnly = true) }
+                        if (calendarSubscriptionsLazy.isInitialized || CalendarSubscriptionStore.hasPersistedFile(this@GokeApp)) {
+                            launch { calendarSubscriptions.refreshAll(dueOnly = true) }
+                        }
                         webDavSync.requestDebouncedSync(delayMs = 1500, respectResumeCooldown = true)
-                        launch { jxfw.catchUp() }
+                        if (jxfwLazy.isInitialized || hasPersistedJxfwUser()) {
+                            launch { jxfw.catchUp() }
+                        }
                         val smsCaptureEnabled = settings.value.smsCaptureEnabled
                         ParcelSmsReceiver.syncEnabled(this@GokeApp, smsCaptureEnabled)
                         if (smsCaptureEnabled) {
@@ -426,15 +472,30 @@ open class GokeApp : Application() {
             // 本地数据有变化后，稍后触发系统日历对账、WebDAV 防抖同步与勤工俭学本地 → 云端双向同步钩子
             launch {
                 var isInitial = true
+                var prevWorkStudySnap: Snapshot? = null
                 repo.snapshot.collect { snap ->
                     if (!isInitial || uiActive.value) {
-                        if (uiActive.value || workStudySyncLazy.isInitialized()) {
+                        val prev = prevWorkStudySnap
+                        if (workStudySyncLazy.isInitialized()) {
+                            workStudySync.onLocalSnapshotChanged(snap)
+                        } else if (
+                            !isInitial &&
+                            prev != null &&
+                            hasPersistedJxfwUser() &&
+                            (
+                                prev.semesters !== snap.semesters ||
+                                    prev.courses !== snap.courses ||
+                                    prev.exceptions !== snap.exceptions
+                            )
+                        ) {
+                            workStudySync.seedBaseline(prev)
                             workStudySync.onLocalSnapshotChanged(snap)
                         }
                         if (calendarSyncLazy.isInitialized || CalendarSyncStore.shouldSyncOnLocalChange(this@GokeApp)) {
                             calendarSync.onLocalSnapshotChanged(snap)
                         }
                     }
+                    prevWorkStudySnap = snap
                     if (!isInitial && uiActive.value) {
                         webDavSync.onLocalSnapshotChanged()
                     }
@@ -456,16 +517,19 @@ open class GokeApp : Application() {
                         }
                     }
             }
-            val initialSmsCaptureEnabled = settings.value.smsCaptureEnabled
+            val initialCombinedEnabled = settings.value.parcelEnabled || settings.value.smsCaptureEnabled
             launch {
-                var lastSmsCaptureEnabled = initialSmsCaptureEnabled
+                var lastCombinedEnabled = initialCombinedEnabled
                 settings.flow
-                    .map { it.smsCaptureEnabled }
+                    .map { it.parcelEnabled || it.smsCaptureEnabled }
                     .distinctUntilChanged()
                     .collect { enabled ->
-                        if (enabled != lastSmsCaptureEnabled) {
-                            lastSmsCaptureEnabled = enabled
+                        if (enabled != lastCombinedEnabled) {
+                            lastCombinedEnabled = enabled
                             ParcelSmsReceiver.syncEnabled(this@GokeApp, enabled)
+                            if (enabled) {
+                                launch(Dispatchers.IO) { parcelRules.preload() }
+                            }
                         }
                     }
             }
@@ -638,8 +702,15 @@ open class GokeApp : Application() {
         val st = settings.value
         val subscribedEvents =
             if (rescheduleReminders) {
-                calendarSubscriptions.enabledOverlayEvents().also { events ->
-                    reminders.reschedule(currSnap, st, subscribedEvents = events)
+                val events =
+                    if (calendarSubscriptionsLazy.isInitialized || CalendarSubscriptionStore.hasPersistedFile(this)) {
+                        calendarSubscriptions.ensureLoaded()
+                        calendarSubscriptions.enabledOverlayEvents()
+                    } else {
+                        emptyList()
+                    }
+                events.also {
+                    reminders.reschedule(currSnap, st, subscribedEvents = it)
                 }
             } else {
                 null
@@ -694,20 +765,24 @@ open class GokeApp : Application() {
         }
     }
 
-    /** 首次进入前台时在后台线程执行全量校园适配器水合与一次性/按版本门控的 UI 启动任务。 */
+    /** 首次进入前台时在后台线程按功能开关与持久化状态按需预热必要模块，并执行一次性/按版本门控的 UI 启动任务。 */
+    @OptIn(ExperimentalCoroutinesApi::class)
     internal fun ensureForegroundInitialized() {
         if (!foregroundInitialized.compareAndSet(false, true)) return
-        workStudySync.seedBaseline(repo.snapshot.value)
-        parcelRules.preload()
-        jxfw.hydrate()
-        tzcs.hydrate()
-        hotWater.hydrate()
-        workStudy.hydrate()
-        erke.hydrate()
-        // 仅读取本机缓存快照，绝不在后台触发明文 HTTP 会话登录
-        repair.hydrate()
-        scope.launch { calendarSubscriptions.ensureLoaded() }
-        jxfw.ensureAlarm()
+        val st = settings.value
+        if (st.parcelEnabled || st.smsCaptureEnabled) {
+            parcelRules.preload()
+        }
+        if (jxfwLazy.isInitialized || hasPersistedJxfwUser()) {
+            jxfw.hydrate()
+            jxfw.ensureAlarm()
+        }
+        if (calendarSubscriptionsLazy.isInitialized || CalendarSubscriptionStore.hasPersistedFile(this)) {
+            scope.launch { calendarSubscriptions.ensureLoaded() }
+        }
+        if (hotWaterLazy.isInitialized || hasPersistedHotWaterArrearsEnabled()) {
+            hotWater.hydrate()
+        }
         scope.launch {
             calendarSync.state
                 .map { it.prefs.enabled }
@@ -726,9 +801,10 @@ open class GokeApp : Application() {
                 }
         }
         scope.launch {
-            hotWater.state
-                .map { it.isBound && it.config.arrearsTodoEnabled }
-                .distinctUntilChanged()
+            hotWaterFlow
+                .flatMapLatest { adapter ->
+                    adapter?.state?.map { it.isBound && it.config.arrearsTodoEnabled } ?: flowOf(false)
+                }.distinctUntilChanged()
                 .collect { HotWaterArrearsWorker.follow(this@GokeApp, it) }
         }
         PeriodicSync.cancelLegacyCloudSync(this)
@@ -965,6 +1041,8 @@ open class GokeApp : Application() {
 
     internal fun setJxfwForTest(adapter: JxfwAdapter?) = jxfwLazy.override(adapter)
 
+    internal fun setTzcsForTest(adapter: TzcsAdapter?) = tzcsLazy.override(adapter)
+
     internal fun setWebDavSyncForTest(manager: WebDavSyncManager?) = webDavSyncLazy.override(manager)
 
     internal fun setCalendarSyncForTest(manager: SystemCalendarSync?) = calendarSyncLazy.override(manager)
@@ -974,6 +1052,10 @@ open class GokeApp : Application() {
     internal fun setHotWaterForTest(adapter: HotWaterAdapter?) = hotWaterLazy.override(adapter)
 
     internal fun setWorkStudyForTest(adapter: WorkStudyAdapter?) = workStudyLazy.override(adapter)
+
+    internal fun setErkeForTest(adapter: ErkeAdapter?) = erkeLazy.override(adapter)
+
+    internal fun setRepairForTest(adapter: RepairAdapter?) = repairLazy.override(adapter)
 
     internal fun isManagerInitializedForTest(name: String): Boolean =
         when (name) {
@@ -990,12 +1072,12 @@ open class GokeApp : Application() {
             "calendarSubscriptions" -> calendarSubscriptionsLazy.isInitialized
             "webDavSync" -> webDavSyncLazy.isInitialized
             "jxfw" -> jxfwLazy.isInitialized
-            "tzcs" -> tzcsLazy.isInitialized()
+            "tzcs" -> tzcsLazy.isInitialized
             "hotWater" -> hotWaterLazy.isInitialized
             "hotWaterBillsCache" -> hotWaterBillsCacheLazy.isInitialized()
             "workStudy" -> workStudyLazy.isInitialized
-            "erke" -> erkeLazy.isInitialized()
-            "repair" -> repairLazy.isInitialized()
+            "erke" -> erkeLazy.isInitialized
+            "repair" -> repairLazy.isInitialized
             "workStudySync" -> workStudySyncLazy.isInitialized()
             "timetableShare" -> timetableShareLazy.isInitialized()
             "updateChecker" -> updateCheckerLazy.isInitialized()

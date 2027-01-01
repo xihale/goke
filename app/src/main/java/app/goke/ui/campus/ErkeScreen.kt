@@ -100,8 +100,10 @@ import app.goke.ui.components.mintClickable
 import app.goke.ui.icons.Schedule
 import app.goke.ui.theme.LocalThemeScope
 import app.goke.ui.theme.MintTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDateTime
@@ -501,7 +503,10 @@ fun ErkeScreen(onBack: () -> Unit) {
 
     LaunchedEffect(app.erke.isSupported, jxfwState.loggedIn) {
         if (!app.erke.isSupported) return@LaunchedEffect
-        app.erke.hydrate()
+        withContext(Dispatchers.IO) {
+            app.erke.hydrate()
+            app.jxfw.hydrate()
+        }
         val cur = app.erke.state.value
         myPageLoaded = cur.myActivitiesPage
         myLastPage = cur.myActivitiesLastPage

@@ -112,6 +112,8 @@ import app.goke.ui.icons.Work
 import app.goke.ui.monthDayWeekday
 import app.goke.ui.theme.LocalThemeScope
 import app.goke.ui.theme.MintTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
@@ -191,8 +193,11 @@ fun WorkStudyScreen(onBack: () -> Unit) {
     // 首次进入或切换月份时自动平滑核对云端工时与时薪（绝不覆写本地课表）；失败时静默回退到按月离线缓存。
     LaunchedEffect(selectedMonthStr, app.workStudy.isSupported) {
         if (!app.workStudy.isSupported) return@LaunchedEffect
-        app.workStudy.hydrate()
-        if (!jxfwState.loggedIn) return@LaunchedEffect
+        withContext(Dispatchers.IO) {
+            app.workStudy.hydrate()
+            app.jxfw.hydrate()
+        }
+        if (!app.jxfw.state.value.loggedIn) return@LaunchedEffect
         val cur = app.workStudy.state.value
         val hydratedJobId = settings.workStudyJobId.trim().ifEmpty { cur.jobApplicationId.trim() }
         val cached = cur.monthCache(selectedMonthStr)

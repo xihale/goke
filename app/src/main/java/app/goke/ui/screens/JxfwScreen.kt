@@ -91,7 +91,9 @@ import app.goke.ui.icons.Sync
 import app.goke.ui.liveSnapshot
 import app.goke.ui.theme.LocalThemeScope
 import app.goke.ui.theme.MintTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -110,6 +112,7 @@ fun JxfwScreen(
     val app = LocalApp.current
     val state by app.jxfw.state.collectAsStateWithLifecycle()
     val noticesState by app.jxfw.noticesState.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { app.jxfw.hydrate() } }
     var weeklyRefreshTrigger by remember { mutableIntStateOf(0) }
     MintScreen(
         title = stringResource(R.string.jxfw_title),

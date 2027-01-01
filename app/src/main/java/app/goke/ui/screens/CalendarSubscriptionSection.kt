@@ -35,6 +35,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -80,7 +81,9 @@ import app.goke.ui.components.mintClickable
 import app.goke.ui.icons.Event
 import app.goke.ui.icons.Sync
 import app.goke.ui.theme.MintTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * 独立的「日历 URL 订阅」设置区块（与系统日历权限解耦）：
@@ -95,6 +98,7 @@ internal fun CalendarSubscriptionSection() {
     val actions = LocalActions.current
     val scope = rememberCoroutineScope()
     val state by app.calendarSubscriptions.state.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { app.calendarSubscriptions.ensureLoaded() } }
 
     var showAddSheet by remember { mutableStateOf(false) }
     var editingSub by remember { mutableStateOf<CalendarSubscription?>(null) }

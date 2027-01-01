@@ -730,7 +730,10 @@ fun RepairScreen(onBack: () -> Unit) {
 
     LaunchedEffect(app.repair.isSupported) {
         if (!app.repair.isSupported) return@LaunchedEffect
-        app.repair.hydrate()
+        withContext(Dispatchers.IO) {
+            app.repair.hydrate()
+            app.jxfw.hydrate()
+        }
         sessionAuthenticated = app.repair.isSessionAuthenticated
     }
 
