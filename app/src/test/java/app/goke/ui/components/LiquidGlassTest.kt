@@ -19,18 +19,31 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
+import app.goke.GokeApp
 import app.goke.SmokeTestApp
 import app.goke.data.DarkMode
 import app.goke.data.Settings
 import app.goke.data.ThemeSource
+import app.goke.ui.Actions
+import app.goke.ui.LocalActions
+import app.goke.ui.LocalApp
+import app.goke.ui.LocalNav
+import app.goke.ui.Nav
+import app.goke.ui.Route
+import app.goke.ui.RouteStackMotion
 import app.goke.ui.Tab
+import app.goke.ui.Tabs
+import app.goke.ui.UndoButton
 import app.goke.ui.theme.GokeTheme
 import app.goke.ui.theme.LocalLiquidGlassEnabled
 import app.goke.ui.theme.LocalPowerSaveMode
@@ -776,5 +789,83 @@ class LiquidGlassTest {
         } finally {
             shadowPowerManager.setIsPowerSaveMode(false)
         }
+    }
+
+    @Test
+    fun tabsDoesNotRecordBackdropOnRouteWhenUndoVisibleAndUndoButtonRenders() {
+        val app = ApplicationProvider.getApplicationContext<GokeApp>()
+        val nav = Nav(initialTab = Tab.TIMETABLE)
+        nav.push(Route.Faq())
+        val entry1 = requireNotNull(nav.topEntry)
+        val actions = Actions(app, app.scope, nav)
+        val motion = RouteStackMotion(initialEntry = null)
+        // Start mid-push (depth 0 -> 1) so Tabs is still drawing while onRoute = true.
+        motion.syncTarget(entry1, reduce = false)
+        var onRoute by mutableStateOf(true)
+        var backdrop: LiquidGlassBackdrop? = null
+
+        rule.setContent {
+            GokeTheme(settings = liquidGlassSettings) {
+                val tabsBackdrop = rememberLiquidGlassBackdrop()
+                backdrop = tabsBackdrop
+                CompositionLocalProvider(
+                    LocalApp provides app,
+                    LocalActions provides actions,
+                    LocalNav provides nav,
+                    LocalReduceMotion provides false,
+                    LocalPowerSaveMode provides false,
+                ) {
+                    Box(Modifier.fillMaxSize()) {
+                        Tabs(
+                            nav = nav,
+                            onRoute = onRoute,
+                            motion = motion,
+                            backdrop = tabsBackdrop,
+                        ) {
+                            Box(Modifier.fillMaxSize().background(Color.White))
+                        }
+                        CompositionLocalProvider(
+                            LocalLiquidGlassBackdrop provides (if (onRoute) null else tabsBackdrop),
+                        ) {
+                            UndoButton(
+                                label = "Deleted item",
+                                token = 1L,
+                                onUndo = {},
+                                onTimeout = {},
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        rule.waitForIdle()
+        rule.onRoot().captureToImage()
+
+        val target = backdrop!!
+        assertFalse("Tabs must not record into tabsBackdrop while onRoute is true", target.hasRecording)
+        assertEquals(0L, target.recordingGeneration)
+        rule.onNodeWithText("Deleted item").assertIsDisplayed()
+
+        // Also verify when settled on the secondary route.
+        rule.runOnUiThread {
+            motion.inTransition = false
+            motion.outgoingEntry = null
+        }
+        rule.waitForIdle()
+        rule.onRoot().captureToImage()
+        assertFalse("Tabs must not record into tabsBackdrop while settled on route", target.hasRecording)
+        assertEquals(0L, target.recordingGeneration)
+        rule.onNodeWithText("Deleted item").assertIsDisplayed()
+
+        // Returning to root tabs resumes tabsBackdrop recording.
+        nav.pop()
+        rule.runOnUiThread {
+            onRoute = false
+            motion.syncTarget(null, reduce = true)
+        }
+        rule.waitForIdle()
+        rule.onRoot().captureToImage()
+        assertTrue("Tabs should resume recording into tabsBackdrop on root tabs", target.hasRecording)
+        assertTrue(target.recordingGeneration >= 1L)
     }
 }

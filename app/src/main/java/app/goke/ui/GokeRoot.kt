@@ -407,7 +407,7 @@ fun GokeRoot(
                 val undoVisible = undoPrompt != null && !nav.composerOpen && !nav.sheetOpen
                 Box(Modifier.fillMaxSize()) {
                     if (ready) {
-                        Tabs(nav, onRoute, undoVisible, motion, tabsBackdrop)
+                        Tabs(nav, onRoute, motion, tabsBackdrop)
                     }
                     val routeWallpaperBackdrop: (@Composable () -> Unit)? =
                         if (settings.wallpaperAllScreens && settings.timetableCardStyle.hasWallpaper) {
@@ -462,7 +462,9 @@ fun GokeRoot(
                 ) {
                     val prompt = undoShown
                     if (prompt != null) {
-                        CompositionLocalProvider(LocalLiquidGlassBackdrop provides tabsBackdrop) {
+                        CompositionLocalProvider(
+                            LocalLiquidGlassBackdrop provides (if (onRoute) null else tabsBackdrop),
+                        ) {
                             UndoButton(prompt.text, prompt.seq, onUndo = { actions.undoNow() }, onTimeout = { actions.dismissUndo() })
                         }
                     }
@@ -1372,7 +1374,7 @@ private fun RouteContent(
  * 最大宽度限制为 220dp，保证左侧留足净空，不与右下角 MintFab 或居中 BulkBar 碰撞。到 UNDO_MS 自动收起。
  */
 @Composable
-private fun UndoButton(
+internal fun UndoButton(
     label: String,
     token: Long,
     onUndo: () -> Unit,
@@ -1544,13 +1546,26 @@ private fun FocusReturnPillClockText(
     )
 }
 
+internal fun isTabsOccluded(motion: RouteStackMotion): Boolean {
+    val current = motion.currentEntry ?: return false
+    val inTransition = motion.inTransition
+    if (inTransition && motion.pushing && current.depth == 1 && motion.outgoingEntry == null) {
+        return false
+    }
+    if (!inTransition && current.depth == 1 && motion.livePredictiveId == current.id) {
+        val liveP = motion.livePredictiveProgress.value.coerceIn(0f, 1f)
+        if (liveP > 0.001f) return false
+    }
+    return true
+}
+
 @Composable
-private fun Tabs(
+internal fun Tabs(
     nav: Nav,
     onRoute: Boolean,
-    undoVisible: Boolean,
     motion: RouteStackMotion,
     backdrop: LiquidGlassBackdrop,
+    tabContent: (@Composable (Tab) -> Unit)? = null,
 ) {
     // 首次访问再懒挂载 + 空闲期静默预热：
     // 首屏冷启动只挂载默认 Tab（TIMETABLE），保证冷启 TTID/TTFD 零额外负担；
@@ -1582,6 +1597,14 @@ private fun Tabs(
         Modifier
             .fillMaxSize()
             .graphicsLayer {
+                val occluded = isTabsOccluded(motion)
+                alpha = if (occluded) 0f else 1f
+                if (occluded) {
+                    scaleX = 1f
+                    scaleY = 1f
+                    translationX = 0f
+                    return@graphicsLayer
+                }
                 val w = size.width
                 val outgoing = motion.outgoingEntry
                 val current = motion.currentEntry
@@ -1632,6 +1655,7 @@ private fun Tabs(
                     }
                 }
             }.drawWithContent {
+                if (isTabsOccluded(motion)) return@drawWithContent
                 drawContent()
                 val outgoing = motion.outgoingEntry
                 val current = motion.currentEntry
@@ -1679,7 +1703,7 @@ private fun Tabs(
         Box(
             Modifier
                 .fillMaxSize()
-                .liquidGlassSource(backdrop, active = !onRoute || undoVisible)
+                .liquidGlassSource(backdrop, active = !onRoute)
                 .graphicsLayer {
                     val tp = motion.tabBackProgress.value.coerceIn(0f, 1f)
                     if (tp > 0.001f && !onRoute) {
@@ -1761,7 +1785,10 @@ private fun Tabs(
                                 .zIndex(if (isCurrentTab) 1f else 0f)
                                 .fillMaxSize()
                                 .graphicsLayer { alpha = tabAlphaState.value }
-                                .tabSemantics(visibleState)
+                                .drawWithContent {
+                                    if (isTabsOccluded(motion)) return@drawWithContent
+                                    drawContent()
+                                }.tabSemantics(visibleState)
                                 .blockPointer(blockedState),
                         ) {
                             CompositionLocalProvider(
@@ -1772,12 +1799,16 @@ private fun Tabs(
                                     active = isTabActive,
                                     onSheetOpenChange = { open -> tabSheetOpen[tab] = open },
                                 ) {
-                                    when (tab) {
-                                        Tab.TODAY -> TodayScreen()
-                                        Tab.TIMETABLE -> TimetableScreen(renderWallpaper = false)
-                                        Tab.CALENDAR -> CalendarScreen()
-                                        Tab.TODO -> TodoScreen()
-                                        Tab.ME -> SettingsScreen()
+                                    if (tabContent != null) {
+                                        tabContent(tab)
+                                    } else {
+                                        when (tab) {
+                                            Tab.TODAY -> TodayScreen()
+                                            Tab.TIMETABLE -> TimetableScreen(renderWallpaper = false)
+                                            Tab.CALENDAR -> CalendarScreen()
+                                            Tab.TODO -> TodoScreen()
+                                            Tab.ME -> SettingsScreen()
+                                        }
                                     }
                                 }
                             }
