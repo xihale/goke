@@ -538,7 +538,9 @@ class ColdStartGuardTest {
 
         val am = app.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         am.cancelAll()
-        WidgetTickReceiver().onReceive(app, Intent(WidgetTickReceiver.ACTION_TICK))
+        awaitAsyncBroadcast {
+            WidgetTickReceiver().onReceive(app, Intent(WidgetTickReceiver.ACTION_TICK))
+        }
         assertTickScheduled(am)
 
         val snap = app.repo.snapshot.value
@@ -553,7 +555,7 @@ class ColdStartGuardTest {
         )
 
         // Installing an ExamWidgetProvider still hydrates jxfw on demand
-        awaitAsyncBroadcast {
+        awaitAsyncBroadcast(predicate = { it is ExamWidgetProvider }) {
             shadowMgr.createWidget(ExamWidgetProvider::class.java, R.layout.widget_exam_wide)
         }
         assertTrue(
@@ -751,10 +753,13 @@ class ColdStartGuardTest {
 
     private fun <T> awaitAsyncBroadcast(
         count: Int = 1,
+        predicate: (android.content.BroadcastReceiver) -> Boolean = { true },
         action: () -> T,
     ): T {
         val latch = CountDownLatch(count)
-        WidgetKit.onAsyncBroadcastFinishedForTest = { _ -> latch.countDown() }
+        WidgetKit.onAsyncBroadcastFinishedForTest = { receiver ->
+            if (predicate(receiver)) latch.countDown()
+        }
         return try {
             action().also {
                 assertTrue("Async widget broadcast did not finish in time", latch.await(5, TimeUnit.SECONDS))

@@ -16,6 +16,7 @@ import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -207,6 +208,9 @@ class StaleGestureCaptureRegressionTest {
 
         // Tap photo-b; ImageViewerDialog should open at index 0 (photo-b), not stale index 1 (photo-c).
         rule.onNodeWithContentDescription("photo-b.png").performClick()
+        rule.waitUntil(timeoutMillis = 5_000L) {
+            rule.onAllNodesWithText("1 / 2").fetchSemanticsNodes().isNotEmpty()
+        }
         rule.waitForIdle()
 
         rule.onNodeWithText("1 / 2").assertIsDisplayed()

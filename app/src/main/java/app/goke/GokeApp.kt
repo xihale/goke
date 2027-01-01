@@ -90,7 +90,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
@@ -332,6 +331,7 @@ open class GokeApp : Application() {
         settings = SettingsStore(this)
         Telemetry.init(this, settings.value, allowFlush = uiActive.value)
         // 首屏仅依赖 repo 与 settings：立即在 IO 启动读库，其余控制器均按需延迟构造
+        val initialSmsCaptureEnabled = settings.value.smsCaptureEnabled
         val loadJob =
             scope.launch {
                 repo.load()
@@ -457,11 +457,15 @@ open class GokeApp : Application() {
                     }
             }
             launch {
+                var syncedInitial = false
                 settings.flow
                     .map { it.smsCaptureEnabled }
                     .distinctUntilChanged()
-                    .drop(1)
                     .collect { enabled ->
+                        if (!syncedInitial) {
+                            syncedInitial = true
+                            if (enabled == initialSmsCaptureEnabled) return@collect
+                        }
                         ParcelSmsReceiver.syncEnabled(this@GokeApp, enabled)
                     }
             }

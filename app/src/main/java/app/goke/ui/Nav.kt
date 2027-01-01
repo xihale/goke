@@ -29,6 +29,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 
 enum class Tab { TODAY, TIMETABLE, CALENDAR, TODO, ME }
@@ -407,6 +409,8 @@ class Actions(
     val nav: Nav,
     private val viewProvider: () -> View? = { null },
 ) {
+    private val mutationMutex = Mutex()
+
     /** 当前可撤销的一步；非空即显示底部说明条。 */
     var undo by mutableStateOf<UndoPrompt?>(null)
         private set
@@ -418,28 +422,34 @@ class Actions(
         onCommitted: (() -> Unit)? = null,
     ) {
         scope.launch {
-            try {
-                val hadPendingUndo = undo != null || app.repo.lastUndoable != null
-                app.repo.commit(cs)
-                // 说明条 = 4.5s 撤销入口：调用方显式给了 message 就出现（完成、改期、拖拽、批量新增都给退路）。
-                // 单条新增 / 编辑保存不适合一键撤销，调用方传 undoable=false，退化为 Toast——反馈不再被吞掉。
-                if (message != null && !cs.isEmpty) {
-                    if (undoable) {
-                        undo = UndoPrompt(cs.id, System.currentTimeMillis(), message)
-                    } else {
-                        undo = null
-                        app.repo.clearUndoable(cs.id)
-                        toast(message)
+            var committed = false
+            mutationMutex.withLock {
+                try {
+                    val hadPendingUndo = undo != null || app.repo.lastUndoable != null
+                    app.repo.commit(cs)
+                    // 说明条 = 4.5s 撤销入口：调用方显式给了 message 就出现（完成、改期、拖拽、批量新增都给退路）。
+                    // 单条新增 / 编辑保存不适合一键撤销，调用方传 undoable=false，退化为 Toast——反馈不再被吞掉。
+                    if (message != null && !cs.isEmpty) {
+                        if (undoable) {
+                            undo = UndoPrompt(cs.id, System.currentTimeMillis(), message)
+                        } else {
+                            undo = null
+                            app.repo.clearUndoable(cs.id)
+                            toast(message)
+                        }
                     }
+                    if ((hadPendingUndo || !undoable) && !cs.isEmpty) {
+                        pruneOrphanAttachments()
+                    }
+                    committed = true
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    Telemetry.captureException("ActionCommit", e)
                 }
-                if ((hadPendingUndo || !undoable) && !cs.isEmpty) {
-                    pruneOrphanAttachments()
-                }
+            }
+            if (committed) {
                 onCommitted?.invoke()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Throwable) {
-                Telemetry.captureException("ActionCommit", e)
             }
         }
     }
@@ -472,17 +482,19 @@ class Actions(
         val p = undo ?: return
         undo = null
         scope.launch {
-            try {
-                val ok = app.repo.undo(p.csId)
-                if (ok) {
-                    app.feedback.play(FeedbackEvent.UNDO, viewProvider())
-                    pruneOrphanAttachments()
+            mutationMutex.withLock {
+                try {
+                    val ok = app.repo.undo(p.csId)
+                    if (ok) {
+                        app.feedback.play(FeedbackEvent.UNDO, viewProvider())
+                        pruneOrphanAttachments()
+                    }
+                    toast(app.getString(if (ok) R.string.undone_toast else R.string.history_blocked_toast))
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    Telemetry.captureException("ActionUndo", e)
                 }
-                toast(app.getString(if (ok) R.string.undone_toast else R.string.history_blocked_toast))
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Throwable) {
-                Telemetry.captureException("ActionUndo", e)
             }
         }
     }
