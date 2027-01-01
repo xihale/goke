@@ -86,7 +86,9 @@ import app.goke.ui.rememberNowGatedState
 import app.goke.ui.rememberTodayGated
 import app.goke.ui.theme.LocalThemeScope
 import app.goke.ui.theme.MintTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.LocalDateTime
 
 private enum class HotWaterBindMode {
@@ -141,6 +143,16 @@ fun HotWaterScreen(onBack: () -> Unit) {
     var offHoursConfirmSupply by remember { mutableStateOf<HotWaterSupplyState?>(null) }
     var hasBlePerm by remember { mutableStateOf(checkBlePermissions(ctx)) }
     var autoProbed by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) { app.hotWater.ensureHydrated() }
+    }
+
+    LaunchedEffect(state.config.phone) {
+        if (phone.isEmpty() && state.config.phone.isNotEmpty()) {
+            phone = state.config.phone
+        }
+    }
 
     LaunchedEffect(state.isBound, state.phase, hasBlePerm) {
         if (state.isBound && state.phase == HotWaterPhase.VALVE_OPEN && hasBlePerm && !autoProbed && !state.busy) {
@@ -405,18 +417,24 @@ fun HotWaterScreen(onBack: () -> Unit) {
                                 enabled = !state.busy && canSubmit,
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
-                                if (state.busy) {
-                                    MintProgressIndicator(
-                                        modifier = Modifier.size(18.dp),
-                                        strokeWidth = 2.dp,
-                                        color = MaterialTheme.colorScheme.onPrimary,
-                                    )
-                                } else {
-                                    Text(
-                                        stringResource(R.string.hotwater_bind_submit),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
+                                MintContentSwap(
+                                    targetState = state.busy,
+                                    contentAlignment = Alignment.Center,
+                                    label = "hotwater-bind-action",
+                                ) { isBusy ->
+                                    if (isBusy) {
+                                        MintProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            strokeWidth = 2.dp,
+                                            color = MaterialTheme.colorScheme.onPrimary,
+                                        )
+                                    } else {
+                                        Text(
+                                            stringResource(R.string.hotwater_bind_submit),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
                                 }
                             }
 
