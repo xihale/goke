@@ -911,6 +911,7 @@ class WebDavRepositorySyncTest {
                 assertEquals("\"etag-2\"", mgr.state.value.prefs.lastEtag)
                 val decodedRemote = SyncCrypto.decodeBundle(remoteBytes, "shared-secret")
                 assertNotNull(decodedRemote.snapshot.find("t-offline"))
+                mgr.awaitPendingRemoteBackup()
             } finally {
                 scope.cancel()
                 db.close()
@@ -3130,6 +3131,7 @@ class WebDavRepositorySyncTest {
                 assertTrue(mgr.syncNow().isSuccess)
                 assertEquals(listOf("PROPFIND", "GET", "PUT"), recordedRequests.map { it.method })
                 assertEquals("\"e-5\"", mgr.state.value.prefs.lastEtag)
+                mgr.awaitPendingRemoteBackup()
             } finally {
                 scope.cancel()
                 db.close()
