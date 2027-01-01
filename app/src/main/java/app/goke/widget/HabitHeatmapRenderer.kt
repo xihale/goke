@@ -12,6 +12,8 @@ import app.goke.core.habit.HabitLogic
 import app.goke.core.habit.YearlyHabitHeatmap
 import app.goke.core.model.Snapshot
 import app.goke.data.Settings
+import java.nio.ByteBuffer
+import java.security.MessageDigest
 import java.time.LocalDate
 import kotlin.math.ceil
 import kotlin.math.roundToInt
@@ -28,11 +30,76 @@ internal object HabitHeatmapRenderer {
     internal const val MAX_HEIGHT_DP = 220
     internal const val MAX_RENDER_DENSITY = 2.0f
     internal const val MAX_BITMAP_PIXELS = 250_000
+    private const val VISUAL_HASH_BYTES = 8
+
+    internal data class RenderPlan(
+        val heatmap: YearlyHabitHeatmap,
+        val widthPx: Int,
+        val heightPx: Int,
+        val pxPerDp: Float,
+        val levelColors: IntArray,
+        val leadingBlanks: Int,
+        val visualStateHash: String,
+    ) {
+        override fun equals(other: Any?): Boolean {
+            if (this === other) return true
+            if (other !is RenderPlan) return false
+            return heatmap == other.heatmap &&
+                widthPx == other.widthPx &&
+                heightPx == other.heightPx &&
+                pxPerDp == other.pxPerDp &&
+                levelColors.contentEquals(other.levelColors) &&
+                leadingBlanks == other.leadingBlanks &&
+                visualStateHash == other.visualStateHash
+        }
+
+        override fun hashCode(): Int {
+            var result = heatmap.hashCode()
+            result = 31 * result + widthPx
+            result = 31 * result + heightPx
+            result = 31 * result + pxPerDp.hashCode()
+            result = 31 * result + levelColors.contentHashCode()
+            result = 31 * result + leadingBlanks
+            result = 31 * result + visualStateHash.hashCode()
+            return result
+        }
+    }
 
     data class RenderedHeatmap(
         val bitmap: Bitmap,
         val heatmap: YearlyHabitHeatmap,
     )
+
+    private class HashWriter {
+        private val md = MessageDigest.getInstance("SHA-256")
+        private val buf = ByteBuffer.allocate(4)
+
+        fun putInt(value: Int) {
+            buf.clear()
+            buf.putInt(value)
+            md.update(buf.array(), 0, 4)
+        }
+
+        fun putFloat(value: Float) {
+            putInt(if (value == 0f) 0 else java.lang.Float.floatToIntBits(value))
+        }
+
+        fun digestHex(byteCount: Int = VISUAL_HASH_BYTES): String {
+            val digest = md.digest()
+            val len = byteCount.coerceIn(1, digest.size)
+            val sb = StringBuilder(len * 2)
+            for (i in 0 until len) {
+                val b = digest[i].toInt() and 0xFF
+                sb.append(HEX_DIGITS[b ushr 4])
+                sb.append(HEX_DIGITS[b and 0x0F])
+            }
+            return sb.toString()
+        }
+
+        companion object {
+            private const val HEX_DIGITS = "0123456789abcdef"
+        }
+    }
 
     private fun clampContentDp(
         widthDp: Int,
@@ -64,13 +131,13 @@ internal object HabitHeatmapRenderer {
         return w to h
     }
 
-    fun render(
+    internal fun prepare(
         ctx: Context,
         snap: Snapshot,
         settings: Settings,
         date: LocalDate = LocalDate.now(),
         size: WidgetKit.SizeClass = WidgetKit.SizeClass(widthDp = 320, heightDp = 160),
-    ): RenderedHeatmap {
+    ): RenderPlan {
         val live = snap.live()
         val weeksToShow =
             when {
@@ -84,8 +151,6 @@ internal object HabitHeatmapRenderer {
         val (clampedWDp, clampedHDp) = clampContentDp(size.widthDp, size.heightDp)
         val (widthPx, heightPx) = computeBitmapSize(size.widthDp, size.heightDp, ctx.resources.displayMetrics.density)
         val pxPerDp = minOf(widthPx / clampedWDp.toFloat(), heightPx / clampedHDp.toFloat()).coerceAtLeast(0.5f)
-        val bitmap = createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bitmap)
 
         val (accent, _) = WidgetKit.widgetAccentColors(ctx, settings)
         val emptyColor =
@@ -111,6 +176,43 @@ internal object HabitHeatmapRenderer {
                     ?.dayOfWeek
                     ?.value ?: 1
             ) - 1
+
+        val hasher = HashWriter()
+        hasher.putInt(widthPx)
+        hasher.putInt(heightPx)
+        hasher.putFloat(pxPerDp)
+        hasher.putInt(levelColors.size)
+        for (color in levelColors) {
+            hasher.putInt(color)
+        }
+        hasher.putInt(leadingBlanks)
+        hasher.putInt(days.size)
+        for (day in days) {
+            hasher.putInt(day.intensityLevel.coerceIn(0, 4))
+        }
+
+        return RenderPlan(
+            heatmap = heatmap,
+            widthPx = widthPx,
+            heightPx = heightPx,
+            pxPerDp = pxPerDp,
+            levelColors = levelColors,
+            leadingBlanks = leadingBlanks,
+            visualStateHash = hasher.digestHex(),
+        )
+    }
+
+    internal fun render(plan: RenderPlan): RenderedHeatmap {
+        val widthPx = plan.widthPx
+        val heightPx = plan.heightPx
+        val pxPerDp = plan.pxPerDp
+        val levelColors = plan.levelColors
+        val days = plan.heatmap.days
+        val leadingBlanks = plan.leadingBlanks
+
+        val bitmap = createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+
         val totalSlots = leadingBlanks + days.size
         val columns = ceil(totalSlots / 7f).toInt().coerceAtLeast(1)
         val rows = 7
@@ -138,6 +240,14 @@ internal object HabitHeatmapRenderer {
             paint.color = levelColors[level]
             canvas.drawRoundRect(rect, corner, corner, paint)
         }
-        return RenderedHeatmap(bitmap = bitmap, heatmap = heatmap)
+        return RenderedHeatmap(bitmap = bitmap, heatmap = plan.heatmap)
     }
+
+    fun render(
+        ctx: Context,
+        snap: Snapshot,
+        settings: Settings,
+        date: LocalDate = LocalDate.now(),
+        size: WidgetKit.SizeClass = WidgetKit.SizeClass(widthDp = 320, heightDp = 160),
+    ): RenderedHeatmap = render(prepare(ctx, snap, settings, date, size))
 }

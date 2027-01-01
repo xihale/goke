@@ -1,5 +1,6 @@
 package app.goke.ui
 
+import android.content.res.Resources
 import android.net.Uri
 import androidx.activity.BackEventCompat
 import androidx.activity.compose.BackHandler
@@ -101,6 +102,8 @@ import app.goke.data.CURRENT_TELEMETRY_NOTICE_VERSION
 import app.goke.data.ReleaseInfo
 import app.goke.data.Telemetry
 import app.goke.data.UpdateChecker
+import app.goke.focus.FocusTickCadence
+import app.goke.focus.FocusTimerManager
 import app.goke.ui.campus.ErkeScreen
 import app.goke.ui.campus.RepairScreen
 import app.goke.ui.components.FloatingNavBar
@@ -166,16 +169,15 @@ import app.goke.ui.screens.TrashScreen
 import app.goke.ui.screens.UpdateAvailableDialog
 import app.goke.ui.screens.WidgetsScreen
 import app.goke.ui.screens.WorkStudyScreen
-import app.goke.ui.screens.formatTimerClock
 import app.goke.ui.screens.openExternalUrl
 import app.goke.ui.theme.LocalLiquidGlassEnabled
+import app.goke.ui.theme.LocalPowerSaveMode
 import app.goke.ui.theme.LocalReduceMotion
 import app.goke.ui.theme.MintTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
 /**
@@ -518,7 +520,8 @@ fun GokeRoot(
                             FocusReturnPill(
                                 active = active,
                                 taskTitle = cachedTitle.ifBlank { stringResource(R.string.focus_title) },
-                                nowMsFlow = app.focusTimer.nowMs,
+                                focusTimer = app.focusTimer,
+                                tickerActive = showFocusPill,
                                 onOpenTimer = { nav.push(Route.FocusTimer(active.taskId)) },
                                 onTogglePauseResume = { app.focusTimer.togglePauseResume() },
                             )
@@ -1446,27 +1449,54 @@ internal fun UndoButton(
 
 private const val UNDO_MS = 4500
 
-private fun focusReturnDisplayMs(
+internal fun focusReturnDisplayMinutes(
     active: FocusTimerState,
     nowMs: Long,
-): Long =
+): Int =
     if (active.mode == FocusMode.POMODORO) {
-        active.remainingMs(nowMs)
+        val remaining = active.remainingMs(nowMs).coerceAtLeast(0L)
+        ((remaining + 59_999L) / 60_000L).toInt()
     } else {
-        active.elapsedMs(nowMs)
+        (active.elapsedMs(nowMs).coerceAtLeast(0L) / 60_000L).toInt()
     }
+
+private fun formatFocusReturnMinutes(
+    resources: Resources,
+    minutes: Int,
+): String {
+    val safeMinutes = minutes.coerceAtLeast(0)
+    return when {
+        safeMinutes < 60 -> resources.getString(R.string.focus_minutes_short, safeMinutes)
+        safeMinutes % 60 == 0 -> resources.getString(R.string.dur_h, safeMinutes / 60)
+        else -> resources.getString(R.string.dur_h_m, safeMinutes / 60, safeMinutes % 60)
+    }
+}
 
 // ui-lint-ok: floating focus timer return overlay pill
 @Composable
 private fun FocusReturnPill(
     active: FocusTimerState,
     taskTitle: String,
-    nowMsFlow: StateFlow<Long>,
+    focusTimer: FocusTimerManager,
+    tickerActive: Boolean,
     onOpenTimer: () -> Unit,
     onTogglePauseResume: () -> Unit,
 ) {
     LocalRecompositionCounter.current?.invoke("FocusReturnPill")
-    val nowMsState = nowMsFlow.collectAsStateWithLifecycle()
+    val powerSaveMode = LocalPowerSaveMode.current
+    DisposableEffect(focusTimer, tickerActive) {
+        if (!tickerActive) {
+            onDispose {}
+        } else {
+            val unregister = focusTimer.registerUiConsumer(FocusTickCadence.MINUTE)
+            onDispose { unregister() }
+        }
+    }
+    val nowMsState = focusTimer.nowMs.collectAsStateWithLifecycle()
+    val displayMinutesState =
+        remember(active, nowMsState) {
+            derivedStateOf { focusReturnDisplayMinutes(active, nowMsState.value) }
+        }
     val isRunning = active.isRunning
     val isBreak = active.phase.isBreak
     val scheme = MaterialTheme.colorScheme
@@ -1474,7 +1504,7 @@ private fun FocusReturnPill(
     val resources = LocalResources.current
     val toggleDesc = stringResource(if (isRunning) R.string.focus_pause else R.string.focus_resume)
 
-    val glassEnabled = LocalLiquidGlassEnabled.current
+    val glassEnabled = LocalLiquidGlassEnabled.current && !powerSaveMode
     Surface(
         shape = CircleShape,
         color = if (glassEnabled) Color.Transparent else scheme.surfaceContainerHigh,
@@ -1486,7 +1516,7 @@ private fun FocusReturnPill(
                 .then(if (glassEnabled) Modifier.liquidGlass(CircleShape, LiquidGlassStyle.Regular) else Modifier)
                 .mintClickable(role = Role.Button, onClick = onOpenTimer)
                 .semantics {
-                    val timeText = formatTimerClock(focusReturnDisplayMs(active, nowMsState.value))
+                    val timeText = formatFocusReturnMinutes(resources, displayMinutesState.value)
                     contentDescription = resources.getString(R.string.focus_return_pill_cd, taskTitle, timeText)
                 }.testTag("focus_return_pill"),
     ) {
@@ -1510,8 +1540,7 @@ private fun FocusReturnPill(
                 modifier = Modifier.weight(1f, fill = false),
             )
             FocusReturnPillClockText(
-                active = active,
-                nowMsProvider = { nowMsState.value },
+                minutesProvider = { displayMinutesState.value },
                 color = accent,
             )
             IconButton(
@@ -1531,12 +1560,12 @@ private fun FocusReturnPill(
 
 @Composable
 private fun FocusReturnPillClockText(
-    active: FocusTimerState,
-    nowMsProvider: () -> Long,
+    minutesProvider: () -> Int,
     color: Color,
 ) {
     LocalRecompositionCounter.current?.invoke("FocusReturnPillClockText")
-    val timeText = formatTimerClock(focusReturnDisplayMs(active, nowMsProvider()))
+    val resources = LocalResources.current
+    val timeText = formatFocusReturnMinutes(resources, minutesProvider())
     Text(
         text = timeText,
         style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
@@ -1567,22 +1596,10 @@ internal fun Tabs(
     backdrop: LiquidGlassBackdrop,
     tabContent: (@Composable (Tab) -> Unit)? = null,
 ) {
-    // 首次访问再懒挂载 + 空闲期静默预热：
-    // 首屏冷启动只挂载默认 Tab（TIMETABLE），保证冷启 TTID/TTFD 零额外负担；
-    // 启动后避开首屏关键路径（500ms 后），在后台每 150ms 逐个静默预热未挂载 Tab，
-    // 使后续切 Tab 几乎零阻塞，消除 TabSwitch 尾帧 OVR P99 尖峰。
+    // 首次访问再按需挂载，已访问 Tab 在本次会话内常驻保留滚动与状态，不再冷启预热未访问 Tab。
     val visited = remember { mutableStateMapOf<Tab, Boolean>().apply { put(nav.tab, true) } }
     SideEffect {
         visited[nav.tab] = true
-    }
-    LaunchedEffect(Unit) {
-        delay(500)
-        for (tab in Tab.entries) {
-            if (visited[tab] != true) {
-                visited[tab] = true
-                delay(150)
-            }
-        }
     }
     val focusManager = LocalFocusManager.current
     LaunchedEffect(nav.tab) { focusManager.clearFocus(force = true) }

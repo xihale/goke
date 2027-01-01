@@ -240,6 +240,7 @@ import app.goke.ui.rememberTimeBoundaryEpoch
 import app.goke.ui.rememberTodayGated
 import app.goke.ui.settingsState
 import app.goke.ui.theme.LocalLiquidGlassEnabled
+import app.goke.ui.theme.LocalPowerSaveMode
 import app.goke.ui.theme.MintColors
 import app.goke.ui.theme.MintTheme
 import app.goke.ui.weekdayShort
@@ -510,12 +511,19 @@ fun TimetableScreen(renderWallpaper: Boolean = true) {
     var emptyBannerDismissed by rememberSaveable { mutableStateOf(false) }
     val hasSemesterCourses = remember(snap.courses, sem.id) { snap.courses.any { it.semesterId == sem.id && it.deletedAt == null } }
 
-    // 启动后延迟开放预加载：初始为 0 避免冷/温启同步测量相邻周导致 TTID 回退；首屏稳定后切为 1 保障切周流畅度
+    // 启动后延迟开放预加载：初始为 0 避免冷/温启同步测量相邻周导致 TTID 回退；仅在可见且非省电模式下切为 1
+    val tabVisible = LocalTabVisible.current.value
+    val powerSaveMode = LocalPowerSaveMode.current
     var beyondViewport by remember { mutableIntStateOf(0) }
-    LaunchedEffect(Unit) {
-        delay(600L)
-        beyondViewport = 1
+    LaunchedEffect(tabVisible, powerSaveMode) {
+        if (!tabVisible || powerSaveMode) {
+            beyondViewport = 0
+        } else {
+            delay(600L)
+            beyondViewport = 1
+        }
     }
+    LocalRecompositionCounter.current?.invoke("TimetableBeyondViewport:$beyondViewport")
 
     // 「在课表上预览」：把 Dry Run 变更集应用到快照副本上，或叠加教务同步后的只读变更对比（参考课表屏蔽主课表专属覆盖层）
     val previewCs = if (!isViewingReference && adv.previewOnTimetable) adv.changeSet else null

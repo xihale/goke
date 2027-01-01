@@ -272,9 +272,11 @@ class FocusFlowTest {
         rule.mainClock.advanceTimeBy(1_000L)
         rule.waitForIdle()
 
+        val min25 = app.getString(R.string.focus_minutes_short, 25)
+        val min24 = app.getString(R.string.focus_minutes_short, 24)
         rule.onNodeWithTag("focus_return_pill").assertIsDisplayed()
-        rule.onNodeWithTag("focus_return_pill").assertContentDescriptionContains("25:00", substring = true)
-        rule.onNodeWithText("25:00").assertIsDisplayed()
+        rule.onNodeWithTag("focus_return_pill").assertContentDescriptionContains(min25, substring = true)
+        rule.onNodeWithText(min25).assertIsDisplayed()
         val rootBaseline = counts["GokeRoot"] ?: 0
         val pillBaseline = counts["FocusReturnPill"] ?: 0
         val pillClockBaseline = counts["FocusReturnPillClockText"] ?: 0
@@ -282,27 +284,48 @@ class FocusFlowTest {
         assertTrue("FocusReturnPill should have composed initially", pillBaseline > 0)
         assertTrue("FocusReturnPillClockText should have composed initially", pillClockBaseline > 0)
 
-        val expectedClocks = listOf("24:59", "24:58", "24:57")
-        expectedClocks.forEachIndexed { idx, expectedText ->
+        // Sub-minute ticks must not recompose FocusReturnPillClockText or invalidate outer semantics
+        repeat(3) { idx ->
             rule.runOnIdle { setFocusTimerNowMs(startedAtMs + (idx + 1) * 1_000L) }
             rule.waitForIdle()
-            rule.onNodeWithText(expectedText).assertIsDisplayed()
-            rule.onNodeWithTag("focus_return_pill").assertContentDescriptionContains(expectedText, substring = true)
+            rule.onNodeWithText(min25).assertIsDisplayed()
+            rule.onNodeWithTag("focus_return_pill").assertContentDescriptionContains(min25, substring = true)
         }
-
         assertEquals(
-            "GokeRoot must not recompose across focus timer nowMs ticks",
+            "GokeRoot must not recompose across sub-minute nowMs ticks",
             rootBaseline,
             counts["GokeRoot"] ?: 0,
         )
         assertEquals(
-            "FocusReturnPill must not recompose across focus timer nowMs ticks",
+            "FocusReturnPill must not recompose across sub-minute nowMs ticks",
+            pillBaseline,
+            counts["FocusReturnPill"] ?: 0,
+        )
+        assertEquals(
+            "FocusReturnPillClockText must not recompose on sub-minute ticks",
+            pillClockBaseline,
+            counts["FocusReturnPillClockText"] ?: 0,
+        )
+
+        // Crossing a minute boundary updates the pill text and semantics without recomposing GokeRoot or FocusReturnPill
+        rule.runOnIdle { setFocusTimerNowMs(startedAtMs + 60_000L) }
+        rule.waitForIdle()
+        rule.onNodeWithText(min24).assertIsDisplayed()
+        rule.onNodeWithTag("focus_return_pill").assertContentDescriptionContains(min24, substring = true)
+
+        assertEquals(
+            "GokeRoot must not recompose across focus timer minute transitions",
+            rootBaseline,
+            counts["GokeRoot"] ?: 0,
+        )
+        assertEquals(
+            "FocusReturnPill must not recompose across focus timer minute transitions",
             pillBaseline,
             counts["FocusReturnPill"] ?: 0,
         )
         assertTrue(
-            "FocusReturnPillClockText should recompose on nowMs ticks",
-            (counts["FocusReturnPillClockText"] ?: 0) >= pillClockBaseline + expectedClocks.size,
+            "FocusReturnPillClockText should recompose when minute bucket changes",
+            (counts["FocusReturnPillClockText"] ?: 0) >= pillClockBaseline + 1,
         )
     }
 

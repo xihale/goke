@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
@@ -62,6 +63,8 @@ import app.goke.ui.theme.LocalPowerSaveMode
 import app.goke.ui.theme.LocalReduceMotion
 import app.goke.ui.theme.MintTheme
 import kotlinx.coroutines.launch
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.roundToInt
 import kotlin.math.tanh
 
@@ -117,6 +120,41 @@ fun liquidGlassSpec(style: LiquidGlassStyle): LiquidGlassSpec =
     }
 
 internal const val DEFAULT_LIQUID_GLASS_RECORD_INTERVAL_NS: Long = 50_000_000L
+internal const val MIN_LIQUID_GLASS_BLUR_SCALE: Float = 0.25f
+internal const val MAX_LIQUID_GLASS_BLUR_SCALE: Float = 0.5f
+
+internal data class LiquidGlassRecordingRegion(
+    val origin: Offset,
+    val size: IntSize,
+)
+
+internal fun resolveLiquidGlassBlurScale(blurPx: Float): Float {
+    if (!blurPx.isFinite() || blurPx <= 0f) return MAX_LIQUID_GLASS_BLUR_SCALE
+    return when {
+        blurPx >= 48f -> MIN_LIQUID_GLASS_BLUR_SCALE
+        blurPx >= 24f -> 0.375f
+        else -> MAX_LIQUID_GLASS_BLUR_SCALE
+    }
+}
+
+internal fun resolveLiquidGlassBlurSize(
+    widthPx: Float,
+    heightPx: Float,
+    blurScale: Float,
+): IntSize {
+    val safeScale =
+        if (blurScale.isFinite()) {
+            blurScale.coerceIn(MIN_LIQUID_GLASS_BLUR_SCALE, MAX_LIQUID_GLASS_BLUR_SCALE)
+        } else {
+            MAX_LIQUID_GLASS_BLUR_SCALE
+        }
+    val safeW = if (widthPx.isFinite()) widthPx else 0f
+    val safeH = if (heightPx.isFinite()) heightPx else 0f
+    return IntSize(
+        width = (safeW * safeScale).roundToInt().coerceAtLeast(1),
+        height = (safeH * safeScale).roundToInt().coerceAtLeast(1),
+    )
+}
 
 /**
  * 磨砂背景采样源。
@@ -144,9 +182,14 @@ class LiquidGlassBackdrop(
     private var nextRecordingGeneration: Long = 0L
     internal var recordingGeneration: Long by mutableLongStateOf(0L)
         private set
+    internal var recordingOrigin: Offset = Offset.Zero
+        private set
+    internal var recordingSize: IntSize = IntSize.Zero
+        private set
 
     private val consumerTokens = LinkedHashSet<Any>()
     private val consumerBounds = HashMap<Any, Rect>()
+    private val consumerBlurPx = HashMap<Any, Float>()
     private var lastRecordTimeNs: Long = Long.MIN_VALUE
     private var recordingDirty: Boolean = true
 
@@ -165,13 +208,20 @@ class LiquidGlassBackdrop(
     internal fun unregisterConsumer() {
         if (activeConsumers > 0) {
             activeConsumers -= 1
+            if (activeConsumers > 0) {
+                recordingDirty = true
+            }
         }
     }
 
     internal fun unregisterConsumer(token: Any) {
         consumerBounds.remove(token)
+        consumerBlurPx.remove(token)
         if (consumerTokens.remove(token) && activeConsumers > 0) {
             activeConsumers -= 1
+            if (activeConsumers > 0) {
+                recordingDirty = true
+            }
         }
     }
 
@@ -198,19 +248,25 @@ class LiquidGlassBackdrop(
     internal fun updateConsumerBounds(
         token: Any,
         coords: LayoutCoordinates?,
+        blurPx: Float = 0f,
     ) {
         val rect = coords?.let(::coordsToRootRect) ?: Rect.Zero
-        updateConsumerBounds(token, rect)
+        updateConsumerBounds(token, rect, blurPx)
     }
 
     internal fun updateConsumerBounds(
         token: Any,
         bounds: Rect,
+        blurPx: Float = 0f,
     ) {
+        val sanitizedBlur = if (blurPx.isFinite()) blurPx.coerceAtLeast(0f) else 0f
         val previous = consumerBounds.put(token, bounds)
-        if (previous != bounds) {
+        val previousBlur = consumerBlurPx.put(token, sanitizedBlur)
+        if (previous != bounds || previousBlur != sanitizedBlur) {
             val src = sourceBounds
-            if (src == null || (!bounds.isEmpty && src.overlaps(bounds))) {
+            val overlappedBefore = src != null && previous != null && !previous.isEmpty && src.overlaps(previous)
+            val overlapsNow = src != null && !bounds.isEmpty && src.overlaps(bounds)
+            if (src == null || overlappedBefore || overlapsNow) {
                 recordingDirty = true
             }
         }
@@ -229,9 +285,80 @@ class LiquidGlassBackdrop(
         return false
     }
 
+    internal fun computeConsumerUnionBounds(paddingPx: Float = 0f): Rect? {
+        if (activeConsumers <= 0) return null
+        val src = sourceBounds ?: return null
+        if (src.isEmpty) return null
+        if (activeConsumers > consumerTokens.size) return src
+
+        val basePadding = if (paddingPx.isFinite()) paddingPx.coerceAtLeast(0f) else 0f
+        var hasOverlap = false
+        var unionLeft = Float.POSITIVE_INFINITY
+        var unionTop = Float.POSITIVE_INFINITY
+        var unionRight = Float.NEGATIVE_INFINITY
+        var unionBottom = Float.NEGATIVE_INFINITY
+
+        for (token in consumerTokens) {
+            val rect = consumerBounds[token] ?: return src
+            if (rect.isEmpty || !src.overlaps(rect)) continue
+            val margin = (consumerBlurPx[token] ?: 0f).coerceAtLeast(basePadding)
+            val left = rect.left - margin
+            val top = rect.top - margin
+            val right = rect.right + margin
+            val bottom = rect.bottom + margin
+            if (!hasOverlap) {
+                unionLeft = left
+                unionTop = top
+                unionRight = right
+                unionBottom = bottom
+                hasOverlap = true
+            } else {
+                if (left < unionLeft) unionLeft = left
+                if (top < unionTop) unionTop = top
+                if (right > unionRight) unionRight = right
+                if (bottom > unionBottom) unionBottom = bottom
+            }
+        }
+
+        if (!hasOverlap) return null
+
+        val clampedLeft = unionLeft.coerceIn(src.left, src.right)
+        val clampedTop = unionTop.coerceIn(src.top, src.bottom)
+        val clampedRight = unionRight.coerceIn(src.left, src.right)
+        val clampedBottom = unionBottom.coerceIn(src.top, src.bottom)
+        if (clampedRight <= clampedLeft || clampedBottom <= clampedTop) return null
+        return Rect(clampedLeft, clampedTop, clampedRight, clampedBottom)
+    }
+
+    internal fun resolveRecordingRegion(
+        sourcePixelSize: IntSize,
+        fallbackPaddingPx: Float = 0f,
+    ): LiquidGlassRecordingRegion? {
+        if (sourcePixelSize.width <= 0 || sourcePixelSize.height <= 0) return null
+        val src = sourceBounds
+        if (src == null || src.isEmpty) {
+            return if (hasOverlappingConsumer()) {
+                LiquidGlassRecordingRegion(origin = Offset.Zero, size = sourcePixelSize)
+            } else {
+                null
+            }
+        }
+        val unionRoot = computeConsumerUnionBounds(paddingPx = fallbackPaddingPx) ?: return null
+        val localLeft = floor(unionRoot.left - src.left).toInt().coerceIn(0, sourcePixelSize.width - 1)
+        val localTop = floor(unionRoot.top - src.top).toInt().coerceIn(0, sourcePixelSize.height - 1)
+        val localRight = ceil(unionRoot.right - src.left).toInt().coerceIn(localLeft + 1, sourcePixelSize.width)
+        val localBottom = ceil(unionRoot.bottom - src.top).toInt().coerceIn(localTop + 1, sourcePixelSize.height)
+        return LiquidGlassRecordingRegion(
+            origin = Offset(localLeft.toFloat(), localTop.toFloat()),
+            size = IntSize(width = localRight - localLeft, height = localBottom - localTop),
+        )
+    }
+
     internal fun clearRecording() {
         hasRecording = false
         recordingDirty = true
+        recordingOrigin = Offset.Zero
+        recordingSize = IntSize.Zero
     }
 
     internal fun shouldRecordNow(nowNs: Long = clockNanos()): Boolean {
@@ -240,7 +367,13 @@ class LiquidGlassBackdrop(
         return (nowNs - lastRecordTimeNs) >= minRecordIntervalNs
     }
 
-    internal fun markRecorded(nowNs: Long = clockNanos()) {
+    internal fun markRecorded(
+        nowNs: Long = clockNanos(),
+        origin: Offset = Offset.Zero,
+        size: IntSize = IntSize.Zero,
+    ) {
+        recordingOrigin = origin
+        recordingSize = size
         nextRecordingGeneration += 1L
         recordingGeneration = nextRecordingGeneration
         hasRecording = true
@@ -319,6 +452,9 @@ internal data class LiquidGlassBlurCacheKey(
     val height: Int,
     val blurPx: Float,
     val baseBackground: Color,
+    val blurScale: Float = MAX_LIQUID_GLASS_BLUR_SCALE,
+    val backdropOriginX: Float = 0f,
+    val backdropOriginY: Float = 0f,
 )
 
 internal class LiquidGlassBlurCacheState {
@@ -383,25 +519,36 @@ fun Modifier.liquidGlassSource(
                     drawContent()
                     return@drawWithContent
                 }
+                val sourcePixelSize =
+                    IntSize(
+                        width = size.width.roundToInt(),
+                        height = size.height.roundToInt(),
+                    )
+                val region = backdrop.resolveRecordingRegion(sourcePixelSize)
+                if (region == null) {
+                    drawContent()
+                    return@drawWithContent
+                }
                 backdrop.isRecording = true
-                var recorded = false
                 try {
-                    backdrop.layer.record {
-                        this@drawWithContent.drawContent()
+                    backdrop.layer.clip = true
+                    backdrop.layer.record(size = region.size) {
+                        translate(left = -region.origin.x, top = -region.origin.y) {
+                            this@drawWithContent.drawContent()
+                        }
                     }
-                    backdrop.markRecorded(nowNs)
-                    recorded = true
+                    backdrop.markRecorded(
+                        nowNs = nowNs,
+                        origin = region.origin,
+                        size = region.size,
+                    )
                 } catch (_: Throwable) {
                     // 软件画布 / Robolectric 等环境不支持离屏录制时静默回退
                     backdrop.clearRecording()
                 } finally {
                     backdrop.isRecording = false
                 }
-                if (recorded) {
-                    drawLayer(backdrop.layer)
-                } else {
-                    drawContent()
-                }
+                drawContent()
             }
     }
 
@@ -484,13 +631,15 @@ fun Modifier.liquidGlass(
                 globalCardOpacity = globalCardOpacity,
             )
 
+        val blurScale = resolveLiquidGlassBlurScale(blurPx)
+        val scaledBlurPx = blurPx * blurScale
         val cachedBlurEffect =
-            remember(blurPx) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && blurPx > 0.5f) {
+            remember(blurPx, scaledBlurPx) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && blurPx > 0.5f && scaledBlurPx > 0f) {
                     RenderEffect
                         .createBlurEffect(
-                            blurPx,
-                            blurPx,
+                            scaledBlurPx,
+                            scaledBlurPx,
                             Shader.TileMode.CLAMP,
                         ).asComposeRenderEffect()
                 } else {
@@ -507,14 +656,20 @@ fun Modifier.liquidGlass(
         val targetCoordsState = remember { mutableStateOf<LayoutCoordinates?>(null) }
         val latestBackdrop = rememberUpdatedState(backdrop)
         val latestCanBlur = rememberUpdatedState(canBlur)
+        val latestBlurPx = rememberUpdatedState(blurPx)
         if (canBlur && backdrop != null) {
             DisposableEffect(backdrop) {
                 backdrop.registerConsumer(consumerToken)
                 targetCoordsState.value?.let { coords ->
-                    backdrop.updateConsumerBounds(consumerToken, coords)
+                    backdrop.updateConsumerBounds(consumerToken, coords, latestBlurPx.value)
                 }
                 onDispose {
                     backdrop.unregisterConsumer(consumerToken)
+                }
+            }
+            SideEffect {
+                targetCoordsState.value?.let { coords ->
+                    backdrop.updateConsumerBounds(consumerToken, coords, blurPx)
                 }
             }
         }
@@ -527,19 +682,29 @@ fun Modifier.liquidGlass(
             .onGloballyPositioned { coords ->
                 targetCoordsState.value = coords
                 if (latestCanBlur.value) {
-                    latestBackdrop.value?.updateConsumerBounds(consumerToken, coords)
+                    latestBackdrop.value?.updateConsumerBounds(consumerToken, coords, latestBlurPx.value)
                 }
             }.drawWithCache {
                 onDrawWithContent {
                     // 1. 实时背景磨砂模糊层（仅在 API 31+ 且背景已录制且非递归录制时启用）
                     var blurRendered = false
-                    if (canBlur && blurLayer != null && backdrop != null && backdrop.hasRecording && !backdrop.isRecording) {
+                    if (
+                        canBlur &&
+                        blurLayer != null &&
+                        backdrop != null &&
+                        backdrop.hasRecording &&
+                        !backdrop.isRecording &&
+                        size.width > 0f &&
+                        size.height > 0f
+                    ) {
                         val rel = backdrop.relativeOffset(targetCoordsState.value)
                         if (rel != null) {
                             blurRendered =
                                 runCatching {
-                                    val w = size.width.toInt().coerceAtLeast(1)
-                                    val h = size.height.toInt().coerceAtLeast(1)
+                                    val w = size.width.roundToInt().coerceAtLeast(1)
+                                    val h = size.height.roundToInt().coerceAtLeast(1)
+                                    val scaledSize = resolveLiquidGlassBlurSize(size.width, size.height, blurScale)
+                                    val origin = backdrop.recordingOrigin
                                     val cacheKey =
                                         LiquidGlassBlurCacheKey(
                                             recordingGeneration = backdrop.recordingGeneration,
@@ -549,20 +714,39 @@ fun Modifier.liquidGlass(
                                             height = h,
                                             blurPx = blurPx,
                                             baseBackground = baseBackground,
+                                            blurScale = blurScale,
+                                            backdropOriginX = origin.x,
+                                            backdropOriginY = origin.y,
                                         )
                                     if (blurCacheState.needsRecord(cacheKey)) {
+                                        val downScaleX = scaledSize.width.toFloat() / size.width
+                                        val downScaleY = scaledSize.height.toFloat() / size.height
+                                        val sampleOffsetX = rel.x - origin.x
+                                        val sampleOffsetY = rel.y - origin.y
                                         blurLayer.clip = true
                                         blurLayer.renderEffect = cachedBlurEffect
-                                        blurLayer.record(size = IntSize(w, h)) {
+                                        blurLayer.record(size = scaledSize) {
                                             // 先铺不透明底色，防止透明背景源导致底下未模糊的原图层锐利透出
                                             drawRect(color = baseBackground)
-                                            translate(left = -rel.x, top = -rel.y) {
-                                                drawLayer(backdrop.layer)
+                                            scale(
+                                                scaleX = downScaleX,
+                                                scaleY = downScaleY,
+                                                pivot = Offset.Zero,
+                                            ) {
+                                                translate(left = -sampleOffsetX, top = -sampleOffsetY) {
+                                                    drawLayer(backdrop.layer)
+                                                }
                                             }
                                         }
                                         blurCacheState.markRecorded(cacheKey)
                                     }
-                                    drawLayer(blurLayer)
+                                    scale(
+                                        scaleX = size.width / scaledSize.width.toFloat(),
+                                        scaleY = size.height / scaledSize.height.toFloat(),
+                                        pivot = Offset.Zero,
+                                    ) {
+                                        drawLayer(blurLayer)
+                                    }
                                     true
                                 }.getOrElse {
                                     blurCacheState.invalidate()

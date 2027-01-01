@@ -11,7 +11,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import app.goke.core.model.Snapshot
 import app.goke.data.Settings
@@ -70,11 +69,37 @@ fun liveSnapshot(): Snapshot {
     return state.value
 }
 
+/**
+ * 当前应用设置快照。
+ * 门控优化：隐藏 Tab 或后台态取消订阅设置 Flow，不触发后台重组；
+ * 仅在当前 Tab 可见且宿主处于 STARTED 及以上、且设置真正变更时才更新；切回可见时立即同步最新值。
+ */
 @Composable
 fun settingsState(): Settings {
     val app = LocalApp.current
-    val s by app.settings.flow.collectAsStateWithLifecycle()
-    return s
+    val tabVisibleState = LocalTabVisible.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val state =
+        produceState(
+            initialValue = app.settings.value,
+            key1 = app,
+            key2 = tabVisibleState,
+            key3 = lifecycleOwner,
+        ) {
+            lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                snapshotFlow { tabVisibleState.value }
+                    .collectLatest { visible ->
+                        if (visible) {
+                            app.settings.flow.collect { latest ->
+                                if (value !== latest && value != latest) {
+                                    value = latest
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    return state.value
 }
 
 /** 系统开启「移除动画」时为 true（配合 MintTheme.spec 使过渡直接切换）。 */
