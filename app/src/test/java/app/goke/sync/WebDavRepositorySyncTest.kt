@@ -820,6 +820,13 @@ class WebDavRepositorySyncTest {
             val transport =
                 object : WebDavTransport {
                     override fun execute(request: WebDavHttpRequest): WebDavHttpResponse {
+                        if (request.url.contains("/backups/")) {
+                            return when (request.method) {
+                                "PROPFIND" -> WebDavHttpResponse(207)
+                                "PUT" -> WebDavHttpResponse(204)
+                                else -> WebDavHttpResponse(200)
+                            }
+                        }
                         recordedRequests += request
                         return when (request.method) {
                             "PROPFIND" -> {
@@ -904,6 +911,7 @@ class WebDavRepositorySyncTest {
                 assertEquals("\"etag-2\"", mgr.state.value.prefs.lastEtag)
                 val decodedRemote = SyncCrypto.decodeBundle(remoteBytes, "shared-secret")
                 assertNotNull(decodedRemote.snapshot.find("t-offline"))
+                mgr.awaitPendingRemoteBackup()
             } finally {
                 scope.cancel()
                 db.close()
@@ -3008,6 +3016,13 @@ class WebDavRepositorySyncTest {
             val transport =
                 object : WebDavTransport {
                     override fun execute(request: WebDavHttpRequest): WebDavHttpResponse {
+                        if (request.url.contains("/backups/")) {
+                            return when (request.method) {
+                                "PROPFIND" -> WebDavHttpResponse(207)
+                                "PUT" -> WebDavHttpResponse(204)
+                                else -> WebDavHttpResponse(200)
+                            }
+                        }
                         recordedRequests += request
                         return when (request.method) {
                             "PROPFIND" -> {
@@ -3114,6 +3129,7 @@ class WebDavRepositorySyncTest {
                 assertTrue(mgr.syncNow().isSuccess)
                 assertEquals(listOf("PROPFIND", "GET", "PUT"), recordedRequests.map { it.method })
                 assertEquals("\"e-5\"", mgr.state.value.prefs.lastEtag)
+                mgr.awaitPendingRemoteBackup()
             } finally {
                 scope.cancel()
                 db.close()
