@@ -1,22 +1,33 @@
 package app.goke.ui
 
 import androidx.activity.BackEventCompat
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onRoot
 import androidx.test.core.app.ApplicationProvider
 import app.goke.GokeApp
 import app.goke.SmokeTestApp
 import app.goke.data.DarkMode
 import app.goke.data.Settings
 import app.goke.data.ThemeSource
+import app.goke.ui.components.rememberLiquidGlassBackdrop
 import app.goke.ui.theme.GokeTheme
 import app.goke.ui.theme.LocalReduceMotion
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -24,6 +35,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import kotlin.math.abs
 
 @RunWith(RobolectricTestRunner::class)
@@ -246,6 +258,234 @@ class RouteStackMotionTest {
             "RouteStackHost must not recompose per frame during predictive back progress",
             baseline,
             counts["RouteStackHost"] ?: 0,
+        )
+    }
+
+    @Test
+    fun isTabsOccludedCoversRootTransitionsDepthAndPredictiveBack() {
+        val nav = Nav(initialTab = Tab.TIMETABLE)
+        val motion = RouteStackMotion(initialEntry = null)
+        lateinit var scope: CoroutineScope
+
+        rule.mainClock.autoAdvance = false
+        rule.setContent {
+            scope = rememberCoroutineScope()
+        }
+        rule.waitForIdle()
+
+        // Root tabs (depth 0): never occluded.
+        assertFalse(isTabsOccluded(motion))
+
+        // Pushing depth 0 -> depth 1: Tabs slides out with parallax, not occluded.
+        nav.push(Route.Faq())
+        val entry1 = requireNotNull(nav.topEntry)
+        motion.syncTarget(entry1, reduce = false)
+        assertFalse(isTabsOccluded(motion))
+
+        // Settled on depth 1: Tabs is occluded.
+        motion.inTransition = false
+        motion.outgoingEntry = null
+        assertTrue(isTabsOccluded(motion))
+
+        // Depth-1 predictive back at or below 0.001f threshold remains occluded.
+        rule.runOnUiThread {
+            scope.launch {
+                motion.onPredictiveProgress(
+                    entryId = entry1.id,
+                    progress = 0.001f,
+                    swipeEdge = BackEventCompat.EDGE_LEFT,
+                    deltaY = 0f,
+                )
+            }
+        }
+        rule.mainClock.advanceTimeByFrame()
+        rule.waitForIdle()
+        assertTrue(isTabsOccluded(motion))
+
+        // Depth-1 predictive back above 0.001f threshold unoccludes Tabs immediately.
+        rule.runOnUiThread {
+            scope.launch {
+                motion.onPredictiveProgress(
+                    entryId = entry1.id,
+                    progress = 0.15f,
+                    swipeEdge = BackEventCompat.EDGE_LEFT,
+                    deltaY = 12f,
+                )
+            }
+        }
+        rule.mainClock.advanceTimeByFrame()
+        rule.waitForIdle()
+        assertFalse(isTabsOccluded(motion))
+
+        // Canceling predictive back back to 0f re-occludes Tabs.
+        rule.runOnUiThread {
+            motion.cancelPredictive(entryId = entry1.id, scope = scope, reduce = true)
+        }
+        rule.mainClock.advanceTimeByFrame()
+        rule.waitForIdle()
+        assertTrue(isTabsOccluded(motion))
+
+        // Pushing depth 1 -> depth 2: Tabs stays occluded.
+        nav.push(Route.About)
+        val entry2 = requireNotNull(nav.topEntry)
+        motion.syncTarget(entry2, reduce = false)
+        assertTrue(isTabsOccluded(motion))
+
+        // Settled on depth 2: Tabs stays occluded.
+        motion.inTransition = false
+        motion.outgoingEntry = null
+        assertTrue(isTabsOccluded(motion))
+
+        // Predictive back at depth 2 peeks at depth 1 (not Tabs), so Tabs stays occluded.
+        rule.runOnUiThread {
+            scope.launch {
+                motion.onPredictiveProgress(
+                    entryId = entry2.id,
+                    progress = 0.4f,
+                    swipeEdge = BackEventCompat.EDGE_LEFT,
+                    deltaY = 20f,
+                )
+            }
+        }
+        rule.mainClock.advanceTimeByFrame()
+        rule.waitForIdle()
+        assertTrue(isTabsOccluded(motion))
+
+        // Popping depth 2 -> depth 1: Tabs stays occluded.
+        nav.pop()
+        motion.syncTarget(entry1, reduce = false)
+        assertTrue(isTabsOccluded(motion))
+
+        // Settled back on depth 1: Tabs stays occluded.
+        motion.inTransition = false
+        motion.outgoingEntry = null
+        assertTrue(isTabsOccluded(motion))
+
+        // Popping depth 1 -> depth 0: Tabs becomes visible immediately.
+        nav.pop()
+        motion.syncTarget(null, reduce = false)
+        assertFalse(isTabsOccluded(motion))
+
+        // Settled back on root tabs: Tabs stays visible.
+        motion.inTransition = false
+        motion.outgoingEntry = null
+        assertFalse(isTabsOccluded(motion))
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun tabsDrawSpySkipsWhenSettledOnSecondaryRouteAndResumesOnPredictiveBackOrPop() {
+        val app = ApplicationProvider.getApplicationContext<GokeApp>()
+        val nav = Nav(initialTab = Tab.TIMETABLE)
+        val actions = Actions(app, app.scope, nav)
+        val motion = RouteStackMotion(initialEntry = null)
+        var onRoute by mutableStateOf(false)
+        var invalidateTick by mutableIntStateOf(0)
+        var spyDrawCount = 0
+        lateinit var scope: CoroutineScope
+
+        fun drawFrame() {
+            rule.runOnUiThread {
+                Snapshot.sendApplyNotifications()
+            }
+            rule.mainClock.advanceTimeByFrame()
+            rule.waitForIdle()
+            rule.onRoot().captureToImage()
+        }
+
+        rule.mainClock.autoAdvance = false
+        rule.setContent {
+            scope = rememberCoroutineScope()
+            val backdrop = rememberLiquidGlassBackdrop()
+            GokeTheme(settings = lightSettings) {
+                CompositionLocalProvider(
+                    LocalApp provides app,
+                    LocalActions provides actions,
+                    LocalNav provides nav,
+                    LocalReduceMotion provides false,
+                ) {
+                    Tabs(
+                        nav = nav,
+                        onRoute = onRoute,
+                        motion = motion,
+                        backdrop = backdrop,
+                    ) {
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .drawWithContent {
+                                    // Read state so tests can trigger draw invalidation on demand.
+                                    invalidateTick
+                                    spyDrawCount += 1
+                                    drawContent()
+                                },
+                        )
+                    }
+                }
+            }
+        }
+        drawFrame()
+        assertTrue("Expected Tabs draw spy to execute on root tabs", spyDrawCount > 0)
+
+        // Settle on a depth-1 secondary route: Tabs draw spy must not execute.
+        nav.push(Route.Faq())
+        val entry1 = requireNotNull(nav.topEntry)
+        rule.runOnUiThread {
+            onRoute = true
+            motion.syncTarget(entry1, reduce = true)
+        }
+        drawFrame()
+
+        val countWhileSettled = spyDrawCount
+        rule.runOnUiThread { invalidateTick += 1 }
+        drawFrame()
+        assertEquals(
+            "Tabs draw spy must not execute while settled on a secondary route",
+            countWhileSettled,
+            spyDrawCount,
+        )
+
+        // Depth-1 predictive back resumes Tabs drawing immediately.
+        rule.runOnUiThread {
+            scope.launch {
+                motion.onPredictiveProgress(
+                    entryId = entry1.id,
+                    progress = 0.25f,
+                    swipeEdge = BackEventCompat.EDGE_LEFT,
+                    deltaY = 16f,
+                )
+            }
+        }
+        drawFrame()
+        assertTrue(
+            "Expected Tabs draw spy to resume during depth-1 predictive back",
+            spyDrawCount > countWhileSettled,
+        )
+
+        // Canceling predictive back stops Tabs drawing again.
+        rule.runOnUiThread {
+            motion.cancelPredictive(entryId = entry1.id, scope = scope, reduce = true)
+        }
+        drawFrame()
+        val countAfterCancel = spyDrawCount
+        rule.runOnUiThread { invalidateTick += 1 }
+        drawFrame()
+        assertEquals(
+            "Tabs draw spy must skip again after predictive back settles back to 0",
+            countAfterCancel,
+            spyDrawCount,
+        )
+
+        // Popping back to root tabs resumes Tabs drawing immediately.
+        nav.pop()
+        rule.runOnUiThread {
+            onRoute = false
+            motion.syncTarget(null, reduce = false)
+        }
+        drawFrame()
+        assertTrue(
+            "Expected Tabs draw spy to resume immediately on pop back to depth 0",
+            spyDrawCount > countAfterCancel,
         )
     }
 }
