@@ -469,13 +469,19 @@ private fun LoginPanel(
             onClick = submitLogin,
             modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
         ) {
-            if (busy) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    MintProgressIndicator(Modifier.size(18.dp), color = LocalContentColor.current, strokeWidth = 2.dp)
-                    Text(state.progress ?: stringResource(R.string.jxfw_progress_login))
+            MintContentSwap(
+                targetState = busy,
+                contentAlignment = Alignment.Center,
+                label = "jxfw-login-action",
+            ) { isBusy ->
+                if (isBusy) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        MintProgressIndicator(Modifier.size(18.dp), color = LocalContentColor.current, strokeWidth = 2.dp)
+                        Text(state.progress ?: stringResource(R.string.jxfw_progress_login))
+                    }
+                } else {
+                    Text(stringResource(if (returnToCaller) R.string.jxfw_card_bind_action else R.string.jxfw_login))
                 }
-            } else {
-                Text(stringResource(if (returnToCaller) R.string.jxfw_card_bind_action else R.string.jxfw_login))
             }
         }
         Text(

@@ -517,15 +517,19 @@ open class GokeApp : Application() {
                         }
                     }
             }
+            val initialCombinedEnabled = settings.value.parcelEnabled || settings.value.smsCaptureEnabled
             launch {
+                var lastCombinedEnabled = initialCombinedEnabled
                 settings.flow
                     .map { it.parcelEnabled || it.smsCaptureEnabled }
                     .distinctUntilChanged()
-                    .drop(1)
                     .collect { enabled ->
-                        ParcelSmsReceiver.syncEnabled(this@GokeApp, enabled)
-                        if (enabled) {
-                            launch(Dispatchers.IO) { parcelRules.preload() }
+                        if (enabled != lastCombinedEnabled) {
+                            lastCombinedEnabled = enabled
+                            ParcelSmsReceiver.syncEnabled(this@GokeApp, enabled)
+                            if (enabled) {
+                                launch(Dispatchers.IO) { parcelRules.preload() }
+                            }
                         }
                     }
             }

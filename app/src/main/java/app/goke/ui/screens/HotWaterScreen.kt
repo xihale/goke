@@ -417,18 +417,24 @@ fun HotWaterScreen(onBack: () -> Unit) {
                                 enabled = !state.busy && canSubmit,
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
-                                if (state.busy) {
-                                    MintProgressIndicator(
-                                        modifier = Modifier.size(18.dp),
-                                        strokeWidth = 2.dp,
-                                        color = MaterialTheme.colorScheme.onPrimary,
-                                    )
-                                } else {
-                                    Text(
-                                        stringResource(R.string.hotwater_bind_submit),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
+                                MintContentSwap(
+                                    targetState = state.busy,
+                                    contentAlignment = Alignment.Center,
+                                    label = "hotwater-bind-action",
+                                ) { isBusy ->
+                                    if (isBusy) {
+                                        MintProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            strokeWidth = 2.dp,
+                                            color = MaterialTheme.colorScheme.onPrimary,
+                                        )
+                                    } else {
+                                        Text(
+                                            stringResource(R.string.hotwater_bind_submit),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
                                 }
                             }
 

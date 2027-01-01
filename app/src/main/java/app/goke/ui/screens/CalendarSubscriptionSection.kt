@@ -2,9 +2,11 @@ package app.goke.ui.screens
 
 import android.content.res.Resources
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -304,7 +306,12 @@ private fun SubscriptionFeedRow(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (isRefreshing) {
+            AnimatedVisibility(
+                visible = isRefreshing,
+                enter = expandHorizontally(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                exit = shrinkHorizontally(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
+                label = "subscription-feed-refreshing",
+            ) {
                 MintProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
             }
             Switch( // ui-lint-ok: 拆分点击行，外层点击编辑订阅，开关独立切换启用状态
@@ -312,30 +319,43 @@ private fun SubscriptionFeedRow(
                 onCheckedChange = onToggle,
             )
         }
-        val errText = sub.lastError
-        if (!errText.isNullOrBlank()) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(start = 22.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = errText,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                TextButton(
-                    enabled = !isRefreshing,
-                    onClick = onRetry,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                    modifier = Modifier.heightIn(min = 48.dp),
+        val errText = sub.lastError?.takeIf { it.isNotBlank() }
+        var cachedErrText by remember(sub.id) { mutableStateOf(errText) }
+        if (errText != null) {
+            cachedErrText = errText
+        }
+        val showError = errText != null
+        AnimatedVisibility(
+            visible = showError,
+            enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+            exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
+            label = "subscription-feed-error",
+        ) {
+            val activeErr = cachedErrText
+            if (activeErr != null) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(start = 22.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Text(stringResource(R.string.error_banner_retry), style = MaterialTheme.typography.labelMedium)
+                    Text(
+                        text = activeErr,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(
+                        enabled = !isRefreshing && showError,
+                        onClick = onRetry,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        Text(stringResource(R.string.error_banner_retry), style = MaterialTheme.typography.labelMedium)
+                    }
                 }
             }
         }
