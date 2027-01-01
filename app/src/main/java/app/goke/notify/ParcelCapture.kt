@@ -190,7 +190,9 @@ object ParcelCapture {
         withContext(Dispatchers.Default) {
             val app = ctx.gokeApp
             val st = app.settings.value
-            if (!st.smsCaptureEnabled) return@withContext IngestResult(captured = false, redactedDetected = false)
+            if (!st.smsCaptureEnabled || (!st.parcelEnabled && !st.showSmsEnabled)) {
+                return@withContext IngestResult(captured = false, redactedDetected = false)
+            }
             var info: ParcelInfo? = null
             var showInfo: ShowInfo? = null
             var sawRedacted = false
@@ -204,6 +206,7 @@ object ParcelCapture {
                 }
                 if (st.parcelEnabled && info == null) info = app.parcelRules.value.parse(t, now)
                 if (st.showSmsEnabled && showInfo == null) showInfo = ShowParser.parse(t, now)
+                if ((!st.parcelEnabled || info != null) && (!st.showSmsEnabled || showInfo != null)) break
             }
             if (info == null && showInfo == null) {
                 return@withContext IngestResult(captured = false, redactedDetected = sawRedacted)

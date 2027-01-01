@@ -422,4 +422,52 @@ class ParcelRuleTest {
         val m = ParcelRuleEngine.regexFor(tpl).find(sample)
         assertEquals("2-2-4128", m?.groups?.get("code")?.value)
     }
+
+    @Test
+    fun builtinAnchorAndRequiredLiteralsPreFilterWork() {
+        for (rule in ParcelRuleEngine.BUILTIN) {
+            val literals = RuleTemplate.requiredLiterals(rule.template)
+            assertTrue(literals.isNotEmpty(), "Builtin rule ${rule.id} should have static literal segments")
+            assertTrue(
+                literals.any(ParcelRuleEngine::hasBuiltinAnchor),
+                "Builtin rule ${rule.id} should include a builtin anchor",
+            )
+        }
+
+        assertEquals(
+            listOf("凭取件码", "至", "取件，", "小时内免费"),
+            RuleTemplate.requiredLiterals("凭取件码{code}至{place}取件，{n}小时内免费"),
+        )
+        assertEquals(emptyList(), RuleTemplate.requiredLiterals("{code}"))
+        assertEquals(listOf("口令："), RuleTemplate.requiredLiterals("口令：{code}{place}"))
+
+        // 非快递聊天消息不含内置锚点，走快速拒绝路径
+        assertTrue(!ParcelRuleEngine.hasBuiltinAnchor("今晚七点一起吃火锅吗？"))
+        assertNull(parse("今晚七点一起吃火锅吗？"))
+        assertNull(parse("敏感通知内容已隐藏"))
+    }
+
+    @Test
+    fun customUserRuleWithoutBuiltinAnchorsMatchesAndRejectsByLiterals() {
+        val custom = ParcelRule("custom_locker", "自定义口令", "提货口令：{code}，地点：{place}")
+        val matched =
+            ParcelRuleEngine.parse(
+                "【校园驿站】提货口令：AB12-34，地点：西区一号楼",
+                now,
+                userRules = listOf(custom),
+            )!!
+        assertEquals("custom_locker", matched.ruleId)
+        assertEquals("AB12-34", matched.code)
+        assertEquals("西区一号楼", matched.place)
+
+        // 缺少必需静态字面量或顺序相反时快速拒绝
+        assertNull(ParcelRuleEngine.parse("【校园驿站】地点：西区一号楼，提货口令：AB12-34", now, userRules = listOf(custom)))
+        assertNull(ParcelRuleEngine.parse("普通聊天：晚上见", now, userRules = listOf(custom)))
+
+        // 纯占位符模板（无静态字面量）仍可正常工作
+        val literalFree = ParcelRule("code_only", "纯码", "{code}")
+        val matchedCodeOnly = ParcelRuleEngine.parse("ZX9876", now, userRules = listOf(literalFree))!!
+        assertEquals("code_only", matchedCodeOnly.ruleId)
+        assertEquals("ZX9876", matchedCodeOnly.code)
+    }
 }
