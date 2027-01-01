@@ -417,13 +417,15 @@ class ColdStartGuardTest {
             val readyFlow = readyField.get(app.repo) as MutableStateFlow<Boolean>
             readyFlow.value = false
 
-            WidgetTickReceiver().onReceive(app, Intent(WidgetTickReceiver.ACTION_TICK))
-            Thread.sleep(80)
-            assertTrue("Tick must wait for repo.ready before refreshing", shadowAm.scheduledAlarms.isEmpty())
+            awaitAsyncBroadcast(receiverClass = WidgetTickReceiver::class.java) {
+                WidgetTickReceiver().onReceive(app, Intent(WidgetTickReceiver.ACTION_TICK))
+                Thread.sleep(80)
+                assertTrue("Tick must wait for repo.ready before refreshing", shadowAm.scheduledAlarms.isEmpty())
 
-            // Once repo becomes ready, WidgetTickReceiver refreshes widgets and schedules next tick
-            readyFlow.value = true
-            assertTickScheduled(am)
+                // Once repo becomes ready, WidgetTickReceiver refreshes widgets and schedules next tick
+                readyFlow.value = true
+                assertTickScheduled(am)
+            }
         }
 
     @Test

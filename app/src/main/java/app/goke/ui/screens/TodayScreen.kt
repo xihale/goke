@@ -1073,6 +1073,11 @@ fun ProgressRing(
         MintTheme.effects(),
         label = "ring-color",
     )
+    val centerColor by animateColorAsState(
+        targetValue = if (complete) MintTheme.colors.added else MaterialTheme.colorScheme.onSurface,
+        animationSpec = MintTheme.effects(),
+        label = "ring-center-color",
+    )
     val pulse = remember { Animatable(1f) }
     val pressSpec = MintTheme.press<Float>()
     val settleSpec = MintTheme.spec<Float>()
@@ -1104,7 +1109,7 @@ fun ProgressRing(
         Text(
             center,
             style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-            color = if (complete) MintTheme.colors.added else MaterialTheme.colorScheme.onSurface,
+            color = centerColor,
         )
     }
 }

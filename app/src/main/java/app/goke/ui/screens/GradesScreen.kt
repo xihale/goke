@@ -2,6 +2,7 @@ package app.goke.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -44,8 +45,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
@@ -1203,16 +1204,33 @@ private fun GradeRow(
             !isUngraded &&
             !superseded &&
             (effectiveGrade.gpa == 0.0 || effectiveGrade.score.toDoubleOrNull()?.let { it < 60.0 } == true)
-    val scoreColor =
-        when {
-            excluded || isDeferred || isUngraded || superseded -> MaterialTheme.colorScheme.onSurfaceVariant
-            failed -> MintTheme.colors.removed
-            else -> MaterialTheme.colorScheme.primary
-        }
+    val scoreColor by
+        animateColorAsState(
+            targetValue =
+                when {
+                    excluded || isDeferred || isUngraded || superseded -> MaterialTheme.colorScheme.onSurfaceVariant
+                    failed -> MintTheme.colors.removed
+                    else -> MaterialTheme.colorScheme.primary
+                },
+            animationSpec = MintTheme.effects(),
+            label = "grade-row-score-color",
+        )
+    val containerColor by
+        animateColorAsState(
+            targetValue = if (excluded || superseded) MaterialTheme.colorScheme.surfaceContainerLow else MintTheme.card,
+            animationSpec = MintTheme.effects(),
+            label = "grade-row-container-color",
+        )
+    val rowAlpha =
+        animateFloatAsState(
+            targetValue = if (excluded || superseded || isDeferred) 0.58f else 1f,
+            animationSpec = MintTheme.effects(),
+            label = "grade-row-alpha",
+        )
 
     Surface(
         shape = shape,
-        color = if (excluded || superseded) MaterialTheme.colorScheme.surfaceContainerLow else MintTheme.card,
+        color = containerColor,
         modifier =
             modifier
                 .fillMaxWidth()
@@ -1222,7 +1240,7 @@ private fun GradeRow(
             Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp, vertical = 12.dp)
-                .alpha(if (excluded || superseded || isDeferred) 0.58f else 1f),
+                .graphicsLayer { alpha = rowAlpha.value },
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
