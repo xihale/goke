@@ -160,8 +160,10 @@ import app.goke.ui.icons.Schedule
 import app.goke.ui.icons.School
 import app.goke.ui.theme.LocalThemeScope
 import app.goke.ui.theme.MintTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
 import java.util.Locale
@@ -209,6 +211,11 @@ fun CourseSelectionScreen(onBack: () -> Unit) {
     var showCookieSheet by remember { mutableStateOf(false) }
     var cookieBusy by remember { mutableStateOf(false) }
     val effectiveLoggedIn = jxfwState.loggedIn || cookieSessionActive
+
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) { app.jxfw.hydrate() }
+        cookieSessionActive = app.jxfw.exportSessionCookieHeader() != null
+    }
 
     LaunchedEffect(effectiveLoggedIn) {
         if (effectiveLoggedIn && xkState.window == null && !xkState.loading) {

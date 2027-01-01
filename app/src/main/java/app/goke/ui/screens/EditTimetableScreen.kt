@@ -109,7 +109,9 @@ import app.goke.ui.icons.UploadFile
 import app.goke.ui.liveSnapshot
 import app.goke.ui.theme.MintTheme
 import app.goke.ui.weekdayShort
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 
@@ -612,6 +614,7 @@ private fun JxfwSyncCard(sem: Semester) {
     val actions = LocalActions.current
     val scope = rememberCoroutineScope()
     val state by app.jxfw.state.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { app.jxfw.hydrate() } }
     val captchaUsername = state.username?.trim().orEmpty()
     var triggerCaptcha: (() -> Unit)? = null
 

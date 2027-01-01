@@ -3,12 +3,15 @@ package app.goke.ui.screens
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
@@ -46,6 +49,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -77,6 +81,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.R
+import app.goke.calendar.CalendarSubscriptionStore
 import app.goke.core.agenda.Agenda
 import app.goke.core.agenda.AgendaItem
 import app.goke.core.agenda.BlockItem
@@ -140,8 +145,10 @@ import app.goke.ui.rememberTodayGated
 import app.goke.ui.settingsState
 import app.goke.ui.theme.LocalPowerSaveMode
 import app.goke.ui.theme.MintTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.temporal.ChronoUnit
@@ -163,8 +170,14 @@ fun TodayScreen() {
     val nav = LocalNav.current
     val snap = liveSnapshot()
     val settings = settingsState()
-    val subState by app.calendarSubscriptions.state.collectAsStateWithLifecycle()
-    val subscribedEvents = remember(subState) { subState.enabledOverlayEvents }
+    val subManager by app.calendarSubscriptionsStateFlow.collectAsStateWithLifecycle()
+    LaunchedEffect(subManager) {
+        if (subManager != null || withContext(Dispatchers.IO) { CalendarSubscriptionStore.hasPersistedFile(ctx) }) {
+            withContext(Dispatchers.IO) { app.calendarSubscriptions.ensureLoaded() }
+        }
+    }
+    val subState = subManager?.state?.collectAsStateWithLifecycle()?.value
+    val subscribedEvents = remember(subState) { subState?.enabledOverlayEvents.orEmpty() }
     val nowState = rememberNowGatedState()
     val today by rememberTodayGated(nowState)
     val reduce = reduceMotion()
@@ -637,9 +650,9 @@ private fun TodayDayPage(
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         if (!dayQuiet) {
-            item {
+            item(key = "today-summary") {
                 // 一行摘要：左边一句话报数 + 下一节，右边只有进度环；不再重复「待办 x/y」
-                MintCard(modifier = Modifier.padding(bottom = 6.dp)) {
+                MintCard(modifier = mintAnimateItem().animateContentSize(MintTheme.spec()).padding(bottom = 6.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             val remaining = (taskTotal - taskDone).coerceAtLeast(0)
@@ -763,23 +776,41 @@ private fun TodayDayPage(
                                         ?.joinToString(sep) { it.title }
                                         ?.let { stringResource(R.string.remind_course_tasks, it) }
                                 }
-                            if (nextLine != null) {
-                                Text(
-                                    nextLine,
-                                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
+                            val cachedNextLineState = remember { mutableStateOf(nextLine) }
+                            SideEffect { if (nextLine != null) cachedNextLineState.value = nextLine }
+                            val shownNextLine = nextLine ?: cachedNextLineState.value
+                            AnimatedVisibility(
+                                visible = nextLine != null,
+                                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
+                            ) {
+                                if (shownNextLine != null) {
+                                    Text(
+                                        shownNextLine,
+                                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
-                            if (dueBeforeClass != null) {
-                                Text(
-                                    dueBeforeClass,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
+                            val cachedDueBeforeClassState = remember { mutableStateOf(dueBeforeClass) }
+                            SideEffect { if (dueBeforeClass != null) cachedDueBeforeClassState.value = dueBeforeClass }
+                            val shownDueBeforeClass = dueBeforeClass ?: cachedDueBeforeClassState.value
+                            AnimatedVisibility(
+                                visible = dueBeforeClass != null,
+                                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
+                            ) {
+                                if (shownDueBeforeClass != null) {
+                                    Text(
+                                        shownDueBeforeClass,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
                         }
                         if (taskTotal > 0) {
@@ -812,6 +843,7 @@ private fun TodayDayPage(
                             ),
                         )
                     },
+                    modifier = mintAnimateItem(),
                 )
             }
         }
@@ -1064,6 +1096,11 @@ fun ProgressRing(
         MintTheme.effects(),
         label = "ring-color",
     )
+    val centerColor by animateColorAsState(
+        targetValue = if (complete) MintTheme.colors.added else MaterialTheme.colorScheme.onSurface,
+        animationSpec = MintTheme.effects(),
+        label = "ring-center-color",
+    )
     val pulse = remember { Animatable(1f) }
     val pressSpec = MintTheme.press<Float>()
     val settleSpec = MintTheme.spec<Float>()
@@ -1095,7 +1132,7 @@ fun ProgressRing(
         Text(
             center,
             style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-            color = if (complete) MintTheme.colors.added else MaterialTheme.colorScheme.onSurface,
+            color = centerColor,
         )
     }
 }

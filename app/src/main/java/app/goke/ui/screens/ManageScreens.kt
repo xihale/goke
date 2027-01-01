@@ -388,51 +388,81 @@ fun ParcelScreen(onBack: () -> Unit) {
                                 modifier = Modifier.fillMaxWidth(),
                             ) { Text(stringResource(R.string.parcel_recognize)) }
                             val r = result
-                            if (tried && r == null) {
-                                Text(stringResource(R.string.parcel_not_found), style = MaterialTheme.typography.bodyMedium)
-                                TextButton(onClick = { sampleDraft = RuleDraft(ParcelRule(Ids.next(), "", RuleTemplate.fromSample(sample)), sample = sample, isNew = true) }) {
-                                    Text(stringResource(R.string.parcel_rule_from_sample))
+                            val recognitionState: Any? =
+                                when {
+                                    r != null -> r
+                                    tried -> Unit
+                                    else -> null
                                 }
-                            }
-                            if (r != null) {
-                                MintCard {
-                                    ParcelCodeHeadline(
-                                        code = r.code,
-                                        done = false,
-                                        copyEnabled = true,
-                                    )
-                                    val subtitle =
-                                        listOfNotNull(
-                                            r.place.takeIf { it.isNotBlank() },
-                                            r.company.takeIf { it.isNotBlank() },
-                                            r.deadline?.format(STAMP),
-                                        ).joinToString(" · ")
-                                    if (subtitle.isNotEmpty()) {
-                                        Text(
-                                            subtitle,
-                                            style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            modifier = Modifier.padding(top = 4.dp),
-                                        )
+                            MintContentSwap(
+                                targetState = recognitionState,
+                                animateSize = true,
+                                label = "parcel-recognition-result",
+                            ) { state ->
+                                when (state) {
+                                    is ParcelInfo -> {
+                                        MintCard {
+                                            ParcelCodeHeadline(
+                                                code = state.code,
+                                                done = false,
+                                                copyEnabled = true,
+                                            )
+                                            val subtitle =
+                                                listOfNotNull(
+                                                    state.place.takeIf { it.isNotBlank() },
+                                                    state.company.takeIf { it.isNotBlank() },
+                                                    state.deadline?.format(STAMP),
+                                                ).joinToString(" · ")
+                                            if (subtitle.isNotEmpty()) {
+                                                Text(
+                                                    subtitle,
+                                                    style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    modifier = Modifier.padding(top = 4.dp),
+                                                )
+                                            }
+                                            (rulesCfg.user + ParcelRuleEngine.BUILTIN).firstOrNull { it.id == state.ruleId }?.let {
+                                                Text(
+                                                    stringResource(R.string.parcel_test_matched_rule, it.name),
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.padding(top = 2.dp),
+                                                )
+                                            }
+                                            var addedForResult by remember(state) { mutableStateOf(false) }
+                                            Button(
+                                                enabled = !addedForResult,
+                                                onClick = {
+                                                    addedForResult = true
+                                                    val desc = resources.getString(R.string.parcel_op_desc)
+                                                    actions.commit(Edits.save(snap, ParcelTasks.build(ctx, state), desc, System.currentTimeMillis()), desc)
+                                                },
+                                                modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                                            ) { Text(stringResource(if (addedForResult) R.string.parcel_task_added else R.string.parcel_add_task)) }
+                                        }
                                     }
-                                    (rulesCfg.user + ParcelRuleEngine.BUILTIN).firstOrNull { it.id == r.ruleId }?.let {
-                                        Text(
-                                            stringResource(R.string.parcel_test_matched_rule, it.name),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.padding(top = 2.dp),
-                                        )
+
+                                    Unit -> {
+                                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            Text(stringResource(R.string.parcel_not_found), style = MaterialTheme.typography.bodyMedium)
+                                            TextButton(
+                                                onClick = {
+                                                    sampleDraft =
+                                                        RuleDraft(
+                                                            ParcelRule(Ids.next(), "", RuleTemplate.fromSample(sample)),
+                                                            sample = sample,
+                                                            isNew = true,
+                                                        )
+                                                },
+                                            ) {
+                                                Text(stringResource(R.string.parcel_rule_from_sample))
+                                            }
+                                        }
                                     }
-                                    var addedForResult by remember(r) { mutableStateOf(false) }
-                                    Button(
-                                        enabled = !addedForResult,
-                                        onClick = {
-                                            addedForResult = true
-                                            val desc = resources.getString(R.string.parcel_op_desc)
-                                            actions.commit(Edits.save(snap, ParcelTasks.build(ctx, r), desc, System.currentTimeMillis()), desc)
-                                        },
-                                        modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-                                    ) { Text(stringResource(if (addedForResult) R.string.parcel_task_added else R.string.parcel_add_task)) }
+
+                                    else -> {
+                                        Box(Modifier.fillMaxWidth())
+                                    }
                                 }
                             }
                         }

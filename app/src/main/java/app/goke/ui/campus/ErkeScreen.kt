@@ -1,5 +1,7 @@
 package app.goke.ui.campus
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -100,8 +102,10 @@ import app.goke.ui.components.mintClickable
 import app.goke.ui.icons.Schedule
 import app.goke.ui.theme.LocalThemeScope
 import app.goke.ui.theme.MintTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDateTime
@@ -501,7 +505,10 @@ fun ErkeScreen(onBack: () -> Unit) {
 
     LaunchedEffect(app.erke.isSupported, jxfwState.loggedIn) {
         if (!app.erke.isSupported) return@LaunchedEffect
-        app.erke.hydrate()
+        withContext(Dispatchers.IO) {
+            app.erke.hydrate()
+            app.jxfw.hydrate()
+        }
         val cur = app.erke.state.value
         myPageLoaded = cur.myActivitiesPage
         myLastPage = cur.myActivitiesLastPage
@@ -861,7 +868,10 @@ fun ErkeScreen(onBack: () -> Unit) {
                                             contentPadding = PaddingValues(0.dp),
                                         )
                                     }
-                                    squareError?.let { err ->
+                                    AnimatedErrorBanner(
+                                        error = squareError,
+                                        label = "erke-square-error-banner",
+                                    ) { err ->
                                         MintErrorBanner(
                                             message = ErrorMessageMapper.mapMessage(err, R.string.erke_load_failed),
                                             modifier = Modifier.padding(bottom = 10.dp),
@@ -1022,6 +1032,23 @@ private fun ErkeModuleRow(
 ) {
     val target = module.minPeriods.takeIf { it > 0.0 } ?: module.maxPeriods.takeIf { it > 0.0 } ?: 1.0
     val progress = (module.earnedPeriods / target).toFloat().coerceIn(0f, 1f)
+    val animatedProgress =
+        animateFloatAsState(
+            targetValue = progress,
+            animationSpec = MintTheme.spec(),
+            label = "erke-module-progress",
+        )
+    val periodColor by
+        animateColorAsState(
+            targetValue =
+                if (module.minPeriods > 0.0 && module.earnedPeriods >= module.minPeriods) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+            animationSpec = MintTheme.effects(),
+            label = "erke-module-period-color",
+        )
     Column(
         modifier =
             Modifier
@@ -1056,16 +1083,11 @@ private fun ErkeModuleRow(
                         stringResource(R.string.erke_nav_hours, formatErkePeriods(module.earnedPeriods))
                     },
                 style = MaterialTheme.typography.labelMedium,
-                color =
-                    if (module.minPeriods > 0.0 && module.earnedPeriods >= module.minPeriods) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
+                color = periodColor,
             )
         }
         LinearProgressIndicator(
-            progress = { progress },
+            progress = { animatedProgress.value },
             modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape),
             color = MaterialTheme.colorScheme.primary,
             trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,

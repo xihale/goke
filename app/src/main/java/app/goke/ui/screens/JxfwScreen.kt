@@ -91,7 +91,9 @@ import app.goke.ui.icons.Sync
 import app.goke.ui.liveSnapshot
 import app.goke.ui.theme.LocalThemeScope
 import app.goke.ui.theme.MintTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -110,6 +112,7 @@ fun JxfwScreen(
     val app = LocalApp.current
     val state by app.jxfw.state.collectAsStateWithLifecycle()
     val noticesState by app.jxfw.noticesState.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { app.jxfw.hydrate() } }
     var weeklyRefreshTrigger by remember { mutableIntStateOf(0) }
     MintScreen(
         title = stringResource(R.string.jxfw_title),
@@ -466,13 +469,19 @@ private fun LoginPanel(
             onClick = submitLogin,
             modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
         ) {
-            if (busy) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    MintProgressIndicator(Modifier.size(18.dp), color = LocalContentColor.current, strokeWidth = 2.dp)
-                    Text(state.progress ?: stringResource(R.string.jxfw_progress_login))
+            MintContentSwap(
+                targetState = busy,
+                contentAlignment = Alignment.Center,
+                label = "jxfw-login-action",
+            ) { isBusy ->
+                if (isBusy) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        MintProgressIndicator(Modifier.size(18.dp), color = LocalContentColor.current, strokeWidth = 2.dp)
+                        Text(state.progress ?: stringResource(R.string.jxfw_progress_login))
+                    }
+                } else {
+                    Text(stringResource(if (returnToCaller) R.string.jxfw_card_bind_action else R.string.jxfw_login))
                 }
-            } else {
-                Text(stringResource(if (returnToCaller) R.string.jxfw_card_bind_action else R.string.jxfw_login))
             }
         }
         Text(

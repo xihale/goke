@@ -820,6 +820,13 @@ class WebDavRepositorySyncTest {
             val transport =
                 object : WebDavTransport {
                     override fun execute(request: WebDavHttpRequest): WebDavHttpResponse {
+                        if (request.url.contains("/backups/")) {
+                            return when (request.method) {
+                                "PROPFIND" -> WebDavHttpResponse(207, body = "<d:multistatus/>".toByteArray(Charsets.UTF_8))
+                                "PUT" -> WebDavHttpResponse(204)
+                                else -> WebDavHttpResponse(200)
+                            }
+                        }
                         recordedRequests += request
                         return when (request.method) {
                             "PROPFIND" -> {
@@ -904,6 +911,7 @@ class WebDavRepositorySyncTest {
                 assertEquals("\"etag-2\"", mgr.state.value.prefs.lastEtag)
                 val decodedRemote = SyncCrypto.decodeBundle(remoteBytes, "shared-secret")
                 assertNotNull(decodedRemote.snapshot.find("t-offline"))
+                mgr.awaitPendingRemoteBackup()
             } finally {
                 scope.cancel()
                 db.close()
@@ -3012,7 +3020,7 @@ class WebDavRepositorySyncTest {
                         // they neither race with recordedRequests nor overwrite remoteBytes/currentEtag.
                         if (request.url.contains("/backups/")) {
                             return when (request.method) {
-                                "PROPFIND" -> WebDavHttpResponse(207)
+                                "PROPFIND" -> WebDavHttpResponse(207, body = "<d:multistatus/>".toByteArray(Charsets.UTF_8))
                                 "PUT" -> WebDavHttpResponse(204)
                                 else -> WebDavHttpResponse(200)
                             }
@@ -3123,6 +3131,7 @@ class WebDavRepositorySyncTest {
                 assertTrue(mgr.syncNow().isSuccess)
                 assertEquals(listOf("PROPFIND", "GET", "PUT"), recordedRequests.map { it.method })
                 assertEquals("\"e-5\"", mgr.state.value.prefs.lastEtag)
+                mgr.awaitPendingRemoteBackup()
             } finally {
                 scope.cancel()
                 db.close()
@@ -3151,9 +3160,14 @@ class WebDavRepositorySyncTest {
             val transport =
                 object : WebDavTransport {
                     override fun execute(request: WebDavHttpRequest): WebDavHttpResponse {
-                        if (!request.url.contains("/backups/")) {
-                            totalRequests.incrementAndGet()
+                        if (request.url.contains("/backups/")) {
+                            return when (request.method) {
+                                "PROPFIND" -> WebDavHttpResponse(207)
+                                "PUT" -> WebDavHttpResponse(204)
+                                else -> WebDavHttpResponse(200)
+                            }
                         }
+                        totalRequests.incrementAndGet()
                         return when (request.method) {
                             "PROPFIND" -> {
                                 WebDavHttpResponse(207)
@@ -3164,12 +3178,10 @@ class WebDavRepositorySyncTest {
                             }
 
                             "PUT" -> {
-                                if (!request.url.contains("/backups/")) {
-                                    remoteBytes = request.body ?: ByteArray(0)
-                                    val n = putCount.incrementAndGet()
-                                    currentEtag = "\"e-put-$n\""
-                                    firstFlushLatch.countDown()
-                                }
+                                remoteBytes = request.body ?: ByteArray(0)
+                                val n = putCount.incrementAndGet()
+                                currentEtag = "\"e-put-$n\""
+                                firstFlushLatch.countDown()
                                 WebDavHttpResponse(204, mapOf("ETag" to currentEtag))
                             }
 

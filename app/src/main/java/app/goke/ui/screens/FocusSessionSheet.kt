@@ -1,5 +1,10 @@
 package app.goke.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -13,6 +18,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,6 +53,7 @@ import app.goke.ui.components.TonalField
 import app.goke.ui.components.ValueRow
 import app.goke.ui.components.isFocusSessionDraftDirty
 import app.goke.ui.icons.Checklist
+import app.goke.ui.theme.MintTheme
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -319,13 +326,22 @@ internal fun FocusSessionEditorSheet(
                 modifier = Modifier.testTag("focus_sheet_note_input"),
             )
 
-            errorResId?.let { resId ->
-                Text(
-                    text = stringResource(resId),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = scheme.error,
-                    modifier = Modifier.padding(horizontal = 2.dp).testTag("focus_sheet_error"),
-                )
+            val cachedErrorResIdState = remember { mutableStateOf(errorResId) }
+            SideEffect { if (errorResId != null) cachedErrorResIdState.value = errorResId }
+            val shownErrorResId = errorResId ?: cachedErrorResIdState.value
+            AnimatedVisibility(
+                visible = errorResId != null,
+                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
+            ) {
+                if (shownErrorResId != null) {
+                    Text(
+                        text = stringResource(shownErrorResId),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.error,
+                        modifier = Modifier.padding(horizontal = 2.dp).testTag("focus_sheet_error"),
+                    )
+                }
             }
 
             Row(
