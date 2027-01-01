@@ -2,11 +2,11 @@ package app.goke.ui.screens
 
 import android.content.res.Resources
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,7 +41,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -263,7 +263,12 @@ private fun SubscriptionFeedRow(
 ) {
     val resources = LocalResources.current
     val colors = MintTheme.colors
-    val dotColor = if (sub.enabled) colors.fg(sub.colorIndex) else MaterialTheme.colorScheme.outline
+    val dotColor =
+        animateColorAsState(
+            targetValue = if (sub.enabled) colors.fg(sub.colorIndex) else MaterialTheme.colorScheme.outline,
+            animationSpec = MintTheme.effects(),
+            label = "subscription-feed-dot-color",
+        )
 
     Column(
         Modifier
@@ -280,8 +285,7 @@ private fun SubscriptionFeedRow(
             Box(
                 Modifier
                     .size(10.dp)
-                    .clip(CircleShape)
-                    .background(dotColor),
+                    .drawBehind { drawCircle(dotColor.value) },
             )
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(

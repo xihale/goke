@@ -6,6 +6,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.PowerManager
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -646,13 +647,18 @@ private fun PortalProbeRow(
                 stringResource(R.string.portal_status_offline)
             }
         }
-    val statusColor =
-        when (result.status) {
-            PortalProbeStatus.Idle, PortalProbeStatus.Checking -> MaterialTheme.colorScheme.onSurfaceVariant
-            is PortalProbeStatus.Reachable -> MintTheme.colors.added
-            PortalProbeStatus.DnsFailure, PortalProbeStatus.Offline -> MintTheme.colors.removed
-            is PortalProbeStatus.ConnectionOrTlsFailure -> MintTheme.colors.modified
-        }
+    val statusColor by
+        animateColorAsState(
+            targetValue =
+                when (result.status) {
+                    PortalProbeStatus.Idle, PortalProbeStatus.Checking -> MaterialTheme.colorScheme.onSurfaceVariant
+                    is PortalProbeStatus.Reachable -> MintTheme.colors.added
+                    PortalProbeStatus.DnsFailure, PortalProbeStatus.Offline -> MintTheme.colors.removed
+                    is PortalProbeStatus.ConnectionOrTlsFailure -> MintTheme.colors.modified
+                },
+            animationSpec = MintTheme.effects(),
+            label = "portal-probe-status-color",
+        )
     val guideLabelRes =
         when (result.status) {
             PortalProbeStatus.DnsFailure -> R.string.portal_guide_vpn
