@@ -62,7 +62,13 @@ class ParcelSmsReceiverTest {
 
     @Before
     fun setUp() {
-        waitUntil { app.repo.ready.value && app.settings.value.examTasksMigrated }
+        // Wait until GokeApp.onCreate()'s loadJob finishes its startup migrations on Main so
+        // loadJob.join() has subscribed the settings.flow.drop(1) collector before tests mutate settings.
+        waitUntil {
+            app.repo.ready.value &&
+                app.settings.value.unifiedTasks &&
+                app.settings.value.examTasksMigrated
+        }
         shadowOf(Looper.getMainLooper()).idle()
         CountingPackageManagerShadow.reset()
     }
