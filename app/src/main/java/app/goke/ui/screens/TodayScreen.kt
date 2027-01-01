@@ -108,6 +108,7 @@ import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
 import app.goke.ui.LocalRecompositionCounter
+import app.goke.ui.LocalTabVisible
 import app.goke.ui.Route
 import app.goke.ui.Tab
 import app.goke.ui.components.AgendaRow
@@ -141,6 +142,7 @@ import app.goke.ui.rememberNowGatedState
 import app.goke.ui.rememberTimeBoundaryEpoch
 import app.goke.ui.rememberTodayGated
 import app.goke.ui.settingsState
+import app.goke.ui.theme.LocalPowerSaveMode
 import app.goke.ui.theme.MintTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -191,11 +193,18 @@ fun TodayScreen() {
         }
     }
 
+    val tabVisible = LocalTabVisible.current.value
+    val powerSaveMode = LocalPowerSaveMode.current
     var beyondViewport by remember { mutableIntStateOf(0) }
-    LaunchedEffect(Unit) {
-        delay(350L)
-        beyondViewport = 1
+    LaunchedEffect(tabVisible, powerSaveMode) {
+        if (!tabVisible || powerSaveMode) {
+            beyondViewport = 0
+        } else {
+            delay(350L)
+            beyondViewport = 1
+        }
     }
+    LocalRecompositionCounter.current?.invoke("TodayBeyondViewport:$beyondViewport")
 
     val dayItemsCache = remember(snap, subscribedEvents, settings.defaultBlockMinutes) { HashMap<LocalDate, List<AgendaItem>>() }
 
@@ -403,6 +412,7 @@ fun TodayScreen() {
                 key = { it },
             ) { page ->
                 val date = dateOf(page)
+                LocalRecompositionCounter.current?.invoke("TodayDayPage:$date")
                 TodayDayPage(
                     date = date,
                     today = today,

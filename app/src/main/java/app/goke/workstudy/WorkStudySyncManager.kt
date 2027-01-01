@@ -1,6 +1,7 @@
 package app.goke.workstudy
 
 import app.goke.core.campus.WorkStudyAdapter
+import app.goke.core.campus.WorkStudyMonthCache
 import app.goke.core.model.Snapshot
 import app.goke.core.workstudy.LocalShiftDelta
 import app.goke.core.workstudy.PlannedTimesheetEntry
@@ -133,6 +134,7 @@ class WorkStudySyncManager(
                             .getOrNull() ?: continue
 
                     val wsNow = workStudy.state.value
+                    val prefetchedTimesheet = wsNow.monthCache(monthStr)
                     val hourlyWage =
                         wsNow.brief
                             ?.takeIf { wsNow.month == monthStr }
@@ -189,7 +191,13 @@ class WorkStudySyncManager(
                     if (plan.toSubmit.isEmpty()) continue
 
                     val resolvedJobId = st.workStudyJobId.trim().ifEmpty { wsNow.jobApplicationId.trim() }
-                    submitEntriesAwait(monthStr, resolvedJobId, plan.toSubmit, localHoursUpToToday)
+                    submitEntriesAwait(
+                        month = monthStr,
+                        jobApplicationId = resolvedJobId,
+                        entries = plan.toSubmit,
+                        localTotalHours = localHoursUpToToday,
+                        prefetchedTimesheet = prefetchedTimesheet,
+                    )
                 }
             }
         }
@@ -202,9 +210,16 @@ class WorkStudySyncManager(
         jobApplicationId: String,
         entries: List<PlannedTimesheetEntry>,
         localTotalHours: Double,
+        prefetchedTimesheet: WorkStudyMonthCache?,
     ): Result<Int> =
         suspendCancellableCoroutine { cont ->
-            workStudy.submitEntries(month, jobApplicationId, entries, localTotalHours) { result ->
+            workStudy.submitEntries(
+                month = month,
+                jobApplicationId = jobApplicationId,
+                entries = entries,
+                localTotalHours = localTotalHours,
+                prefetchedTimesheet = prefetchedTimesheet,
+            ) { result ->
                 if (cont.isActive) cont.resume(result)
             }
         }

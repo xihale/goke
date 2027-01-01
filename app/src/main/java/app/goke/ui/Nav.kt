@@ -409,11 +409,12 @@ class Actions(
     val nav: Nav,
     private val viewProvider: () -> View? = { null },
 ) {
-    private val mutationMutex = Mutex()
-
     /** 当前可撤销的一步；非空即显示底部说明条。 */
     var undo by mutableStateOf<UndoPrompt?>(null)
         private set
+
+    // 串行化 UI 触发的仓库提交与撤销，避免连续调用 actions.commit 在 Dispatchers.IO 上乱序覆盖同一记录
+    private val commitMutex = Mutex()
 
     fun commit(
         cs: ChangeSet,
@@ -422,9 +423,8 @@ class Actions(
         onCommitted: (() -> Unit)? = null,
     ) {
         scope.launch {
-            var committed = false
-            mutationMutex.withLock {
-                try {
+            try {
+                commitMutex.withLock {
                     val hadPendingUndo = undo != null || app.repo.lastUndoable != null
                     app.repo.commit(cs)
                     // 说明条 = 4.5s 撤销入口：调用方显式给了 message 就出现（完成、改期、拖拽、批量新增都给退路）。
@@ -441,15 +441,12 @@ class Actions(
                     if ((hadPendingUndo || !undoable) && !cs.isEmpty) {
                         pruneOrphanAttachments()
                     }
-                    committed = true
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Throwable) {
-                    Telemetry.captureException("ActionCommit", e)
                 }
-            }
-            if (committed) {
                 onCommitted?.invoke()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                Telemetry.captureException("ActionCommit", e)
             }
         }
     }
@@ -482,19 +479,17 @@ class Actions(
         val p = undo ?: return
         undo = null
         scope.launch {
-            mutationMutex.withLock {
-                try {
-                    val ok = app.repo.undo(p.csId)
-                    if (ok) {
-                        app.feedback.play(FeedbackEvent.UNDO, viewProvider())
-                        pruneOrphanAttachments()
-                    }
-                    toast(app.getString(if (ok) R.string.undone_toast else R.string.history_blocked_toast))
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Throwable) {
-                    Telemetry.captureException("ActionUndo", e)
+            try {
+                val ok = commitMutex.withLock { app.repo.undo(p.csId) }
+                if (ok) {
+                    app.feedback.play(FeedbackEvent.UNDO, viewProvider())
+                    pruneOrphanAttachments()
                 }
+                toast(app.getString(if (ok) R.string.undone_toast else R.string.history_blocked_toast))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                Telemetry.captureException("ActionUndo", e)
             }
         }
     }

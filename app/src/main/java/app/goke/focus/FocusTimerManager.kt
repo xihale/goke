@@ -116,9 +116,17 @@ data class FocusTimerUiState(
 )
 
 /**
+ * Tick cadence requested by a visible focus timer UI consumer.
+ */
+enum class FocusTickCadence {
+    SECOND,
+    MINUTE,
+}
+
+/**
  * Device-wide single active focus timer manager.
  * Computes elapsed/remaining time strictly from wall-clock timestamps,
- * gates its 1 Hz UI ticker on foreground visibility, and coordinates the
+ * gates its UI ticker on foreground visibility and active UI consumers, and coordinates the
  * foreground notification service and Doze-safe Pomodoro completion alarm.
  */
 class FocusTimerManager(
@@ -132,6 +140,7 @@ class FocusTimerManager(
     private val ids: IdGenerator = Ids,
     private val tickIntervalMs: Long = DEFAULT_TICK_INTERVAL_MS,
     private val ambientAudio: FocusAmbientAudio = NoOpFocusAmbientAudio,
+    private val minuteTickIntervalMs: Long = DEFAULT_MINUTE_TICK_INTERVAL_MS,
 ) {
     private val _state = MutableStateFlow(FocusTimerUiState())
     val state: StateFlow<FocusTimerUiState> = _state.asStateFlow()
@@ -141,13 +150,63 @@ class FocusTimerManager(
 
     private val completionLock = Any()
     private var completingTimer: FocusTimerState? = null
+    private val consumerLock = Any()
+    private val uiConsumers = LinkedHashMap<Any, FocusTickCadence>()
     private var tickJob: Job? = null
+    private var tickCadence: FocusTickCadence? = null
     private val widgetRefreshLock = Any()
     private var widgetRefreshDirty = false
     private var widgetRefreshJob: Job? = null
 
     internal val isTickerActive: Boolean
         get() = tickJob?.isActive == true
+
+    internal val activeTickCadence: FocusTickCadence?
+        get() = synchronized(consumerLock) { activeCadenceLocked() }
+
+    private fun activeCadenceLocked(): FocusTickCadence? {
+        if (uiConsumers.isEmpty()) return null
+        return if (uiConsumers.values.any { it == FocusTickCadence.SECOND }) {
+            FocusTickCadence.SECOND
+        } else {
+            FocusTickCadence.MINUTE
+        }
+    }
+
+    /**
+     * Registers a visible focus timer UI consumer with its desired [cadence].
+     * Immediately refreshes [nowMs] so newly visible UI never renders stale timestamps,
+     * and returns an idempotent unregister callback.
+     */
+    fun registerUiConsumer(cadence: FocusTickCadence): () -> Unit {
+        val token = Any()
+        val effectiveCadence =
+            synchronized(consumerLock) {
+                uiConsumers[token] = cadence
+                activeCadenceLocked()
+            }
+        refreshNow()
+        if (effectiveCadence != null && uiActive.value) {
+            val active = _state.value.active
+            if (active != null && active.isRunning && !active.isFinished(clock())) {
+                if (!isTickerActive || tickCadence != effectiveCadence) {
+                    ensureTicker()
+                }
+            }
+        }
+        return unregister@{
+            val nextCadence =
+                synchronized(consumerLock) {
+                    if (uiConsumers.remove(token) == null) return@unregister
+                    activeCadenceLocked()
+                }
+            if (nextCadence == null) {
+                stopTicker()
+            } else if (isTickerActive && tickCadence != nextCadence) {
+                ensureTicker()
+            }
+        }
+    }
 
     init {
         scope.launch {
@@ -483,15 +542,67 @@ class FocusTimerManager(
         }
     }
 
+    internal fun nextTickDelayMs(
+        active: FocusTimerState,
+        nowMs: Long,
+        cadence: FocusTickCadence,
+    ): Long {
+        val baseDelay =
+            when (cadence) {
+                FocusTickCadence.SECOND -> {
+                    tickIntervalMs
+                }
+
+                FocusTickCadence.MINUTE -> {
+                    val interval = minuteTickIntervalMs.coerceAtLeast(1L)
+                    when (active.mode) {
+                        FocusMode.POMODORO -> {
+                            val remaining = active.remainingMs(nowMs)
+                            if (remaining <= 0L) {
+                                0L
+                            } else {
+                                val rem = remaining % interval
+                                val aligned = if (rem == 0L) interval else rem
+                                aligned.coerceAtMost(remaining)
+                            }
+                        }
+
+                        FocusMode.STOPWATCH -> {
+                            val elapsed = active.elapsedMs(nowMs)
+                            interval - (elapsed % interval)
+                        }
+                    }
+                }
+            }
+        val finishAtMs = active.expectedFinishAtMs()
+        return if (finishAtMs != null) {
+            val remaining = (finishAtMs - nowMs).coerceAtLeast(0L)
+            baseDelay.coerceAtMost(remaining).coerceAtLeast(1L)
+        } else {
+            baseDelay.coerceAtLeast(1L)
+        }
+    }
+
     private fun ensureTicker() {
         stopTicker()
         if (!uiActive.value) return
+        val cadence = activeTickCadence ?: return
         val active = _state.value.active ?: return
         if (!active.isRunning) return
+        tickCadence = cadence
         tickJob =
             scope.launch {
                 while (isActive) {
-                    delay(tickIntervalMs)
+                    if (!uiActive.value) break
+                    val beforeCur = _state.value
+                    val beforeActive = beforeCur.active ?: break
+                    if (!beforeActive.isRunning) break
+                    val nowBeforeDelay = clock()
+                    if (beforeActive.isFinished(nowBeforeDelay)) {
+                        handlePomodoroFinished(beforeCur, beforeActive, nowBeforeDelay)
+                        break
+                    }
+                    delay(nextTickDelayMs(beforeActive, nowBeforeDelay, cadence))
                     if (!uiActive.value) break
                     val cur = _state.value
                     val currentActive = cur.active ?: break
@@ -510,6 +621,7 @@ class FocusTimerManager(
     private fun stopTicker(exceptCurrent: Job? = null) {
         val job = tickJob
         tickJob = null
+        tickCadence = null
         if (job != null && job !== exceptCurrent) {
             job.cancel()
         }
@@ -780,6 +892,7 @@ class FocusTimerManager(
 
     companion object {
         private const val DEFAULT_TICK_INTERVAL_MS = 1_000L
+        private const val DEFAULT_MINUTE_TICK_INTERVAL_MS = 60_000L
         internal const val MAX_AUTO_START_OVERDUE_MS = 5 * 60_000L
     }
 }
