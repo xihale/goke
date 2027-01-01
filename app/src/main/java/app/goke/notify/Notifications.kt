@@ -666,6 +666,7 @@ object Notifications {
         courseEndPeriod: Int? = null,
         digestDate: String? = null,
         silentForService: Boolean = false,
+        mutedFallback: Boolean = false,
         targetAtMs: Long? = null,
         autoStopAtMs: Long? = null,
         habitId: String? = null,
@@ -745,6 +746,8 @@ object Notifications {
 
         val dismissPi = actionPi(TaskActionReceiver.ACTION_DISMISS)
         val nowMs = System.currentTimeMillis()
+        val activeInsistent = insistent && !mutedFallback
+        val silent = silentForService || mutedFallback
         val n =
             NotificationCompat
                 .Builder(ctx, channel)
@@ -754,12 +757,12 @@ object Notifications {
                 .setStyle(NotificationCompat.BigTextStyle().bigText(text))
                 .setContentIntent(open)
                 .setDeleteIntent(dismissPi)
-                .setAutoCancel(!insistent)
+                .setAutoCancel(!activeInsistent)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-                .setPriority(if (important || insistent) NotificationCompat.PRIORITY_MAX else NotificationCompat.PRIORITY_HIGH)
-                .setCategory(if (important || insistent) NotificationCompat.CATEGORY_ALARM else NotificationCompat.CATEGORY_REMINDER)
+                .setPriority(if (important || activeInsistent) NotificationCompat.PRIORITY_MAX else NotificationCompat.PRIORITY_HIGH)
+                .setCategory(if (important || activeInsistent) NotificationCompat.CATEGORY_ALARM else NotificationCompat.CATEGORY_REMINDER)
                 .apply {
-                    if (insistent) {
+                    if (activeInsistent) {
                         val accentColor =
                             ctx.getColor(
                                 if (important) R.color.widget_overdue else R.color.widget_accent,
@@ -788,15 +791,15 @@ object Notifications {
                             nowEpochMillis = nowMs,
                         )
                     }
-                    if (silentForService) {
-                        // 持续提醒服务或并发退避静默时避免重叠提示音
+                    if (silent) {
+                        // 持续提醒服务、静音/勿扰回退或并发退避静默时避免重叠或发声
                         setSilent(true)
                     } else {
                         setDefaults(NotificationCompat.DEFAULT_VIBRATE or NotificationCompat.DEFAULT_LIGHTS)
                         setSound(soundForChannel(ctx, channel, important))
                     }
                 }
-        if (insistent) {
+        if (activeInsistent) {
             n.addAction(NotificationCompat.Action.Builder(0, ctx.getString(R.string.notif_action_stop), dismissPi).build())
         }
         if (taskId != null) {
@@ -822,7 +825,7 @@ object Notifications {
             n.addAction(NotificationCompat.Action.Builder(0, ctx.getString(R.string.notif_action_habit_open), open).build())
         }
         val built = n.build()
-        if (insistent && !silentForService) built.flags = built.flags or Notification.FLAG_INSISTENT
+        if (activeInsistent && !silentForService) built.flags = built.flags or Notification.FLAG_INSISTENT
         return built
     }
 
@@ -843,12 +846,13 @@ object Notifications {
         targetAtMs: Long? = null,
         habitId: String? = null,
         habitDate: String? = null,
+        mutedFallback: Boolean = false,
     ) {
         if (!canPost(ctx)) return
         val now = System.currentTimeMillis()
         // 同一时刻多个普通提醒齐发时，仅首条发声，后续 3 秒内静音弹出，避免提示音碰撞
-        val throttled = !insistent && !important && (now - lastOrdinaryAlertAtMs) in 0 until BURST_COOLDOWN_MS
-        if (!insistent && !important && !throttled) {
+        val throttled = !mutedFallback && !insistent && !important && (now - lastOrdinaryAlertAtMs) in 0 until BURST_COOLDOWN_MS
+        if (!mutedFallback && !insistent && !important && !throttled) {
             lastOrdinaryAlertAtMs = now
         }
         val built =
@@ -867,6 +871,7 @@ object Notifications {
                 courseEndPeriod = courseEndPeriod,
                 digestDate = digestDate,
                 silentForService = throttled,
+                mutedFallback = mutedFallback,
                 targetAtMs = targetAtMs,
                 habitId = habitId,
                 habitDate = habitDate,
@@ -876,11 +881,11 @@ object Notifications {
         } catch (_: SecurityException) {
             // Permission revoked concurrently after canPost(ctx).
         }
-        if (channel in REMINDER_CHANNELS) {
+        if (channel in REMINDER_CHANNELS && !mutedFallback) {
             postedReminderIds += id
             registerVolumeDismissReceiver(ctx.applicationContext ?: ctx)
         }
-        if (!insistent && !throttled) {
+        if (!mutedFallback && !insistent && !throttled) {
             playFallbackSoundIfChannelSilenced(ctx, channel, important)
         }
     }

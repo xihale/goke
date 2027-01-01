@@ -12,6 +12,7 @@ import androidx.test.core.app.ApplicationProvider
 import app.goke.GokeApp
 import app.goke.R
 import app.goke.SmokeTestApp
+import app.goke.core.campus.WorkStudyAdapter
 import app.goke.core.change.Change
 import app.goke.core.change.ChangeSet
 import app.goke.core.model.Course
@@ -41,6 +42,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.temporal.TemporalAdjusters
+import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w411dp-h915dp-xxhdpi", application = SmokeTestApp::class)
@@ -282,5 +284,82 @@ class MeNavRowsGatingTest {
         assertTrue("CountdownsNavRow consumes snap.events and should recompute", (counts["CountdownsNavRowCompute"] ?: 0) > countdownsCompute0)
         assertEquals("WorkStudyNavRow must skip recomputation on event edit", workStudyCompute0, counts["WorkStudyNavRowCompute"] ?: 0)
         rule.onNodeWithText(app.getString(R.string.countdowns_nav_count, 1)).assertIsDisplayed()
+    }
+
+    @Test
+    fun offscreenSettingsMutationsSkipWorkStudyAndRepairNavRowsAndGateHydrate() {
+        val app = ApplicationProvider.getApplicationContext<GokeApp>()
+        runBlocking { app.repo.load() }
+        val initialWage = app.settings.value.workStudyHourlyWage
+        val initialRepairPrefs = app.settings.value.repairDraftPrefs
+        val hydrateCalls = AtomicInteger(0)
+        val delegate = app.workStudy
+        val recordingWorkStudy =
+            object : WorkStudyAdapter by delegate {
+                override val isSupported: Boolean = true
+
+                override fun hydrate() {
+                    hydrateCalls.incrementAndGet()
+                }
+            }
+        app.setWorkStudyForTest(recordingWorkStudy)
+
+        val visibleState = mutableStateOf(false)
+        val counts = mutableMapOf<String, Int>()
+        try {
+            rule.setContent {
+                GokeTheme(settings = Settings()) {
+                    CompositionLocalProvider(
+                        LocalApp provides app,
+                        LocalTabVisible provides visibleState,
+                        LocalRecompositionCounter provides { key ->
+                            counts[key] = (counts[key] ?: 0) + 1
+                        },
+                    ) {
+                        Column {
+                            WorkStudyNavRow(onOpen = {})
+                            ErkeNavRow(onOpen = {})
+                            RepairNavRow(onOpen = {})
+                        }
+                    }
+                }
+            }
+            rule.waitForIdle()
+
+            assertEquals("WorkStudyNavRow must not hydrate while tab is hidden", 0, hydrateCalls.get())
+            val workStudyRowAtHide = counts["WorkStudyNavRow"] ?: 0
+            val repairRowAtHide = counts["RepairNavRow"] ?: 0
+
+            app.settings.update {
+                it.copy(
+                    workStudyHourlyWage = initialWage + 5f,
+                    repairDraftPrefs =
+                        it.repairDraftPrefs.copy(
+                            locallyCompletedOrderIds = it.repairDraftPrefs.locallyCompletedOrderIds + "order-gating-test",
+                        ),
+                )
+            }
+            rule.mainClock.advanceTimeBy(1_000L)
+            rule.waitForIdle()
+
+            assertEquals("WorkStudyNavRow must not recompose offscreen on settings update", workStudyRowAtHide, counts["WorkStudyNavRow"] ?: 0)
+            assertEquals("RepairNavRow must not recompose offscreen on settings update", repairRowAtHide, counts["RepairNavRow"] ?: 0)
+            assertEquals("WorkStudyNavRow must still not hydrate while hidden", 0, hydrateCalls.get())
+
+            visibleState.value = true
+            rule.waitForIdle()
+
+            assertTrue("WorkStudyNavRow must hydrate once visible", hydrateCalls.get() > 0)
+            assertTrue("WorkStudyNavRow should recompose when visible", (counts["WorkStudyNavRow"] ?: 0) > workStudyRowAtHide)
+            assertTrue("RepairNavRow should recompose when visible", (counts["RepairNavRow"] ?: 0) > repairRowAtHide)
+        } finally {
+            app.setWorkStudyForTest(null)
+            app.settings.update {
+                it.copy(
+                    workStudyHourlyWage = initialWage,
+                    repairDraftPrefs = initialRepairPrefs,
+                )
+            }
+        }
     }
 }

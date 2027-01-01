@@ -4,6 +4,7 @@ import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import androidx.core.app.AlarmManagerCompat
 import androidx.core.content.edit
 import app.goke.R
@@ -90,21 +91,47 @@ class ReminderScheduler(
         val silent: Boolean,
     )
 
-    /** 一次完整排期：提醒列表 + 静音槽位 + 精确闹钟权限 + 时区 + 启动计数。与上次相同则完全不动 AlarmManager。 */
-    private data class Schedule(
+    /** 提醒排期快照：提醒列表 + 精确闹钟权限 + 时区 + 启动计数。与上次相同则跳过提醒闹钟操作。 */
+    private data class ReminderSchedule(
         val reminders: List<Reminder>,
+        val canExact: Boolean,
+        val zoneId: String,
+        val bootCount: Int,
+    )
+
+    private data class EffectiveMuteStart(
+        val at: LocalDateTime,
+        val silent: Boolean,
+    )
+
+    private data class EffectiveMuteSlot(
+        val start: EffectiveMuteStart?,
+        val end: LocalDateTime?,
+    )
+
+    /** 静音槽排期快照：静音槽位 + 精确闹钟权限 + 时区 + 启动计数。与上次相同则跳过静音闹钟操作。 */
+    private data class MuteSchedule(
         val mutes: List<MuteSlot>,
         val canExact: Boolean,
         val zoneId: String,
         val bootCount: Int,
     )
 
+    private class MuteState(
+        val schedule: MuteSchedule,
+        val effective: List<EffectiveMuteSlot>,
+    )
+
     @Volatile
-    private var lastSchedule: Schedule? = null
+    private var lastReminderSchedule: ReminderSchedule? = null
+
+    @Volatile
+    private var lastMuteState: MuteState? = null
 
     /** 清空内存与持久化排期签名（开机、升级、改时间/时区时由 [BootReceiver] 调用，强制全量重排）。 */
     fun clearPersistedSignature() {
-        lastSchedule = null
+        lastReminderSchedule = null
+        lastMuteState = null
         clearPersistedSignature(ctx)
     }
 
@@ -160,73 +187,203 @@ class ReminderScheduler(
         val mutes = computeMuteSlots(days, st, now)
         stopLingering(snap, st, now)
         val bootCount = bootCountProvider(ctx)
-        val schedule = Schedule(list, mutes, canExact, zone.id, bootCount)
-        if (schedule == lastSchedule) return@withContext
-        val signature = computeSignature(schedule)
+        val reminderSchedule = ReminderSchedule(list, canExact, zone.id, bootCount)
+        val muteSchedule = MuteSchedule(mutes, canExact, zone.id, bootCount)
+        if (reminderSchedule == lastReminderSchedule && muteSchedule == lastMuteState?.schedule) return@withContext
         val sp = ctx.getSharedPreferences(SIG_PREFS_NAME, Context.MODE_PRIVATE)
-        if (lastSchedule == null && sp.getString(KEY_SIGNATURE, null) == signature) {
-            lastSchedule = schedule
-            return@withContext
-        }
-        val hadMutes =
-            if (lastSchedule != null) {
-                !lastSchedule?.mutes.isNullOrEmpty()
-            } else {
-                sp.getBoolean(KEY_HAD_MUTES, true)
+        val newReminderSig = reconcileReminders(reminderSchedule, zone, sp)
+        val newMuteSig = reconcileMutes(muteSchedule, now, zone, sp)
+        if (newReminderSig != null || newMuteSig != null) {
+            sp.edit {
+                if (newReminderSig != null) putString(KEY_REMINDER_SIGNATURE, newReminderSig)
+                if (newMuteSig != null) {
+                    putString(KEY_MUTE_SIGNATURE, newMuteSig)
+                    putBoolean(KEY_HAD_MUTES, mutes.isNotEmpty())
+                }
+                remove(KEY_SIGNATURE)
             }
-        lastSchedule = schedule
-        cancelAll()
-        list.forEachIndexed { i, r ->
-            val notifId = if (r.persistent && r.taskId != null) persistentNotifId(r.taskId, r.key.startsWith("b")) else r.key.hashCode()
-            val intent =
-                Intent(ctx, ReminderReceiver::class.java)
-                    .putExtra(ReminderReceiver.EXTRA_TITLE, r.title)
-                    .putExtra(ReminderReceiver.EXTRA_TEXT, r.text)
-                    .putExtra(ReminderReceiver.EXTRA_ID, notifId)
-                    .putExtra(ReminderReceiver.EXTRA_TASK_ID, r.taskId)
-                    .putExtra(ReminderReceiver.EXTRA_COURSE_ID, r.courseId)
-                    .putExtra(ReminderReceiver.EXTRA_PERSISTENT, r.persistent)
-                    .putExtra(ReminderReceiver.EXTRA_IMPORTANT, r.important)
-                    .putExtra(ReminderReceiver.EXTRA_DIGEST, r.digest)
-                    .putExtra(ReminderReceiver.EXTRA_HABIT_ID, r.habitId)
-                    .apply {
-                        r.courseDate?.let { putExtra(ReminderReceiver.EXTRA_COURSE_DATE, it.toString()) }
-                        r.courseStartPeriod?.let { putExtra(ReminderReceiver.EXTRA_COURSE_START_PERIOD, it) }
-                        r.courseEndPeriod?.let { putExtra(ReminderReceiver.EXTRA_COURSE_END_PERIOD, it) }
-                        r.digestDate?.let { putExtra(ReminderReceiver.EXTRA_DIGEST_DATE, it.toString()) }
-                        r.targetAt?.let { putExtra(ReminderReceiver.EXTRA_TARGET_AT_MS, it.atZone(zone).toInstant().toEpochMilli()) }
-                        r.habitDate?.let { putExtra(ReminderReceiver.EXTRA_HABIT_DATE, it.toString()) }
-                    }
-            val pi = PendingIntent.getBroadcast(ctx, i, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-            val at =
-                r.triggerAt
-                    .atZone(zone)
-                    .toInstant()
-                    .toEpochMilli()
-            runCatching {
+        }
+    }
+
+    private fun reconcileReminders(
+        next: ReminderSchedule,
+        zone: ZoneId,
+        sp: SharedPreferences,
+    ): String? {
+        val prev = lastReminderSchedule
+        if (next == prev) return null
+        val signature = computeReminderSignature(next)
+        if (prev == null && sp.getString(KEY_REMINDER_SIGNATURE, null) == signature) {
+            lastReminderSchedule = next
+            return null
+        }
+        val canWarmDiff =
+            prev != null &&
+                prev.canExact == next.canExact &&
+                prev.zoneId == next.zoneId &&
+                prev.bootCount == next.bootCount
+        lastReminderSchedule = next
+        if (canWarmDiff) {
+            val prevList = prev.reminders
+            val nextList = next.reminders
+            val count = maxOf(prevList.size, nextList.size)
+            for (i in 0 until count) {
+                val oldItem = prevList.getOrNull(i)
+                val newItem = nextList.getOrNull(i)
                 when {
-                    r.digest -> am.setWindow(AlarmManager.RTC_WAKEUP, at, DIGEST_ALARM_WINDOW_MILLIS, pi)
-                    r.habitId != null -> am.setWindow(AlarmManager.RTC_WAKEUP, at, HABIT_ALARM_WINDOW_MILLIS, pi)
-                    canExact -> am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
-                    else -> am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+                    oldItem == newItem -> continue
+                    newItem != null -> scheduleReminderSlot(i, newItem, zone, next.canExact)
+                    else -> cancelReminderSlot(i)
                 }
             }
-        }
-        // 旧静音槽只有在上次排过（或这次要排）时才需要取消；autoMute 关闭时走这条路径清干净
-        if (hadMutes || mutes.isNotEmpty()) cancelMutes()
-        mutes.forEachIndexed { i, slot ->
-            val mode = if (slot.silent) MuteReceiver.MODE_SILENT else MuteReceiver.MODE_VIBRATE
-            val startPi = mutePi(ACTION_PREFIX_MUTE + i, MuteReceiver.ACTION_MUTE, MUTE_BASE + 2 * i, mode)
-            val endPi = mutePi(ACTION_PREFIX_MUTE + i, MuteReceiver.ACTION_UNMUTE, MUTE_BASE + 2 * i + 1)
-            val hasAdjacentNext = mutes.getOrNull(i + 1)?.start == slot.end
-            runCatching {
-                if (slot.start.isAfter(now)) setAlarm(slot.start, zone, canExact, startPi)
-                if (!hasAdjacentNext && slot.end.isAfter(now)) setAlarm(slot.end, zone, canExact, endPi)
+        } else {
+            cancelAll()
+            next.reminders.forEachIndexed { i, r ->
+                scheduleReminderSlot(i, r, zone, next.canExact)
             }
         }
-        sp.edit {
-            putString(KEY_SIGNATURE, signature)
-            putBoolean(KEY_HAD_MUTES, mutes.isNotEmpty())
+        return signature
+    }
+
+    private fun scheduleReminderSlot(
+        index: Int,
+        r: Reminder,
+        zone: ZoneId,
+        canExact: Boolean,
+    ) {
+        val notifId = if (r.persistent && r.taskId != null) persistentNotifId(r.taskId, r.key.startsWith("b")) else r.key.hashCode()
+        val intent =
+            Intent(ctx, ReminderReceiver::class.java)
+                .putExtra(ReminderReceiver.EXTRA_TITLE, r.title)
+                .putExtra(ReminderReceiver.EXTRA_TEXT, r.text)
+                .putExtra(ReminderReceiver.EXTRA_ID, notifId)
+                .putExtra(ReminderReceiver.EXTRA_TASK_ID, r.taskId)
+                .putExtra(ReminderReceiver.EXTRA_COURSE_ID, r.courseId)
+                .putExtra(ReminderReceiver.EXTRA_PERSISTENT, r.persistent)
+                .putExtra(ReminderReceiver.EXTRA_IMPORTANT, r.important)
+                .putExtra(ReminderReceiver.EXTRA_DIGEST, r.digest)
+                .putExtra(ReminderReceiver.EXTRA_HABIT_ID, r.habitId)
+                .apply {
+                    r.courseDate?.let { putExtra(ReminderReceiver.EXTRA_COURSE_DATE, it.toString()) }
+                    r.courseStartPeriod?.let { putExtra(ReminderReceiver.EXTRA_COURSE_START_PERIOD, it) }
+                    r.courseEndPeriod?.let { putExtra(ReminderReceiver.EXTRA_COURSE_END_PERIOD, it) }
+                    r.digestDate?.let { putExtra(ReminderReceiver.EXTRA_DIGEST_DATE, it.toString()) }
+                    r.targetAt?.let { putExtra(ReminderReceiver.EXTRA_TARGET_AT_MS, it.atZone(zone).toInstant().toEpochMilli()) }
+                    r.habitDate?.let { putExtra(ReminderReceiver.EXTRA_HABIT_DATE, it.toString()) }
+                }
+        val pi = PendingIntent.getBroadcast(ctx, index, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val at =
+            r.triggerAt
+                .atZone(zone)
+                .toInstant()
+                .toEpochMilli()
+        runCatching {
+            when {
+                r.digest -> am.setWindow(AlarmManager.RTC_WAKEUP, at, DIGEST_ALARM_WINDOW_MILLIS, pi)
+                r.habitId != null -> am.setWindow(AlarmManager.RTC_WAKEUP, at, HABIT_ALARM_WINDOW_MILLIS, pi)
+                canExact -> am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+                else -> am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+            }
+        }
+    }
+
+    private fun effectiveMuteSlots(
+        mutes: List<MuteSlot>,
+        now: LocalDateTime,
+    ): List<EffectiveMuteSlot> =
+        mutes.mapIndexed { i, slot ->
+            val hasAdjacentNext = mutes.getOrNull(i + 1)?.start == slot.end
+            EffectiveMuteSlot(
+                start = if (slot.start.isAfter(now)) EffectiveMuteStart(slot.start, slot.silent) else null,
+                end = if (!hasAdjacentNext && slot.end.isAfter(now)) slot.end else null,
+            )
+        }
+
+    private fun reconcileMutes(
+        next: MuteSchedule,
+        now: LocalDateTime,
+        zone: ZoneId,
+        sp: SharedPreferences,
+    ): String? {
+        val prevState = lastMuteState
+        val prev = prevState?.schedule
+        if (next == prev) return null
+        val signature = computeMuteSignature(next)
+        val nextEffective = effectiveMuteSlots(next.mutes, now)
+        if (prev == null && sp.getString(KEY_MUTE_SIGNATURE, null) == signature) {
+            lastMuteState = MuteState(next, nextEffective)
+            return null
+        }
+        val canWarmDiff =
+            prev != null &&
+                prev.canExact == next.canExact &&
+                prev.zoneId == next.zoneId &&
+                prev.bootCount == next.bootCount
+        lastMuteState = MuteState(next, nextEffective)
+        if (canWarmDiff) {
+            val prevEffective = prevState.effective
+            val count = maxOf(prevEffective.size, nextEffective.size)
+            for (i in 0 until count) {
+                val oldSlot = prevEffective.getOrNull(i)
+                val newSlot = nextEffective.getOrNull(i)
+                val oldStart = oldSlot?.start
+                val newStart = newSlot?.start
+                if (oldStart != newStart) {
+                    if (newStart != null) {
+                        scheduleMuteStart(i, newStart, zone, next.canExact)
+                    } else {
+                        cancelMuteSlot(MUTE_BASE + 2 * i, MuteReceiver.ACTION_MUTE)
+                    }
+                }
+                val oldEnd = oldSlot?.end
+                val newEnd = newSlot?.end
+                if (oldEnd != newEnd) {
+                    if (newEnd != null) {
+                        scheduleMuteEnd(i, newEnd, zone, next.canExact)
+                    } else {
+                        cancelMuteSlot(MUTE_BASE + 2 * i + 1, MuteReceiver.ACTION_UNMUTE)
+                    }
+                }
+            }
+        } else {
+            val hadMutes =
+                if (prev != null) {
+                    prev.mutes.isNotEmpty()
+                } else {
+                    sp.getBoolean(KEY_HAD_MUTES, true)
+                }
+            // 旧静音槽只有在上次排过（或这次要排）时才需要取消；autoMute 关闭时走这条路径清干净
+            if (hadMutes || next.mutes.isNotEmpty()) cancelMutes()
+            nextEffective.forEachIndexed { i, slot ->
+                slot.start?.let { scheduleMuteStart(i, it, zone, next.canExact) }
+                slot.end?.let { scheduleMuteEnd(i, it, zone, next.canExact) }
+            }
+        }
+        return signature
+    }
+
+    private fun scheduleMuteStart(
+        index: Int,
+        start: EffectiveMuteStart,
+        zone: ZoneId,
+        canExact: Boolean,
+    ) {
+        val mode = if (start.silent) MuteReceiver.MODE_SILENT else MuteReceiver.MODE_VIBRATE
+        val startPi = mutePi(ACTION_PREFIX_MUTE + index, MuteReceiver.ACTION_MUTE, MUTE_BASE + 2 * index, mode)
+        runCatching {
+            setAlarm(start.at, zone, canExact, startPi)
+        }
+    }
+
+    private fun scheduleMuteEnd(
+        index: Int,
+        end: LocalDateTime,
+        zone: ZoneId,
+        canExact: Boolean,
+    ) {
+        val endPi = mutePi(ACTION_PREFIX_MUTE + index, MuteReceiver.ACTION_UNMUTE, MUTE_BASE + 2 * index + 1)
+        runCatching {
+            setAlarm(end, zone, canExact, endPi)
         }
     }
 
@@ -381,19 +538,23 @@ class ReminderScheduler(
         }.isSuccess
     }
 
+    private fun cancelReminderSlot(index: Int) {
+        val pi =
+            PendingIntent.getBroadcast(
+                ctx,
+                index,
+                Intent(ctx, ReminderReceiver::class.java),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_NO_CREATE,
+            )
+        if (pi != null) {
+            am.cancel(pi)
+            pi.cancel()
+        }
+    }
+
     private fun cancelAll() {
         for (i in 0 until MAX) {
-            val pi =
-                PendingIntent.getBroadcast(
-                    ctx,
-                    i,
-                    Intent(ctx, ReminderReceiver::class.java),
-                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_NO_CREATE,
-                )
-            if (pi != null) {
-                am.cancel(pi)
-                pi.cancel()
-            }
+            cancelReminderSlot(i)
         }
     }
 
@@ -416,11 +577,15 @@ class ReminderScheduler(
         private val ALL_DAY_REMIND_AT = LocalTime.of(9, 0)
         internal const val SIG_PREFS_NAME = "goke_reminder_schedule_sig"
         internal const val KEY_SIGNATURE = "schedule_sig"
+        internal const val KEY_REMINDER_SIGNATURE = "reminder_schedule_sig"
+        internal const val KEY_MUTE_SIGNATURE = "mute_schedule_sig"
         private const val KEY_HAD_MUTES = "had_mutes"
 
         fun clearPersistedSignature(ctx: Context) {
             ctx.getSharedPreferences(SIG_PREFS_NAME, Context.MODE_PRIVATE).edit {
                 remove(KEY_SIGNATURE)
+                remove(KEY_REMINDER_SIGNATURE)
+                remove(KEY_MUTE_SIGNATURE)
             }
         }
 
@@ -429,7 +594,7 @@ class ReminderScheduler(
                 AndroidSettings.Global.getInt(ctx.contentResolver, AndroidSettings.Global.BOOT_COUNT, -1)
             }.getOrDefault(-1)
 
-        private fun computeSignature(schedule: Schedule): String {
+        private fun computeReminderSignature(schedule: ReminderSchedule): String {
             val md = MessageDigest.getInstance("SHA-256")
 
             fun feed(value: String?) {
@@ -438,7 +603,7 @@ class ReminderScheduler(
                 md.update(0x1F)
             }
 
-            feed("v3")
+            feed("v4-reminders")
             feed(schedule.bootCount.toString())
             feed(schedule.zoneId)
             feed(if (schedule.canExact) "1" else "0")
@@ -462,6 +627,22 @@ class ReminderScheduler(
                 feed(r.habitDate?.toString())
                 md.update(0x1E)
             }
+            return md.digest().joinToString("") { "%02x".format(it) }
+        }
+
+        private fun computeMuteSignature(schedule: MuteSchedule): String {
+            val md = MessageDigest.getInstance("SHA-256")
+
+            fun feed(value: String?) {
+                val bytes = (value ?: "\u0000").toByteArray(Charsets.UTF_8)
+                md.update(bytes)
+                md.update(0x1F)
+            }
+
+            feed("v4-mutes")
+            feed(schedule.bootCount.toString())
+            feed(schedule.zoneId)
+            feed(if (schedule.canExact) "1" else "0")
             feed(schedule.mutes.size.toString())
             for (m in schedule.mutes) {
                 feed(m.start.toString())

@@ -416,7 +416,7 @@ class ColdStartGuardTest {
             val readyFlow = readyField.get(app.repo) as MutableStateFlow<Boolean>
             readyFlow.value = false
 
-            awaitAsyncBroadcast(receiverFilter = { it is WidgetTickReceiver }) {
+            awaitAsyncBroadcast(receiverClass = WidgetTickReceiver::class.java) {
                 WidgetTickReceiver().onReceive(app, Intent(WidgetTickReceiver.ACTION_TICK))
                 Thread.sleep(80)
                 assertTrue("Tick must wait for repo.ready before refreshing", shadowAm.scheduledAlarms.isEmpty())
@@ -535,13 +535,13 @@ class ColdStartGuardTest {
         waitUntil { app.repo.ready.value }
 
         val shadowMgr = shadowOf(AppWidgetManager.getInstance(app))
-        awaitAsyncBroadcast {
+        awaitAsyncBroadcast(receiverClass = TodayWidgetProvider::class.java) {
             shadowMgr.createWidget(TodayWidgetProvider::class.java, R.layout.widget_today)
         }
 
         val am = app.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         am.cancelAll()
-        awaitAsyncBroadcast(receiverFilter = { it is WidgetTickReceiver }) {
+        awaitAsyncBroadcast(receiverClass = WidgetTickReceiver::class.java) {
             WidgetTickReceiver().onReceive(app, Intent(WidgetTickReceiver.ACTION_TICK))
         }
         assertTickScheduled(am)
@@ -558,7 +558,7 @@ class ColdStartGuardTest {
         )
 
         // Installing an ExamWidgetProvider still hydrates jxfw on demand
-        awaitAsyncBroadcast(receiverFilter = { it is ExamWidgetProvider }) {
+        awaitAsyncBroadcast(receiverClass = ExamWidgetProvider::class.java) {
             shadowMgr.createWidget(ExamWidgetProvider::class.java, R.layout.widget_exam_wide)
         }
         assertTrue(
@@ -756,12 +756,14 @@ class ColdStartGuardTest {
 
     private fun <T> awaitAsyncBroadcast(
         count: Int = 1,
-        receiverFilter: (BroadcastReceiver) -> Boolean = { true },
+        receiverClass: Class<out BroadcastReceiver>? = null,
         action: () -> T,
     ): T {
         val latch = CountDownLatch(count)
         WidgetKit.onAsyncBroadcastFinishedForTest = { receiver ->
-            if (receiverFilter(receiver)) latch.countDown()
+            if (receiverClass == null || receiverClass.isInstance(receiver)) {
+                latch.countDown()
+            }
         }
         return try {
             action().also {

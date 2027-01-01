@@ -2284,4 +2284,265 @@ class WebDavSyncCoreTest {
             "SyncCrypto.decodeBundle(enc):    after=${"%.2f".format(decodeEncAfter.msPerOp)}ms (${"%.0f".format(decodeEncAfter.kibPerOp)} KiB, incl. PBKDF2 10k)",
         )
     }
+
+    @Test
+    fun `encodeBundle with SyncDerivedKey generates unique 96-bit nonces without re-running PBKDF2`() {
+        SyncCrypto.clearKeyCache()
+        val derivations = AtomicInteger(0)
+        SyncCrypto.onPbkdf2DerivedForTest = { derivations.incrementAndGet() }
+        try {
+            val passphrase = "reused-session-passphrase"
+            val derivedKey = SyncCrypto.deriveBatchKey(passphrase, iterations = 10_000)
+            assertEquals(1, derivations.get())
+
+            val bundle = sampleBundle()
+            val encodedPayloads = (1..4).map { SyncCrypto.encodeBundle(bundle, derivedKey) }
+            assertEquals(1, derivations.get())
+
+            val envelopes =
+                encodedPayloads.map { payload ->
+                    MintJson.decodeFromString(SyncEnvelope.serializer(), payload.toString(Charsets.UTF_8))
+                }
+            assertEquals(setOf(derivedKey.saltBase64), envelopes.map { it.salt }.toSet())
+            assertEquals(4, envelopes.map { it.nonce }.toSet().size)
+            for (env in envelopes) {
+                assertEquals(SyncEnvelope.FORMAT, env.format)
+                assertEquals(SyncEnvelope.VERSION, env.version)
+                assertTrue(env.encrypted)
+                assertEquals(SyncEnvelope.KDF_PBKDF2_SHA256, env.kdf)
+                assertEquals(SyncEnvelope.CIPHER_AES_256_GCM, env.cipher)
+                assertEquals(10_000, env.iterations)
+                assertEquals(SyncEnvelope.NONCE_BYTES, Base64.getDecoder().decode(env.nonce).size)
+            }
+
+            // Decoding all 4 payloads with the same salt/passphrase only derives once and hits the decrypt cache on subsequent calls
+            encodedPayloads.forEach { payload ->
+                assertEquals(bundle, SyncCrypto.decodeBundle(payload, passphrase))
+            }
+            assertEquals(2, derivations.get())
+        } finally {
+            SyncCrypto.onPbkdf2DerivedForTest = null
+            SyncCrypto.clearKeyCache()
+        }
+    }
+
+    @Test
+    fun `bounded decrypt key cache enforces LRU eviction, passphrase isolation, and clearKeyCache`() {
+        SyncCrypto.clearKeyCache()
+        val derivations = AtomicInteger(0)
+        SyncCrypto.onPbkdf2DerivedForTest = { derivations.incrementAndGet() }
+        try {
+            val bundle = sampleBundle()
+            val passphraseA = "cache-passphrase-A"
+            val passphraseB = "cache-passphrase-B"
+            val payloadA = SyncCrypto.encodeBundle(bundle, passphraseA, iterations = 10_000)
+
+            // Reset after setup encode
+            derivations.set(0)
+
+            // First decode derives once; second decode hits the cache
+            assertEquals(bundle, SyncCrypto.decodeBundle(payloadA, passphraseA))
+            assertEquals(1, derivations.get())
+            assertEquals(1, SyncCrypto.keyCacheSizeForTest())
+
+            assertEquals(bundle, SyncCrypto.decodeBundle(payloadA, passphraseA))
+            assertEquals(1, derivations.get())
+
+            // Different passphrase with same salt must NOT hit cached key for passphraseA
+            val wrongErr =
+                assertThrows(SyncCryptoException::class.java) {
+                    SyncCrypto.decodeBundle(payloadA, passphraseB)
+                }
+            assertEquals(SyncCryptoErrorCode.WRONG_PASSPHRASE_OR_CORRUPTED, wrongErr.code)
+            assertEquals(2, derivations.get())
+
+            // Original passphrase still hits cache
+            assertEquals(bundle, SyncCrypto.decodeBundle(payloadA, passphraseA))
+            assertEquals(2, derivations.get())
+
+            // clearKeyCache() evicts all entries and forces re-derivation
+            SyncCrypto.clearKeyCache()
+            assertEquals(0, SyncCrypto.keyCacheSizeForTest())
+            assertEquals(bundle, SyncCrypto.decodeBundle(payloadA, passphraseA))
+            assertEquals(3, derivations.get())
+
+            // LRU eviction bound: fill beyond MAX_CACHED_DERIVED_KEYS (32)
+            SyncCrypto.clearKeyCache()
+            val totalDistinct = SyncCrypto.MAX_CACHED_DERIVED_KEYS + 4
+            val distinctPayloads =
+                (0 until totalDistinct).map {
+                    SyncCrypto.encodeBundle(bundle, passphraseA, iterations = 10_000)
+                }
+            derivations.set(0)
+
+            distinctPayloads.forEach { payload ->
+                assertEquals(bundle, SyncCrypto.decodeBundle(payload, passphraseA))
+            }
+            assertEquals(totalDistinct, derivations.get())
+            assertEquals(SyncCrypto.MAX_CACHED_DERIVED_KEYS, SyncCrypto.keyCacheSizeForTest())
+
+            // Most recently used entry is still cached (0 extra derivations)
+            assertEquals(bundle, SyncCrypto.decodeBundle(distinctPayloads.last(), passphraseA))
+            assertEquals(totalDistinct, derivations.get())
+
+            // Oldest entry was evicted (1 extra derivation)
+            assertEquals(bundle, SyncCrypto.decodeBundle(distinctPayloads.first(), passphraseA))
+            assertEquals(totalDistinct + 1, derivations.get())
+            assertEquals(SyncCrypto.MAX_CACHED_DERIVED_KEYS, SyncCrypto.keyCacheSizeForTest())
+        } finally {
+            SyncCrypto.onPbkdf2DerivedForTest = null
+            SyncCrypto.clearKeyCache()
+        }
+    }
+
+    @Test
+    fun `WebDavClient multi-step sync reuses session write key with unique nonces and caches remote decrypt key`() {
+        SyncCrypto.clearKeyCache()
+        val passphrase = "multi-step-sync-pass"
+        val remoteTask1 = Task(id = "t-remote-1", title = "Remote 1", updatedAt = 4000L)
+        val remoteTask2 = Task(id = "t-remote-2", title = "Remote 2", updatedAt = 4500L)
+        val remoteBatchKey = SyncCrypto.deriveBatchKey(passphrase, iterations = 10_000)
+        val remotePayload1 = SyncCrypto.encodeBundle(ExportBundle(exportedAt = 4000L, snapshot = Snapshot(tasks = listOf(remoteTask1))), remoteBatchKey)
+        val remotePayload2 = SyncCrypto.encodeBundle(ExportBundle(exportedAt = 4500L, snapshot = Snapshot(tasks = listOf(remoteTask1, remoteTask2))), remoteBatchKey)
+
+        val putBodies = mutableListOf<ByteArray>()
+        var getCalls = 0
+        var putCalls = 0
+        val transport =
+            object : WebDavTransport {
+                override fun execute(request: WebDavHttpRequest): WebDavHttpResponse =
+                    when (request.method) {
+                        "PROPFIND" -> {
+                            WebDavHttpResponse(207)
+                        }
+
+                        "GET" -> {
+                            getCalls++
+                            if (getCalls == 1) {
+                                WebDavHttpResponse(200, mapOf("ETag" to "\"e2\""), remotePayload1)
+                            } else {
+                                WebDavHttpResponse(200, mapOf("ETag" to "\"e3\""), remotePayload2)
+                            }
+                        }
+
+                        "PUT" -> {
+                            putCalls++
+                            putBodies.add(request.body ?: ByteArray(0))
+                            when (putCalls) {
+                                // 1: optimistic PUT hits 412; 2: first merged PUT hits 412 conflict retry; 3: retry merged PUT succeeds
+                                1, 2 -> WebDavHttpResponse(412)
+
+                                else -> WebDavHttpResponse(204, mapOf("ETag" to "\"e4\""))
+                            }
+                        }
+
+                        else -> {
+                            WebDavHttpResponse(200)
+                        }
+                    }
+            }
+
+        val config =
+            WebDavConfig(
+                serverUrl = "https://dav.example.com",
+                username = "user",
+                password = "pass",
+                remotePath = "/goke-sync",
+                passphrase = passphrase,
+            )
+        val localTask = Task(id = "t-local", title = "Local", updatedAt = 5000L)
+        val client = WebDavClient(transport = transport, clock = { 6000L })
+
+        val derivations = AtomicInteger(0)
+        SyncCrypto.onPbkdf2DerivedForTest = { derivations.incrementAndGet() }
+        try {
+            val outcome =
+                client.sync(
+                    config = config,
+                    localProvider = { Snapshot(tasks = listOf(localTask)) to emptyList() },
+                    onApplyRemote = {},
+                    shouldWriteRemoteBackup = false,
+                    maxConflictRetries = 2,
+                    optimisticPutEtag = "\"e1\"",
+                )
+
+            assertEquals("\"e4\"", outcome.etag)
+            assertEquals(3, putBodies.size)
+            assertEquals(2, getCalls)
+
+            // 1 derivation for sessionWriteKey (shared across all 3 PUTs) + 1 derivation for remoteBatchKey (cached across both GETs) = 2 total
+            assertEquals(2, derivations.get())
+
+            val putEnvelopes =
+                putBodies.map { body ->
+                    MintJson.decodeFromString(SyncEnvelope.serializer(), body.toString(Charsets.UTF_8))
+                }
+            // All 3 PUTs share the session salt but each uses a fresh random 96-bit nonce
+            assertEquals(1, putEnvelopes.map { it.salt }.toSet().size)
+            assertEquals(3, putEnvelopes.map { it.nonce }.toSet().size)
+            putEnvelopes.forEach { env ->
+                assertEquals(SyncEnvelope.NONCE_BYTES, Base64.getDecoder().decode(env.nonce).size)
+            }
+
+            // Final uploaded payload decrypts cleanly to merged snapshot
+            val finalDecoded = SyncCrypto.decodeBundle(putBodies.last(), passphrase)
+            assertNotNull(finalDecoded.snapshot.find("t-local"))
+            assertNotNull(finalDecoded.snapshot.find("t-remote-1"))
+            assertNotNull(finalDecoded.snapshot.find("t-remote-2"))
+        } finally {
+            SyncCrypto.onPbkdf2DerivedForTest = null
+            SyncCrypto.clearKeyCache()
+        }
+    }
+
+    @Test
+    fun `public WebDavClient downloadAttachment reuses bounded decrypt cache across sequential downloads`() {
+        SyncCrypto.clearKeyCache()
+        val passphrase = "ondemand-attachment-pass"
+        val batchKey = SyncCrypto.deriveBatchKey(passphrase, iterations = 10_000)
+
+        val plain1 = "first-on-demand-attachment".toByteArray(Charsets.UTF_8)
+        val plain2 = "second-on-demand-attachment".toByteArray(Charsets.UTF_8)
+        val enc1 = ByteArrayOutputStream().also { SyncCrypto.encodeAttachmentBlobToStream(plain1, batchKey, it) }.toByteArray()
+        val enc2 = ByteArrayOutputStream().also { SyncCrypto.encodeAttachmentBlobToStream(plain2, batchKey, it) }.toByteArray()
+
+        val remote =
+            mapOf(
+                "file1.pdf.enc" to enc1,
+                "file2.pdf.enc" to enc2,
+            )
+        val transport =
+            object : WebDavTransport {
+                override fun execute(request: WebDavHttpRequest): WebDavHttpResponse {
+                    val found = remote.entries.firstOrNull { request.url.endsWith(it.key) }?.value
+                    return if (found != null) {
+                        WebDavHttpResponse(200, emptyMap(), found)
+                    } else {
+                        WebDavHttpResponse(404)
+                    }
+                }
+            }
+        val config =
+            WebDavConfig(
+                serverUrl = "https://dav.example.com",
+                username = "user",
+                password = "pass",
+                remotePath = "/goke-sync",
+                passphrase = passphrase,
+            )
+        val client = WebDavClient(transport = transport, clock = { 7000L })
+
+        val derivations = AtomicInteger(0)
+        SyncCrypto.onPbkdf2DerivedForTest = { derivations.incrementAndGet() }
+        try {
+            val downloaded1 = client.downloadAttachment(config, "file1.pdf")
+            val downloaded2 = client.downloadAttachment(config, "file2.pdf")
+            assertArrayEquals(plain1, downloaded1)
+            assertArrayEquals(plain2, downloaded2)
+            assertEquals(1, derivations.get())
+        } finally {
+            SyncCrypto.onPbkdf2DerivedForTest = null
+            SyncCrypto.clearKeyCache()
+        }
+    }
 }

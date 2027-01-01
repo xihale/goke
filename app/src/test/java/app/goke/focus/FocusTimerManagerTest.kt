@@ -138,7 +138,10 @@ class FocusTimerManagerTest {
             mode = FocusMode.POMODORO,
             workMinutes = 25,
         )
-        assertTrue("Ticker should be active while UI is foregrounded", manager.isTickerActive)
+        assertFalse("Ticker must stay stopped when zero UI consumers are registered", manager.isTickerActive)
+
+        val unregister = manager.registerUiConsumer(FocusTickCadence.SECOND)
+        assertTrue("Ticker should be active while UI is foregrounded with a consumer", manager.isTickerActive)
 
         // Move app to background -> ticker cancels immediately
         uiActive.value = false
@@ -155,6 +158,10 @@ class FocusTimerManagerTest {
         uiActive.value = true
         assertEquals("Returning to foreground should refresh nowMs immediately", now.get(), manager.nowMs.value)
         assertTrue("Ticker should restart when uiActive becomes true", manager.isTickerActive)
+
+        // Unregistering the last UI consumer suspends the ticker even while foregrounded
+        unregister()
+        assertFalse("Ticker must stop when all UI consumers unregister", manager.isTickerActive)
     }
 
     @Test
@@ -175,6 +182,7 @@ class FocusTimerManagerTest {
                 tickIntervalMs = 20L,
             )
 
+        val unregister = manager.registerUiConsumer(FocusTickCadence.SECOND)
         manager.start(
             taskId = "task-tick-split",
             taskTitle = "Steady session",
@@ -204,6 +212,7 @@ class FocusTimerManagerTest {
             0,
             stateEmissionsAfterStart.get(),
         )
+        unregister()
         collector.cancel()
     }
 
@@ -223,6 +232,7 @@ class FocusTimerManagerTest {
                 ids = SequentialIds(),
                 tickIntervalMs = 20L,
             )
+        val unregister = manager.registerUiConsumer(FocusTickCadence.SECOND)
 
         manager.start(
             taskId = "task-bg",
@@ -245,7 +255,124 @@ class FocusTimerManagerTest {
         manager.togglePauseResume()
         assertFalse("Resume must not start ticker when uiActive is false", manager.isTickerActive)
         assertEquals(2_000_000L + 30_000L + 10 * 60_000L, alarms.activeAlarmAtMs)
+        unregister()
     }
+
+    @Test
+    fun minuteCadenceAlignsToBoundaryClampsFinalMinuteAndUpgradesToSecond() {
+        val now = AtomicLong(3_000_000L)
+        val uiActive = MutableStateFlow(true)
+        val alarms = FakeAlarmScheduler()
+        val manager =
+            FocusTimerManager(
+                context = app,
+                repo = app.repo,
+                scope = newScope(),
+                uiActive = uiActive,
+                alarmScheduler = alarms,
+                clock = now::get,
+                ids = SequentialIds(),
+                tickIntervalMs = 20L,
+                minuteTickIntervalMs = 60_000L,
+            )
+
+        manager.start(
+            taskId = "task-cadence",
+            taskTitle = "Cadence test",
+            courseId = null,
+            courseName = null,
+            mode = FocusMode.POMODORO,
+            workMinutes = 25,
+        )
+        assertFalse("Ticker must remain suspended with zero consumers", manager.isTickerActive)
+        assertNull(manager.activeTickCadence)
+
+        // Advance clock while zero consumers are registered -> nowMs stays stale until registration
+        now.addAndGet(15_000L)
+        assertEquals(3_000_000L, manager.nowMs.value)
+
+        // Register minute consumer -> immediate refreshNow() and minute-aligned delay
+        val unregisterMinute = manager.registerUiConsumer(FocusTickCadence.MINUTE)
+        assertEquals("registerUiConsumer must refresh nowMs immediately", 3_015_000L, manager.nowMs.value)
+        assertTrue(manager.isTickerActive)
+        assertEquals(FocusTickCadence.MINUTE, manager.activeTickCadence)
+
+        val active = requireNotNull(manager.state.value.active)
+        assertEquals(
+            "Minute cadence should align to next minute boundary",
+            45_000L,
+            manager.nextTickDelayMs(active, 3_015_000L, FocusTickCadence.MINUTE),
+        )
+        val finishAt = requireNotNull(active.expectedFinishAtMs())
+        assertEquals(
+            "Final minute delay must clamp to expectedFinishAtMs",
+            25_000L,
+            manager.nextTickDelayMs(active, finishAt - 25_000L, FocusTickCadence.MINUTE),
+        )
+
+        // Upgrade to 1-second consumer -> ticks at 1-second cadence
+        val unregisterSecond = manager.registerUiConsumer(FocusTickCadence.SECOND)
+        assertEquals(FocusTickCadence.SECOND, manager.activeTickCadence)
+        now.addAndGet(1_000L)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(25))
+        assertEquals("Upgraded SECOND consumer should advance nowMs on 1 Hz tick", now.get(), manager.nowMs.value)
+
+        // Unregistering SECOND consumer downgrades back to MINUTE while pill remains visible
+        unregisterSecond()
+        assertEquals(FocusTickCadence.MINUTE, manager.activeTickCadence)
+        assertTrue(manager.isTickerActive)
+
+        // Unregistering MINUTE consumer suspends ticker completely (idempotent on repeat call)
+        unregisterMinute()
+        unregisterMinute()
+        assertNull(manager.activeTickCadence)
+        assertFalse(manager.isTickerActive)
+    }
+
+    @Test
+    fun finishAlarmCompletesSessionWhileTickerIsStoppedWithZeroConsumers() =
+        runBlocking {
+            val now = AtomicLong(4_000_000L)
+            val uiActive = MutableStateFlow(true)
+            val alarms = FakeAlarmScheduler()
+            val manager =
+                FocusTimerManager(
+                    context = app,
+                    repo = app.repo,
+                    scope = newScope(),
+                    uiActive = uiActive,
+                    alarmScheduler = alarms,
+                    clock = now::get,
+                    ids = SequentialIds(),
+                    tickIntervalMs = 20L,
+                )
+
+            manager.start(
+                taskId = "task-alarm-no-consumer",
+                taskTitle = "Hidden pill alarm",
+                courseId = null,
+                courseName = null,
+                mode = FocusMode.POMODORO,
+                workMinutes = 5,
+            )
+            assertFalse("Ticker must remain stopped with zero consumers even when foregrounded", manager.isTickerActive)
+            assertEquals(4_000_000L + 5 * 60_000L, alarms.activeAlarmAtMs)
+
+            now.addAndGet(5 * 60_000L + 100L)
+            manager.onFinishAlarm()
+
+            assertNull("Active timer should clear on alarm completion", manager.state.value.active)
+            assertNull("Completion alarm should cancel after completion", alarms.activeAlarmAtMs)
+            val banner = manager.state.value.completedBanner
+            assertNotNull("Completed banner should be populated", banner)
+            assertEquals("task-alarm-no-consumer", banner?.taskId)
+            assertEquals(5, banner?.focusedMinutes)
+            val persisted =
+                app.repo.snapshot.value.focusSessions
+                    .filter { it.taskId == "task-alarm-no-consumer" }
+            assertEquals(1, persisted.size)
+            assertEquals(5, persisted.first().focusedMinutes)
+        }
 
     @Test
     fun completionAlarmScheduledAndCancelledAcrossLifecycleAndModes() =

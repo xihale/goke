@@ -88,6 +88,8 @@ import app.goke.core.model.Task
 import app.goke.focus.FocusAmbientConfig
 import app.goke.focus.FocusAmbientPlaybackState
 import app.goke.focus.FocusAmbientSound
+import app.goke.focus.FocusTickCadence
+import app.goke.focus.FocusTimerManager
 import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
@@ -545,7 +547,7 @@ fun FocusTimerScreen(
                 isSameTaskActive = isSameTaskActive,
                 displayMode = displayMode,
                 workMinutes = workMinutes,
-                nowMsFlow = app.focusTimer.nowMs,
+                focusTimer = app.focusTimer,
             )
 
             // Duration configuration for Pomodoro when idle
@@ -979,11 +981,15 @@ private fun FocusTimerClockReadout(
     isSameTaskActive: Boolean,
     displayMode: FocusMode,
     workMinutes: Int,
-    nowMsFlow: StateFlow<Long>,
+    focusTimer: FocusTimerManager,
 ) {
     LocalRecompositionCounter.current?.invoke("FocusTimerClockReadout")
+    DisposableEffect(focusTimer) {
+        val unregister = focusTimer.registerUiConsumer(FocusTickCadence.SECOND)
+        onDispose { unregister() }
+    }
     val scheme = MaterialTheme.colorScheme
-    val nowMsState = nowMsFlow.collectAsStateWithLifecycle()
+    val nowMsState = focusTimer.nowMs.collectAsStateWithLifecycle()
     val trackColor = scheme.surfaceContainerHighest
     val ringColor by animateColorAsState(
         targetValue =
