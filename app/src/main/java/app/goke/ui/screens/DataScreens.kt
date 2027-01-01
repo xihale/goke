@@ -137,6 +137,7 @@ import app.goke.ui.components.NavRow
 import app.goke.ui.components.SegmentedPill
 import app.goke.ui.components.SwitchRow
 import app.goke.ui.components.TonalField
+import app.goke.ui.components.mintAnimateItem
 import app.goke.ui.components.mintClickable
 import app.goke.ui.components.openAppDetailsSettings
 import app.goke.ui.components.rememberRuntimePermissionRequester
@@ -757,7 +758,12 @@ fun DataScreen(onBack: () -> Unit) {
 
     MintScreen(title = stringResource(R.string.data_title), onBack = onBack) {
         Column(Modifier.fillMaxSize()) {
-            if (busy) {
+            AnimatedVisibility(
+                visible = busy,
+                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
+                label = "data-backup-progress",
+            ) {
                 MintLinearProgressIndicator(Modifier.fillMaxWidth())
             }
             LazyColumn(
@@ -828,7 +834,10 @@ fun DataScreen(onBack: () -> Unit) {
                     }
                 }
                 item(key = "local_backups") {
-                    ExpressiveGroup(title = stringResource(R.string.section_local_backups)) {
+                    ExpressiveGroup(
+                        modifier = mintAnimateItem().animateContentSize(MintTheme.spec()),
+                        title = stringResource(R.string.section_local_backups),
+                    ) {
                         if (localBackups.isEmpty()) {
                             item {
                                 Text(

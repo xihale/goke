@@ -861,7 +861,10 @@ fun ErkeScreen(onBack: () -> Unit) {
                                             contentPadding = PaddingValues(0.dp),
                                         )
                                     }
-                                    squareError?.let { err ->
+                                    AnimatedErrorBanner(
+                                        error = squareError,
+                                        label = "erke-square-error-banner",
+                                    ) { err ->
                                         MintErrorBanner(
                                             message = ErrorMessageMapper.mapMessage(err, R.string.erke_load_failed),
                                             modifier = Modifier.padding(bottom = 10.dp),

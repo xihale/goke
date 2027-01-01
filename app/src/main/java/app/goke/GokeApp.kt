@@ -456,13 +456,17 @@ open class GokeApp : Application() {
                         }
                     }
             }
+            val initialSmsCaptureEnabled = settings.value.smsCaptureEnabled
             launch {
+                var lastSmsCaptureEnabled = initialSmsCaptureEnabled
                 settings.flow
                     .map { it.smsCaptureEnabled }
                     .distinctUntilChanged()
-                    .drop(1)
                     .collect { enabled ->
-                        ParcelSmsReceiver.syncEnabled(this@GokeApp, enabled)
+                        if (enabled != lastSmsCaptureEnabled) {
+                            lastSmsCaptureEnabled = enabled
+                            ParcelSmsReceiver.syncEnabled(this@GokeApp, enabled)
+                        }
                     }
             }
             // 数据或设置变化后重新排提醒并按切片差异定向刷新受影响的桌面小组件（防抖，避免连续编辑时反复调度）
