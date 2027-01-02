@@ -85,6 +85,30 @@ data class JxfwGradeBreakdownRow(
     val breakdown: JxfwGradeBreakdown? = null,
 )
 
+/** 通识/课程细分归属类型（基于教务 `kcflmc` 课程分类字段归一化）。 */
+@Serializable
+enum class JxfwGeneralCourseType {
+    /** 人文与社会科学类（如「人文与社会科学类」「人文社科」「人文」）。 */
+    HUMANITIES,
+
+    /** 自然科学与工程技术类（如「自然科学与工程技术类」「自然科学类」「科学素养」）。 */
+    NATURAL_SCIENCE,
+    ;
+
+    companion object {
+        /** 从教务 `kcflmc` 细分分类文案推断人文 / 自然类型；未匹配时返回 null。 */
+        fun fromSubCategory(subCategory: String): JxfwGeneralCourseType? {
+            val s = subCategory.trim()
+            if (s.isEmpty()) return null
+            return when {
+                s.contains("人文") || s.contains("社会科学") || s.contains("社科") -> HUMANITIES
+                s.contains("自然") || s.contains("科学素养") || s.contains("工程技术") -> NATURAL_SCIENCE
+                else -> null
+            }
+        }
+    }
+}
+
 /** 课程成绩条目（供成绩查询与加权均绩统计展示）。 */
 @Serializable
 data class JxfwGrade(
@@ -102,8 +126,14 @@ data class JxfwGrade(
     val unevaluated: Boolean = false,
     /** 课程分项成绩与录入详情（查卷申请明细补充；无明细或旧缓存时为 null）。 */
     val breakdown: JxfwGradeBreakdown? = null,
+    /** 教务课程细分分类（`kcflmc`，如「人文与社会科学类」「自然科学与工程技术类」；旧缓存为空）。 */
+    val subCategory: String = "",
 ) {
     val filterKey: String get() = "$term|$code|$name"
+
+    /** 由 [subCategory] 归一化得到的人文 / 自然类型；未匹配或旧缓存为空时为 null。 */
+    val generalType: JxfwGeneralCourseType?
+        get() = JxfwGeneralCourseType.fromSubCategory(subCategory)
 }
 
 /** 当前专业培养方案（教务 `xsjxjhxx!getKcDataList.action` 的只读快照，仅本机缓存）。 */
@@ -250,13 +280,15 @@ data class JxfwTargetGpaResult(
     }
 }
 
-/** 成绩汇总统计（总学分、已修/通过学分、参评学分、加权均绩、课程数）。 */
+/** 成绩汇总统计（总学分、已修/通过学分、参评学分、加权均绩、课程数及人文/自然已修学分）。 */
 data class JxfwGradeSummary(
     val totalCredits: Double,
     val gpaCredits: Double,
     val weightedGpa: Double?,
     val count: Int,
     val earnedCredits: Double = 0.0,
+    val humanitiesCredits: Double = 0.0,
+    val naturalScienceCredits: Double = 0.0,
 )
 
 /** 学年学期与成绩统计纯本地计算工具（不含任何协议解析）。 */
@@ -584,6 +616,8 @@ object JxfwParse {
         val active = filterGrades(grades, excludedKeys, excludedCategories)
         var totalCredits = 0.0
         var earnedCredits = 0.0
+        var humanitiesCredits = 0.0
+        var naturalScienceCredits = 0.0
         var gpaCredits = 0.0
         var weightedPoints = 0.0
         for (g in active) {
@@ -591,7 +625,14 @@ object JxfwParse {
             val c = g.credit ?: continue
             if (c <= 0.0) continue
             totalCredits += c
-            if (isPassedGrade(g)) earnedCredits += c
+            if (isPassedGrade(g)) {
+                earnedCredits += c
+                when (g.generalType) {
+                    JxfwGeneralCourseType.HUMANITIES -> humanitiesCredits += c
+                    JxfwGeneralCourseType.NATURAL_SCIENCE -> naturalScienceCredits += c
+                    null -> Unit
+                }
+            }
             val p = gradeGpa(g, scale) ?: continue
             gpaCredits += c
             weightedPoints += c * p
@@ -603,6 +644,8 @@ object JxfwParse {
             weightedGpa = weightedGpa,
             count = active.size,
             earnedCredits = earnedCredits,
+            humanitiesCredits = humanitiesCredits,
+            naturalScienceCredits = naturalScienceCredits,
         )
     }
 

@@ -1360,6 +1360,11 @@
     <string name="grades_detail_term">开课学期</string>
     <string name="grades_detail_credit">学分</string>
     <string name="grades_detail_category">课程类别</string>
+    <string name="grades_detail_sub_category">课程分类</string>
+    <string name="general_type_humanities">人文</string>
+    <string name="general_type_natural_science">自然</string>
+    <string name="grades_general_credits_humanities">人文 %1$s</string>
+    <string name="grades_general_credits_natural_science">自然 %1$s</string>
     <string name="grades_detail_study_mode">修读方式</string>
     <string name="grades_detail_exam_type">考试性质</string>
     <string name="grades_detail_status">状态备注</string>
@@ -1796,6 +1801,10 @@
     <string name="xk_search_key_name">课程</string>
     <string name="xk_search_key_teacher">教师</string>
     <string name="xk_search_key_category">分类</string>
+    <string name="xk_filter_humanities">人文</string>
+    <string name="xk_filter_natural_science">自然</string>
+    <string name="xk_detail_label_sub_category">课程分类</string>
+    <string name="xk_enrolled_general_summary">通识已选</string>
     <string name="xk_filter_has_seats">有余量</string>
     <string name="xk_filter_no_conflict">无冲突</string>
     <string name="xk_credit_value">%1$s分</string>

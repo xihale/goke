@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.R
 import app.goke.core.jxfw.GpaScale
+import app.goke.core.jxfw.JxfwGeneralCourseType
 import app.goke.core.jxfw.JxfwGrade
 import app.goke.core.jxfw.JxfwGradeBreakdown
 import app.goke.core.jxfw.JxfwGradeSummary
@@ -255,6 +256,7 @@ internal fun GradesContent(
     var simulatorMode by remember { mutableStateOf(false) }
     var excludedKeys by remember { mutableStateOf(emptySet<String>()) }
     var excludedCategories by remember { mutableStateOf(emptySet<String>()) }
+    var selectedGeneralType by remember { mutableStateOf<JxfwGeneralCourseType?>(null) }
     var scoreOverrides by remember { mutableStateOf(emptyMap<String, String>()) }
     var hypotheticals by remember { mutableStateOf(emptyList<JxfwHypotheticalGrade>()) }
     var targetGpaText by remember { mutableStateOf("") }
@@ -270,6 +272,7 @@ internal fun GradesContent(
     val resetSimulation: () -> Unit = {
         excludedKeys = emptySet()
         excludedCategories = emptySet()
+        selectedGeneralType = null
         scoreOverrides = emptyMap()
         hypotheticals = emptyList()
         targetGpaText = ""
@@ -370,9 +373,21 @@ internal fun GradesContent(
                 scoreOverrides = activeScoreOverrides,
             )
         }
+    val generalTypeCounts =
+        remember(termGrades) {
+            termGrades.any { it.generalType == JxfwGeneralCourseType.HUMANITIES } to
+                termGrades.any { it.generalType == JxfwGeneralCourseType.NATURAL_SCIENCE }
+        }
+    val hasGeneralTypes = generalTypeCounts.first || generalTypeCounts.second
+    val activeGeneralType =
+        selectedGeneralType?.takeIf {
+            (it == JxfwGeneralCourseType.HUMANITIES && generalTypeCounts.first) ||
+                (it == JxfwGeneralCourseType.NATURAL_SCIENCE && generalTypeCounts.second)
+        }
     val visibleGrades =
-        remember(termGrades, activeExcludedCategories) {
-            JxfwParse.filterGrades(termGrades, excludedCategories = activeExcludedCategories)
+        remember(termGrades, activeExcludedCategories, activeGeneralType) {
+            val filtered = JxfwParse.filterGrades(termGrades, excludedCategories = activeExcludedCategories)
+            if (activeGeneralType == null) filtered else filtered.filter { it.generalType == activeGeneralType }
         }
     val keyedVisibleGrades =
         remember(visibleGrades) {
@@ -592,7 +607,7 @@ internal fun GradesContent(
                         }
                     }
 
-                    if (categories.isNotEmpty()) {
+                    if (categories.isNotEmpty() || hasGeneralTypes) {
                         item(key = "categories") {
                             LazyRow(
                                 modifier = mintAnimateItem().fillMaxWidth(),
@@ -601,13 +616,48 @@ internal fun GradesContent(
                                 item(key = "category-all") {
                                     InlineTabItem(
                                         label = stringResource(R.string.grades_filter_all),
-                                        selected = !hasFilter,
+                                        selected = !hasFilter && activeGeneralType == null,
                                         role = Role.Checkbox,
                                         onClick = {
                                             excludedCategories = emptySet()
                                             excludedKeys = emptySet()
+                                            selectedGeneralType = null
                                         },
                                     )
+                                }
+                                if (generalTypeCounts.first) {
+                                    item(key = "general-humanities") {
+                                        InlineTabItem(
+                                            label = stringResource(R.string.general_type_humanities),
+                                            selected = activeGeneralType == JxfwGeneralCourseType.HUMANITIES,
+                                            role = Role.Checkbox,
+                                            onClick = {
+                                                selectedGeneralType =
+                                                    if (activeGeneralType == JxfwGeneralCourseType.HUMANITIES) {
+                                                        null
+                                                    } else {
+                                                        JxfwGeneralCourseType.HUMANITIES
+                                                    }
+                                            },
+                                        )
+                                    }
+                                }
+                                if (generalTypeCounts.second) {
+                                    item(key = "general-natural") {
+                                        InlineTabItem(
+                                            label = stringResource(R.string.general_type_natural_science),
+                                            selected = activeGeneralType == JxfwGeneralCourseType.NATURAL_SCIENCE,
+                                            role = Role.Checkbox,
+                                            onClick = {
+                                                selectedGeneralType =
+                                                    if (activeGeneralType == JxfwGeneralCourseType.NATURAL_SCIENCE) {
+                                                        null
+                                                    } else {
+                                                        JxfwGeneralCourseType.NATURAL_SCIENCE
+                                                    }
+                                            },
+                                        )
+                                    }
                                 }
                                 items(categories, key = { it }) { category ->
                                     val included = category !in activeExcludedCategories
@@ -1046,6 +1096,60 @@ private fun GradesSummaryCard(
             style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
             color = heroSubFg,
         )
+        if (summary.humanitiesCredits > 0.0 || summary.naturalScienceCredits > 0.0) {
+            Spacer(Modifier.height(8.dp))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (summary.humanitiesCredits > 0.0) {
+                    Tag(
+                        text =
+                            stringResource(
+                                R.string.grades_general_credits_humanities,
+                                formatCompactDecimal(summary.humanitiesCredits),
+                            ),
+                        bg = scheme.tertiaryContainer,
+                        fg = scheme.onTertiaryContainer,
+                        tabularNums = true,
+                    )
+                }
+                if (summary.naturalScienceCredits > 0.0) {
+                    Tag(
+                        text =
+                            stringResource(
+                                R.string.grades_general_credits_natural_science,
+                                formatCompactDecimal(summary.naturalScienceCredits),
+                            ),
+                        bg = scheme.secondaryContainer,
+                        fg = scheme.onSecondaryContainer,
+                        tabularNums = true,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun GeneralCourseTypeTag(type: JxfwGeneralCourseType) {
+    val scheme = MaterialTheme.colorScheme
+    when (type) {
+        JxfwGeneralCourseType.HUMANITIES -> {
+            Tag(
+                text = stringResource(R.string.general_type_humanities),
+                bg = scheme.tertiaryContainer,
+                fg = scheme.onTertiaryContainer,
+            )
+        }
+
+        JxfwGeneralCourseType.NATURAL_SCIENCE -> {
+            Tag(
+                text = stringResource(R.string.general_type_natural_science),
+                bg = scheme.secondaryContainer,
+                fg = scheme.onSecondaryContainer,
+            )
+        }
     }
 }
 
@@ -1253,14 +1357,22 @@ private fun GradeRow(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (metaParts.isNotBlank()) {
-                    Text(
-                        metaParts,
-                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                if (metaParts.isNotBlank() || grade.generalType != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        grade.generalType?.let { GeneralCourseTypeTag(it) }
+                        if (metaParts.isNotBlank()) {
+                            Text(
+                                metaParts,
+                                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                 }
                 if (showTerm && grade.term.isNotBlank()) {
                     Text(
@@ -1546,6 +1658,7 @@ private fun GradeDetailSheet(
                     grade.term.isNotBlank() ||
                     grade.credit != null ||
                     grade.category.isNotBlank() ||
+                    grade.subCategory.isNotBlank() ||
                     grade.studyMode.isNotBlank() ||
                     grade.examType.isNotBlank() ||
                     grade.status.isNotBlank()
@@ -1584,6 +1697,14 @@ private fun GradeDetailSheet(
                             GradeDetailRow(
                                 label = stringResource(R.string.grades_detail_category),
                                 value = grade.category,
+                            )
+                        }
+                    }
+                    if (grade.subCategory.isNotBlank()) {
+                        item {
+                            GradeDetailRow(
+                                label = stringResource(R.string.grades_detail_sub_category),
+                                value = grade.subCategory,
                             )
                         }
                     }

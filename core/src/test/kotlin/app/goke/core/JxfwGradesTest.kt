@@ -1,10 +1,13 @@
 package app.goke.core
 
+import app.goke.core.jxfw.JxfwGeneralCourseType
 import app.goke.core.jxfw.JxfwGrade
 import app.goke.core.jxfw.JxfwGradeBreakdown
 import app.goke.core.jxfw.JxfwGradeBreakdownRow
 import app.goke.core.jxfw.JxfwParse
 import app.goke.core.jxfw.JxfwSync
+import app.goke.core.jxfw.JxfwXkParse
+import app.goke.core.jxfw.XkCourseItem
 import kotlinx.serialization.builtins.ListSerializer
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -111,6 +114,74 @@ class JxfwGradesTest {
         assertEquals(4.0, byCat.gpaCredits, 1e-9)
         assertEquals(4.0, byCat.weightedGpa!!, 1e-9)
         assertEquals(2, byCat.count)
+    }
+
+    @Test
+    fun generalCourseTypeNormalizesAndSummarizesCredits() {
+        assertEquals(JxfwGeneralCourseType.HUMANITIES, JxfwGeneralCourseType.fromSubCategory("人文与社会科学类"))
+        assertEquals(JxfwGeneralCourseType.HUMANITIES, JxfwGeneralCourseType.fromSubCategory("人文社科"))
+        assertEquals(JxfwGeneralCourseType.NATURAL_SCIENCE, JxfwGeneralCourseType.fromSubCategory("自然科学与工程技术类"))
+        assertEquals(JxfwGeneralCourseType.NATURAL_SCIENCE, JxfwGeneralCourseType.fromSubCategory("科学素养"))
+        assertNull(JxfwGeneralCourseType.fromSubCategory("艺术鉴赏和评论类"))
+        assertNull(JxfwGeneralCourseType.fromSubCategory(""))
+
+        val grades =
+            listOf(
+                JxfwGrade(
+                    term = "202501",
+                    code = "TMP7184",
+                    name = "工程伦理",
+                    credit = 1.5,
+                    score = "90",
+                    gpa = 4.0,
+                    category = "公共选修课",
+                    subCategory = "人文与社会科学类",
+                ),
+                JxfwGrade(
+                    term = "202501",
+                    code = "TMP7185",
+                    name = "工程管理",
+                    credit = 2.0,
+                    score = "88",
+                    gpa = 3.8,
+                    category = "公共选修课",
+                    subCategory = "自然科学与工程技术类",
+                ),
+                JxfwGrade(
+                    term = "202501",
+                    code = "TMP9999",
+                    name = "未通过自然课",
+                    credit = 1.5,
+                    score = "40",
+                    gpa = 0.0,
+                    category = "公共选修课",
+                    subCategory = "自然科学类",
+                ),
+                JxfwGrade(
+                    term = "202501",
+                    code = "TMP12222",
+                    name = "大学美育(1)",
+                    credit = 1.5,
+                    score = "95",
+                    gpa = 4.5,
+                    category = "公共选修课",
+                    subCategory = "艺术鉴赏和评论类",
+                ),
+            )
+        val summary = JxfwParse.summarizeGrades(grades)
+        assertEquals(1.5, summary.humanitiesCredits, 1e-9)
+        assertEquals(2.0, summary.naturalScienceCredits, 1e-9)
+
+        val xkItems =
+            listOf(
+                XkCourseItem(kcrwdm = "rw1", name = "工程伦理", credit = 1.5, subCategory = "人文与社会科学类"),
+                XkCourseItem(kcrwdm = "rw1", name = "工程伦理", credit = 1.5, subCategory = "人文与社会科学类"),
+                XkCourseItem(kcrwdm = "rw2", name = "工程管理", credit = 2.0, subCategory = "自然科学与工程技术类"),
+                XkCourseItem(kcrwdm = "rw3", name = "大学美育", credit = 1.5, subCategory = "艺术鉴赏和评论类"),
+            )
+        val (hum, nat) = JxfwXkParse.summarizeGeneralCredits(xkItems)
+        assertEquals(1.5, hum, 1e-9)
+        assertEquals(2.0, nat, 1e-9)
     }
 
     @Test

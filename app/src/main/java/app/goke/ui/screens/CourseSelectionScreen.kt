@@ -100,6 +100,7 @@ import androidx.compose.ui.zIndex
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.R
+import app.goke.core.jxfw.JxfwGeneralCourseType
 import app.goke.core.jxfw.JxfwParse
 import app.goke.core.jxfw.JxfwXkParse
 import app.goke.core.jxfw.XkActionResult
@@ -182,6 +183,7 @@ private data class XkConfirmRequest(
 private data class XkAutoFetchContext(
     val onlyHasSeats: Boolean,
     val onlyNoConflict: Boolean,
+    val selectedGeneralType: JxfwGeneralCourseType?,
     val searchKey: String,
     val searchValue: String,
 )
@@ -462,6 +464,7 @@ internal fun CourseSelectionContent(
     val searchQueryState = rememberSaveable { mutableStateOf(xkState.searchValue) }
     var onlyHasSeats by rememberSaveable { mutableStateOf(false) }
     var onlyNoConflict by rememberSaveable { mutableStateOf(false) }
+    var selectedGeneralType by rememberSaveable { mutableStateOf<JxfwGeneralCourseType?>(null) }
     var selectedItem by remember { mutableStateOf<XkCourseItem?>(null) }
     var confirmRequest by remember { mutableStateOf<XkConfirmRequest?>(null) }
     var pendingSwap by remember { mutableStateOf<Pair<XkCourseItem, XkCourseItem>?>(null) }
@@ -487,12 +490,13 @@ internal fun CourseSelectionContent(
         }
     }
 
-    val hasActiveFilters = onlyHasSeats || onlyNoConflict
+    val hasActiveFilters = onlyHasSeats || onlyNoConflict || selectedGeneralType != null
     val currentFilterContext =
         if (hasActiveFilters) {
             XkAutoFetchContext(
                 onlyHasSeats = onlyHasSeats,
                 onlyNoConflict = onlyNoConflict,
+                selectedGeneralType = selectedGeneralType,
                 searchKey = xkState.searchKey,
                 searchValue = xkState.searchValue,
             )
@@ -500,11 +504,16 @@ internal fun CourseSelectionContent(
             null
         }
     val visibleAvailable =
-        remember(xkState.available, onlyHasSeats, onlyNoConflict) {
+        remember(xkState.available, onlyHasSeats, onlyNoConflict, selectedGeneralType) {
             xkState.available.filter { item ->
                 (!onlyHasSeats || !item.isFull) &&
-                    (!onlyNoConflict || !item.hasConflict)
+                    (!onlyNoConflict || !item.hasConflict) &&
+                    (selectedGeneralType == null || item.generalType == selectedGeneralType)
             }
+        }
+    val enrolledGeneralCredits =
+        remember(xkState.enrolled) {
+            JxfwXkParse.summarizeGeneralCredits(xkState.enrolled)
         }
     val shouldStartAutoFetch =
         loggedIn &&
@@ -683,6 +692,14 @@ internal fun CourseSelectionContent(
                 onlyNoConflict = !onlyNoConflict
             }
         }
+    val onToggleGeneralType =
+        remember {
+            { type: JxfwGeneralCourseType ->
+                autoFetchSession = null
+                autoAttemptedContext = null
+                selectedGeneralType = if (selectedGeneralType == type) null else type
+            }
+        }
     val onClearFilters =
         remember {
             {
@@ -690,6 +707,7 @@ internal fun CourseSelectionContent(
                 autoAttemptedContext = null
                 onlyHasSeats = false
                 onlyNoConflict = false
+                selectedGeneralType = null
             }
         }
     val triggerLoadMore = {
@@ -823,6 +841,7 @@ internal fun CourseSelectionContent(
                                     XkOpenSummaryCard(
                                         window = window,
                                         wallet = xkState.wallet,
+                                        enrolledGeneralCredits = enrolledGeneralCredits,
                                         loading = xkState.loading,
                                     )
                                 }
@@ -866,10 +885,12 @@ internal fun CourseSelectionContent(
                                             searchQueryState = searchQueryState,
                                             onlyHasSeats = onlyHasSeats,
                                             onlyNoConflict = onlyNoConflict,
+                                            selectedGeneralType = selectedGeneralType,
                                             onSearch = onSearchSubmit,
                                             onSearchDraftChanged = onSearchDraftChanged,
                                             onToggleHasSeats = onToggleHasSeats,
                                             onToggleNoConflict = onToggleNoConflict,
+                                            onToggleGeneralType = onToggleGeneralType,
                                         )
                                     }
                                 }
@@ -1667,6 +1688,7 @@ private fun XkOpenPlanCard(
 private fun XkOpenSummaryCard(
     window: XkWindowStatus,
     wallet: XkCreditWallet?,
+    enrolledGeneralCredits: Pair<Double, Double>,
     loading: Boolean,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -1748,6 +1770,35 @@ private fun XkOpenSummaryCard(
                         trackColor = heroFg.copy(alpha = 0.2f),
                         modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape),
                     )
+                }
+            }
+            val (humanitiesCredits, naturalCredits) = enrolledGeneralCredits
+            if (humanitiesCredits > 0.0 || naturalCredits > 0.0) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        stringResource(R.string.xk_enrolled_general_summary),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = heroSubFg,
+                    )
+                    if (humanitiesCredits > 0.0) {
+                        Tag(
+                            text = stringResource(R.string.grades_general_credits_humanities, formatNumber(humanitiesCredits)),
+                            bg = scheme.tertiaryContainer,
+                            fg = scheme.onTertiaryContainer,
+                            tabularNums = true,
+                        )
+                    }
+                    if (naturalCredits > 0.0) {
+                        Tag(
+                            text = stringResource(R.string.grades_general_credits_natural_science, formatNumber(naturalCredits)),
+                            bg = scheme.secondaryContainer,
+                            fg = scheme.onSecondaryContainer,
+                            tabularNums = true,
+                        )
+                    }
                 }
             }
             if (window.headerNotice.isNotBlank()) {
@@ -1843,10 +1894,12 @@ private fun XkSearchAndFilterPanel(
     searchQueryState: MutableState<String>,
     onlyHasSeats: Boolean,
     onlyNoConflict: Boolean,
+    selectedGeneralType: JxfwGeneralCourseType?,
     onSearch: (String, String) -> Unit,
     onSearchDraftChanged: () -> Unit,
     onToggleHasSeats: () -> Unit,
     onToggleNoConflict: () -> Unit,
+    onToggleGeneralType: (JxfwGeneralCourseType) -> Unit,
 ) {
     LocalRecompositionCounter.current?.invoke("XkSearchAndFilterPanel")
     val scheme = MaterialTheme.colorScheme
@@ -1915,6 +1968,22 @@ private fun XkSearchAndFilterPanel(
                     selected = onlyNoConflict,
                     role = Role.Checkbox,
                     onClick = onToggleNoConflict,
+                )
+            }
+            item(key = "general-humanities") {
+                InlineTabItem(
+                    label = stringResource(R.string.xk_filter_humanities),
+                    selected = selectedGeneralType == JxfwGeneralCourseType.HUMANITIES,
+                    role = Role.Checkbox,
+                    onClick = { onToggleGeneralType(JxfwGeneralCourseType.HUMANITIES) },
+                )
+            }
+            item(key = "general-natural") {
+                InlineTabItem(
+                    label = stringResource(R.string.xk_filter_natural_science),
+                    selected = selectedGeneralType == JxfwGeneralCourseType.NATURAL_SCIENCE,
+                    role = Role.Checkbox,
+                    onClick = { onToggleGeneralType(JxfwGeneralCourseType.NATURAL_SCIENCE) },
                 )
             }
         }
@@ -1999,14 +2068,22 @@ private fun XkCourseCard(
                     item.credit?.let { stringResource(R.string.xk_credit_value, formatNumber(it)) },
                     item.campusHint.takeIf { it.isNotBlank() && parsed.primaryLocation.isBlank() },
                 )
-            if (metaParts.isNotEmpty()) {
-                Text(
-                    metaParts.joinToString(" · "),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = scheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+            if (metaParts.isNotEmpty() || item.generalType != null) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    item.generalType?.let { GeneralCourseTypeTag(it) }
+                    if (metaParts.isNotEmpty()) {
+                        Text(
+                            metaParts.joinToString(" · "),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
             }
 
             Row(
@@ -2259,6 +2336,7 @@ private fun XkCourseDetailSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
+                item.generalType?.let { GeneralCourseTypeTag(it) }
                 item.credit?.let {
                     Tag(
                         text = stringResource(R.string.xk_credit_value, formatNumber(it)),
@@ -2319,6 +2397,7 @@ private fun XkCourseDetailSheet(
                     code.takeIf { it.isNotBlank() }?.let { stringResource(R.string.xk_detail_label_code) to it },
                     hours.takeIf { it.isNotBlank() }?.let { stringResource(R.string.xk_detail_label_hours) to it },
                     platform.takeIf { it.isNotBlank() }?.let { stringResource(R.string.xk_detail_label_platform) to it },
+                    item.subCategory.takeIf { it.isNotBlank() }?.let { stringResource(R.string.xk_detail_label_sub_category) to it },
                     studyMode.takeIf { it.isNotBlank() }?.let { stringResource(R.string.xk_detail_label_study_mode) to it },
                     gradingMode.takeIf { it.isNotBlank() }?.let { stringResource(R.string.xk_detail_label_grading_mode) to it },
                 )
@@ -2854,14 +2933,22 @@ private fun XkWishlistItemCard(
                             item.scheduleSummary.firstOrNull()?.let { formatScheduleSummary(ctx, it) }
                                 ?: parsed.timeHint.takeIf { it.isNotBlank() },
                         )
-                    if (metaParts.isNotEmpty()) {
-                        Text(
-                            metaParts.joinToString(" · "),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = scheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                    if (metaParts.isNotEmpty() || item.generalType != null) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            item.generalType?.let { GeneralCourseTypeTag(it) }
+                            if (metaParts.isNotEmpty()) {
+                                Text(
+                                    metaParts.joinToString(" · "),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = scheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
                     }
                 }
                 Spacer(Modifier.width(8.dp))

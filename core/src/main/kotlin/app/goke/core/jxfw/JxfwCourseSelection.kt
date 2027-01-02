@@ -174,6 +174,10 @@ data class XkCourseItem(
     /** 是否存在时间冲突。 */
     val hasConflict: Boolean
         get() = conflicts.isNotEmpty()
+
+    /** 由 [subCategory] 归一化得到的人文 / 自然类型；未匹配时为 null。 */
+    val generalType: JxfwGeneralCourseType?
+        get() = JxfwGeneralCourseType.fromSubCategory(subCategory)
 }
 
 /** 课程补充元数据。 */
@@ -346,6 +350,24 @@ object JxfwXkParse {
 
     /** 去掉教学班名称开头重复出现的 `【...】` 前缀，并归并多余空白。 */
     fun cleanClassGroup(raw: String): String = normalizeWhitespace(CLASS_GROUP_PREFIX_RE.replace(raw.trim(), ""))
+
+    /** 统计课程列表中人文 / 自然各占多少学分（按 `kcrwdm` 去重）。 */
+    fun summarizeGeneralCredits(items: List<XkCourseItem>): Pair<Double, Double> {
+        var humanities = 0.0
+        var naturalScience = 0.0
+        val seen = HashSet<String>(items.size)
+        for (item in items) {
+            if (!seen.add(item.kcrwdm)) continue
+            val c = item.credit ?: continue
+            if (c <= 0.0) continue
+            when (item.generalType) {
+                JxfwGeneralCourseType.HUMANITIES -> humanities += c
+                JxfwGeneralCourseType.NATURAL_SCIENCE -> naturalScience += c
+                null -> Unit
+            }
+        }
+        return humanities to naturalScience
+    }
 
     /**
      * 清洗教务系统返回的课程大纲 HTML：
@@ -830,6 +852,7 @@ data class XkWishlistItem(
     val teacher: String = "",
     val credit: Double? = null,
     val category: String = "",
+    val subCategory: String = "",
     val campusHint: String = "",
     val scheduleSummary: List<XkScheduleSummary> = emptyList(),
     /** 志愿层级：1 = 第一志愿，2 = 第二志愿，依此类推（>= 1）。 */
@@ -845,6 +868,10 @@ data class XkWishlistItem(
     val parsedTitle: XkParsedTitle
         get() = JxfwXkParse.parseCourseTitle(name = name, projectSuffix = projectSuffix)
 
+    /** 由 [subCategory] 归一化得到的人文 / 自然类型；未匹配时为 null。 */
+    val generalType: JxfwGeneralCourseType?
+        get() = JxfwGeneralCourseType.fromSubCategory(subCategory)
+
     /** 构造离线/详情预览回退用的课程条目。 */
     fun toFallbackCourseItem(): XkCourseItem =
         XkCourseItem(
@@ -854,6 +881,7 @@ data class XkWishlistItem(
             credit = credit,
             teacher = teacher,
             category = category,
+            subCategory = subCategory,
             campusHint = campusHint,
             scheduleSummary = scheduleSummary,
         )
@@ -871,6 +899,7 @@ fun XkCourseItem.toWishlistItem(
         teacher = teacher,
         credit = credit,
         category = category,
+        subCategory = subCategory,
         campusHint = campusHint,
         scheduleSummary = scheduleSummary,
         priority = priority.coerceAtLeast(1),
