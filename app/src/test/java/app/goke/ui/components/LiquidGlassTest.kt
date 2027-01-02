@@ -20,19 +20,32 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
+import app.goke.GokeApp
 import app.goke.SmokeTestApp
 import app.goke.data.DarkMode
 import app.goke.data.Settings
 import app.goke.data.ThemeSource
+import app.goke.ui.Actions
+import app.goke.ui.LocalActions
+import app.goke.ui.LocalApp
+import app.goke.ui.LocalNav
+import app.goke.ui.Nav
+import app.goke.ui.Route
+import app.goke.ui.RouteStackMotion
 import app.goke.ui.Tab
+import app.goke.ui.Tabs
+import app.goke.ui.UndoButton
 import app.goke.ui.theme.GokeTheme
 import app.goke.ui.theme.LocalLiquidGlassEnabled
 import app.goke.ui.theme.LocalPowerSaveMode
@@ -50,19 +63,6 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.onNodeWithText
-import androidx.test.core.app.ApplicationProvider
-import app.goke.GokeApp
-import app.goke.ui.Actions
-import app.goke.ui.LocalActions
-import app.goke.ui.LocalApp
-import app.goke.ui.LocalNav
-import app.goke.ui.Nav
-import app.goke.ui.Route
-import app.goke.ui.RouteStackMotion
-import app.goke.ui.Tabs
-import app.goke.ui.UndoButton
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
