@@ -230,6 +230,27 @@ class JxfwCourseSelectionTest {
         assertEquals("", plain.parentCourse)
         assertEquals("", plain.location)
         assertEquals("", plain.timeHint)
+
+        // Non-PE course with scheduling remark in xmmc must keep kcmc as main title
+        val elective =
+            JxfwXkParse.parseCourseTitle(
+                name = "C语言程序设计",
+                projectSuffix = "后半段周一晚",
+            )
+        assertEquals("C语言程序设计", elective.shortTitle)
+        assertEquals("", elective.parentCourse)
+        assertEquals("后半段周一晚", elective.timeHint)
+
+        // Non-PE course with same remark and location note
+        val electiveWithLoc =
+            JxfwXkParse.parseCourseTitle(
+                name = "工程伦理",
+                projectSuffix = "前半段周三晚（上课地点：教1-202）",
+            )
+        assertEquals("工程伦理", electiveWithLoc.shortTitle)
+        assertEquals("", electiveWithLoc.parentCourse)
+        assertEquals("前半段周三晚", electiveWithLoc.timeHint)
+        assertEquals("教1-202", electiveWithLoc.location)
     }
 
     @Test

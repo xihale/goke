@@ -250,6 +250,7 @@ data class XkParsedTitle(
 object JxfwXkParse {
     private val TITLE_TIME_PREFIX_RE =
         Regex("""^(?:周[一二三四五六日天]|星期[一二三四五六日天])[^，,、；;]{0,12}?节[，,、；;\s]*""")
+    private val PE_PARENT_COURSE_RE = Regex("""^(?:大学)?体育(?:\s*[(（]\s*\d+\s*[)）]|\s*\d+)?$""")
     private val CLASS_GROUP_PREFIX_RE = Regex("""^(?:【[^】]*】\s*)+""")
     private val MULTI_SPACE_RE = Regex("""[\s\u00A0]+""")
     private val HTML_TAG_RE = Regex("""<[^>]*>""")
@@ -338,14 +339,31 @@ object JxfwXkParse {
             }
         }
 
-        val parentCourse = if (shortTitle != cleanName && cleanName.isNotEmpty()) cleanName else ""
-        return XkParsedTitle(
-            shortTitle = shortTitle.ifBlank { cleanName },
-            parentCourse = parentCourse,
-            timeHint = timeHint,
-            location = location,
-            firstMeetingLocation = firstMeeting,
-        )
+        val promoteSuffixToTitle = cleanName.isEmpty() || PE_PARENT_COURSE_RE.matches(cleanName)
+        return if (promoteSuffixToTitle) {
+            val parentCourse = if (shortTitle != cleanName && cleanName.isNotEmpty()) cleanName else ""
+            XkParsedTitle(
+                shortTitle = shortTitle.ifBlank { cleanName },
+                parentCourse = parentCourse,
+                timeHint = timeHint,
+                location = location,
+                firstMeetingLocation = firstMeeting,
+            )
+        } else {
+            val suffixNote = if (shortTitle != cleanName) shortTitle else ""
+            val mergedTimeHint =
+                listOf(timeHint, suffixNote)
+                    .filter { it.isNotBlank() }
+                    .distinct()
+                    .joinToString(" · ")
+            XkParsedTitle(
+                shortTitle = cleanName,
+                parentCourse = "",
+                timeHint = mergedTimeHint,
+                location = location,
+                firstMeetingLocation = firstMeeting,
+            )
+        }
     }
 
     /** 去掉教学班名称开头重复出现的 `【...】` 前缀，并归并多余空白。 */

@@ -35,6 +35,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -69,6 +70,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -472,6 +474,7 @@ internal fun CourseSelectionContent(
     var showClearWishlistConfirm by remember { mutableStateOf(false) }
     var autoFetchSession by remember { mutableStateOf<XkAutoFetchSession?>(null) }
     var autoAttemptedContext by remember { mutableStateOf<XkAutoFetchContext?>(null) }
+    val availableListState = rememberLazyListState()
 
     val wishlistById =
         remember(xkState.wishlist) {
@@ -788,7 +791,33 @@ internal fun CourseSelectionContent(
 
                 XkBodyStage.CONTENT -> {
                     val window = xkState.window
+                    LaunchedEffect(
+                        availableListState,
+                        tab,
+                        xkState.hasMore,
+                        xkState.loading,
+                        xkState.loadingMore,
+                        isFetchingMore,
+                        xkState.lastError,
+                        visibleAvailable.size,
+                    ) {
+                        if (tab != XkTab.AVAILABLE || !xkState.hasMore || xkState.lastError != null || visibleAvailable.isEmpty()) {
+                            return@LaunchedEffect
+                        }
+                        snapshotFlow {
+                            val info = availableListState.layoutInfo
+                            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+                            val totalItems = info.totalItemsCount
+                            val userScrolled = availableListState.firstVisibleItemIndex > 0 || availableListState.isScrollInProgress
+                            userScrolled && totalItems > 0 && lastVisible >= totalItems - 4
+                        }.collect { nearEnd ->
+                            if (nearEnd && !xkState.loading && !xkState.loadingMore && !isFetchingMore && xkState.hasMore && xkState.lastError == null) {
+                                triggerLoadMore()
+                            }
+                        }
+                    }
                     LazyColumn(
+                        state = availableListState,
                         modifier = Modifier.fillMaxSize().navigationBarsPadding(),
                         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
