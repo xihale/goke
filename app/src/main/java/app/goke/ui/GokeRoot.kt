@@ -1784,7 +1784,7 @@ internal fun Tabs(
                         val tabAlphaState =
                             animateFloatAsState(
                                 targetValue = if (isCurrentTab) 1f else 0f,
-                                animationSpec = MintTheme.effects(),
+                                animationSpec = if (isCurrentTab) MintTheme.effects() else snap(),
                                 label = "tab-alpha-${tab.name}",
                             )
 
