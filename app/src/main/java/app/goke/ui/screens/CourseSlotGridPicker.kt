@@ -275,7 +275,7 @@ internal fun CourseSlotGridPicker(
     val activeBgColor = mintColors.resolveBg(colorIndex, customColor)
     val activeFgColor = mintColors.resolveFg(colorIndex, customColor)
     val weekdayShorts = remember(ctx) { (1..7).map { ctx.weekdayShort(it) } }
-    val boundaries = remember(periodCount) { listOf(4, 8).filter { it < periodCount } }
+    val boundaries = remember(periodCount) { listOf(4, 9).filter { it < periodCount } }
 
     MintEditorScreen(
         title = screenTitle,

@@ -624,11 +624,11 @@ internal object WeeklyTimetableRenderer {
             }
         }
 
-        // Morning / afternoon / evening hairline dividers (after periods 4 and 8)
+        // Morning / afternoon / evening hairline dividers (after periods 4 and 9)
         if (mode != LayoutMode.COMPACT_MINIMAP) {
             paint.color = palette.dividerColor
             paint.strokeWidth = (0.65f * pxPerDp).coerceAtLeast(1f)
-            for (splitRow in intArrayOf(4, 8)) {
+            for (splitRow in intArrayOf(4, 9)) {
                 if (splitRow < rowCount) {
                     val y = gridTop + splitRow * rowH
                     canvas.drawLine(gridLeft, y, gridRight, y, paint)

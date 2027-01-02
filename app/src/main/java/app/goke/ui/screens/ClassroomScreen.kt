@@ -187,7 +187,7 @@ internal data class PersonalOverlayItem(
 internal object ClassroomGridHelper {
     const val NEXT_WEEK_PREFETCH_DELAY_MS = 450L
 
-    private val BoundariesAbove8 = listOf(4, 8)
+    private val BoundariesAbove9 = listOf(4, 9)
     private val BoundariesAbove4 = listOf(4)
     private val TeacherRoleTagRegex = Regex("""\s*\[(?:主讲|辅讲)]""")
 
@@ -215,7 +215,7 @@ internal object ClassroomGridHelper {
 
     fun groupBoundaries(periodCount: Int): List<Int> =
         when {
-            periodCount > 8 -> BoundariesAbove8
+            periodCount > 9 -> BoundariesAbove9
             periodCount > 4 -> BoundariesAbove4
             else -> emptyList()
         }
@@ -228,7 +228,7 @@ internal object ClassroomGridHelper {
     ): Dp {
         var gaps = 0
         if (periodCount > 4 && p > 4) gaps++
-        if (periodCount > 8 && p > 8) gaps++
+        if (periodCount > 9 && p > 9) gaps++
         return rowH * (p - 1) + groupGap * gaps
     }
 
