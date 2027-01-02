@@ -78,8 +78,18 @@ import app.goke.ui.theme.MintTheme
 import java.time.DayOfWeek
 import java.time.LocalDate
 
+internal fun nonPrimarySemesterBadgeRes(
+    semester: Semester,
+    today: LocalDate = LocalDate.now(),
+): Int =
+    when {
+        semester.isReference -> R.string.timetable_badge_reference
+        semester.week1Monday.isAfter(today) -> R.string.timetable_badge_upcoming
+        else -> R.string.timetable_badge_archive
+    }
+
 /**
- * 浏览非主课表时常驻的紧凑状态横幅：展示参考/往期徽标、课表名称与一键「返回主课表」。
+ * 浏览非主课表时常驻的紧凑状态横幅：展示参考/往期/将来徽标、课表名称与一键「返回主课表」。
  */
 @Composable
 internal fun TimetableViewingBanner(
@@ -89,6 +99,7 @@ internal fun TimetableViewingBanner(
     onReturnToPrimary: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val today = remember { LocalDate.now() }
     val isRef = semester.isReference
     val containerColor = if (isRef) scheme.tertiaryContainer.copy(alpha = 0.65f) else scheme.secondaryContainer.copy(alpha = 0.65f)
     val badgeBg = if (isRef) scheme.tertiary else scheme.secondary
@@ -116,7 +127,7 @@ internal fun TimetableViewingBanner(
             )
         }
         Tag(
-            text = stringResource(if (isRef) R.string.timetable_badge_reference else R.string.timetable_badge_archive),
+            text = stringResource(nonPrimarySemesterBadgeRes(semester, today)),
             bg = badgeBg,
             fg = badgeFg,
         )
@@ -192,14 +203,15 @@ internal fun TimetableSwitcherSheet(
     var deleteTarget by remember { mutableStateOf<Semester?>(null) }
     var showCreateDialog by remember { mutableStateOf(false) }
 
+    val today = remember { LocalDate.now() }
     val sortedSemesters =
         remember(snap.semesters, primarySemester?.id) {
             snap.semesters
                 .filter { it.deletedAt == null }
                 .sortedWith(
-                    compareByDescending<Semester> { it.id == primarySemester?.id }
-                        .thenBy { it.isReference }
-                        .thenByDescending { it.week1Monday },
+                    compareByDescending<Semester> { it.week1Monday }
+                        .thenByDescending { it.id == primarySemester?.id }
+                        .thenBy { it.isReference },
                 )
         }
     val courseCountsBySem =
@@ -323,7 +335,7 @@ internal fun TimetableSwitcherSheet(
 
                                         else -> {
                                             Tag(
-                                                stringResource(R.string.timetable_badge_archive),
+                                                stringResource(nonPrimarySemesterBadgeRes(target, today)),
                                                 scheme.secondaryContainer,
                                                 scheme.onSecondaryContainer,
                                             )

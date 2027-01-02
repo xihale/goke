@@ -962,5 +962,96 @@ class EditTimetableSemesterRoutingTest {
         )
     }
 
+    @Test
+    fun `TimetableSwitcherSheet 按时间倒序排列并将将来非主课表标记为将来`() {
+        val today = LocalDate.now()
+        val past =
+            Semester(
+                id = "sem-sort-past",
+                name = "过去学期",
+                week1Monday = today.minusMonths(6),
+                totalWeeks = 18,
+                isCurrent = false,
+                isReference = false,
+                updatedAt = 10L,
+            )
+        val primary =
+            Semester(
+                id = "sem-sort-primary",
+                name = "当前主课表",
+                week1Monday = today.minusWeeks(2),
+                totalWeeks = 18,
+                isCurrent = true,
+                isReference = false,
+                updatedAt = 10L,
+            )
+        val future =
+            Semester(
+                id = "sem-sort-future",
+                name = "下学期课表",
+                week1Monday = today.plusMonths(2),
+                totalWeeks = 18,
+                isCurrent = false,
+                isReference = false,
+                updatedAt = 10L,
+            )
+        val futureRef =
+            Semester(
+                id = "sem-sort-future-ref",
+                name = "下学期参考",
+                week1Monday = today.plusMonths(3),
+                totalWeeks = 18,
+                isCurrent = false,
+                isReference = true,
+                updatedAt = 10L,
+            )
+        assertEquals(R.string.timetable_badge_upcoming, nonPrimarySemesterBadgeRes(future, today))
+        assertEquals(R.string.timetable_badge_archive, nonPrimarySemesterBadgeRes(past, today))
+        assertEquals(R.string.timetable_badge_reference, nonPrimarySemesterBadgeRes(futureRef, today))
+
+        seedSemesters(past, primary, future)
+
+        val nav = Nav(initialTab = Tab.TIMETABLE)
+        val actions = testActions(nav)
+        val editedTargets = mutableListOf<String>()
+        val switcherSnap =
+            app.repo.snapshot.value
+                .live()
+
+        rule.setContent {
+            CompositionLocalProvider(
+                LocalApp provides app,
+                LocalNav provides nav,
+                LocalActions provides actions,
+            ) {
+                GokeTheme(Settings()) {
+                    TimetableSwitcherSheet(
+                        visible = true,
+                        snap = switcherSnap,
+                        primarySemester = primary,
+                        viewedSemester = primary,
+                        onSelect = {},
+                        onCreatedAndSelect = {},
+                        onEditSemester = { editedTargets += it.id },
+                        onDismiss = {},
+                    )
+                }
+            }
+        }
+
+        rule.onNodeWithText(ctx.getString(R.string.timetable_badge_upcoming)).assertIsDisplayed()
+        rule.onNodeWithText(ctx.getString(R.string.timetable_badge_archive)).assertIsDisplayed()
+        rule.onNodeWithText(ctx.getString(R.string.timetable_badge_primary)).assertIsDisplayed()
+
+        // 验证第一行是时间最晚的将来课表
+        val moreButtons = rule.onAllNodesWithContentDescription(ctx.getString(R.string.more_options))
+        moreButtons.assertCountEquals(3)
+        moreButtons[0].performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText(ctx.getString(R.string.edit_timetable)).performClick()
+        rule.waitForIdle()
+        assertEquals(listOf(future.id), editedTargets)
+    }
+
     private fun ComponentActivity.lifecycleScopeOrMain() = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main)
 }

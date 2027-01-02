@@ -2942,6 +2942,7 @@
     <string name="timetable_badge_primary">主课表</string>
     <string name="timetable_badge_reference">参考课表</string>
     <string name="timetable_badge_archive">往期</string>
+    <string name="timetable_badge_upcoming">将来</string>
     <string name="timetable_return_primary">返回主课表</string>
     <string name="timetable_switcher_meta">%1$s · 共 %2$d 周 · %3$d 门课</string>
     <string name="timetable_set_primary_action">设为主课表</string>

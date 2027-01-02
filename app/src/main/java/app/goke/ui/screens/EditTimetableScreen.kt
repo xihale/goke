@@ -1011,6 +1011,7 @@ private fun TargetSemesterHeaderBanner(
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val today = remember { LocalDate.now() }
     val isRef = semester.isReference
     val containerColor = if (isRef) scheme.tertiaryContainer.copy(alpha = 0.65f) else scheme.secondaryContainer.copy(alpha = 0.65f)
     val badgeBg = if (isRef) scheme.tertiary else scheme.secondary
@@ -1035,7 +1036,7 @@ private fun TargetSemesterHeaderBanner(
             )
         }
         Tag(
-            text = stringResource(if (isRef) R.string.timetable_badge_reference else R.string.timetable_badge_archive),
+            text = stringResource(nonPrimarySemesterBadgeRes(semester, today)),
             bg = badgeBg,
             fg = badgeFg,
         )
