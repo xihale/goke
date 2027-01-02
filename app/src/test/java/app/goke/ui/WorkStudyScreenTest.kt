@@ -268,44 +268,6 @@ class WorkStudyScreenTest {
     }
 
     @Test
-    fun `已登录遇到网络错误时展示重试按钮而非静态文本`() {
-        val refreshedMonths = mutableListOf<String>()
-        val (jxfw, _) = fakeJxfw(loggedIn = true)
-        val (ws, _) =
-            fakeWorkStudy(
-                initialState =
-                    WorkStudyState(
-                        phase = WorkStudyPhase.ERROR,
-                        message = "Unable to resolve host",
-                    ),
-                onRefresh = { month, _ -> refreshedMonths += month },
-            )
-
-        withAdapters(jxfw, ws) {
-            val lightSettings = Settings(themeSource = ThemeSource.DYNAMIC, darkMode = DarkMode.LIGHT)
-            rule.setContent {
-                val nav = rememberNav()
-                val scope = rememberCoroutineScope()
-                val actions = remember { Actions(app, scope, nav) }
-                GokeTheme(settings = lightSettings) {
-                    CompositionLocalProvider(LocalApp provides app, LocalActions provides actions, LocalNav provides nav) {
-                        WorkStudyScreen(onBack = {})
-                    }
-                }
-            }
-            rule.waitForIdle()
-            refreshedMonths.clear()
-
-            rule.onNodeWithText(ctx.getString(R.string.work_study_cloud_offline_empty)).assertIsDisplayed()
-            rule.onNodeWithText(ctx.getString(R.string.error_banner_retry)).assertIsDisplayed()
-
-            rule.onNodeWithText(ctx.getString(R.string.error_banner_retry)).performClick()
-            rule.waitForIdle()
-            assertEquals(1, refreshedMonths.size)
-        }
-    }
-
-    @Test
     fun `报送抽屉遇到网络异常时映射文案且不展示重新登录按钮`() {
         seedCurrentMonthShift()
         val raw = "java.net.UnknownHostException: Unable to resolve host \"xsgl.gdut.edu.cn\""

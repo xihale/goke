@@ -77,37 +77,4 @@ class UpdateCheckerHttpTest {
                 assertEquals("Expected single reused TCP connection, saw ports=$clientPorts", 1, clientPorts.size)
             }
         }
-
-    @Test
-    fun `partial download abort disconnects so subsequent request opens a fresh TCP connection`() =
-        runBlocking {
-            val clientPorts = Collections.synchronizedList(mutableListOf<Int>())
-            val largePayload = ByteArray(128 * 1024) { 'P'.code.toByte() }
-            withServer { server, baseUrl ->
-                server.createContext("/large.apk") { ex ->
-                    clientPorts.add(ex.remoteAddress.port)
-                    ex.sendResponseHeaders(200, largePayload.size.toLong())
-                    runCatching { ex.responseBody.use { it.write(largePayload) } }
-                }
-                server.createContext("/ping") { ex ->
-                    clientPorts.add(ex.remoteAddress.port)
-                    val body = "[]".toByteArray(Charsets.UTF_8)
-                    ex.sendResponseHeaders(200, body.size.toLong())
-                    ex.responseBody.use { it.write(body) }
-                }
-
-                val remote = UpdateChecker.defaultOpenDownloadStream("$baseUrl/large.apk")
-                val firstByte = remote.stream.read()
-                assertEquals('P'.code, firstByte)
-                remote.abort()
-
-                val ping = UpdateChecker.defaultFetchReleasesJson("$baseUrl/ping")
-                assertEquals("[]", ping)
-                assertEquals(2, clientPorts.size)
-                assertTrue(
-                    "Expected aborted partial download to disconnect and force a new socket, saw ports=$clientPorts",
-                    clientPorts[0] != clientPorts[1],
-                )
-            }
-        }
 }

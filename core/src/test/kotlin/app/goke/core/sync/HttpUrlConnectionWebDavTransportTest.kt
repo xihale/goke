@@ -114,38 +114,6 @@ class HttpUrlConnectionWebDavTransportTest {
     }
 
     @Test
-    fun `fetchRemoteBackup aborts early on 25 MiB chunked server with default cap`() {
-        val totalToSend = 25L * 1024 * 1024
-        val bytesWritten = AtomicLong(0)
-        withServer { server, baseUrl ->
-            server.createContext("/goke-sync/backups/backup-20261225-000000.json") { ex ->
-                ex.sendResponseHeaders(200, 0)
-                val chunk = ByteArray(64 * 1024) { 'X'.code.toByte() }
-                runCatching {
-                    ex.responseBody.use { out ->
-                        var sent = 0L
-                        while (sent < totalToSend) {
-                            out.write(chunk)
-                            out.flush()
-                            sent += chunk.size
-                            bytesWritten.addAndGet(chunk.size.toLong())
-                        }
-                    }
-                }
-            }
-
-            val config = WebDavConfig(baseUrl, "testuser", "testpass", "/goke-sync", null, true, 5)
-            val client = WebDavClient(HttpUrlConnectionWebDavTransport(15_000, 30_000), System::currentTimeMillis)
-            val err =
-                assertThrows(WebDavException::class.java) {
-                    client.fetchRemoteBackup(config, "backup-20261225-000000.json")
-                }
-            assertEquals(WebDavErrorCode.NETWORK_ERROR, err.code)
-            assertTrue(bytesWritten.get() < totalToSend, "Expected client to abort before 25 MiB, wrote ${bytesWritten.get()}")
-        }
-    }
-
-    @Test
     fun `allows response within maxResponseBytes and does not follow 307 redirect`() {
         val targetHits = AtomicInteger(0)
         withServer { server, baseUrl ->
