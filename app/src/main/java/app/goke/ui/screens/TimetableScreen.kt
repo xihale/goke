@@ -1526,6 +1526,11 @@ fun TimetableScreen(renderWallpaper: Boolean = true) {
             cal = cal,
             selectedWeek = pager.currentPage + 1,
             currentWeek = currentWeek,
+            onPreviewWeek = { w ->
+                if (w in 1..sem.totalWeeks && w != pager.currentPage + 1) {
+                    scope.launch { pager.scrollToPage(w - 1) }
+                }
+            },
             onSelectWeek = { w ->
                 showWeekPicker = false
                 if (w in 1..sem.totalWeeks && w != pager.currentPage + 1) {
@@ -5327,6 +5332,7 @@ private fun WeekPickerSheet(
     selectedWeek: Int,
     currentWeek: Int,
     onSelectWeek: (Int) -> Unit,
+    onPreviewWeek: ((Int) -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     if (!visible) return
@@ -5376,6 +5382,7 @@ private fun WeekPickerSheet(
                         ""
                     },
                 onSelect = onSelectWeek,
+                onScrubWeek = onPreviewWeek,
                 onJumpCurrent = { onSelectWeek(currentWeek) },
             )
         }

@@ -916,6 +916,7 @@ fun WeekScrubberBar(
     currentWeekBadge: String,
     jumpToCurrentLabel: String,
     onSelect: (Int) -> Unit,
+    onScrubWeek: ((Int) -> Unit)? = null,
     onJumpCurrent: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -937,6 +938,7 @@ fun WeekScrubberBar(
     val fastEffectsFloat = MintTheme.fastEffects<Float>()
 
     val currentOnSelect by rememberUpdatedState(onSelect)
+    val currentOnScrubWeek by rememberUpdatedState(onScrubWeek)
     val currentSafeTotal by rememberUpdatedState(safeTotal)
     val currentHaptic by rememberUpdatedState(haptic)
     val currentReduce by rememberUpdatedState(reduce)
@@ -1117,7 +1119,7 @@ fun WeekScrubberBar(
                                         )
                                     }
                                     if (forceEmit || weekChanged) {
-                                        currentOnSelect(curWeek)
+                                        (currentOnScrubWeek ?: currentOnSelect)(curWeek)
                                     }
                                 }
 
